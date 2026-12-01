@@ -6,4 +6,4 @@ Open `index.html`, or publish these files to GitHub Pages. To deploy in a new re
 
 Use **Copy AI prompt** to prepare numbered log lines for an AI assistant. The site does not call an AI service itself. Review and sanitize the prompt before sharing it. AI output may be wrong; check claims against the cited lines.
 
-This is a learning project, not a production security monitor. The failure threshold is adjustable and reports can be downloaded as text. Rules group failures across the entire supplied log, do not perform time-window correlation, and may miss other log formats. A match does not establish compromise.
+This is a learning project, not a production security monitor. The failure threshold is adjustable and reports can be downloaded as text. Rules detect failures within a configurable time window and display event and timestamp coverage. ISO 8601 timestamps require a time zone. Yearless syslog timestamps are compared within one assumed year, so events across New Year are not correlated. Rules and may miss other log formats. A match does not establish compromise.
