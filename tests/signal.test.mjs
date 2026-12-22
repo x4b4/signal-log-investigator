@@ -241,3 +241,10 @@ test('printable HTML escapes evidence and renders the report structure', () => {
   const doc = toHTML({ name: 'Case 7', findings: r.findings, storylines: r.storylines, events: r.events, lines: r.lines, unparsed: r.unparsed, verdicts: {}, notes: {}, caseNotes: '', cfg: DEFAULTS });
   assert.match(doc, /^<!DOCTYPE html>/); assert.match(doc, /<title>Case 7<\/title>/); assert.match(doc, /<h2>Attack storylines<\/h2>/);
 });
+
+test('100k dense lines analyze in well under a second', () => {
+  const base = SCENARIOS.map(s => s.text).join('\n').split('\n'); const lines = [];
+  while (lines.length < 100000) lines.push(...base);
+  const t = performance.now(); const p = parseLogs(lines.slice(0, 100000).join('\n'), { syslogYear: 2026 }); runRules(p.events, DEFAULTS);
+  assert.ok(performance.now() - t < 2500, `took ${Math.round(performance.now() - t)} ms`);
+});

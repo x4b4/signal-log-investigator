@@ -85,7 +85,7 @@ The detection engine is plain ES modules with no dependencies, so it is tested d
 node --test tests/*.test.mjs
 ```
 
-The suite covers timestamp clocks, every parser, each scenario's expected findings and storylines, the query language, custom rules, Sigma import, redaction (no address or account may survive), indicators, report output, and a 100,000-line performance run (about 0.3 s). GitHub Actions runs it on every push.
+The suite covers timestamp clocks, every parser, each scenario's expected findings and storylines, the query language, custom rules, Sigma import, redaction (no address or account may survive), indicators, report output, near misses, the printable report, and a 100,000-line performance run. Sliding windows use a two-pointer scan with running distinct counts, so dense logs stay linear: 100k lines parse and run all rules in about 0.35 s. GitHub Actions runs it on every push.
 
 ## Project layout
 

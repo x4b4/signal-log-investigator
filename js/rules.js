@@ -26,21 +26,28 @@ const RISKY_COMMANDS = [
 ];
 
 /** Sliding window over time-sorted events; returns the first cluster that satisfies test(). */
-function slide(events, ms, test) {
+/**
+ * Largest window of at most `ms` (per clock) holding ≥ min events, or ≥ min distinct keys when key is given.
+ * Two pointers with running counts: O(n log n) for the sort, O(n) for the scan.
+ */
+function slide(events, ms, min, key = null) {
   const byClock = {};
   for (const e of events) if (e.time) (byClock[e.time.clock] ??= []).push(e);
-  let best = null;
+  let best = null, bestLen = 0;
   for (const list of Object.values(byClock)) {
     list.sort((a, b) => a.time.time - b.time.time);
-    let j = 0;
+    const counts = new Map(); let distinct = 0, j = -1;
+    const add = e => { if (!key) return; const k = key(e); const n = counts.get(k) || 0; if (!n) distinct++; counts.set(k, n + 1); };
+    const drop = e => { if (!key) return; const k = key(e); const n = counts.get(k); if (n === 1) { counts.delete(k); distinct--; } else counts.set(k, n - 1); };
     for (let i = 0; i < list.length; i++) {
-      if (j < i) j = i;
-      while (j + 1 < list.length && list[j + 1].time.time - list[i].time.time <= ms) j++;
-      const cluster = list.slice(i, j + 1);
-      if (test(cluster) && (!best || cluster.length > best.length)) best = cluster;
+      if (j < i - 1) j = i - 1;
+      while (j + 1 < list.length && list[j + 1].time.time - list[i].time.time <= ms) add(list[++j]);
+      const len = j - i + 1, score = key ? distinct : len;
+      if (score >= min && len > bestLen) { bestLen = len; best = [i, j, list]; }
+      if (j >= i) drop(list[i]);
     }
   }
-  return best;
+  return best ? best[2].slice(best[0], best[1] + 1) : null;
 }
 const group = (arr, key) => arr.reduce((m, e) => { const k = key(e); if (k) (m[k] ??= []).push(e); return m; }, Object.create(null));
 const uniq = arr => [...new Set(arr.filter(Boolean))];
@@ -59,7 +66,7 @@ export const RULES = [
     run(evs, c) {
       const out = [];
       for (const [src, items] of Object.entries(group(evs.filter(e => e.category === 'auth' && e.outcome === 'failure'), e => e.src))) {
-        const cl = slide(items, c.windowMin * 60000, x => x.length >= c.failThreshold);
+        const cl = slide(items, c.windowMin * 60000, c.failThreshold);
         if (cl) out.push({ key: src, title: `Password guessing from ${src}`, evidence: cl,
           summary: `${cl.length} failed logins in ${fmtSpan(span(cl))} against ${uniq(cl.map(e => e.user)).length} account(s): ${uniq(cl.map(e => e.user)).slice(0, 5).join(', ')}.`,
           confidence: cl.length >= c.failThreshold * 3 ? 'high' : 'medium', severityBoost: cl.length >= 20 ? 1 : 0 });
@@ -76,7 +83,7 @@ export const RULES = [
     run(evs, c) {
       const out = [];
       for (const [src, items] of Object.entries(group(evs.filter(e => e.category === 'auth' && e.outcome === 'failure' && e.user), e => e.src))) {
-        const cl = slide(items, c.windowMin * 60000, x => uniq(x.map(e => e.user)).length >= c.sprayUsers);
+        const cl = slide(items, c.windowMin * 60000, c.sprayUsers, e => e.user);
         if (cl) out.push({ key: src, title: `Password spraying from ${src}`, evidence: cl,
           summary: `${uniq(cl.map(e => e.user)).length} distinct accounts tried in ${fmtSpan(span(cl))}; ${cl.filter(e => e.fields?.invalidUser).length} attempts used accounts that do not exist.`,
           confidence: uniq(cl.map(e => e.user)).length >= c.sprayUsers * 2 ? 'high' : 'medium' });
@@ -93,7 +100,7 @@ export const RULES = [
     run(evs, c) {
       const out = [];
       for (const [user, items] of Object.entries(group(evs.filter(e => e.category === 'auth' && e.outcome === 'failure' && e.src), e => e.user))) {
-        const cl = slide(items, c.windowMin * 60000, x => uniq(x.map(e => e.src)).length >= c.distributedSources);
+        const cl = slide(items, c.windowMin * 60000, c.distributedSources, e => e.src);
         if (cl) out.push({ key: user, users: [user], srcs: uniq(cl.map(e => e.src)).sort(), evidence: cl });
       }
       // one campaign hitting many accounts from the same sources becomes one finding
@@ -229,7 +236,7 @@ export const RULES = [
     run(evs, c) {
       const out = [];
       for (const [src, items] of Object.entries(group(evs.filter(e => e.category === 'web'), e => e.src))) {
-        const cl = slide(items, c.windowMin * 60000, x => x.length >= c.webBurst);
+        const cl = slide(items, c.windowMin * 60000, c.webBurst);
         if (cl) out.push({ key: src, title: `Request burst from ${src}`, evidence: cl, summary: `${cl.length} requests in ${fmtSpan(span(cl))}.`, confidence: 'low' });
       }
       return out;
@@ -244,7 +251,7 @@ export const RULES = [
     run(evs, c) {
       const out = [];
       for (const [src, items] of Object.entries(group(evs.filter(e => e.type === 'Firewall deny'), e => e.src))) {
-        const cl = slide(items, c.windowMin * 6 * 60000, x => uniq(x.map(e => e.fields?.dport)).length >= c.portSweep);
+        const cl = slide(items, c.windowMin * 6 * 60000, c.portSweep, e => e.fields?.dport);
         if (cl) out.push({ key: src, title: `Port sweep from ${src}`, evidence: cl,
           summary: `${uniq(cl.map(e => e.fields?.dport)).length} ports probed (${uniq(cl.map(e => e.fields?.dport)).sort((a, b) => a - b).slice(0, 10).join(', ')}) in ${fmtSpan(span(cl))}.`, confidence: 'high' });
       }
@@ -425,7 +432,7 @@ export function customRule(def) {
       const groups = by === 'none' ? { all: hits } : group(hits, e => by === 'user' ? e.user : by === 'host' ? e.host : e.src);
       const out = [];
       for (const [k, items] of Object.entries(groups)) {
-        const cl = def.windowMin ? slide(items, def.windowMin * 60000, x => x.length >= def.threshold) : (items.length >= def.threshold ? items : null);
+        const cl = def.windowMin ? slide(items, def.windowMin * 60000, def.threshold) : (items.length >= def.threshold ? items : null);
         if (cl) out.push({ key: k, title: `${def.name}${k !== 'all' ? ` · ${k}` : ''}`, evidence: cl, summary: `${cl.length} matching events${cl.length > 1 ? ` in ${fmtSpan(span(cl))}` : ''}.`, confidence: 'medium' });
       }
       return out;
