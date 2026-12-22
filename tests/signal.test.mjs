@@ -130,3 +130,12 @@ test('100k lines analyze in reasonable time', () => {
   const t = performance.now(); const p = parseLogs(L.join('\n')); runRules(p.events, DEFAULTS);
   assert.ok(performance.now() - t < 5000, `took ${performance.now() - t} ms`);
 });
+
+import { checkCitations } from '../js/evidence.js';
+test('AI citation checker labels each paragraph', () => {
+  const lines = [{ n: 1, text: 'Failed password for deploy from ip-1' }, { n: 2, text: 'Accepted password for deploy from ip-1' }];
+  const out = checkCitations('Header\n\nGuessing from ip-1 against deploy (L1).\n\nLogin from ip-1 as user-9 (L2).\n\nSomething at L44 happened here too.\n\nThis is a long uncited claim that the server is definitely compromised by attackers.', lines, ['deploy'], /\b(?:ip|user|host)-\d+\b/g);
+  assert.deepEqual(out.map(c => c.status), ['heading', 'supported', 'partial', 'unknown-lines', 'uncited']);
+  assert.deepEqual(out[2].missing, ['user-9']);
+  assert.deepEqual(checkCitations('Range claim about deploy (L1-L2).', lines, ['deploy'])[0].refs, [1, 2]);
+});

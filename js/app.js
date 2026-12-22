@@ -3,7 +3,7 @@ import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, buildStoryl
 import { SCENARIOS } from './samples.js';
 import { toMarkdown, toJSON, download } from './report.js';
 import { compile } from './query.js';
-import { makeRedactor, redactDeep, extractIndicators } from './evidence.js';
+import { makeRedactor, redactDeep, extractIndicators, checkCitations } from './evidence.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -79,7 +79,7 @@ function analyze({ keepView = false } = {}) {
   state.findings = runRules(events, state.cfg, state.enabled, state.custom.filter(r => state.enabled['custom-' + r.id] !== false));
   state.storylines = buildStorylines(state.findings, events, state.cfg);
   state.ms = performance.now() - t0;
-  if (!keepView) { state.verdicts = {}; state.notes = {}; state.caseNotes = ''; state.query = ''; state.timeRange = null; $('query').value = ''; }
+  if (!keepView) { state.ai = null; state.verdicts = {}; state.notes = {}; state.caseNotes = ''; state.query = ''; state.timeRange = null; $('query').value = ''; }
   $('intake').hidden = true; $('workspace').hidden = false;
   renderAll();
   if (!keepView) selectTab('overview');
@@ -124,9 +124,21 @@ function renderOverview() {
       <section><h2 class="section">Activity</h2><div class="panel">${histogram()}</div>
         <h2 class="section">Top findings</h2><div class="panel list">${findings.slice(0, 6).map(findingRow).join('') || '<p class="muted">No rules matched. That does not mean nothing happened; check Coverage.</p>'}</div>
         <h2 class="section">Case notes</h2><textarea id="caseNotes" class="notes" placeholder="Your working theory, open questions, next steps…">${esc(state.caseNotes)}</textarea>
+        <h2 class="section">AI second opinion <span class="pill">optional</span></h2>
+        <div class="panel ai">
+          <p class="muted small">Sends evidence to the local helper (<code>tools/ai_helper.py</code>), which forwards it to an AI provider. Requests can cost money. Signal checks every paragraph's citations against the lines it sent.</p>
+          <div class="ai-opts">
+            <label class="check"><input type="checkbox" id="aiRedact" checked> Redact identifiers before sending</label>
+            <label class="check"><input type="radio" name="aiScope" value="flagged" checked> Flagged evidence only (${new Set(state.findings.flatMap(f => f.evidence.map(e => e.n))).size} lines)</label>
+            <label class="check"><input type="radio" name="aiScope" value="all"> All lines (${state.lines.length})</label>
+          </div>
+          <button class="secondary" id="aiBtn">Ask for a second opinion</button>
+          <div id="aiOut" aria-live="polite">${state.ai ? aiHtml(state.ai) : ''}</div>
+        </div>
       </section>
     </div>`;
   $('caseNotes').oninput = e => { state.caseNotes = e.target.value; };
+  $('aiBtn').onclick = askAI;
 }
 
 function findingRow(f) {
@@ -154,6 +166,37 @@ function histogram() {
   return `<svg viewBox="0 0 ${W} ${H + 18}" class="hist" role="img" aria-label="Events over time by category. Click a bar to filter events to that time.">${bars}<text x="0" y="${H + 14}" class="axis">${lab(min)}</text><text x="${W}" y="${H + 14}" text-anchor="end" class="axis">${lab(max)}</text></svg>
     <div class="legend">${cats.map(c => `<span><i class="c-${c}"></i>${c}</span>`).join('')}<span><i class="hotdot-key"></i>flagged</span></div>
     <p class="muted small">Click a bar to see its events.</p>${pts.length < evs.length ? `<p class="muted small">${evs.length - pts.length} events on a different clock are not charted.</p>` : ''}`;
+}
+
+// ---------- AI second opinion ----------
+const AI_URL = 'http://127.0.0.1:8766/analyze';
+const STATUS = { supported: ['✓', 'Citations check out'], partial: ['◐', 'Names something not in the cited lines'], 'unknown-lines': ['✕', 'Cites lines that were never sent'], uncited: ['○', 'No citation'], heading: ['', ''] };
+function aiHtml(ai) {
+  const counts = ai.checks.reduce((m, c) => (m[c.status] = (m[c.status] || 0) + 1, m), {});
+  const linkify = t => esc(t).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/\bL(\d+)\b/g, (m, n) => `<button class="link ln" data-line="${n}">L${n}</button>`);
+  return `<p class="small ai-sum">${['supported', 'partial', 'unknown-lines', 'uncited'].filter(k => counts[k]).map(k => `<span class="ai-${k}">${STATUS[k][0]} ${counts[k]} ${k.replace('-', ' ')}</span>`).join(' · ')} <span class="muted">· ${ai.redacted ? 'sent redacted' : 'sent unredacted'}, ${ai.sent} lines · ${new Date(ai.at).toLocaleTimeString()}</span></p>
+    ${ai.checks.map(c => `<div class="ai-para ai-${c.status}">${c.status !== 'heading' ? `<span class="ai-badge" title="${STATUS[c.status][1]}${c.missing.length ? ': ' + esc(c.missing.join(', ')) : ''}${c.unknown.length ? ': L' + c.unknown.join(', L') : ''}">${STATUS[c.status][0]}</span>` : ''}<p>${linkify(c.para)}</p></div>`).join('')}
+    <p class="muted small">✓ means every cited line exists and contains the identifiers the paragraph names. It does not mean the reasoning is right.</p>`;
+}
+async function askAI() {
+  const btn = $('aiBtn'); const redact = $('aiRedact').checked; const scope = document.querySelector('[name=aiScope]:checked').value;
+  const flagged = new Set(state.findings.flatMap(f => f.evidence.map(e => e.n)));
+  const chosen = state.lines.filter(l => scope === 'all' || flagged.has(l.n)).slice(0, 2000);
+  if (!chosen.length) { $('aiOut').innerHTML = '<p class="muted">No flagged lines to send. Choose "All lines" instead.</p>'; return; }
+  const fn = redact ? redactor() : x => x;
+  const context = state.findings.map(f => `- [${SEVERITY[f.severity]}] ${f.title}: ${f.summary} (${f.rule.attack.id}; lines ${f.evidence.slice(0, 30).map(e => 'L' + e.n).join(', ')})${state.verdicts[f.id] ? ' analyst verdict: ' + state.verdicts[f.id] : ''}`).join('\n');
+  btn.disabled = true; $('aiOut').innerHTML = '<p class="muted">Waiting for the local helper…</p>';
+  try {
+    const sent = chosen.map(l => ({ line: l.n, text: fn(l.raw) }));
+    const res = await fetch(AI_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lines: sent, context: fn(context) }) });
+    const data = await res.json(); if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    const ids = redact ? [...fn.map.values()] : [...new Set(state.events.flatMap(e => [e.src, e.user]).filter(x => x && x.length > 2))];
+    const checks = checkCitations(data.summary, sent.map(l => ({ n: l.line, text: l.text })), ids, redact ? /\b(?:ip|user|host)-\d+\b/g : null).map(c => ({ ...c, para: redact ? fn.reverse(c.para) : c.para }));
+    state.ai = { checks, redacted: redact, sent: sent.length, at: Date.now(), text: redact ? fn.reverse(data.summary) : data.summary };
+    $('aiOut').innerHTML = aiHtml(state.ai);
+  } catch (e) {
+    $('aiOut').innerHTML = `<p class="note">Helper unavailable: ${esc(e.message)}. Start it with <code>python3 tools/ai_helper.py</code> after setting <code>OPENAI_API_KEY</code>. See the README.</p>`;
+  } finally { btn.disabled = false; }
 }
 
 // ---------- findings ----------
@@ -341,7 +384,7 @@ document.addEventListener('keydown', e => {
 $('helpBtn').onclick = () => $('help').showModal();
 
 // ---------- export, redaction, indicators ----------
-const caseData = () => ({ name: $('caseName').value || 'Untitled case', cfg: state.cfg, events: state.events, unparsed: state.unparsed, lines: state.lines, findings: state.findings, storylines: state.storylines, verdicts: state.verdicts, notes: state.notes, caseNotes: state.caseNotes, log: logs.value });
+const caseData = () => ({ name: $('caseName').value || 'Untitled case', cfg: state.cfg, events: state.events, unparsed: state.unparsed, lines: state.lines, findings: state.findings, storylines: state.storylines, verdicts: state.verdicts, notes: state.notes, caseNotes: state.caseNotes, log: logs.value, ai: state.ai });
 const slug = () => ($('caseName').value || 'signal-case').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'signal-case';
 
 const redactor = () => makeRedactor(state.events, state.lines);

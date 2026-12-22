@@ -9,7 +9,10 @@ export function makeRedactor(events, lines) {
   const keys = [...map.keys()].sort((a, b) => b.length - a.length).map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   const re = keys.length ? new RegExp(`(?<![\\w.-])(?:${keys.join('|')})(?![\\w-]|\\.\\d)`, 'g') : null;
   const fn = str => re ? String(str).replace(re, m => map.get(m)) : str;
-  fn.size = map.size; return fn;
+  fn.size = map.size; fn.map = map;
+  const back = new Map([...map].map(([k, v]) => [v, k]));
+  fn.reverse = str => String(str).replace(/\b(?:ip|user|host)-\d+\b/g, m => back.get(m) ?? m);
+  return fn;
 }
 export function redactDeep(v, fn) { if (typeof v === 'string') return fn(v); if (Array.isArray(v)) return v.map(x => redactDeep(x, fn)); if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, redactDeep(x, fn)])); return v; }
 
@@ -27,4 +30,26 @@ export function extractIndicators(findings, verdicts, includeBenign = false) {
   }
   for (const f of fs) { if (f.rule.id === 'account-change') out.accounts.add(f.key); if (f.rule.id === 'success-after-fail') out.accounts.add(f.evidence[f.evidence.length - 1].user); }
   return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, [...v].sort()]));
+}
+
+/**
+ * Check an AI answer against the evidence it was given. Each paragraph is
+ * labelled: "supported" (cites known lines and every identifier it names
+ * appears in those lines), "partial" (cites known lines, but names something
+ * not in them), "unknown-lines" (cites lines that were never sent), or
+ * "uncited" (makes claims without citations).
+ */
+export function checkCitations(text, sentLines, identifiers = [], pattern = null) {
+  const byN = new Map(sentLines.map(l => [l.n, l.text]));
+  return String(text).split(/\n{2,}/).map(p => p.trim()).filter(Boolean).map(para => {
+    const refs = [...new Set([...para.matchAll(/\bL(\d+)(?:\s*[-–]\s*L?(\d+))?/g)].flatMap(m => {
+      const a = Number(m[1]), b = m[2] ? Number(m[2]) : a; const out = []; for (let i = a; i <= Math.min(b, a + 200); i++) out.push(i); return out;
+    }))];
+    if (!refs.length) return { para, status: /^#|^\*\*[^*]+\*\*:?$|^[-*] *$/.test(para) || para.length < 60 ? 'heading' : 'uncited', refs, missing: [], unknown: [] };
+    const unknown = refs.filter(n => !byN.has(n));
+    const cited = refs.filter(n => byN.has(n)).map(n => byN.get(n)).join('\n');
+    const named = new Set([...identifiers.filter(id => para.includes(id)), ...(pattern ? [...para.matchAll(pattern)].map(m => m[0]) : [])]);
+    const missing = [...named].filter(id => !cited.includes(id));
+    return { para, refs, unknown, missing, status: unknown.length ? 'unknown-lines' : missing.length ? 'partial' : 'supported' };
+  });
 }

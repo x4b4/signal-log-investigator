@@ -32,6 +32,23 @@ Signal is a security log investigation workspace that runs entirely in your brow
 | **Tuning** | Every threshold is adjustable, rules can be switched off, and yearless syslog can be anchored to a year/UTC so it correlates with other sources. Settings persist locally |
 | **Keyboard** | `⌘/Ctrl+Enter` investigate · `1–6` views · `/` filter · `j`/`k` step through findings · `c`/`b`/`u` set verdict · `Esc` close |
 
+## AI second opinion (optional)
+
+Signal's rules do the detecting. An AI model can act as a second analyst, but Signal treats its answer as one more piece of evidence to check:
+
+- **Redacted by default.** Addresses, accounts, and hosts become pseudonyms before anything leaves the browser, and the answer is mapped back locally.
+- **Least data.** By default only the lines behind findings are sent, along with the rule findings and your verdicts. You can opt into sending every line.
+- **Every paragraph is checked.** ✓ cites lines that were sent and that contain the identifiers it names · ◐ names something the cited lines don't contain (including invented pseudonyms) · ✕ cites lines that were never sent · ○ makes a claim without a citation. Citations are clickable, and the checked answer goes into the Markdown report.
+
+GitHub Pages is static and can't hold an API key, so the request goes through a small local helper:
+
+```bash
+export OPENAI_API_KEY=...        # stays in your shell; never sent to the page
+python3 tools/ai_helper.py       # listens on 127.0.0.1:8766 only
+```
+
+`OPENAI_MODEL` overrides the default `gpt-4.1-mini`. The helper accepts only the GitHub Pages and local preview origins and caps request size. Requests are billed by the provider. If your browser blocks a public page from calling localhost, run Signal locally (below).
+
 ## Timestamps, honestly
 
 Events carry a *clock*. Zoned ISO 8601, web logs, epoch times, and anchored syslog are absolute. Yearless syslog and unzoned ISO are "local" and are only compared with each other. Signal never silently mixes them, so it can't build a false sequence from logs in different time zones.
@@ -68,6 +85,7 @@ js/evidence.js    redaction and indicator extraction
 js/report.js      Markdown / JSON export
 js/samples.js     training scenarios (synthetic; documentation and private IP ranges only)
 js/app.js         workspace UI
+tools/ai_helper.py  optional local AI helper (Python standard library only)
 tests/            node:test suite
 ```
 

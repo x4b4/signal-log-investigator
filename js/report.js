@@ -21,6 +21,11 @@ export function toMarkdown(c) {
       out.push('');
     }
   }
+  if (c.ai) {
+    const mark = { supported: '✓', partial: '◐', 'unknown-lines': '✕', uncited: '○', heading: '' };
+    out.push('## AI second opinion', '', `_Sent ${c.ai.sent} lines${c.ai.redacted ? ', redacted' : ''}. Each paragraph was checked against the lines it cites: ✓ supported, ◐ names something not in the cited lines, ✕ cites unknown lines, ○ uncited. A check is not proof the reasoning is right._`, '');
+    for (const x of c.ai.checks) out.push(`${mark[x.status] ? mark[x.status] + ' ' : ''}${x.para}`, '');
+  }
   out.push('## Findings', '');
   for (const f of c.findings) {
     out.push(`### [${SEVERITY[f.severity].toUpperCase()}] ${f.title}`, '',
