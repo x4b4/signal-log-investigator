@@ -25,6 +25,7 @@ Signal is a security log investigation workspace that runs entirely in your brow
 | **Pivots** | Every finding answers the questions an analyst would ask next, straight from the case: *Did this source ever log in? What else did it do? Where else did this account log in from? What did it run as root? Were accounts changed? Do the logs stop right after?* Each answer opens the matching events in one click |
 | **Correlation** | Per-source storylines across ATT&CK tactics. Post-compromise activity on the same host is linked to the login that preceded it, and Signal says why it linked it |
 | **Baselines** | Paste logs from a period you trust. Three rules then flag logins (account + source), privileged programs, and outbound destinations that never appear in them. Coverage says what the baseline contains. Two scenarios ship with one |
+| **ATT&CK coverage** | A matrix of every technique the active rules (built-in, custom, Sigma) can detect, grouped by tactic. Techniques that fired are highlighted, and tactics with no rule are named as gaps |
 | **Relationship map** | Sources → accounts → hosts, with edges colored by success or failure and sized by volume. Nodes grow with risk; click one to open it |
 | **Event inspector** | Click any line number to see exactly how Signal parsed it (type, fields, timestamp clock, parser) and which findings use it. Unparsed lines say so plainly |
 | **Context** | Private, loopback, CGNAT, and documentation ranges are recognized, and confidence is lowered automatically for internal sources |

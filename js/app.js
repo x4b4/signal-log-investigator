@@ -394,9 +394,26 @@ function renderCoverage() {
       </div></section>
       <section><h2 class="section">Blind spots <span class="pill">${state.unparsed.length}</span></h2><div class="panel">
         ${state.unparsed.length ? `<p class="muted">These lines matched no parser, so no rule saw them. An attacker's activity could be here.</p><pre class="unparsed">${state.unparsed.slice(0, 500).map(l => `L${l.n}  ${esc(l.raw)}`).join('\n')}</pre>` : '<p>Every line was recognized.</p>'}
-        <h3>Rules that ran</h3><ul class="small">${RULES.filter(r => state.enabled[r.id] !== false && (!r.needsBaseline || state.baseline)).map(r => `<li><strong>${esc(r.name)}</strong> · ${esc(r.logic(state.cfg))}</li>`).join('')}</ul>
+        <details class="ran"><summary><strong>Rules that ran</strong> <span class="muted">· ${RULES.filter(r => state.enabled[r.id] !== false && (!r.needsBaseline || state.baseline)).length} of ${RULES.length} built-in, ${state.custom.length} custom</span></summary><ul class="small">${RULES.filter(r => state.enabled[r.id] !== false && (!r.needsBaseline || state.baseline)).map(r => `<li><strong>${esc(r.name)}</strong> · ${esc(r.logic(state.cfg))}</li>`).join('')}</ul></details>
       </div></section>
-    </div>`;
+    </div>
+    <h2 class="section">ATT&amp;CK coverage <span class="muted small" style="text-transform:none;letter-spacing:0">what this setup can see, and what fired</span></h2>
+    <div class="panel">${attackMatrix()}</div>`;
+}
+
+function attackMatrix() {
+  const rules = [...RULES.map(r => ({ r, on: state.enabled[r.id] !== false && (!r.needsBaseline || state.baseline) })),
+    ...state.custom.map(c => { try { const r = customRule(c); return { r, on: state.enabled['custom-' + c.id] !== false }; } catch { return null; } }).filter(Boolean)];
+  const fired = new Set(state.findings.map(f => f.rule.attack.id));
+  const cols = TACTICS.map(t => {
+    const techs = {};
+    for (const { r, on } of rules) if (r.attack?.tactic === t) { const x = techs[r.attack.id] ??= { id: r.attack.id, name: r.attack.name, rules: [], on: false }; x.rules.push(r.name); x.on ||= on; }
+    return { t, techs: Object.values(techs).sort((a, b) => a.id.localeCompare(b.id)) };
+  });
+  const gaps = cols.filter(c => !c.techs.length).map(c => c.t);
+  return `<div class="matrix">${cols.map(c => `<div class="mcol"><h4>${esc(c.t)}</h4>${c.techs.map(x => `<a class="mcell ${fired.has(x.id) ? 'fired' : x.on ? 'on' : 'off'}" href="https://attack.mitre.org/techniques/${x.id.replace('.', '/')}/" target="_blank" rel="noopener" title="${esc(x.rules.join(', '))}${fired.has(x.id) ? ' · fired in this case' : x.on ? '' : ' · disabled or needs a baseline'}"><b>${esc(x.id)}</b>${esc(x.name.replace(/^[^:]+: /, ''))}</a>`).join('') || '<p class="mgap">No rules</p>'}</div>`).join('')}</div>
+    <div class="legend"><span><i class="lg-fired"></i>fired in this case</span><span><i class="lg-on"></i>rule active</span><span><i class="lg-off"></i>disabled or waiting for a baseline</span></div>
+    ${gaps.length ? `<p class="note small">No rule covers ${gaps.join(', ')}. Activity in those tactics would only show up through other findings or a custom rule.</p>` : ''}`;
 }
 
 // ---------- training quiz ----------
