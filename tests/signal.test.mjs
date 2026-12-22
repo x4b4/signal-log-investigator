@@ -400,3 +400,43 @@ test('narrative and response plan: ordered, cited, honest about gaps', () => {
   const md = toMarkdown({ name: 'x', cfg: DEFAULTS, events: r.events, unparsed: [], lines: r.lines, findings: r.findings, storylines: r.storylines, verdicts: {}, notes: {}, caseNotes: '', plan: { '203.0.113.88:1': true } });
   assert.match(md, /#### What happened/); assert.match(md, /- \[x\] Block 203\.0\.113\.88/); assert.match(md, /- \[ \] Find and isolate/);
 });
+
+import { MEANING, STAGES, GLOSSARY, QUICK_FILTERS, describeEvent, shortAnswer, meaning } from '../js/plain.js';
+import { TACTIC_ORDER, RULES as ALL_RULES } from '../js/rules.js';
+const caseOf = id => { const s = SCENARIOS.find(x => x.id === id), p = parseLogs(s.text), b = s.baseline ? buildBaseline(parseLogs(s.baseline).events) : null;
+  const findings = runRules(p.events, { ...DEFAULTS, baseline: b }, {}, []); return { ...p, findings, storylines: buildStorylines(findings, p.events, DEFAULTS), verdicts: {} }; };
+
+test('plain English covers every rule and tactic, without jargon', () => {
+  assert.deepEqual(Object.keys(MEANING).sort(), ALL_RULES.map(r => r.id).sort());
+  for (const t of TACTIC_ORDER) assert.ok(STAGES[t], t);
+  for (const [what, why] of Object.values(MEANING)) for (const s of [what, why]) assert.ok(s.endsWith('.') && !/T\d{4}|ATT&CK|exfiltrat|lateral|heuristic|IOC/i.test(s), s);
+  for (const [, d] of GLOSSARY) assert.ok(d.endsWith('.'));
+  assert.equal(meaning({ rule: { id: 'custom-1' }, summary: 'Mine.' })[0], 'Mine.');
+});
+
+test('every event in every scenario reads as a sentence', () => {
+  for (const s of SCENARIOS) for (const e of parseLogs(s.text).events) { const d = describeEvent(e); assert.ok(d.length > 15 && !/undefined|null|\[object/.test(d.replaceAll('/dev/null', '')), `${e.type}: ${d}`); }
+  const [e] = parseLogs('2026-11-30T08:12:04Z web-01 sshd[812]: Failed password for root from 203.0.113.42 port 50122 ssh2').events;
+  assert.equal(describeEvent(e), 'Someone from 203.0.113.42 tried to log in as "root" on web-01 and failed.');
+  assert.match(describeEvent({ type: 'Something new', fields: {} }), /Something new/);
+});
+
+test('short answer: break-in, harmless noise, nothing found, unreadable', () => {
+  for (const s of SCENARIOS.filter(x => x.level !== 'Beginner')) { const c = caseOf(s.id), a = shortAnswer(c); assert.equal(a.level, 'high', s.title); assert.ok(c.findings.some(f => f.id === a.focus)); assert.ok(a.next.length); }
+  const noisy = caseOf(SCENARIOS.find(s => s.title === 'Noisy but harmless').id);
+  assert.notEqual(shortAnswer(noisy).level, 'high', 'an internal machine with an old password is not called a break-in');
+  const cleared = shortAnswer({ ...noisy, verdicts: Object.fromEntries(noisy.findings.map(f => [f.id, 'benign'])) });
+  assert.equal(cleared.level, 'clear'); assert.match(cleared.title, /explained everything/);
+  const run = text => { const p = parseLogs(text), findings = runRules(p.events, DEFAULTS, {}, []); return shortAnswer({ ...p, findings, storylines: buildStorylines(findings, p.events, DEFAULTS) }); };
+  const quiet = run('2026-11-30T09:00:00Z web-01 sshd[1]: Accepted publickey for sam from 192.0.2.5 port 40000 ssh2');
+  assert.equal(quiet.level, 'clear'); assert.match(quiet.text, /isn't proof/);
+  assert.equal(run('hello there\nnot a log').level, 'unread');
+  const tries = run(Array.from({ length: 8 }, (_, i) => `2026-11-30T09:0${i % 4}:0${i}Z web-01 sshd[1]: Failed password for ${['root', 'admin', 'test', 'bob'][i % 4]} from 203.0.113.9 port 4000${i} ssh2`).join('\n'));
+  assert.notEqual(tries.level, 'high', 'failed guesses alone are not a break-in');
+});
+
+test('quick filters are valid queries, and the report leads with the short answer', () => {
+  for (const [, q] of QUICK_FILTERS) assert.deepEqual(compile(q).unknownFields, []);
+  const md = toMarkdown({ ...caseOf(SCENARIOS.find(s => s.title === 'Linux web server breach').id), name: 'x', notes: {}, caseNotes: '', cfg: DEFAULTS });
+  assert.ok(md.indexOf('## The short answer') < md.indexOf('## Summary')); assert.match(md, /This looks like a break-in/); assert.match(md, /In plain English/);
+});

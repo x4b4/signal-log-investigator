@@ -377,3 +377,43 @@ pre.rawline { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 var
 .plan { list-style: none; padding: 0; margin: 0; } .plan li { display: flex; align-items: flex-start; gap: 6px; font-size: 13px; padding: 3px 0; }
 .plan label { display: flex; gap: 8px; align-items: flex-start; flex: 1; cursor: pointer; } .plan input { margin-top: 3px; }
 .plan input:checked + span { text-decoration: line-through; color: var(--muted); }
+
+/* start screen */
+.hero-actions { margin: 22px 0 26px; gap: 14px; }
+.big { font-size: 16px; padding: 13px 20px; }
+.how { list-style: none; counter-reset: how; margin: 0; padding: 0; display: grid; gap: 14px; }
+.how li { counter-increment: how; display: grid; grid-template-columns: 30px 1fr; column-gap: 12px; }
+.how li::before { content: counter(how); grid-row: 1 / 3; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; color: var(--accent); border: 1px solid var(--line2); }
+.how span { color: var(--muted); font-size: 14px; }
+.kinds { display: grid; gap: 2px; margin: 12px 0; } .kinds dt { font-weight: 600; margin-top: 6px; } .kinds dd { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+code { font-family: var(--mono); font-size: .92em; }
+
+/* the short answer */
+.answer { margin-bottom: 20px; padding: 24px 26px; border-left: 5px solid var(--line2); }
+.answer h2 { font-size: clamp(24px, 3vw, 34px); letter-spacing: -.8px; line-height: 1.15; margin: 6px 0 8px; }
+.answer-text { font-size: 17px; max-width: 760px; margin: 0; }
+.answer h3 { font-size: 14px; margin: 18px 0 6px; } .answer ol { margin: 0 0 18px; padding-left: 20px; display: grid; gap: 4px; }
+.answer .primary { margin-top: 2px; } .answer.lv-clear ol { margin-bottom: 0; }
+.lv-high { border-left-color: var(--s4); } .lv-medium { border-left-color: var(--s3); } .lv-low, .lv-unread { border-left-color: var(--s2); } .lv-clear { border-left-color: var(--accent); }
+
+/* simple view */
+.simple .case-bar { margin-bottom: 16px; } .brief.flat { margin: 0; border: 0; padding: 0; }
+.view-toggle { display: inline-flex; border: 1px solid var(--line2); border-radius: 8px; padding: 2px; margin-right: 6px; }
+.view-toggle button { padding: 6px 12px; border-radius: 6px; color: var(--muted); }
+.view-toggle button[aria-pressed=true] { background: var(--panel2); color: var(--text); }
+.simple #metrics, .simple #tab-entities, .simple #tab-hunt, .simple #tab-coverage, .simple #tab-rules, .simple details.near, .simple .keys-btn, .simple .drawer kbd { display: none; }
+.simple .drawer .plain-box ~ p.note { font-size: 14px; }
+.plain-box { border-color: var(--line2); margin: 12px 0; } .plain-box h3 { margin: 0 0 6px; } .plain-box p { margin: 0 0 8px; } .plain-box p:last-child { margin: 0; }
+.plain-story { margin-bottom: 8px; } .plain-story .who { margin: 0 0 12px; }
+.stages { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 0 0 16px; font-weight: 600; font-size: 13px; }
+.stages { gap: 6px 8px; } .stages span:not(:last-child)::after { content: '→'; margin-left: 8px; color: var(--s3); }
+.plain-steps { list-style: none; margin: 0 0 12px; padding: 0; display: grid; }
+.plain-steps li { display: grid; grid-template-columns: 52px 1fr; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.plain-steps li > .mono { padding-top: 2px; } .proof { font-size: 13px; white-space: nowrap; }
+.quick-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.quick { font-weight: 500; cursor: pointer; } .quick:hover, .quick[aria-pressed=true] { border-color: var(--accent); }
+.events td.says { min-width: 300px; overflow-wrap: anywhere; }
+#glossary { max-width: 620px; } #glossary h2 { margin-top: 0; }
+.gloss { display: grid; gap: 2px; max-height: 60vh; overflow: auto; margin: 0 0 16px; } .gloss dt { font-weight: 700; margin-top: 10px; } .gloss dd { margin: 0; color: var(--muted); }
+@media (max-width: 600px) { .answer { padding: 18px; } .case-actions { flex-wrap: wrap; } .top-actions { gap: 0; } .top-actions .ghost { padding: 8px; font-size: 13px; } }
+.top-actions { align-items: center; } .top-actions a { align-self: center; padding: 9px 14px; font-weight: 600; font-size: 14px; text-decoration: none; color: inherit; }

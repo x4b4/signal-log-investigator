@@ -1,0 +1,145 @@
+// Plain-English layer: a short answer for the whole case, what each finding means,
+// what a single log line says, and a glossary. Pure functions, no DOM.
+import { attackSteps, responsePlan } from './narrative.js';
+import { isPrivate } from './rules.js';
+
+/** Everyday names for the ATT&CK tactics, used by the Simple view. */
+export const STAGES = {
+  Reconnaissance: 'Looked for weak spots', Discovery: 'Checked what was there', 'Credential Access': 'Tried passwords',
+  'Initial Access': 'Got a way in', Execution: 'Ran programs', 'Privilege Escalation': 'Got admin power',
+  Persistence: 'Left a way back in', 'Defense Evasion': 'Hid their tracks', 'Lateral Movement': 'Moved to other computers',
+  Collection: 'Gathered data', 'Command and Control': 'Controlled it remotely', Exfiltration: 'Sent data out', Impact: 'Caused damage'
+};
+export const URGENCY = ['Info', 'Minor', 'Worth checking', 'Important', 'Urgent'];
+
+/** What a rule's finding means, and why anyone should care. Keyed by rule id. */
+export const MEANING = {
+  'brute-force': ['One address kept getting the password wrong.', 'People mistype passwords, but many failures in a few minutes usually means a program is guessing.'],
+  spray: ['One address tried a few passwords on lots of different accounts.', 'Trying each account only a few times avoids lockouts. It only takes one weak password to work.'],
+  distributed: ['Several addresses all tried to get into the same account.', 'Spreading the guesses out makes each address look harmless, but together they point at one target.'],
+  'success-after-fail': ['After a run of wrong passwords, a login worked.', 'This is what it looks like when a guessed password turns out to be right. Find out if it was the real owner.'],
+  'web-scan': ['One address asked the website for lots of pages that don\'t exist.', 'Scanners do this to find forgotten files, admin pages and backups they can use.'],
+  'web-exploit': ['Someone sent the website a request built to break it.', 'If the site has the weakness they were aiming for, they could read files or run commands on it.'],
+  'web-shell': ['A page on the website is being used to run commands on the server.', 'A web shell gives an attacker a remote control for the server through a normal web browser.'],
+  'c2-port': ['A computer connected out to the internet on a port that hacking tools often use.', 'Infected computers often call back to the attacker to ask for instructions.'],
+  'mfa-registered': ['A new device was added for approving sign-ins on this account.', 'If an attacker added it, they can approve their own logins from now on.'],
+  'sensitive-data': ['This account opened files or records that look sensitive.', 'It may be part of someone\'s job. It matters more if the login before it looked suspicious.'],
+  'web-burst': ['One address sent a lot of web requests in a short time.', 'It could be a busy visitor or a search engine, or it could be a scanner.'],
+  'port-sweep': ['One address knocked on several different ports, and the firewall blocked it.', 'It\'s like trying every door on a building. The block worked, but it shows someone was looking.'],
+  'risky-sudo': ['Someone ran commands with full admin rights that attackers also like to use.', 'Admin rights can change anything on the computer, so check that the owner of the account meant to do this.'],
+  'priv-denied': ['An account tried to use admin rights it doesn\'t have, and was refused.', 'It\'s often a mistake. It\'s more worrying if the account belongs to a program, not a person.'],
+  'account-change': ['An account was created, or an account was given more power.', 'Attackers add accounts so they can come back even after the first password is changed.'],
+  'new-source': ['This account logged in from somewhere it hadn\'t used before in these logs.', 'It could be travel or a new network. It could also be someone else with the password.'],
+  'off-hours': ['Admin work happened outside normal working hours.', 'This alone isn\'t proof of anything, but attackers like working when nobody is watching.'],
+  'baseline-login': ['This login doesn\'t match anything in your known-good logs.', 'It\'s new for this account, so it\'s worth asking the owner about.'],
+  'baseline-command': ['This account ran admin programs it never ran in your known-good logs.', 'New behavior right after a suspicious login is a strong clue.'],
+  'baseline-egress': ['A computer connected to somewhere it never contacted in your known-good logs.', 'It could be a new service, or data going somewhere it shouldn\'t.'],
+  'cloud-logging-off': ['Someone turned off the cloud account\'s activity log.', 'With the log off, whatever they do next won\'t be recorded.'],
+  'cloud-enum': ['An account tried lots of cloud actions and was refused.', 'Someone with a stolen key often does this to find out what the key can do.'],
+  'root-login': ['Someone signed in with the main owner account for the cloud.', 'This account can do anything and should almost never be used for everyday work.'],
+  'k8s-exec': ['Someone ran a command inside a running container.', 'Developers do this to fix problems, but it\'s also how attackers look around once they\'re in.'],
+  'k8s-priv-pod': ['Someone started a container that can control the machine it runs on.', 'Containers are supposed to be sealed off. This one isn\'t, so it can reach everything else on that machine.'],
+  cryptominer: ['A program that mines cryptocurrency was running.', 'It uses your electricity and computer power to make someone else money, and it means they could run programs here.'],
+  'audit-disabled': ['The system that records activity on this Linux computer was changed or switched off.', 'Attackers do this so their next steps aren\'t recorded.'],
+  lateral: ['One account logged in to several computers from inside the network.', 'After getting into one computer, attackers use it to reach others.'],
+  'exfil-web': ['One address downloaded an unusually large amount from the website.', 'It could be a backup or a big download, or it could be someone taking your data.'],
+  'exfil-tool': ['Files were uploaded to another computer with a transfer tool.', 'It\'s normal for backups. It\'s a problem if nobody recognizes the destination.'],
+  'archive-staging': ['Files were packed together into an archive.', 'Attackers often zip up data right before they send it out.'],
+  'log-cleared': ['A log was wiped.', 'There\'s rarely a good reason to do this, and it hides what happened before it.']
+};
+/** [what it means, why it matters]; custom and Sigma rules fall back to the finding's own words. */
+export const meaning = f => MEANING[f.rule.id] ?? [f.summary, 'This came from a rule you added, so check the rule and the log lines to decide if it matters.'];
+
+const svc = p => ({ 21: 'file transfer', 22: 'remote login (SSH)', 23: 'old remote login (Telnet)', 25: 'email', 53: 'name lookup', 80: 'web', 443: 'secure web', 445: 'Windows file sharing', 3306: 'MySQL database', 3389: 'Windows remote desktop', 5432: 'PostgreSQL database', 6379: 'Redis database', 8080: 'web' }[p]);
+const WEB = s => s >= 500 ? 'the server ran into an error' : s === 404 ? 'the page doesn\'t exist' : s === 401 || s === 403 ? 'it was refused' : s >= 400 ? 'the request was rejected' : s >= 300 ? 'it was sent to another page' : 'it worked';
+
+/** One log event as a sentence. Never throws, and never claims more than the line says. */
+export function describeEvent(e) {
+  const f = e.fields || {}, who = e.user ? `"${e.user}"` : 'An unknown account', from = e.src ? ` from ${e.src}` : '', on = e.host ? ` on ${e.host}` : '';
+  const port = f.dport ? `port ${f.dport}${svc(Number(f.dport)) ? `, ${svc(Number(f.dport))}` : ''}` : 'a port';
+  switch (e.type) {
+    case 'Failed login': return `Someone${from} tried to log in as ${e.user ? who : 'an unknown account'}${on} and failed.${f.invalidUser ? ' That account doesn\'t exist.' : ''}`;
+    case 'Invalid user': return `Someone${from} tried an account that doesn't exist${e.user ? ` (${who})` : ''}${on}.`;
+    case 'Successful login': return `${who} logged in${from}${on}.${f.method === 'publickey' ? ' It used a key file instead of a password.' : ''}`;
+    case 'Audit syscall': return `${who} ran ${f.exe || 'a program'}${on}.`;
+    case 'Session closed': return `${who} logged out${on}.`;
+    case 'Web request': return `${e.src || 'Someone'} asked the website for ${f.path || 'a page'}${f.status ? `, and ${WEB(Number(f.status))}` : ''}.`;
+    case 'Firewall deny': return `The firewall blocked ${e.src || 'a connection'} from reaching ${f.dst ? `${f.dst} on ` : ''}${port}.`;
+    case 'Firewall allow': return `The firewall let ${e.src || 'a connection'} reach ${f.dst ? `${f.dst} on ` : ''}${port}.`;
+    case 'Privileged command': return `${who} ran a command as ${f.runAs || 'an administrator'}${on}: ${f.command || 'not recorded'}`;
+    case 'Privilege denied': return `${who} tried to run a command as ${f.runAs || 'an administrator'}${on} and was refused.`;
+    case 'Special privileges assigned': return `${who} was given admin rights for this session${on}.`;
+    case 'Account created': return `A new account was created${on}: ${who}.`;
+    case 'Added to privileged group': return `${who} was added to ${f.group ? `the "${f.group}" group` : 'an admin group'}${on}, which gives it more power.`;
+    case 'Password changed': return `The password for ${who} was changed${on}.`;
+    case 'Audit log cleared': return `The security log was wiped${on}${e.user ? ` by ${who}` : ''}.`;
+    case 'Audit rules removed': return `Activity recording was changed${on}: a rule was removed.`;
+    case 'Scheduled task ran': return `A scheduled task ran${on} as ${who}: ${f.command || 'not recorded'}`;
+    case 'Process created': return `${who} started a program${on}: ${f.command || f.exe || 'not recorded'}`;
+    case 'MFA device registered': return `A new sign-in approval device was added for ${who}${from}.`;
+    case 'File accessed': return `${who} opened or downloaded ${f.path || 'a file'}${from}.`;
+    case 'Cloud logging disabled': return `${who} turned off cloud activity logging${from}.`;
+    case 'Cloud user created': return `${who} created a new cloud user${from}.`;
+    case 'Policy attached': return `${who} gave an account more cloud permissions${from}.`;
+    case 'Access key created': return `${who} made a new cloud access key${from}.`;
+    case 'Container exec': return `${who} ran a command inside a container${from}: ${f.command || 'not recorded'}`;
+    case 'Privileged pod created': return `${who} started a container that can control its host machine${from}.`;
+    case 'Role binding created': return `${who} gave an account more cluster permissions${from}.`;
+  }
+  if (/API denied$/.test(e.type)) return `${who} asked ${f.service || 'the cloud'} to do "${f.action || 'something'}"${from} and was refused.`;
+  if (/API call$/.test(e.type)) return `${who} asked ${f.service || 'the cloud'} to do "${f.action || 'something'}"${from}.`;
+  return `${e.type}${e.user ? ` by ${who}` : ''}${from}${on}.`;
+}
+
+// Findings that mean someone was already inside, not only trying.
+const INSIDE = new Set(['success-after-fail', 'web-shell', 'c2-port', 'mfa-registered', 'risky-sudo', 'account-change', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared']);
+const n = (c, one, many = one + 's') => `${c.toLocaleString('en-US')} ${c === 1 ? one : many}`;
+
+/**
+ * The answer a beginner is looking for: did something happen, how sure is that, what now?
+ * Findings marked harmless are left out, so the answer follows the person's own decisions.
+ */
+export function shortAnswer({ findings, storylines, events, lines, unparsed, verdicts = {} }) {
+  const open = findings.filter(f => verdicts[f.id] !== 'benign'), ids = new Set(open.map(f => f.id));
+  const story = storylines.map(s => ({ ...s, findings: s.findings.filter(f => ids.has(f.id)) })).find(s => attackSteps(s).length > 1 && s.findings.some(f => f.severity >= 3));
+  const inside = story?.findings.filter(f => INSIDE.has(f.rule.id) && f.severity >= 3) ?? [];
+  const unread = unparsed.length ? ` Signal couldn't read ${n(unparsed.length, 'line')}, so check ${unparsed.length === 1 ? 'it' : 'those'} yourself.` : '';
+  const urgent = open.filter(f => f.severity >= 3);
+  if (!events.length) return { level: 'unread', title: 'Signal couldn\'t read these logs', text: `None of the ${n(lines.length, 'line')} matched a format Signal knows. That doesn't mean they're safe.`, next: ['Check "What logs can I use?" on the start screen, or try one of the examples.'], focus: null };
+  // Guessing from inside the network is often a program with an old saved password, so say so before "break-in".
+  if (inside.length && isPrivate(story.src) && !story.also?.length) return { level: 'medium', title: 'This could be a break-in, or a simple mistake', text: `The activity came from ${story.src}, a computer inside your own network. A program with an old password saved can look just like this.${unread}`,
+    next: [`Find out what ${story.src} is and who looks after it.`, 'Ask if a password was changed recently.', 'If nobody can explain it, treat it as a real break-in.'], focus: inside.sort((a, b) => b.severity - a.severity || a.first - b.first)[0].id };
+  if (inside.length) return { level: 'high', title: 'This looks like a break-in', text: `${story.src} left a trail of ${n(attackSteps(story).length, 'suspicious step')}, and some of them happened after getting in.${unread}`,
+    next: responsePlan(story).filter(p => p.phase === 'contain').map(p => p.text).slice(0, 3), focus: inside.sort((a, b) => b.severity - a.severity || a.first - b.first)[0].id };
+  if (story) return { level: 'medium', title: 'Someone tried to get in', text: `${story.src} did ${n(attackSteps(story).length, 'suspicious thing')}, but Signal found no sign that it worked.${unread}`,
+    next: [`Block ${story.src} if you don't recognize it.`, 'Open each finding below and decide if it\'s a real problem.'], focus: story.findings.sort((a, b) => b.severity - a.severity)[0].id };
+  if (open.length) return { level: urgent.length ? 'medium' : 'low', title: urgent.length ? 'Something here needs a closer look' : 'Probably fine, but worth a quick look',
+    text: `Signal flagged ${n(open.length, 'thing')}, but they don't add up to one clear attack. ${open.length === 1 ? 'It' : 'They'} could have a normal explanation.${unread}`,
+    next: ['Open each finding and compare it with what you know about these computers.', 'Mark it harmless if you can explain it.'], focus: open[0].id };
+  if (findings.length) return { level: 'clear', title: 'You explained everything Signal flagged', text: `You marked ${findings.length === 1 ? 'the finding' : `all ${findings.length} findings`} harmless.${unread}`, next: ['Export the case so you have a record of why.'], focus: null };
+  return { level: 'clear', title: 'Nothing suspicious found', text: `Signal read ${n(events.length, 'line')} and none of its checks matched. That's a good sign, but it isn't proof that nothing happened.${unread}`, next: ['Make sure the logs cover the time you care about.'], focus: null };
+}
+
+/** One-click filters for the log table. Only the ones that match something are shown. */
+export const QUICK_FILTERS = [
+  ['Failed logins', 'type:"Failed login"'], ['Successful logins', 'type:"Successful login"'], ['Admin commands', 'cat:priv'], ['Account changes', 'cat:account'],
+  ['Website requests', 'cat:web'], ['Blocked by firewall', 'type:"Firewall deny"'], ['Cloud activity', 'cat:cloud'], ['Programs started', 'type:"Process created"'], ['Files opened', 'cat:data']
+];
+
+export const GLOSSARY = [
+  ['Log', 'A list a computer keeps of what happened on it, usually one event per line.'],
+  ['IP address', 'The number that identifies a computer on a network, like 203.0.113.42. Signal calls this the source.'],
+  ['Finding', 'Something Signal thinks you should look at, along with the log lines that caused it.'],
+  ['Storyline', 'Several findings that seem to be the same attacker, put in order.'],
+  ['Harmless', 'It really happened, but there\'s a normal reason for it. Analysts call this benign or a false positive.'],
+  ['Brute force', 'Guessing passwords over and over until one works.'],
+  ['Password spray', 'Trying a few common passwords on lots of accounts, so no single account gets locked.'],
+  ['Port', 'A numbered door on a computer. Different services use different ones, like 443 for secure websites.'],
+  ['Firewall', 'A guard that decides which network connections are allowed.'],
+  ['SSH', 'A way to log in to a computer remotely by typing commands. Very common on Linux servers.'],
+  ['sudo / root', 'Root is the Linux account that can do anything. Sudo runs one command with that power.'],
+  ['MFA', 'A second check when you sign in, like approving it on your phone.'],
+  ['MITRE ATT&CK', 'A public list of the methods attackers use. Codes like T1110 link to the page for that method.'],
+  ['Baseline', 'Logs from a normal day, used to spot what\'s different.'],
+  ['SIEM', 'The big systems companies use to collect and search logs from everything they run.']
+];

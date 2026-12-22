@@ -1,22 +1,35 @@
-# ✳ Signal: evidence-first log investigation
+# ✳ Signal: find out what happened in your logs
 
 [![tests](https://github.com/x4b4/signal-log-investigator/actions/workflows/test.yml/badge.svg)](https://github.com/x4b4/signal-log-investigator/actions/workflows/test.yml)
 
-**[Try it →](https://x4b4.github.io/signal-log-investigator/)**
+**[Try it here](https://x4b4.github.io/signal-log-investigator/)** and press **Show me an example**.
 
-![Signal investigating the Linux web server breach scenario: an attack storyline from port sweep to persistence, an activity histogram, and top findings](docs/screenshot.jpg)
+![Signal's short answer for an example case: this looks like a break-in, what to do first, and what happened in order](docs/screenshot.jpg)
 
-Signal is a security log investigation workspace that runs entirely in your browser. Paste or drop logs, and Signal normalizes them into events, runs transparent detection rules mapped to **MITRE ATT&CK**, links related activity into **attack storylines**, and hands you the verdict.
+Computers write down what happens on them in logs. Signal reads those logs and answers three questions: did something bad happen, what exactly happened, and what should you do now? It runs in your browser, so your logs don't get uploaded anywhere.
 
-## Philosophy
+## How to use it
 
-1. **Show the evidence.** Every finding links to the exact log lines that triggered it, explains the rule and thresholds in plain language, and names its ATT&CK technique. Nothing is a black box.
-2. **The analyst decides.** Signal never says "you were hacked". Each finding lists innocent explanations and next steps, and you mark it *confirmed*, *benign*, or *undecided* with your reasoning. The report records your judgment, not the tool's.
-3. **Be honest about blind spots.** The Coverage view shows every line no parser understood and every timestamp that can't be compared, because what a tool can't read is where attacks hide.
-4. **Private by default.** No server, no upload, no tracking. Logs stay in the tab.
-5. **Teach investigation.** Ten built-in training scenarios with questions to answer: a Linux server breach, a Windows domain password spray, a web shell on a store, stolen VPN credentials in JSON identity logs, a leaked AWS key in CloudTrail, a Kubernetes cluster takeover in API audit logs, a cryptominer on a Jenkins build server in auditd, lateral movement and data theft across Windows and Linux hosts, yearless syslog, and a "noisy but harmless" set for practicing how to rule out false positives.
+1. **Add your logs.** Paste them in or drop a file. If you don't have any, pick one of the ten examples.
+2. **Read the short answer.** Signal tells you if it looks like a break-in, a failed attempt, a possible mistake or nothing at all, and what to do first.
+3. **Check the proof.** Every finding links to the exact log lines behind it.
+4. **Decide.** Mark each finding as a real problem or harmless. The answer updates as you go.
+5. **Save a report.** It starts with the short answer, so anyone can read it.
 
-## Features
+New to this? The **Glossary** explains the words you'll run into, and each example has questions so you can test yourself.
+
+## Simple and Expert
+
+Signal opens in the **Simple** view. It shows the answer, what happened in order, a response plan, and every log line written as a normal sentence. **Expert** adds the rest: attack storylines mapped to MITRE ATT&CK, a triage checklist, relationship maps, guided hunts, coverage, custom rules, Sigma import and export, and a detection lab.
+
+## What I wanted it to do
+
+1. **Show the proof.** You should never have to take Signal's word for it.
+2. **Let you decide.** Signal says what something looks like and gives you the innocent explanations too. The report records your decision.
+3. **Be honest about what it can't see.** It tells you about every line it couldn't read, and "nothing found" is never treated as proof that nothing happened.
+4. **Keep your logs private.** There's no server or tracking. The optional AI helper is off unless you set it up yourself.
+
+## Everything it can do
 
 | | |
 |---|---|
@@ -116,6 +129,7 @@ js/sigma.js       Sigma rule compiler (YAML subset, modifiers, conditions)
 js/query.js       query language (shared by the event filter and custom rules)
 js/evidence.js    redaction and indicator extraction
 js/report.js      Markdown / JSON export
+js/plain.js       short answer, plain-English explanations, glossary
 js/samples.js     training scenarios (synthetic; documentation and private IP ranges only)
 js/app.js         workspace UI
 tools/ai_helper.py  optional local AI helper (calls Claude via the anthropic SDK)

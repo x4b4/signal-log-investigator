@@ -7,6 +7,7 @@ import { labData, labRow, labVerdict } from './lab.js';
 import { compile } from './query.js';
 import { narrate, responsePlan, PHASES, attackSteps } from './narrative.js';
 import { compileSigma, toSigma } from './sigma.js';
+import { STAGES, URGENCY, GLOSSARY, QUICK_FILTERS, meaning, describeEvent, shortAnswer } from './plain.js';
 import { makeRedactor, redactDeep, extractIndicators, checkCitations } from './evidence.js';
 
 const $ = id => document.getElementById(id);
@@ -18,6 +19,24 @@ const state = {
   events: [], unparsed: [], lines: [], findings: [], storylines: [],
   verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, custom: [], caseId: null
 };
+
+// ---------- simple / expert view ----------
+const VIEW_KEY = 'signal.view.v1', EXPERT_TABS = ['entities', 'hunt', 'coverage', 'rules'];
+let simple = true; try { simple = localStorage.getItem(VIEW_KEY) !== 'expert'; } catch {}
+function applyView() {
+  document.body.classList.toggle('simple', simple);
+  for (const b of document.querySelectorAll('[data-view]')) b.setAttribute('aria-pressed', String((b.dataset.view === 'simple') === simple));
+  $('tabFindingsLabel').textContent = simple ? 'What it found' : 'Findings'; $('tabEventsLabel').textContent = simple ? 'All log lines' : 'Events'; $('tabOverviewLabel').textContent = simple ? 'Answer' : 'Overview';
+  $('detailHead').textContent = simple ? 'What it says' : 'Detail';
+}
+function setView(v, rerender = true) {
+  if ((v === 'simple') === simple) return;
+  simple = v === 'simple'; try { localStorage.setItem(VIEW_KEY, v); } catch {}
+  applyView();
+  if ($('workspace').hidden || !rerender) return;
+  const id = state.openFinding; renderAll(); if (id) openFinding(id);
+  if (simple && EXPERT_TABS.some(t => !$('view-' + t).hidden)) selectTab('overview');
+}
 
 // ---------- settings ----------
 const SETTING_LABELS = {
@@ -56,7 +75,9 @@ logs.addEventListener('input', () => { state.scenario = null; updateCount(); });
 const updateBaselineCount = () => { const n = $('baselineLogs').value.split(/\r?\n/).filter(l => l.trim()).length; $('baselineCount').textContent = n ? `· ${n.toLocaleString()} lines` : ''; };
 $('baselineLogs').addEventListener('input', updateBaselineCount);
 $('clear').onclick = () => { logs.value = ''; $('baselineLogs').value = ''; updateBaselineCount(); state.scenario = null; updateCount(); logs.focus(); };
-document.querySelector('.formats').innerHTML = PARSERS.map(p => `<li>${esc(p.name)}</li>`).join('');
+$('example').onclick = () => document.querySelector('[data-scenario="breach"]').click();
+$('glossaryList').innerHTML = GLOSSARY.map(([t, d]) => `<dt>${esc(t)}</dt><dd>${esc(d)}</dd>`).join('');
+$('glossaryBtn').onclick = () => $('glossary').showModal();
 
 async function addFiles(files) {
   const parts = [];
@@ -74,8 +95,9 @@ const drop = $('drop');
 ['dragleave', 'drop'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.remove('over'); }));
 drop.addEventListener('drop', e => addFiles([...e.dataTransfer.files]));
 
-$('scenarioList').innerHTML = SCENARIOS.map(s => `<button class="scenario" data-scenario="${s.id}">
-  <span class="level">${esc(s.level)}</span><strong>${esc(s.title)}</strong><span>${esc(s.blurb)}</span><span class="muted small">${s.text.split('\n').length} lines · ${s.questions.length} questions${s.baseline ? ' · includes a baseline' : ''}</span></button>`).join('');
+const LEVELS = ['Beginner', 'Intermediate', 'Advanced'];
+$('scenarioList').innerHTML = SCENARIOS.slice().sort((a, b) => LEVELS.indexOf(a.level) - LEVELS.indexOf(b.level)).map(s => `<button class="scenario" data-scenario="${s.id}">
+  <span class="level">${esc(s.level)}</span><strong>${esc(s.title)}</strong><span>${esc(s.blurb)}</span><span class="muted small">${s.text.split('\n').length} lines · ${s.questions.length} question${s.questions.length === 1 ? '' : 's'}${s.baseline ? ' · includes a baseline' : ''}</span></button>`).join('');
 $('scenarioList').addEventListener('click', e => {
   const b = e.target.closest('[data-scenario]'); if (!b) return;
   const s = SCENARIOS.find(x => x.id === b.dataset.scenario); logs.value = s.text; $('baselineLogs').value = s.baseline || ''; updateBaselineCount(); updateCount(); state.scenario = s; $('caseName').value = s.title; analyze();
@@ -83,7 +105,7 @@ $('scenarioList').addEventListener('click', e => {
 
 // ---------- analysis ----------
 function analyze({ keepView = false } = {}) {
-  if (!logs.value.trim()) { logs.focus(); logs.placeholder = 'Add some log lines first — or choose a training scenario below.'; return; }
+  if (!logs.value.trim()) { logs.focus(); logs.placeholder = 'Paste some log lines here first, or press "Show me an example".'; return; }
   const t0 = performance.now();
   const { events, unparsed, lines } = parseLogs(logs.value, { syslogYear: state.anchorYear ?? undefined });
   if (lines.length > 100000) { alert('Signal handles up to 100,000 lines per case in the browser.'); return; }
@@ -122,7 +144,7 @@ function renderAll() {
 }
 
 // ---------- overview ----------
-function sevBadge(s) { return `<span class="sev sev-${s}">${SEVERITY[s]}</span>`; }
+function sevBadge(s) { return `<span class="sev sev-${s}">${simple ? URGENCY[s] : SEVERITY[s]}</span>`; }
 const fmtTime = e => e?.time ? new Date(e.time.time).toISOString().replace('T', ' ').slice(e.time.clock === 'local' ? 5 : 0, 19) + (e.time.clock === 'local' ? ' ?' : '') : '—';
 
 function storyBrief(s, si) {
@@ -136,7 +158,39 @@ function storyBrief(s, si) {
   </details>`;
 }
 
+const code = t => esc(t).replace(/`([^`]+)`/g, '<code>$1</code>');
+const answer = () => shortAnswer(state);
+function answerHtml() {
+  const a = answer();
+  return `<section class="answer panel lv-${a.level}" aria-label="The short answer"><p class="eyebrow">The short answer</p><h2>${esc(a.title)}</h2><p class="answer-text">${esc(a.text)}</p>
+    ${a.next.length ? `<h3>Do this first</h3><ol>${a.next.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}
+    ${a.focus ? `<button class="primary" data-finding="${esc(a.focus)}">Show me the proof</button>` : ''}</section>`;
+}
+function renderSimpleOverview() {
+  const { findings, storylines } = state;
+  const proof = ids => ids.length ? `<button class="link proof" data-finding="${esc(ids[0])}">See the proof</button>` : '';
+  const stories = storylines.slice(0, 3).map(s => {
+    const steps = narrate(s).slice(1), plan = responsePlan(s), done = plan.filter((p, i) => state.plan[`${s.src}:${i}`]).length;
+    const missing = ['Persistence', 'Exfiltration'].filter(t => !s.stages.includes(t)).map(t => ({ Persistence: 'leaving a way back in', Exfiltration: 'sending data out' })[t]);
+    return `<div class="grid-2 plain-story"><section><h2 class="section">What happened</h2><div class="panel">
+        <p class="who">All of this traces back to <button class="link mono" data-entity="src:${esc(s.src)}">${esc(s.src)}</button>${s.also.length ? `, then ${s.also.map(x => `<button class="link mono" data-entity="src:${esc(x)}">${esc(x)}</button>`).join(', ')}` : ''}.</p>
+        <p class="stages">${s.stages.map(t => `<span title="${esc(t)}">${esc(STAGES[t] || t)}</span>`).join('')}</p>
+        <ol class="plain-steps">${steps.filter(p => !p.caveat).map(p => { const m = p.text.match(/^At ((?:\d\d-\d\d )?\d\d:\d\d): (.*)$/s); return `<li><span class="mono small muted">${m ? esc(m[1]) : ''}</span><span>${code(m ? m[2] : p.text)} ${proof(p.ids)}</span></li>`; }).join('')}</ol>
+        ${missing.length ? `<p class="muted small">Signal saw no sign of ${missing.join(' or ')} in these logs. It can only see what the logs recorded.</p>` : ''}
+      </div></section>
+      <section><h2 class="section">What to do next</h2><div class="panel"><details class="brief flat" open><summary>Response plan <span class="muted small">${done}/${plan.length} steps done</span></summary>
+        ${Object.entries(PHASES).map(([ph, label]) => { const items = plan.map((p, i) => ({ ...p, i })).filter(p => p.phase === ph); return items.length ? `<p class="phase">${label}</p><ul class="plan">${items.map(p => `<li><label><input type="checkbox" data-plan="${esc(s.src)}:${p.i}" ${state.plan[`${s.src}:${p.i}`] ? 'checked' : ''}> <span>${esc(p.text)}</span></label></li>`).join('')}</ul>` : ''; }).join('')}
+      </details><p class="muted small">This is a draft. Check with whoever runs these computers before you block or remove anything.</p></div></section></div>`;
+  }).join('');
+  $('view-overview').innerHTML = `${answerHtml()}${stories}
+    <div class="grid-2"><section><h2 class="section">Everything it flagged</h2><div class="panel list">${findings.slice(0, 6).map(findingRow).join('') || '<p class="muted">Nothing.</p>'}${findings.length > 6 ? `<button class="ghost small" data-tab="findings">See all ${findings.length}</button>` : ''}</div></section>
+      <section><h2 class="section">When it happened</h2><div class="panel">${histogram()}</div>
+        <h2 class="section">Your notes</h2><textarea id="caseNotes" class="notes" aria-label="Your notes" placeholder="What do you think happened? What do you still need to check?">${esc(state.caseNotes)}</textarea></section></div>`;
+  $('caseNotes').oninput = e => { state.caseNotes = e.target.value; };
+}
+
 function renderOverview() {
+  if (simple) return renderSimpleOverview();
   const { findings, storylines } = state;
   const stories = storylines.length ? storylines.slice(0, 3).map((s, si) => `
     <article class="story panel">
@@ -148,7 +202,7 @@ function renderOverview() {
       ${storyBrief(s, si)}
     </article>`).join('')
     : `<div class="panel quiet"><h3>No multi-stage storylines</h3><p class="muted">Storylines appear when one source shows up in two or more ATT&amp;CK tactics, for example scanning and then a successful login.</p></div>`;
-  $('view-overview').innerHTML = `
+  $('view-overview').innerHTML = `${answerHtml()}
     <div class="grid-2">
       <section><h2 class="section">Attack storylines</h2>${stories}</section>
       <section><h2 class="section">Triage checklist <span class="muted small" id="triageScore" style="text-transform:none;letter-spacing:0"></span></h2><div class="panel" id="triage"></div>
@@ -175,7 +229,7 @@ function renderOverview() {
 
 function findingRow(f) {
   const v = state.verdicts[f.id];
-  return `<button class="finding-row ${v ? 'v-' + v : ''}" data-finding="${esc(f.id)}">${sevBadge(f.severity)}<span class="fr-title">${esc(f.title)}</span><span class="fr-meta">${esc(f.rule.attack.id)} · ${f.evidence.length} lines${v ? ' · ' + v : ''}</span></button>`;
+  return `<button class="finding-row ${v ? 'v-' + v : ''}" data-finding="${esc(f.id)}">${sevBadge(f.severity)}<span class="fr-title">${esc(f.title)}</span><span class="fr-meta">${simple ? '' : esc(f.rule.attack.id) + ' · '}${f.evidence.length} line${f.evidence.length === 1 ? '' : 's'}${v ? ' · ' + (simple ? { confirmed: 'real problem', benign: 'harmless' }[v] : v) : ''}</span></button>`;
 }
 
 function histogram() {
@@ -252,25 +306,26 @@ function openFinding(id) {
   $('drawerBody').innerHTML = `
     <p class="eyebrow">${sevBadge(f.severity)} <span>confidence: ${f.confidence}</span></p>
     <h2>${esc(f.title)}</h2>
+    <div class="plain-box panel"><h3>In plain English</h3><p>${esc(meaning(f)[0])}</p><p><strong>Why it matters:</strong> ${esc(meaning(f)[1])}</p></div>
     <p>${esc(f.summary)}</p>
     ${f.context ? `<p class="note">ℹ ${esc(f.context)}</p>` : ''}${f.linkedVia ? `<p class="note">⛓ Linked into a storyline because it ${esc(f.linkedVia)}.</p>` : ''}
-    <div class="why panel">
+    ${simple ? '<details class="advanced rule-why"><summary>How Signal spotted this</summary>' : ''}<div class="why panel">
       <h3>Why this fired</h3>
       <p><strong>${esc(f.rule.name)}:</strong> ${esc(f.rule.logic(state.cfg))}.</p>
       <p><a href="https://attack.mitre.org/techniques/${f.rule.attack.id.replace('.', '/')}/" target="_blank" rel="noopener">${esc(f.rule.attack.id)} · ${esc(f.rule.attack.name)}</a> <span class="muted">(${esc(f.rule.attack.tactic)})</span></p>
-    </div>
+    </div>${simple ? '</details>' : ''}
     <h3>Evidence <span class="muted small">${f.evidence.length} line${f.evidence.length === 1 ? '' : 's'}${f.first !== Infinity && f.last > f.first ? ' over ' + fmtSpan(f.last - f.first) : ''}</span></h3>
     <div class="evidence">${f.evidence.slice(0, 40).map(e => `<div class="ev"><button class="link ln" data-line="${e.n}">L${e.n}</button><code>${highlight(e.raw, f)}</code></div>`).join('')}${f.evidence.length > 40 ? `<p class="muted small">+${f.evidence.length - 40} more lines in the report.</p>` : ''}</div>
     <div class="grid-2 tight">
-      <div><h3>Could be benign if…</h3><ul>${f.rule.benign.map(b => `<li>${esc(b)}</li>`).join('')}</ul></div>
-      <div><h3>Next steps</h3><ul>${f.rule.next.map(b => `<li>${esc(b)}</li>`).join('')}</ul></div>
+      <div><h3>${simple ? 'It could be harmless if…' : 'Could be benign if…'}</h3><ul>${f.rule.benign.map(b => `<li>${esc(b)}</li>`).join('')}</ul></div>
+      <div><h3>${simple ? 'What to check' : 'Next steps'}</h3><ul>${f.rule.next.map(b => `<li>${esc(b)}</li>`).join('')}</ul></div>
     </div>
-    <h3>Pivots <span class="muted small">questions an analyst would ask next, answered from this case</span></h3>
+    <h3>${simple ? 'Questions you might have' : 'Pivots'} <span class="muted small">${simple ? 'answered from these logs' : 'questions an analyst would ask next, answered from this case'}</span></h3>
     <div class="pivots">${pivots(f).map(p => `<div class="pivot"><span class="q">${esc(p.q)}</span><span class="a ${p.n ? '' : 'muted'}">${esc(p.a)}</span>${p.query ? `<button class="ghost small" data-filter-q="${esc(p.query)}">Show ${p.n}</button>` : ''}</div>`).join('')}</div>
     ${others.length ? `<h3>Related findings</h3><div class="list">${others.map(findingRow).join('')}</div>` : ''}
-    <h3>Your verdict</h3>
+    <h3>${simple ? 'What do you think?' : 'Your verdict'}</h3>
     <div class="verdicts" role="radiogroup" aria-label="Verdict">
-      ${[['confirmed', 'Confirmed malicious', 'c'], ['benign', 'Benign / expected', 'b'], ['', 'Undecided', 'u']].map(([val, label, key]) => `<button role="radio" aria-checked="${v === val}" data-verdict="${val}" class="${v === val ? 'on' : ''} v-btn-${val || 'none'}">${label} <kbd>${key}</kbd></button>`).join('')}
+      ${[['confirmed', simple ? 'Real problem' : 'Confirmed malicious', 'c'], ['benign', simple ? 'Harmless' : 'Benign / expected', 'b'], ['', simple ? 'Not sure yet' : 'Undecided', 'u']].map(([val, label, key]) => `<button role="radio" aria-checked="${v === val}" data-verdict="${val}" class="${v === val ? 'on' : ''} v-btn-${val || 'none'}">${label} <kbd>${key}</kbd></button>`).join('')}
     </div>
     <label class="small" for="fnote">Reasoning</label>
     <textarea id="fnote" class="notes" placeholder="What did you check? Why do you think so?">${esc(state.notes[id] || '')}</textarea>`;
@@ -284,7 +339,7 @@ function highlight(raw, f) {
   return h;
 }
 function renderTriage() {
-  const el = $('triage'); if (!el || !state.triage) return;
+  const el = $('triage'); if (simple || !el || !state.triage) return;
   const T = state.triage, urgent = state.findings.filter(f => f.severity >= 3), decided = urgent.filter(f => state.verdicts[f.id]);
   const near = state.near ?? [];
   const steps = [
@@ -336,11 +391,12 @@ function renderEvents() {
   if (tr) $('clearTime').onclick = () => { state.timeRange = null; renderEvents(); };
   const flagged = new Map(); for (const f of state.findings) for (const e of f.evidence) if (!flagged.has(e.n) || flagged.get(e.n).severity < f.severity) flagged.set(e.n, f);
   const rows = state.events.filter(match);
+  $('quickFilters').innerHTML = [['Everything', ''], ...QUICK_FILTERS].map(([label, fq]) => [label, fq, fq ? state.events.filter(compile(fq)).length : state.events.length]).filter(x => x[2]).map(([label, fq, c]) => `<button class="chip quick" data-filter-q="${esc(fq)}" aria-pressed="${state.query === fq && !tr}">${label} <b>${c.toLocaleString()}</b></button>`).join('');
   $('queryCount').textContent = `${rows.length.toLocaleString()} of ${state.events.length.toLocaleString()}`;
   const detail = e => e.fields?.path ? `${e.fields.method || ''} ${e.fields.path} → ${e.fields.status}` : e.fields?.command ? e.fields.command : e.fields?.dport ? `port ${e.fields.dport}/${e.fields.proto || ''}` : e.fields?.group ? `group ${e.fields.group}` : e.fields?.eventId ? `event ${e.fields.eventId}` : '';
   $('eventRows').innerHTML = rows.slice(0, 1000).map(e => { const f = flagged.get(e.n); return `<tr id="row-${e.n}" class="${f ? 'flag sev-row-' + f.severity : ''}">
     <td><button class="link" data-inspect="${e.n}" title="How Signal read this line">${e.n}</button></td><td class="mono">${fmtTime(e)}</td><td>${f ? `<button class="link" data-finding="${esc(f.id)}" title="${esc(f.title)}">●</button> ` : ''}${esc(e.type)}</td>
-    <td>${e.src ? `<button class="link" data-entity="src:${esc(e.src)}">${esc(e.src)}</button>` : ''}</td><td>${e.user ? `<button class="link" data-entity="user:${esc(e.user)}">${esc(e.user)}</button>` : ''}</td><td class="mono detail">${esc(detail(e))}</td></tr>`; }).join('')
+    <td>${e.src ? `<button class="link" data-entity="src:${esc(e.src)}">${esc(e.src)}</button>` : ''}</td><td>${e.user ? `<button class="link" data-entity="user:${esc(e.user)}">${esc(e.user)}</button>` : ''}</td><td class="${simple ? 'says' : 'mono detail'}">${esc(simple ? describeEvent(e) : detail(e))}</td></tr>`; }).join('')
     + (rows.length > 1000 ? `<tr><td colspan="6" class="muted">Showing the first 1,000 matches. Narrow the filter to see more.</td></tr>` : '');
 }
 let qTimer; $('query').addEventListener('input', e => { clearTimeout(qTimer); qTimer = setTimeout(() => { state.query = e.target.value; renderEvents(); }, 120); });
@@ -419,7 +475,8 @@ function inspectLine(n) {
   const e = state.events.find(x => x.n === n), raw = state.lines.find(l => l.n === n)?.raw;
   const used = state.findings.filter(f => f.evidence.some(x => x.n === n));
   const fields = e ? Object.entries({ type: e.type, category: e.category, outcome: e.outcome, source: e.src, account: e.user, host: e.host, time: e.time ? `${new Date(e.time.time).toISOString()} (${e.time.label}${e.time.clock === 'local' ? ', not comparable with zoned clocks' : ''})` : 'none found', parser: PARSERS.find(p => p.id === e.parser)?.name, ...Object.fromEntries(Object.entries(e.fields || {}).filter(([, v]) => v !== undefined && v !== '' && v !== false)) }).filter(([, v]) => v !== undefined && v !== null) : [];
-  $('drawerBody').innerHTML = `<p class="eyebrow">Line ${n}</p><h2>How Signal read this line</h2>
+  $('drawerBody').innerHTML = `<p class="eyebrow">Line ${n}</p><h2>${simple ? 'What this line says' : 'How Signal read this line'}</h2>
+    ${e ? `<div class="plain-box panel"><h3>In plain English</h3><p>${esc(describeEvent(e))}</p></div>` : ''}
     <pre class="rawline">${esc(raw)}</pre>
     ${e ? `<table class="ents kv"><tbody>${fields.map(([k, v]) => `<tr><th scope="row">${esc(k)}</th><td class="mono">${esc(typeof v === 'object' ? JSON.stringify(v) : v)}</td></tr>`).join('')}</tbody></table>` : '<p class="note">No parser recognized this line, so no rule evaluated it. It appears under Coverage → Blind spots.</p>'}
     <h3>Used as evidence by</h3><div class="list">${used.map(findingRow).join('') || '<p class="muted">No finding uses this line.</p>'}</div>
@@ -482,7 +539,7 @@ function attackMatrix() {
 function renderQuiz() {
   const s = state.scenario;
   if (!s) { $('quiz').innerHTML = ''; return; }
-  $('quiz').innerHTML = `<details class="quiz panel"><summary><strong>Scenario questions</strong> · ${esc(s.title)} <span class="muted small" id="quizScore"></span></summary>
+  $('quiz').innerHTML = `<details class="quiz panel"><summary><strong>${simple ? 'Test yourself' : 'Scenario questions'}</strong> · ${esc(s.title)} <span class="muted small" id="quizScore"></span></summary>
     <ol>${s.questions.map((q, i) => `<li><label for="q${i}">${esc(q.q)}</label><span class="qa"><input id="q${i}" data-q="${i}" autocomplete="off"><span class="qres" id="qr${i}" aria-live="polite"></span></span></li>`).join('')}</ol>
     <button class="ghost small" id="reveal">Reveal answers</button></details>`;
   const score = () => { const ok = s.questions.filter((q, i) => $('q' + i).value.trim().toLowerCase() === q.a.toLowerCase()).length; $('quizScore').textContent = `${ok}/${s.questions.length} correct`; };
@@ -500,14 +557,16 @@ function closeDrawer() { $('drawer').setAttribute('aria-hidden', 'true'); $('dra
 $('drawerClose').onclick = closeDrawer;
 
 const TABS = ['overview', 'findings', 'events', 'entities', 'hunt', 'coverage', 'rules'];
-function selectTab(name) { if (state.triage) state.triage.seen[name] = true; if (name !== 'overview') queueMicrotask(renderTriage); for (const t of TABS) { const on = t === name; $('tab-' + t).setAttribute('aria-selected', on); $('tab-' + t).tabIndex = on ? 0 : -1; $('view-' + t).hidden = !on; } }
+function selectTab(name) { if (simple && EXPERT_TABS.includes(name)) setView('expert'); if (state.triage) state.triage.seen[name] = true; if (name !== 'overview') queueMicrotask(renderTriage); for (const t of TABS) { const on = t === name; $('tab-' + t).setAttribute('aria-selected', on); $('tab-' + t).tabIndex = on ? 0 : -1; $('view-' + t).hidden = !on; } }
 document.querySelector('.tabs').addEventListener('click', e => { const b = e.target.closest('[role=tab]'); if (b) selectTab(b.id.slice(4)); });
 document.querySelector('.tabs').addEventListener('keydown', e => {
   if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return; const cur = TABS.findIndex(t => $('tab-' + t).getAttribute('aria-selected') === 'true');
-  const nxt = TABS[(cur + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length]; selectTab(nxt); $('tab-' + nxt).focus();
+  const L = simple ? TABS.filter(t => !EXPERT_TABS.includes(t)) : TABS, at = L.indexOf(TABS[cur]);
+  const nxt = L[(at + (e.key === 'ArrowRight' ? 1 : L.length - 1)) % L.length]; selectTab(nxt); $('tab-' + nxt).focus();
 });
 
 document.addEventListener('click', e => {
+  const vb = e.target.closest('[data-view]'); if (vb) { setView(vb.dataset.view); return; }
   if (e.target.id === 'copyIoc') { navigator.clipboard?.writeText(iocText(indicators())).then(() => flash(e.target, 'Copied ✓'), () => alert('Clipboard unavailable. Use Export → Indicator list.')); return; }
   const bin = e.target.closest('[data-bin]');
   if (bin && state.hist) { const i = Number(bin.dataset.bin); state.timeRange = { from: state.hist.min + i * state.hist.step, to: state.hist.min + (i + 1) * state.hist.step + 1, clock: state.hist.clock }; state.query = ''; $('query').value = ''; selectTab('events'); renderEvents(); return; }
@@ -543,6 +602,7 @@ $('helpBtn').onclick = () => $('help').showModal();
 const syncTheme = () => { const light = document.documentElement.dataset.theme === 'light'; $('themeBtn').textContent = light ? '☾' : '☀'; $('themeBtn').setAttribute('aria-label', `Switch to ${light ? 'dark' : 'light'} theme`); };
 $('themeBtn').onclick = () => { const t = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'; document.documentElement.dataset.theme = t; try { localStorage.setItem('signal.theme', t); } catch {} syncTheme(); };
 syncTheme();
+applyView();
 
 // ---------- export, redaction, indicators ----------
 const caseData = () => ({ name: $('caseName').value || 'Untitled case', cfg: state.cfg, events: state.events, unparsed: state.unparsed, lines: state.lines, findings: state.findings, storylines: state.storylines, plan: state.plan, verdicts: state.verdicts, notes: state.notes, caseNotes: state.caseNotes, log: logs.value, ai: state.ai });
