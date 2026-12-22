@@ -29,10 +29,7 @@ These rules apply to any AI service that runs on a schedule or without the owner
 
 **Name your branches** `agent/<service>/<YYYYMMDD-HHMM>-<task>`, using the UTC time. For example: `agent/claude/20261222-2100-fix-export` or `agent/codex/20261222-2100-add-tests`. The daily report uses the service name to show who did what.
 
-**Leave this repository alone if:**
-
-- a branch here has a commit from the last 2 hours. Ignore `agent/` and Dependabot branches.
-- another agent started here in the last 3 hours and hasn't opened its pull request yet. Its branch name shows when it started.
+**Leave this repository alone if** another agent started here in the last 3 hours and hasn't opened its pull request yet. Its branch name shows when it started.
 
 **Check your service's limit** across all the owner's repositories. Each service counts only its own pull requests.
 
@@ -42,7 +39,7 @@ These rules apply to any AI service that runs on a schedule or without the owner
 | Codex (`agent/codex/`) | At most 1 new one per hour |
 | Any other service | At most 1 open at once |
 
-`agent/link-preview-tags` and `agent/add-agents-md` also count as Claude's. At your limit, don't open another. Instead, fix one of your own service's open pull requests if it has a conflict, a failed check or a comment from `x4b4`. If none needs work, stop.
+The setup branches `agent/link-preview-tags` and `agent/add-agents-md` don't count toward any limit. At your limit, don't open another. Instead, fix one of your own service's open pull requests if it has a conflict, a failed check or a comment from `x4b4`. If none needs work, stop.
 
 **Pick one worthwhile task.** It can be big or small. Look in this order:
 
