@@ -38,7 +38,7 @@ export function toMarkdown(c) {
 
 export function toJSON(c) {
   return JSON.stringify({
-    tool: 'Signal', schema: 1, generated: new Date().toISOString(), case: c.name, settings: c.cfg, notes: c.caseNotes,
+    tool: 'Signal', schema: 1, log: c.log, generated: new Date().toISOString(), case: c.name, settings: c.cfg, notes: c.caseNotes,
     stats: { lines: c.lines.length, events: c.events.length, unparsed: c.unparsed.length },
     findings: c.findings.map(f => ({ id: f.id, title: f.title, rule: f.rule.id, attack: f.rule.attack, severity: SEVERITY[f.severity], confidence: f.confidence,
       verdict: c.verdicts[f.id] || null, reasoning: c.notes[f.id] || null, first: iso(f.first), last: iso(f.last), summary: f.summary, evidenceLines: f.evidence.map(e => e.n) })),

@@ -44,10 +44,11 @@
         <div class="settings" id="settings"></div>
         <label class="check"><input type="checkbox" id="anchor"> Treat yearless syslog as UTC in year <input id="anchorYear" type="number" min="1990" max="2100" value="2026" aria-label="Syslog year"></label>
         <p class="muted small">Without an anchor, yearless syslog can only be compared with other yearless syslog lines.</p>
-        <div id="ruleToggles" class="rule-toggles"></div>
+        <p class="muted small">Switch rules on or off, or write your own, in the workspace's Rules view.</p>
         <button class="ghost small" id="resetSettings">Reset to defaults</button>
       </details>
     </div>
+    <div class="saved" id="savedCases" hidden></div>
     <div class="scenarios">
       <h2>Training scenarios</h2>
       <p class="muted">Realistic, synthetic datasets with questions to answer. Every address is from a documentation or private range.</p>
@@ -61,8 +62,8 @@
       <button class="ghost" id="backBtn">← Logs</button>
       <div class="case-title"><input id="caseName" value="Untitled case" aria-label="Case name"><span id="caseMeta" class="muted small"></span></div>
       <div class="case-actions">
-        <button class="secondary" id="exportMd">Report (.md)</button>
-        <button class="ghost" id="exportJson">JSON</button>
+        <button class="ghost" id="saveCase">Save case</button>
+        <button class="secondary" id="exportBtn" aria-haspopup="dialog">Export</button>
       </div>
     </div>
     <div class="metrics" id="metrics"></div>
@@ -73,6 +74,7 @@
       <button role="tab" id="tab-events" aria-controls="view-events" aria-selected="false">Events <span class="pill" id="eventCount">0</span></button>
       <button role="tab" id="tab-entities" aria-controls="view-entities" aria-selected="false">Entities</button>
       <button role="tab" id="tab-coverage" aria-controls="view-coverage" aria-selected="false">Coverage</button>
+      <button role="tab" id="tab-rules" aria-controls="view-rules" aria-selected="false">Rules</button>
     </nav>
     <div class="views">
       <div role="tabpanel" id="view-overview" aria-labelledby="tab-overview"></div>
@@ -83,10 +85,34 @@
           <input id="query" type="search" placeholder='Filter: src:203.0.113.42 user:deploy cat:auth outcome:failure "free text"  (press / to focus)'>
           <span id="queryCount" class="muted small"></span>
         </div>
+        <p id="queryHint" class="muted small query-hint"></p>
         <div class="table-wrap"><table class="events"><thead><tr><th>Line</th><th>Time (UTC)</th><th>Type</th><th>Source</th><th>User</th><th>Detail</th></tr></thead><tbody id="eventRows"></tbody></table></div>
       </div>
       <div role="tabpanel" id="view-entities" aria-labelledby="tab-entities" hidden></div>
       <div role="tabpanel" id="view-coverage" aria-labelledby="tab-coverage" hidden></div>
+      <div role="tabpanel" id="view-rules" aria-labelledby="tab-rules" hidden>
+        <div class="grid-2">
+          <section>
+            <h2 class="section">Write your own rule</h2>
+            <form class="panel rule-form" id="ruleForm">
+              <label>Name<input name="name" required placeholder="e.g. Root logins" maxlength="80"></label>
+              <label>Match events (query)<input name="query" required class="mono" placeholder='type:"Successful login" user:=root'></label>
+              <div class="rule-grid">
+                <label>Group by<select name="groupBy"><option value="src">source</option><option value="user">account</option><option value="host">host</option><option value="none">nothing</option></select></label>
+                <label>At least<input name="threshold" type="number" min="1" max="100000" value="1"></label>
+                <label>Within (min, 0 = any)<input name="windowMin" type="number" min="0" max="10080" value="0"></label>
+                <label>Severity<select name="severity"><option value="1">low</option><option value="2" selected>medium</option><option value="3">high</option><option value="4">critical</option></select></label>
+                <label>Tactic<select name="tactic" id="tacticSelect"></select></label>
+                <label>ATT&amp;CK ID (optional)<input name="technique" placeholder="T1078.003" pattern="T\d{4}(\.\d{3})?"></label>
+              </div>
+              <p class="muted small" id="rulePreview" aria-live="polite">Type a query to preview matches.</p>
+              <div class="row"><button class="primary" type="submit">Add rule</button><button class="ghost" type="reset">Clear</button></div>
+            </form>
+            <div id="customList"></div>
+          </section>
+          <section><h2 class="section">Built-in rules</h2><div class="panel" id="ruleCatalog"></div></section>
+        </div>
+      </div>
     </div>
   </section>
 </main>
@@ -100,13 +126,28 @@
   <h2>Keyboard shortcuts</h2>
   <dl class="keys">
     <dt><kbd>⌘</kbd>/<kbd>Ctrl</kbd> + <kbd>↵</kbd></dt><dd>Investigate</dd>
-    <dt><kbd>1</kbd>–<kbd>5</kbd></dt><dd>Switch view</dd>
+    <dt><kbd>1</kbd>–<kbd>6</kbd></dt><dd>Switch view</dd>
     <dt><kbd>/</kbd></dt><dd>Filter events</dd>
     <dt><kbd>j</kbd> / <kbd>k</kbd></dt><dd>Next / previous finding</dd>
     <dt><kbd>c</kbd> <kbd>b</kbd> <kbd>u</kbd></dt><dd>Mark open finding confirmed / benign / undecided</dd>
     <dt><kbd>Esc</kbd></dt><dd>Close panel</dd>
   </dl>
   <form method="dialog"><button class="primary">Close</button></form>
+</dialog>
+
+<dialog id="exportDlg">
+  <h2>Export case</h2>
+  <form method="dialog" id="exportForm">
+    <fieldset><legend>Format</legend>
+      <label class="check"><input type="radio" name="fmt" value="md" checked> Markdown report: readable, for tickets and write-ups</label>
+      <label class="check"><input type="radio" name="fmt" value="json"> JSON case file: re-open later in Signal or feed other tools</label>
+      <label class="check"><input type="radio" name="fmt" value="ioc"> Indicator list (.txt): addresses, URLs, files, accounts</label>
+    </fieldset>
+    <label class="check"><input type="checkbox" name="redact"> Redact identifiers (IP addresses, accounts, and hosts become stable pseudonyms like <code>ip-1</code>). Matching is text-based, so a path such as <code>/admin</code> is also replaced when an account has that name: it over-redacts rather than leaks.</label>
+    <label class="check"><input type="checkbox" name="benign"> Include findings marked benign</label>
+    <p class="muted small" id="exportNote"></p>
+    <div class="row"><button class="primary" value="go">Download</button><button class="ghost" value="cancel">Cancel</button></div>
+  </form>
 </dialog>
 
 <footer class="foot">Signal is a learning project, not a SIEM. Detections are heuristics: they point at evidence, they do not prove an incident.</footer>

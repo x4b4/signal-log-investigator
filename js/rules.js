@@ -1,4 +1,5 @@
 import { ipContext } from './parse.js';
+import { compile } from './query.js';
 // Signal — detection rules. Rules are plain data + a small function, so the UI
 // can show exactly what each one checks, which thresholds it used, which
 // ATT&CK technique it maps to, and what could make it a false positive.
@@ -273,9 +274,33 @@ export function buildStorylines(findings, events, cfg) {
   }).filter(s => s.stages.length >= 2).sort((a, b) => b.score - a.score);
 }
 
-export function runRules(events, cfg, enabled = null) {
+export const TACTICS = ['Reconnaissance', 'Discovery', 'Credential Access', 'Initial Access', 'Execution', 'Privilege Escalation', 'Persistence', 'Defense Evasion', 'Lateral Movement', 'Collection', 'Exfiltration', 'Impact'];
+
+/** Turn an analyst-written definition into a rule: "count events matching <query>, grouped by <field>, ≥ N within W minutes". */
+export function customRule(def) {
+  const match = compile(def.query);
+  const by = def.groupBy || 'src';
+  return {
+    id: `custom-${def.id}`, custom: true, name: def.name || 'Custom rule', severity: Math.max(0, Math.min(4, Number(def.severity) || 2)), entity: by === 'user' ? 'user' : 'src',
+    attack: { id: def.technique || 'custom', name: def.techniqueName || 'Analyst-defined', tactic: TACTICS.includes(def.tactic) ? def.tactic : 'Discovery' },
+    logic: () => `≥ ${def.threshold} events matching \`${def.query}\`${by !== 'none' ? ` from one ${{ src: 'source', user: 'account', host: 'host' }[by]}` : ''}${def.windowMin ? ` within ${def.windowMin} min` : ''} (your rule)`,
+    benign: ['You wrote this rule: check that the query matches what you intended'], next: ['Review the matching events in the Events view'],
+    run(evs) {
+      const hits = evs.filter(match);
+      const groups = by === 'none' ? { all: hits } : group(hits, e => by === 'user' ? e.user : by === 'host' ? e.host : e.src);
+      const out = [];
+      for (const [k, items] of Object.entries(groups)) {
+        const cl = def.windowMin ? slide(items, def.windowMin * 60000, x => x.length >= def.threshold) : (items.length >= def.threshold ? items : null);
+        if (cl) out.push({ key: k, title: `${def.name}${k !== 'all' ? ` · ${k}` : ''}`, evidence: cl, summary: `${cl.length} matching events${cl.length > 1 ? ` in ${fmtSpan(span(cl))}` : ''}.`, confidence: 'medium' });
+      }
+      return out;
+    }
+  };
+}
+
+export function runRules(events, cfg, enabled = null, custom = []) {
   const findings = [];
-  for (const rule of RULES) {
+  for (const rule of [...RULES, ...custom.map(customRule)]) {
     if (enabled && enabled[rule.id] === false) continue;
     for (const hit of rule.run(events, cfg)) {
       const sev = Math.min(4, rule.severity + (hit.severityBoost || 0));

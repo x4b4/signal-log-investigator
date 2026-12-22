@@ -21,10 +21,14 @@ Signal is a security log investigation workspace that runs entirely in your brow
 | **Correlation** | Per-source storylines across ATT&CK tactics. Post-compromise activity on the same host is linked to the login that preceded it, and Signal says why it linked it |
 | **Context** | Private, loopback, CGNAT, and documentation ranges are recognized, and confidence is lowered automatically for internal sources |
 | **Workspace** | Overview (storylines, activity histogram, top findings, case notes), Findings by severity, Events table with a query language, Entities ranked by risk, Coverage |
-| **Query language** | `src:203.0.113.42 user:deploy cat:auth outcome:failure -type:web "free text"`. Fields: `src` `user` `type` `cat` `outcome` `host` `parser` `status` `path` `port` `line` |
-| **Reports** | Markdown case report (summary, storylines, findings with verdicts, reasoning, and evidence, coverage, settings) and a structured JSON export |
+| **Query language** | `src:203.0.113.42 user:=deploy cat:auth -type:web status:>=400 "free text"`: `field:` substring, `field:=` exact, `>`/`<` numeric, `-` negates. Fields: `src` `user` `type` `cat` `outcome` `host` `parser` `status` `path` `port` `cmd` `agent` `method` `event` `line` |
+| **Custom rules** | Write your own detection in the Rules view: *count events matching a query, grouped by source/account/host, ≥ N within W minutes*, with a severity, tactic, and ATT&CK ID. Matches preview live as you type |
+| **Indicators** | Addresses, URLs, dropped files, accounts of interest, and user agents pulled from findings you haven't marked benign. Copy them or export them as a list |
+| **Exports** | Markdown case report, JSON case file (re-open it later by dropping it back in), and an indicator list. Optional **redaction** replaces every IP, account, and host with a stable pseudonym (`ip-1`, `user-2`) so a report can be shared safely |
+| **Saved cases** | Opt-in. Save a case with its verdicts and notes to this browser and resume it from the start screen |
+| **Timeline** | Click any bar in the activity histogram to filter the event table to that time slice |
 | **Tuning** | Every threshold is adjustable, rules can be switched off, and yearless syslog can be anchored to a year/UTC so it correlates with other sources. Settings persist locally |
-| **Keyboard** | `⌘/Ctrl+Enter` investigate · `1–5` views · `/` filter · `j`/`k` step through findings · `c`/`b`/`u` set verdict · `Esc` close |
+| **Keyboard** | `⌘/Ctrl+Enter` investigate · `1–6` views · `/` filter · `j`/`k` step through findings · `c`/`b`/`u` set verdict · `Esc` close |
 
 ## Timestamps, honestly
 
@@ -47,6 +51,7 @@ index.html        UI shell
 css/app.css       styles
 js/parse.js       parsers → normalized events, timestamp clocks, IP context
 js/rules.js       detection rules (data + logic), scoring, storyline correlation
+js/query.js       query language (shared by the event filter and custom rules)
 js/report.js      Markdown / JSON export
 js/samples.js     training scenarios (synthetic; documentation and private IP ranges only)
 js/app.js         workspace UI

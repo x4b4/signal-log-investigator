@@ -1,7 +1,8 @@
 import { parseLogs, PARSERS, ipContext } from './parse.js';
-import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, runRules, buildStorylines, fmtSpan } from './rules.js';
+import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, buildStorylines, fmtSpan, customRule } from './rules.js';
 import { SCENARIOS } from './samples.js';
 import { toMarkdown, toJSON, download } from './report.js';
+import { compile } from './query.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -10,7 +11,7 @@ const SETTINGS_KEY = 'signal.settings.v1';
 const state = {
   cfg: { ...DEFAULTS }, enabled: {}, anchorYear: null,
   events: [], unparsed: [], lines: [], findings: [], storylines: [],
-  verdicts: {}, notes: {}, caseNotes: '', scenario: null, openFinding: null, query: ''
+  verdicts: {}, notes: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, custom: [], caseId: null
 };
 
 // ---------- settings ----------
@@ -19,24 +20,22 @@ const SETTING_LABELS = {
   distributedSources: ['Sources for distributed attack', 2, 50], webBurst: ['Requests for a burst', 5, 10000], scan404: ['Missing paths for a scan', 3, 500], portSweep: ['Ports for a sweep', 3, 1000]
 };
 function loadSettings() {
-  try { const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'); Object.assign(state.cfg, s.cfg || {}); state.enabled = s.enabled || {}; state.anchorYear = s.anchorYear ?? null; } catch {}
+  try { const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'); Object.assign(state.cfg, s.cfg || {}); state.enabled = s.enabled || {}; state.anchorYear = s.anchorYear ?? null; state.custom = Array.isArray(s.custom) ? s.custom : []; } catch {}
 }
-function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ cfg: state.cfg, enabled: state.enabled, anchorYear: state.anchorYear })); } catch {} }
+function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ cfg: state.cfg, enabled: state.enabled, anchorYear: state.anchorYear, custom: state.custom })); } catch {} }
 function renderSettings() {
   $('settings').innerHTML = Object.entries(SETTING_LABELS).map(([k, [label, min, max]]) =>
     `<label><span>${label}</span><input type="number" data-cfg="${k}" min="${min}" max="${max}" value="${state.cfg[k]}"></label>`).join('');
-  $('ruleToggles').innerHTML = '<p class="small"><strong>Rules</strong></p>' + RULES.map(r =>
-    `<label class="check"><input type="checkbox" data-rule="${r.id}" ${state.enabled[r.id] === false ? '' : 'checked'}> ${esc(r.name)} <span class="muted">${r.attack.id}</span></label>`).join('');
   $('anchor').checked = state.anchorYear !== null; if (state.anchorYear) $('anchorYear').value = state.anchorYear;
 }
 $('settings').addEventListener('change', e => {
   const k = e.target.dataset.cfg; if (!k) return; const [, min, max] = SETTING_LABELS[k];
   const v = Math.max(min, Math.min(max, parseInt(e.target.value, 10) || DEFAULTS[k])); e.target.value = v; state.cfg[k] = v; saveSettings(); rerunIfOpen();
 });
-$('ruleToggles').addEventListener('change', e => { const id = e.target.dataset.rule; if (!id) return; state.enabled[id] = e.target.checked; saveSettings(); rerunIfOpen(); });
+document.addEventListener('change', e => { const id = e.target.dataset?.rule; if (!id) return; state.enabled[id] = e.target.checked; saveSettings(); rerunIfOpen(); });
 const anchorChanged = () => { state.anchorYear = $('anchor').checked ? (parseInt($('anchorYear').value, 10) || 2026) : null; saveSettings(); rerunIfOpen(); };
 $('anchor').onchange = anchorChanged; $('anchorYear').onchange = anchorChanged;
-$('resetSettings').onclick = () => { state.cfg = { ...DEFAULTS }; state.enabled = {}; state.anchorYear = null; saveSettings(); renderSettings(); rerunIfOpen(); };
+$('resetSettings').onclick = () => { state.cfg = { ...DEFAULTS }; state.anchorYear = null; saveSettings(); renderSettings(); rerunIfOpen(); };
 function rerunIfOpen() { if (!$('workspace').hidden) analyze({ keepView: true }); }
 
 // ---------- intake ----------
@@ -50,7 +49,9 @@ async function addFiles(files) {
   const parts = [];
   for (const f of files) {
     if (f.size > 5_000_000) { alert(`${f.name} is larger than 5 MB and was skipped.`); continue; }
-    parts.push((await f.text()).trimEnd());
+    const text = await f.text();
+    if (/\.json$/i.test(f.name)) { try { const c = JSON.parse(text); if (c.tool === 'Signal' && typeof c.log === 'string') { openCase({ name: c.case, raw: c.log, verdicts: Object.fromEntries(c.findings.filter(x => x.verdict).map(x => [x.id, x.verdict])), notes: Object.fromEntries(c.findings.filter(x => x.reasoning).map(x => [x.id, x.reasoning])), caseNotes: c.notes || '' }); return; } } catch {} }
+    parts.push(text.trimEnd());
   }
   if (parts.length) { logs.value = [logs.value.trimEnd(), ...parts].filter(Boolean).join('\n'); state.scenario = null; updateCount(); }
 }
@@ -74,10 +75,10 @@ function analyze({ keepView = false } = {}) {
   const { events, unparsed, lines } = parseLogs(logs.value, { syslogYear: state.anchorYear ?? undefined });
   if (lines.length > 100000) { alert('Signal handles up to 100,000 lines per case in the browser.'); return; }
   Object.assign(state, { events, unparsed, lines });
-  state.findings = runRules(events, state.cfg, state.enabled);
+  state.findings = runRules(events, state.cfg, state.enabled, state.custom.filter(r => state.enabled['custom-' + r.id] !== false));
   state.storylines = buildStorylines(state.findings, events, state.cfg);
   state.ms = performance.now() - t0;
-  if (!keepView) { state.verdicts = {}; state.notes = {}; state.query = ''; $('query').value = ''; }
+  if (!keepView) { state.verdicts = {}; state.notes = {}; state.caseNotes = ''; state.query = ''; state.timeRange = null; $('query').value = ''; }
   $('intake').hidden = true; $('workspace').hidden = false;
   renderAll();
   if (!keepView) selectTab('overview');
@@ -100,7 +101,7 @@ function renderAll() {
     [srcs.size, 'sources', `${users.size} accounts`, '']
   ].map(([n, l, sub, cls]) => `<div class="metric ${cls}"><b>${n}</b><span>${l}</span><small>${esc(sub)}</small></div>`).join('');
   $('findingCount').textContent = findings.length; $('eventCount').textContent = events.length.toLocaleString();
-  renderOverview(); renderFindings(); renderEvents(); renderEntities(); renderCoverage(); renderQuiz();
+  renderOverview(); renderFindings(); renderEvents(); renderEntities(); renderCoverage(); renderRules(); renderQuiz();
 }
 
 // ---------- overview ----------
@@ -146,11 +147,12 @@ function histogram() {
   const hot = Array(N).fill(0); for (const e of pts) if (flagged.has(e.n)) hot[Math.min(N - 1, Math.floor((e.time.time - min) / step))]++;
   const peak = Math.max(1, ...bins.map(b => cats.reduce((s, c) => s + b[c], 0)));
   const W = 600, H = 140, bw = W / N;
-  const bars = bins.map((b, i) => { let y = H; return cats.map(c => { const h = b[c] / peak * (H - 14); y -= h; return h ? `<rect x="${(i * bw + 1).toFixed(1)}" y="${y.toFixed(1)}" width="${(bw - 2).toFixed(1)}" height="${h.toFixed(1)}" class="c-${c}"><title>${b[c]} ${c} · ${new Date(min + i * step).toISOString().slice(11, 19)}</title></rect>` : ''; }).join('') + (hot[i] ? `<circle cx="${(i * bw + bw / 2).toFixed(1)}" cy="6" r="3" class="hotdot"><title>${hot[i]} flagged events</title></circle>` : ''); }).join('');
+  state.hist = { min, step, clock };
+  const bars = bins.map((b, i) => { let y = H; return `<g class="bin" data-bin="${i}" tabindex="-1"><rect class="hit" x="${(i * bw).toFixed(1)}" y="0" width="${bw.toFixed(1)}" height="${H}"></rect>` + cats.map(c => { const h = b[c] / peak * (H - 14); y -= h; return h ? `<rect x="${(i * bw + 1).toFixed(1)}" y="${y.toFixed(1)}" width="${(bw - 2).toFixed(1)}" height="${h.toFixed(1)}" class="c-${c}"><title>${b[c]} ${c} · ${new Date(min + i * step).toISOString().slice(11, 19)}</title></rect>` : ''; }).join('') + (hot[i] ? `<circle cx="${(i * bw + bw / 2).toFixed(1)}" cy="6" r="3" class="hotdot"><title>${hot[i]} flagged events</title></circle>` : '') + '</g>'; }).join('');
   const lab = t => clock === 'abs' ? new Date(t).toISOString().slice(5, 16).replace('T', ' ') : new Date(t).toISOString().slice(5, 16).replace('T', ' ') + ' (no year)';
-  return `<svg viewBox="0 0 ${W} ${H + 18}" class="hist" role="img" aria-label="Events over time by category">${bars}<text x="0" y="${H + 14}" class="axis">${lab(min)}</text><text x="${W}" y="${H + 14}" text-anchor="end" class="axis">${lab(max)}</text></svg>
+  return `<svg viewBox="0 0 ${W} ${H + 18}" class="hist" role="img" aria-label="Events over time by category. Click a bar to filter events to that time.">${bars}<text x="0" y="${H + 14}" class="axis">${lab(min)}</text><text x="${W}" y="${H + 14}" text-anchor="end" class="axis">${lab(max)}</text></svg>
     <div class="legend">${cats.map(c => `<span><i class="c-${c}"></i>${c}</span>`).join('')}<span><i class="hotdot-key"></i>flagged</span></div>
-    ${pts.length < evs.length ? `<p class="muted small">${evs.length - pts.length} events on a different clock are not charted.</p>` : ''}`;
+    <p class="muted small">Click a bar to see its events.</p>${pts.length < evs.length ? `<p class="muted small">${evs.length - pts.length} events on a different clock are not charted.</p>` : ''}`;
 }
 
 // ---------- findings ----------
@@ -204,16 +206,12 @@ function setVerdict(val) {
 }
 
 // ---------- events ----------
-function parseQuery(q) {
-  const terms = [...q.matchAll(/(-?)(?:(\w+):)?("([^"]*)"|\S+)/g)].map(m => ({ neg: !!m[1], field: m[2]?.toLowerCase(), value: (m[4] ?? m[3]).toLowerCase() }));
-  const get = (e, f) => ({ src: e.src, ip: e.src, user: e.user, type: e.type, cat: e.category, category: e.category, outcome: e.outcome, host: e.host, parser: e.parser, line: String(e.n), status: e.fields?.status, path: e.fields?.path, port: e.fields?.dport }[f]);
-  return e => terms.every(t => {
-    const hit = t.field ? String(get(e, t.field) ?? '').toLowerCase().includes(t.value) : e.raw.toLowerCase().includes(t.value);
-    return t.neg ? !hit : hit;
-  });
-}
 function renderEvents() {
-  const match = state.query ? parseQuery(state.query) : () => true;
+  const q = compile(state.query); const tr = state.timeRange;
+  const match = e => q(e) && (!tr || (e.time && e.time.clock === tr.clock && e.time.time >= tr.from && e.time.time < tr.to));
+  $('queryHint').innerHTML = (q.unknownFields.length ? `Unknown field${q.unknownFields.length > 1 ? 's' : ''}: ${esc(q.unknownFields.join(', '))} (matched as text). ` : '')
+    + (tr ? `<span class="chip">Time ${new Date(tr.from).toISOString().slice(11, 19)}–${new Date(tr.to).toISOString().slice(11, 19)} <button class="link" id="clearTime" aria-label="Clear time filter">✕</button></span>` : '');
+  if (tr) $('clearTime').onclick = () => { state.timeRange = null; renderEvents(); };
   const flagged = new Map(); for (const f of state.findings) for (const e of f.evidence) if (!flagged.has(e.n) || flagged.get(e.n).severity < f.severity) flagged.set(e.n, f);
   const rows = state.events.filter(match);
   $('queryCount').textContent = `${rows.length.toLocaleString()} of ${state.events.length.toLocaleString()}`;
@@ -240,7 +238,11 @@ function renderEntities() {
   const all = entityStats(); const maxRisk = Math.max(1, ...all.map(x => x.risk));
   const table = kind => { const list = all.filter(x => x.kind === kind); return list.length ? `<table class="ents"><thead><tr><th>${kind === 'src' ? 'Source' : 'Account'}</th><th>Risk</th><th>Events</th><th>Findings</th>${kind === 'src' ? '<th>Range</th>' : ''}</tr></thead><tbody>${list.slice(0, 200).map(x => `
     <tr><td><button class="link" data-entity="${kind}:${esc(x.key)}">${esc(x.key)}</button></td><td><span class="riskbar"><i style="width:${(x.risk / maxRisk * 100).toFixed(0)}%"></i></span> ${x.risk}</td><td>${x.events.length}</td><td>${x.findings.size}</td>${kind === 'src' ? `<td class="muted">${ipContext(x.key)}</td>` : ''}</tr>`).join('')}</tbody></table>` : '<p class="muted">None found.</p>'; };
-  $('view-entities').innerHTML = `<div class="grid-2"><section><h2 class="section">Sources</h2><div class="panel">${table('src')}</div></section><section><h2 class="section">Accounts</h2><div class="panel">${table('user')}</div></section></div>`;
+  const ioc = indicators(); const labels = { addresses: 'External addresses', urls: 'URLs', files: 'Files', accounts: 'Accounts of interest', agents: 'User agents' };
+  const iocHtml = Object.entries(ioc).filter(([, v]) => v.length).map(([k, v]) => `<div class="ioc"><h3>${labels[k]} <span class="pill">${v.length}</span></h3><ul>${v.slice(0, 50).map(x => `<li class="mono">${esc(x)}</li>`).join('')}</ul></div>`).join('');
+  $('view-entities').innerHTML = `<h2 class="section">Indicators <span class="muted small" style="text-transform:none;letter-spacing:0">from findings not marked benign</span> ${iocHtml ? '<button class="ghost small" id="copyIoc">Copy all</button>' : ''}</h2>
+    <div class="panel ioc-grid">${iocHtml || '<p class="muted">No indicators: every finding is benign or there are no findings.</p>'}</div>
+    <div class="grid-2"><section><h2 class="section">Sources</h2><div class="panel">${table('src')}</div></section><section><h2 class="section">Accounts</h2><div class="panel">${table('user')}</div></section></div>`;
 }
 function openEntity(ref) {
   const [kind, ...rest] = ref.split(':'); const key = rest.join(':');
@@ -301,7 +303,7 @@ function showDrawer() { if ($('drawer').getAttribute('aria-hidden') === 'true') 
 function closeDrawer() { $('drawer').setAttribute('aria-hidden', 'true'); document.body.classList.remove('drawer-open'); state.openFinding = null; lastFocus?.focus?.(); }
 $('drawerClose').onclick = closeDrawer;
 
-const TABS = ['overview', 'findings', 'events', 'entities', 'coverage'];
+const TABS = ['overview', 'findings', 'events', 'entities', 'coverage', 'rules'];
 function selectTab(name) { for (const t of TABS) { const on = t === name; $('tab-' + t).setAttribute('aria-selected', on); $('tab-' + t).tabIndex = on ? 0 : -1; $('view-' + t).hidden = !on; } }
 document.querySelector('.tabs').addEventListener('click', e => { const b = e.target.closest('[role=tab]'); if (b) selectTab(b.id.slice(4)); });
 document.querySelector('.tabs').addEventListener('keydown', e => {
@@ -310,6 +312,9 @@ document.querySelector('.tabs').addEventListener('keydown', e => {
 });
 
 document.addEventListener('click', e => {
+  if (e.target.id === 'copyIoc') { navigator.clipboard?.writeText(iocText(indicators())).then(() => flash(e.target, 'Copied ✓'), () => alert('Clipboard unavailable. Use Export → Indicator list.')); return; }
+  const bin = e.target.closest('[data-bin]');
+  if (bin && state.hist) { const i = Number(bin.dataset.bin); state.timeRange = { from: state.hist.min + i * state.hist.step, to: state.hist.min + (i + 1) * state.hist.step + 1, clock: state.hist.clock }; state.query = ''; $('query').value = ''; selectTab('events'); renderEvents(); return; }
   const t = e.target.closest('[data-finding],[data-entity],[data-line],[data-raw],[data-verdict],[data-filter]'); if (!t) return;
   if (t.dataset.finding) openFinding(t.dataset.finding);
   else if (t.dataset.entity) openEntity(t.dataset.entity);
@@ -324,7 +329,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') { if ($('drawer').getAttribute('aria-hidden') === 'false') { closeDrawer(); e.preventDefault(); } return; }
   if (typing || e.metaKey || e.ctrlKey || e.altKey || $('workspace').hidden) { if (e.key === '?' && !typing) $('help').showModal(); return; }
   if (e.key === '?') $('help').showModal();
-  else if (/^[1-5]$/.test(e.key)) selectTab(TABS[Number(e.key) - 1]);
+  else if (/^[1-6]$/.test(e.key)) selectTab(TABS[Number(e.key) - 1]);
   else if (e.key === '/') { e.preventDefault(); selectTab('events'); $('query').focus(); }
   else if (e.key === 'j' || e.key === 'k') {
     const i = state.findings.findIndex(f => f.id === state.openFinding); const n = state.findings.length; if (!n) return;
@@ -334,11 +339,98 @@ document.addEventListener('keydown', e => {
 });
 $('helpBtn').onclick = () => $('help').showModal();
 
-// ---------- export ----------
-const caseData = () => ({ name: $('caseName').value || 'Untitled case', cfg: state.cfg, events: state.events, unparsed: state.unparsed, lines: state.lines, findings: state.findings, storylines: state.storylines, verdicts: state.verdicts, notes: state.notes, caseNotes: state.caseNotes });
+// ---------- export, redaction, indicators ----------
+const caseData = () => ({ name: $('caseName').value || 'Untitled case', cfg: state.cfg, events: state.events, unparsed: state.unparsed, lines: state.lines, findings: state.findings, storylines: state.storylines, verdicts: state.verdicts, notes: state.notes, caseNotes: state.caseNotes, log: logs.value });
 const slug = () => ($('caseName').value || 'signal-case').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'signal-case';
-$('exportMd').onclick = () => download(`${slug()}.md`, toMarkdown(caseData()), 'text/markdown');
-$('exportJson').onclick = () => download(`${slug()}.json`, toJSON(caseData()), 'application/json');
+
+function redactor() {
+  const map = new Map(); const n = { ip: 0, user: 0, host: 0 };
+  const add = (v, kind) => { if (v && v.length > 1 && !map.has(v)) map.set(v, `${kind}-${++n[kind]}`); };
+  for (const e of state.events) { add(e.src, 'ip'); add(e.user, 'user'); add(e.host, 'host'); }
+  for (const l of state.lines) for (const m of l.raw.matchAll(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g)) add(m[0], 'ip');
+  const keys = [...map.keys()].sort((a, b) => b.length - a.length).map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const re = keys.length ? new RegExp(`(?<![\\w.-])(?:${keys.join('|')})(?![\\w-]|\\.\\d)`, 'g') : null;
+  const fn = str => re ? String(str).replace(re, m => map.get(m)) : str;
+  fn.size = map.size; return fn;
+}
+function redactDeep(v, fn) { if (typeof v === 'string') return fn(v); if (Array.isArray(v)) return v.map(x => redactDeep(x, fn)); if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, redactDeep(x, fn)])); return v; }
+
+export function indicators(includeBenign = false) {
+  const fs = state.findings.filter(f => includeBenign || state.verdicts[f.id] !== 'benign');
+  const ev = [...new Map(fs.flatMap(f => f.evidence).map(e => [e.n, e])).values()];
+  const set = () => new Set();
+  const out = { addresses: set(), urls: set(), files: set(), accounts: set(), agents: set() };
+  for (const e of ev) {
+    if (e.src && !['private', 'loopback', 'link-local'].includes(ipContext(e.src))) out.addresses.add(e.src);
+    const text = [e.fields?.command, e.fields?.path].filter(Boolean).join(' ');
+    for (const m of text.matchAll(/https?:\/\/[^\s'"|;]+/g)) out.urls.add(m[0]);
+    for (const m of (e.fields?.command || '').matchAll(/(?:^|\s|=)(\/(?:tmp|dev\/shm|var\/tmp|var\/log|etc|root|home|usr\/local)\/[^\s;|&'"]+)/g)) out.files.add(m[1]);
+    if (e.fields?.agent && e.category === 'web') out.agents.add(e.fields.agent);
+  }
+  for (const f of fs) { if (f.rule.id === 'account-change') out.accounts.add(f.key); if (f.rule.id === 'success-after-fail') out.accounts.add(f.evidence[f.evidence.length - 1].user); }
+  return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, [...v].sort()]));
+}
+const iocText = ioc => Object.entries(ioc).filter(([, v]) => v.length).map(([k, v]) => `# ${k}\n${v.join('\n')}`).join('\n\n') + '\n';
+
+$('exportBtn').onclick = () => { $('exportNote').textContent = `${state.findings.filter(f => state.verdicts[f.id] === 'benign').length} finding(s) are marked benign.`; $('exportDlg').showModal(); };
+$('exportDlg').addEventListener('close', () => {
+  if ($('exportDlg').returnValue !== 'go') return;
+  const fd = new FormData($('exportForm')); const fmt = fd.get('fmt'), redact = fd.has('redact'), keepBenign = fd.has('benign');
+  const fn = redact ? redactor() : s => s; const sfx = redact ? '-redacted' : '';
+  const c = caseData(); if (!keepBenign) c.findings = c.findings.filter(f => c.verdicts[f.id] !== 'benign');
+  if (fmt === 'md') download(`${slug()}${sfx}.md`, fn(toMarkdown(c)), 'text/markdown');
+  else if (fmt === 'json') download(`${slug()}${sfx}.json`, JSON.stringify(redactDeep(JSON.parse(toJSON(c)), fn), null, 2), 'application/json');
+  else download(`${slug()}${sfx}-indicators.txt`, fn(iocText(indicators(keepBenign))), 'text/plain');
+});
+
+// ---------- saved cases (opt-in, this browser only) ----------
+const CASES_KEY = 'signal.cases.v1';
+const loadCases = () => { try { return JSON.parse(localStorage.getItem(CASES_KEY) || '[]'); } catch { return []; } };
+function saveCase() {
+  const cases = loadCases(); state.caseId ??= Date.now().toString(36);
+  const c = { id: state.caseId, name: $('caseName').value || 'Untitled case', saved: Date.now(), raw: logs.value, verdicts: state.verdicts, notes: state.notes, caseNotes: state.caseNotes, scenario: state.scenario?.id || null, lines: state.lines.length, findings: state.findings.length };
+  const i = cases.findIndex(x => x.id === c.id); if (i >= 0) cases[i] = c; else cases.unshift(c);
+  try { localStorage.setItem(CASES_KEY, JSON.stringify(cases)); flash($('saveCase'), 'Saved ✓'); }
+  catch { alert('This case is too large for browser storage. Export it as JSON instead.'); }
+  renderSaved();
+}
+function flash(btn, text) { const o = btn.textContent; btn.textContent = text; btn.disabled = true; setTimeout(() => { btn.textContent = o; btn.disabled = false; }, 1400); }
+function openCase(c) {
+  logs.value = c.raw; updateCount(); state.scenario = SCENARIOS.find(s => s.id === c.scenario) || null; $('caseName').value = c.name || 'Untitled case';
+  analyze(); state.caseId = c.id || null; state.verdicts = c.verdicts || {}; state.notes = c.notes || {}; state.caseNotes = c.caseNotes || ''; renderAll();
+}
+function renderSaved() {
+  const cases = loadCases(); $('savedCases').hidden = !cases.length;
+  $('savedCases').innerHTML = `<h2>Saved cases</h2><p class="muted">Stored only in this browser. Clearing site data removes them.</p><div class="saved-list">${cases.map(c => `
+    <div class="saved-case"><button class="link" data-open-case="${esc(c.id)}"><strong>${esc(c.name)}</strong></button><span class="muted small">${new Date(c.saved).toLocaleString()} · ${c.lines} lines · ${Object.keys(c.verdicts || {}).length}/${c.findings} reviewed</span><button class="ghost small" data-delete-case="${esc(c.id)}" aria-label="Delete ${esc(c.name)}">Delete</button></div>`).join('')}</div>`;
+}
+$('saveCase').onclick = saveCase;
+$('savedCases').addEventListener('click', e => {
+  const o = e.target.closest('[data-open-case]'), d = e.target.closest('[data-delete-case]');
+  if (o) openCase(loadCases().find(c => c.id === o.dataset.openCase));
+  if (d) { const c = loadCases().find(x => x.id === d.dataset.deleteCase); if (c && confirm(`Delete "${c.name}" from this browser? This cannot be undone.`)) { localStorage.setItem(CASES_KEY, JSON.stringify(loadCases().filter(x => x.id !== c.id))); renderSaved(); } }
+});
+
+// ---------- rules view ----------
+$('tacticSelect').innerHTML = TACTICS.map(t => `<option>${t}</option>`).join('');
+function renderRules() {
+  const count = id => state.findings.filter(f => f.rule.id === id).length;
+  $('ruleCatalog').innerHTML = RULES.map(r => `<div class="rule-item"><label class="check"><input type="checkbox" data-rule="${r.id}" ${state.enabled[r.id] === false ? '' : 'checked'}> <strong>${esc(r.name)}</strong></label>
+    <span class="muted small">${esc(r.logic(state.cfg))}</span><span class="small"><a href="https://attack.mitre.org/techniques/${r.attack.id.replace('.', '/')}/" target="_blank" rel="noopener">${r.attack.id}</a> · ${esc(r.attack.tactic)} · ${sevBadge(r.severity)} · <b>${count(r.id)}</b> hit${count(r.id) === 1 ? '' : 's'}</span></div>`).join('');
+  $('customList').innerHTML = state.custom.length ? `<h2 class="section">Your rules</h2><div class="panel">${state.custom.map(d => { const r = customRule(d); return `<div class="rule-item"><label class="check"><input type="checkbox" data-rule="${r.id}" ${state.enabled[r.id] === false ? '' : 'checked'}> <strong>${esc(r.name)}</strong></label><span class="muted small mono">${esc(d.query)}</span><span class="small">${esc(r.logic())} · ${sevBadge(r.severity)} · <b>${count(r.id)}</b> hits <button class="link" data-del-rule="${esc(d.id)}">Delete</button></span></div>`; }).join('')}</div>` : '';
+}
+const form = $('ruleForm');
+form.addEventListener('input', () => {
+  const q = form.query.value.trim(); if (!q) { $('rulePreview').textContent = 'Type a query to preview matches.'; return; }
+  const m = compile(q); const n = state.events.filter(m).length;
+  $('rulePreview').textContent = `${n} event${n === 1 ? '' : 's'} in this case match${n === 1 ? 'es' : ''}.` + (m.unknownFields.length ? ` Unknown field: ${m.unknownFields.join(', ')}.` : '');
+});
+form.addEventListener('submit', e => {
+  e.preventDefault(); const f = Object.fromEntries(new FormData(form));
+  state.custom.push({ id: Date.now().toString(36), name: f.name.trim(), query: f.query.trim(), groupBy: f.groupBy, threshold: Math.max(1, parseInt(f.threshold, 10) || 1), windowMin: Math.max(0, parseInt(f.windowMin, 10) || 0), severity: Number(f.severity), tactic: f.tactic, technique: f.technique.trim() || undefined });
+  saveSettings(); form.reset(); $('rulePreview').textContent = 'Rule added.'; analyze({ keepView: true }); selectTab('rules');
+});
+$('view-rules').addEventListener('click', e => { const d = e.target.closest('[data-del-rule]'); if (d && confirm('Delete this rule?')) { state.custom = state.custom.filter(r => r.id !== d.dataset.delRule); saveSettings(); analyze({ keepView: true }); } });
 
 // ---------- boot ----------
-loadSettings(); renderSettings(); updateCount();
+loadSettings(); renderSettings(); updateCount(); renderSaved();

@@ -220,3 +220,22 @@ dialog::backdrop { background: rgba(0, 0, 0, .6); }
   [role=tabpanel] { display: block !important; }
 }
 .note { font-size: 13px; color: var(--muted); background: var(--panel); border-left: 3px solid var(--c-auth); padding: 8px 12px; border-radius: 0 6px 6px 0; }
+
+/* round 2 */
+.hist .hit { fill: transparent; } .hist .bin { cursor: pointer; } .hist .bin:hover .hit { fill: #ffffff10; }
+.query-hint:empty { display: none; } .query-hint { margin: -4px 0 10px; }
+.query-hint .chip { display: inline-flex; gap: 6px; align-items: center; color: var(--text); }
+.rule-form { display: flex; flex-direction: column; gap: 12px; }
+.rule-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+.rule-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.rule-item { display: flex; flex-direction: column; gap: 2px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.rule-item:last-child { border: 0; } .rule-item .check { margin: 0; }
+.saved { grid-column: 1 / -1; } .saved h2 { margin: 12px 0 2px; font-size: 18px; }
+.saved-list { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
+.saved-case { display: grid; grid-template-columns: 1fr auto auto; gap: 14px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 10px 14px; }
+fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 0 0 12px; padding: 8px 12px; } legend { color: var(--muted); font-size: 12px; padding: 0 6px; }
+#exportDlg { max-width: 520px; } #exportDlg .check { align-items: flex-start; font-size: 14px; } #exportDlg .check input { margin-top: 4px; }
+.ioc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px 22px; margin-bottom: 20px; }
+.ioc h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 4px 0 6px; }
+.ioc ul { list-style: none; margin: 0; padding: 0; font-size: 12px; } .ioc li { padding: 2px 0; overflow-wrap: anywhere; }
+@media (max-width: 600px) { .rule-grid { grid-template-columns: 1fr 1fr; } .saved-case { grid-template-columns: 1fr auto; } .saved-case .muted { grid-column: 1 / -1; grid-row: 2; } }
