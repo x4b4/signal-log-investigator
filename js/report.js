@@ -94,3 +94,25 @@ code{font:11.5px ui-monospace,Menlo,monospace;background:#f2f2f2;padding:0 3px}a
 export function toHTML(c, md = toMarkdown(c)) {
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>${escH(md.match(/^# (.+)/m)?.[1] || 'Signal case')}</title><style>${PRINT_CSS}</style></head><body>${mdToHtml(md)}</body></html>`;
 }
+
+/** One CSV cell. Quotes when needed, and defuses spreadsheet formulas: log text is attacker-controlled. */
+export function csvCell(v) {
+  let s = v == null ? '' : String(v);
+  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+/** Event timeline, one row per parsed event, with the findings each event supports. `fn` redacts. */
+export function toCSV(c, fn = s => s) {
+  const by = new Map();
+  for (const f of c.findings) for (const e of f.evidence) (by.get(e.n) ?? by.set(e.n, []).get(e.n)).push(f);
+  const cols = ['line', 'time_utc', 'clock', 'host', 'source', 'account', 'category', 'type', 'outcome', 'severity', 'findings', 'verdicts', 'attack', 'raw'];
+  const sev = ['info', 'low', 'medium', 'high', 'critical'];
+  const rows = [...c.events].sort((a, b) => (a.time?.time ?? Infinity) - (b.time?.time ?? Infinity) || a.n - b.n).map(e => {
+    const fs = by.get(e.n) || [];
+    return [e.n, e.time ? new Date(e.time.time).toISOString() : '', e.time?.clock === 'local' ? 'no year (local)' : e.time ? 'utc' : '', e.host, e.src, e.user, e.category, e.type, e.outcome,
+      fs.length ? sev[Math.max(...fs.map(f => f.severity))] : '', fs.map(f => f.title).join(' | '), fs.map(f => c.verdicts[f.id] || 'undecided').join(' | '),
+      [...new Set(fs.map(f => f.rule.attack.id))].join(' '), e.raw];
+  });
+  return '﻿' + [cols, ...rows].map(r => r.map(v => csvCell(fn(v ?? ''))).join(',')).join('\r\n') + '\r\n';
+}

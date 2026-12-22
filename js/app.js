@@ -1,7 +1,7 @@
 import { parseLogs, PARSERS, ipContext } from './parse.js';
 import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, buildStorylines, fmtSpan, customRule, minOf, maxOf, buildBaseline, nearMisses } from './rules.js';
 import { SCENARIOS } from './samples.js';
-import { toMarkdown, toJSON, download, toHTML } from './report.js';
+import { toMarkdown, toJSON, download, toHTML, toCSV } from './report.js';
 import { HUNTS } from './hunts.js';
 import { compile } from './query.js';
 import { compileSigma } from './sigma.js';
@@ -541,6 +541,7 @@ $('exportDlg').addEventListener('close', () => {
   if (fmt === 'md') download(`${slug()}${sfx}.md`, fn(toMarkdown(c)), 'text/markdown');
   else if (fmt === 'json') download(`${slug()}${sfx}.json`, JSON.stringify(redactDeep(JSON.parse(toJSON(c)), fn), null, 2), 'application/json');
   else if (fmt === 'print') printHTML(toHTML(c, fn(toMarkdown(c))));
+  else if (fmt === 'csv') download(`${slug()}${sfx}-timeline.csv`, toCSV(c, fn), 'text/csv');
   else download(`${slug()}${sfx}-indicators.txt`, fn(iocText(indicators(keepBenign))), 'text/plain');
 });
 function printHTML(html) {

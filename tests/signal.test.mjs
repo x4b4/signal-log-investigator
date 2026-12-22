@@ -306,3 +306,18 @@ test('Kubernetes audit: exec, privileged pod, cluster-admin binding, secrets, on
   assert.deepEqual(r.storylines[0].stages, ['Discovery', 'Execution', 'Privilege Escalation', 'Persistence', 'Collection']);
   assert.deepEqual(r.storylines[0].also, ['203.0.113.77']);
 });
+
+import { toCSV, csvCell } from '../js/report.js';
+test('CSV timeline: one row per event, findings attached, formulas defused, redaction applied', () => {
+  assert.equal(csvCell('=HYPERLINK("x")'), `"'=HYPERLINK(""x"")"`);
+  assert.equal(csvCell('-cmd'), "'-cmd"); assert.equal(csvCell('a,b'), '"a,b"'); assert.equal(csvCell('plain'), 'plain');
+  const r = analyze(SCENARIOS[0].text);
+  const c = { findings: r.findings, events: r.events, verdicts: { [r.findings[0].id]: 'confirmed' } };
+  const csv = toCSV(c);
+  const rows = csv.trim().split('\r\n');
+  assert.equal(rows.length, r.events.length + 1);
+  assert.ok(csv.startsWith('\ufeffline,time_utc,'), 'BOM so Excel reads UTF-8');
+  assert.ok(rows.some(x => x.includes('confirmed') && x.includes('critical')));
+  const red = makeRedactor(r.events, r.lines);
+  assert.doesNotMatch(toCSV(c, red), /203\.0\.113\.42|\bdeploy\b/);
+});
