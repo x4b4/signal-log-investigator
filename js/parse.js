@@ -110,16 +110,19 @@ function auditd(line, ctx) {
   const f = {}, raw = {};
   for (const x of rest.replace(/\x1d/g, ' ').matchAll(/([\w-]+)=("([^"]*)"|'([^']*)|[^\s']+)/g)) { f[x[1]] = (x[3] ?? x[4] ?? x[2]).replace(/'$/, ''); raw[x[1]] = x[3] === undefined && x[4] === undefined; }
   const sess = ctx.audit ??= new Map();
+  // Audit serials are reused after restarts and can collide across hosts.
+  // Only inherit account/executable context from the same complete audit ID.
+  const eventKey = JSON.stringify([node ?? null, sec, frac || '', serial]);
   const who = v => v && v !== 'unset' && v !== '4294967295' ? v : undefined;
   const base = { time, host: node, fields: { auditType: type, key: f.key && f.key !== '(null)' ? f.key : undefined } };
   if (type === 'SYSCALL') {
-    const user = who(f.AUID) || who(f.UID) || who(f.auid); sess.set(serial, { user, exe: f.exe });
+    const user = who(f.AUID) || who(f.UID) || who(f.auid); sess.set(eventKey, { user, exe: f.exe });
     return { ...base, type: 'Audit syscall', category: 'system', outcome: f.success === 'no' ? 'failure' : 'success', user, fields: { ...base.fields, exe: f.exe, syscall: f.SYSCALL || f.syscall } };
   }
   if (type === 'EXECVE') {
     const n = Number(f.argc) || 0, args = [];
     for (let i = 0; i < n; i++) if (f['a' + i] !== undefined) args.push(raw['a' + i] ? hexArg(f['a' + i]) : f['a' + i]);
-    const s = sess.get(serial) || {};
+    const s = sess.get(eventKey) || {};
     return { ...base, type: 'Process created', category: 'process', outcome: 'success', user: s.user, fields: { ...base.fields, command: args.join(' '), exe: s.exe } };
   }
   if (/^USER_(LOGIN|AUTH|ERR)$/.test(type) && f.acct) {
