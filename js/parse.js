@@ -51,9 +51,30 @@ function kv(text) {
 const pick = (o, ...keys) => { for (const k of keys) { const v = o[k.toLowerCase()]; if (v !== undefined && v !== '' && v !== '-') return v; } };
 
 // ---------- parsers (order matters: most specific first) ----------
+const CT_IAM = { CreateUser: 'Cloud user created', CreateLoginProfile: 'Console password set', UpdateLoginProfile: 'Console password set', CreateAccessKey: 'Access key created',
+  AttachUserPolicy: 'Policy attached', PutUserPolicy: 'Policy attached', AttachRolePolicy: 'Policy attached', PutRolePolicy: 'Policy attached', AddUserToGroup: 'Added to group',
+  CreateRole: 'Role created', UpdateAssumeRolePolicy: 'Role trust changed', DeactivateMFADevice: 'MFA removed', DeleteVirtualMFADevice: 'MFA removed' };
+const CT_LOGGING = /^(StopLogging|DeleteTrail|UpdateTrail|PutEventSelectors|DeleteFlowLogs|DeleteDetector|DisableSecurityHub|DeleteConfigurationRecorder|StopConfigurationRecorder)$/;
+/** AWS CloudTrail record (one JSON object per line, e.g. from `jq -c '.Records[]'`). */
+function cloudTrail(f, time) {
+  const name = String(f.eventname), err = f.errorcode ? String(f.errorcode) : '';
+  const actor = f['useridentity.type'] === 'Root' ? 'root' : String(f['useridentity.username'] || f['useridentity.sessioncontext.sessionissuer.username'] || String(f['useridentity.arn'] || '').split(/[/:]/).pop() || 'unknown');
+  const fields = { action: name, service: String(f.eventsource).replace('.amazonaws.com', ''), region: f.awsregion, error: err || undefined, agent: f.useragent, arn: f['useridentity.arn'], keyId: f['useridentity.accesskeyid'] };
+  const base = { time, src: f.sourceipaddress && String(f.sourceipaddress), user: actor, fields };
+  if (name === 'ConsoleLogin') { const ok = String(f['responseelements.consolelogin'] || '') === 'Success' && !err;
+    return { ...base, category: 'auth', outcome: ok ? 'success' : 'failure', type: ok ? 'Successful login' : 'Failed login', fields: { ...fields, mfa: f['additionaleventdata.mfaused'] } }; }
+  if (err && /AccessDenied|Unauthorized|Forbidden/i.test(err)) return { ...base, category: 'cloud', outcome: 'failure', type: 'Cloud API denied' };
+  if (CT_LOGGING.test(name)) return { ...base, category: 'defense', outcome: 'success', type: 'Cloud logging disabled', fields: { ...fields, target: f['requestparameters.name'] } };
+  if (CT_IAM[name]) return { ...base, category: 'account', outcome: err ? 'failure' : 'success', type: CT_IAM[name],
+    fields: { ...fields, target: String(f['requestparameters.username'] || f['requestparameters.rolename'] || actor), group: f['requestparameters.policyarn'] ? String(f['requestparameters.policyarn']).split('/').pop() : f['requestparameters.groupname'] } };
+  if (/^(GetObject|GetSecretValue|GetParameter|CopyObject|CreateSnapshot|ModifySnapshotAttribute)$/.test(name)) return { ...base, category: 'data', outcome: 'success', type: 'File accessed',
+    fields: { ...fields, path: [f['requestparameters.bucketname'], f['requestparameters.key'] || f['requestparameters.secretid'] || f['requestparameters.name']].filter(Boolean).join('/') } };
+  return { ...base, category: 'cloud', outcome: err ? 'failure' : 'success', type: 'Cloud API call' };
+}
+
 const parsers = [
   {
-    id: 'json', name: 'JSON lines',
+    id: 'json', name: 'JSON lines (incl. AWS CloudTrail)',
     parse(line, ts, cfg) {
       const t = line.trim(); if (!t.startsWith('{')) return null;
       let o; try { o = JSON.parse(t); } catch { return null; }
@@ -67,6 +88,7 @@ const parsers = [
       const outcome = /fail|deny|denied|error|reject|invalid/.test(outcomeRaw + ' ' + action) ? 'failure' : /success|ok|accept|allow|pass/.test(outcomeRaw + ' ' + action) ? 'success' : null;
       const src = pick(flat, 'source.ip', 'src_ip', 'srcip', 'src', 'client_ip', 'clientip', 'ip', 'remote_addr', 'sourceipaddress');
       const user = pick(flat, 'user.name', 'user', 'username', 'usr', 'account', 'useridentity.username');
+      if (flat.eventsource && flat.eventname) return cloudTrail(flat, time);
       let type = 'Other', category = 'system';
       if (/login|logon|auth|signin|sign-in|ssh/.test(action)) { category = 'auth'; type = outcome === 'failure' ? 'Failed login' : outcome === 'success' ? 'Successful login' : 'Authentication'; }
       else if (/request|http|get|post/.test(action) || pick(flat, 'http.request.method', 'method')) { category = 'web'; type = 'Web request'; }

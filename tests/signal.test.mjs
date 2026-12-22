@@ -248,3 +248,22 @@ test('100k dense lines analyze in well under a second', () => {
   const t = performance.now(); const p = parseLogs(lines.slice(0, 100000).join('\n'), { syslogYear: 2026 }); runRules(p.events, DEFAULTS);
   assert.ok(performance.now() - t < 2500, `took ${Math.round(performance.now() - t)} ms`);
 });
+
+test('CloudTrail: leaked key, backdoor user, logging off, data taken, one storyline across two IPs', () => {
+  const r = analyze(SCENARIOS.find(s => s.id === 'cloud').text);
+  assert.equal(r.unparsed.length, 0);
+  for (const id of ['cloud-enum', 'account-change', 'cloud-logging-off', 'sensitive-data']) assert.ok(ids(r).includes(id), id);
+  const acct = r.findings.find(f => f.rule.id === 'account-change');
+  assert.equal(acct.key, 'svc-backup2'); assert.match(acct.summary, /AdministratorAccess/); assert.match(acct.summary, /Made by dev-sam/);
+  assert.equal(r.storylines.length, 1);
+  const s = r.storylines[0];
+  assert.equal(s.src, '198.51.100.77'); assert.deepEqual(s.also, ['203.0.113.9']); assert.equal(s.handoffs[0].via, 'svc-backup2');
+  assert.deepEqual(s.stages, ['Discovery', 'Persistence', 'Defense Evasion', 'Collection']);
+});
+
+test('CloudTrail parser maps console logins and root', () => {
+  const ok = parseLogs('{"eventTime":"2026-12-01T10:00:00Z","eventSource":"signin.amazonaws.com","eventName":"ConsoleLogin","sourceIPAddress":"198.51.100.5","userIdentity":{"type":"Root","arn":"arn:aws:iam::1:root"},"responseElements":{"ConsoleLogin":"Success"},"additionalEventData":{"MFAUsed":"No"}}').events[0];
+  assert.equal(ok.type, 'Successful login'); assert.equal(ok.user, 'root'); assert.equal(ok.fields.mfa, 'No');
+  const f = runRules([ok], DEFAULTS).find(x => x.rule.id === 'root-login');
+  assert.ok(f && f.severity === 4, 'root without MFA is critical');
+});

@@ -288,12 +288,12 @@ export const RULES = [
   {
     id: 'account-change', name: 'Account created or elevated', severity: 3, entity: 'user',
     attack: { id: 'T1136', name: 'Create Account', tactic: 'Persistence' },
-    logic: () => 'a new account was created, added to a group, or had its password changed',
+    logic: () => 'a new account was created, added to a group, had its password changed, or (in the cloud) got an access key or policy',
     benign: ['Onboarding of a new employee or service', 'Planned administrative change'],
     next: ['Check for a matching change ticket', 'Disable the account if nobody can explain it'],
     run(evs) {
-      return Object.entries(group(evs.filter(e => e.category === 'account' && e.type !== 'MFA device registered'), e => e.user)).map(([user, items]) => ({ key: user, title: `Account changes for "${user}"`, evidence: items,
-        summary: uniq(items.map(e => e.type + (e.fields?.group ? ` (${e.fields.group})` : ''))).join(', ') + '.', confidence: 'medium',
+      return Object.entries(group(evs.filter(e => e.category === 'account' && e.type !== 'MFA device registered'), e => e.fields?.target || e.user)).map(([user, items]) => ({ key: user, title: `Account changes for "${user}"`, evidence: items,
+        summary: uniq(items.map(e => e.type + (e.fields?.group ? ` (${e.fields.group})` : ''))).join(', ') + '.' + (items.some(e => e.fields?.target && e.fields.target !== e.user) ? ` Made by ${uniq(items.filter(e => e.fields?.target).map(e => e.user)).join(', ')}.` : ''), confidence: 'medium',
         severityBoost: items.some(e => /sudo|wheel|admin|root/i.test(e.fields?.group || '')) ? 1 : 0 }));
     }
   },
@@ -375,6 +375,40 @@ export const RULES = [
     }
   },
   {
+    id: 'cloud-logging-off', name: 'Cloud logging disabled', severity: 4, entity: 'user',
+    attack: { id: 'T1562.008', name: 'Impair Defenses: Disable or Modify Cloud Logs', tactic: 'Defense Evasion' },
+    logic: () => 'CloudTrail, flow logs, GuardDuty, Config, or Security Hub was stopped, deleted, or reconfigured',
+    benign: ['A planned change to logging, done by the team that owns it'],
+    next: ['Turn logging back on first', 'Treat everything this principal did before and after as suspect: logs from the gap are gone'],
+    run(evs) { return Object.entries(group(evs.filter(e => e.type === 'Cloud logging disabled'), e => e.user)).map(([u, items]) => ({ key: u, title: `${u} disabled cloud logging`, evidence: items, srcs: uniq(items.map(e => e.src)),
+      summary: `${uniq(items.map(e => e.fields.action)).join(', ')}${items[0].fields.target ? ` on ${uniq(items.map(e => e.fields.target)).join(', ')}` : ''}.`, confidence: 'high' })); }
+  },
+  {
+    id: 'cloud-enum', name: 'Cloud permission probing', severity: 3, entity: 'user',
+    attack: { id: 'T1580', name: 'Cloud Infrastructure Discovery', tactic: 'Discovery' },
+    logic: c => `one principal gets access denied on ≥ ${c.failThreshold + 1} different API calls within ${c.windowMin * 3} min`,
+    benign: ['A misconfigured tool or a new role still being set up'],
+    next: ['Find where this key or role came from and whether it should be used from this address', 'Review which calls succeeded around the denials'],
+    run(evs, c) {
+      const out = [];
+      for (const [u, items] of Object.entries(group(evs.filter(e => e.type === 'Cloud API denied'), e => e.user))) {
+        const cl = slide(items, c.windowMin * 3 * 60000, c.failThreshold + 1, e => e.fields.action);
+        if (cl) out.push({ key: u, title: `${u} probed cloud permissions`, evidence: cl, srcs: uniq(cl.map(e => e.src)),
+          summary: `${uniq(cl.map(e => e.fields.action)).length} different calls denied in ${fmtSpan(span(cl))}: ${uniq(cl.map(e => e.fields.action)).slice(0, 6).join(', ')}.`, confidence: 'medium' });
+      }
+      return out;
+    }
+  },
+  {
+    id: 'root-login', name: 'Root account console login', severity: 3, entity: 'user',
+    attack: { id: 'T1078.004', name: 'Valid Accounts: Cloud Accounts', tactic: 'Initial Access' },
+    logic: () => 'the AWS root user signed in to the console',
+    benign: ['A rare billing or account-level task that needs root'],
+    next: ['Confirm with the account owner', 'Check that root has MFA and no access keys'],
+    run(evs) { return Object.entries(group(evs.filter(e => e.type === 'Successful login' && e.user === 'root' && e.fields?.service === 'signin'), e => e.src)).map(([src, items]) => ({ key: src, title: `Root console login from ${src}`, evidence: items, srcs: [src],
+      summary: `${items.length} login(s); MFA: ${uniq(items.map(e => e.fields.mfa || 'unknown')).join(', ')}.`, confidence: 'medium', severityBoost: items.some(e => e.fields.mfa !== 'Yes') ? 1 : 0 })); }
+  },
+  {
     id: 'log-cleared', name: 'Audit log cleared', severity: 4, entity: 'user',
     attack: { id: 'T1070.001', name: 'Indicator Removal: Clear Windows Event Logs', tactic: 'Defense Evasion' },
     logic: () => 'Windows event 1102 (security log cleared)',
@@ -408,10 +442,25 @@ export function buildStorylines(findings, events, cfg) {
       if (!foreign && linked && tied) { (bySrc[comp.key] ??= []).push(f); f.linkedVia = `followed the ${win.user} login from ${comp.key}`; }
     }
   }
-  return Object.entries(bySrc).map(([src, fs]) => {
+  // Identity hand-off: an account created or changed by one source, then used from another, continues the same storyline.
+  const groups = Object.entries(bySrc).map(([src, fs]) => ({ src, also: [], fs: [...fs] }));
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const a of groups) for (const b of groups) {
+      if (a === b || !a.fs.length || !b.fs.length) continue;
+      const made = a.fs.filter(f => f.rule.id === 'account-change' && f.evidence.some(e => e.fields?.target && e.fields.target !== e.user && e.src === a.src)).map(f => f.key);
+      const via = made.find(k => b.fs.some(f => f.key === k || f.evidence.some(e => e.user === k && e.src === b.src)));
+      if (!via) continue;
+      const startB = minOf(b.fs.map(f => f.first)), madeAt = minOf(a.fs.filter(f => f.key === via).map(f => f.first));
+      if (startB < madeAt) continue;
+      for (const f of b.fs) { if (!a.fs.includes(f)) { a.fs.push(f); f.linkedVia ||= `used the "${via}" account created from ${a.src}`; } }
+      a.also.push(b.src, ...b.also); a.handoffs = [...(a.handoffs || []), { to: b.src, via }, ...(b.handoffs || [])]; b.fs = []; changed = true;
+    }
+  }
+  return groups.filter(g => g.fs.length).map(({ src, also, fs, handoffs }) => {
     const stages = uniq(fs.map(f => f.rule.attack.tactic)).sort((a, b) => TACTIC_ORDER.indexOf(a) - TACTIC_ORDER.indexOf(b));
     const score = fs.reduce((s, f) => s + f.score, 0) + stages.length * 10;
-    return { src, findings: fs.sort((a, b) => a.first - b.first || TACTIC_ORDER.indexOf(a.rule.attack.tactic) - TACTIC_ORDER.indexOf(b.rule.attack.tactic)), stages, score };
+    return { src, also, handoffs: handoffs || [], findings: fs.sort((a, b) => a.first - b.first || TACTIC_ORDER.indexOf(a.rule.attack.tactic) - TACTIC_ORDER.indexOf(b.rule.attack.tactic)), stages, score };
   }).filter(s => s.stages.length >= 2).sort((a, b) => b.score - a.score);
 }
 

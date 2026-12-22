@@ -119,9 +119,10 @@ function renderOverview() {
   const { findings, storylines } = state;
   const stories = storylines.length ? storylines.slice(0, 3).map(s => `
     <article class="story panel">
-      <header><div><h3 class="mono">${esc(s.src)}</h3><span class="muted small">${ipContext(s.src)} address · ${s.stages.length} tactics · ${s.findings.length} findings${s.findings[0].first !== Infinity ? ' · ' + fmtSpan(maxOf(s.findings.map(f => f.last)) - minOf(s.findings.map(f => f.first))) : ''}</span></div><button class="secondary small" data-entity="src:${esc(s.src)}">Open source</button></header>
+      <header><div><h3 class="mono">${esc(s.src)}${s.also.length ? ` <span class="handoff">→ ${s.also.map(esc).join(" → ")}</span>` : ""}</h3><span class="muted small">${ipContext(s.src)} address · ${s.stages.length} tactics · ${s.findings.length} findings${s.findings[0].first !== Infinity ? ' · ' + fmtSpan(maxOf(s.findings.map(f => f.last)) - minOf(s.findings.map(f => f.first))) : ''}</span></div><button class="secondary small" data-entity="src:${esc(s.src)}">Open source</button></header>
       <div class="chain" role="img" aria-label="ATT&CK tactics reached: ${esc(s.stages.join(', '))}">${TACTIC_ORDER.map(t => `<i class="${s.stages.includes(t) ? 'on' : ''}" title="${t}"></i>`).join('')}</div>
       <p class="chain-path">${s.stages.map(t => `<span>${esc(t)}</span>`).join('<b>→</b>')}</p>
+      ${s.handoffs.map(h => `<p class="note small">⛓ Continues at ${esc(h.to)} as <code>${esc(h.via)}</code>, an account created earlier in this storyline.</p>`).join('')}
       <ol class="story-steps">${s.findings.slice().sort((a, b) => a.first - b.first).map(f => `<li><span class="mono small muted">${f.first !== Infinity ? new Date(f.first).toISOString().slice(11, 19) : '—'}</span><button class="step" data-finding="${esc(f.id)}">${sevBadge(f.severity)}<span><small>${esc(f.rule.attack.tactic)} · ${esc(f.rule.attack.id)}</small>${esc(f.title)}</span></button></li>`).join('')}</ol>
     </article>`).join('')
     : `<div class="panel quiet"><h3>No multi-stage storylines</h3><p class="muted">Storylines appear when one source shows up in two or more ATT&amp;CK tactics, for example scanning and then a successful login.</p></div>`;
@@ -160,7 +161,7 @@ function histogram() {
   const pts = evs.filter(e => e.time.clock === clock);
   const min = minOf(pts.map(e => e.time.time)), max = maxOf(pts.map(e => e.time.time));
   const N = 48, step = Math.max(1000, (max - min) / N || 1000);
-  const cats = ['auth', 'web', 'network', 'priv', 'account', 'data', 'other'];
+  const cats = ['auth', 'web', 'network', 'priv', 'account', 'data', 'cloud', 'defense', 'other'];
   const bins = Array.from({ length: N }, () => Object.fromEntries(cats.map(c => [c, 0])));
   for (const e of pts) { const i = Math.min(N - 1, Math.floor((e.time.time - min) / step)); const c = cats.includes(e.category) ? e.category : 'other'; bins[i][c]++; }
   const flagged = new Set(state.findings.flatMap(f => f.evidence.map(e => e.n)));

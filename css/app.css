@@ -323,3 +323,5 @@ pre.rawline { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 var
 .ran { margin-top: 14px; } .ran summary { cursor: pointer; }
 .near { margin-top: 22px; } .near summary { cursor: pointer; } .near-row { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; padding: 10px 14px; align-items: start; } .near-row p { margin: 2px 0 0; } .near-row .sev.s0 { background: transparent; color: var(--muted); border: 1px dashed var(--line2); }
 .print-frame { position: fixed; width: 0; height: 0; border: 0; right: 0; bottom: 0; }
+.handoff { font-size: 13px; color: var(--s3); font-weight: 500; }
+:root { --c-cloud: #f5e663; --c-defense: #ff5a4d; } :root[data-theme=light] { --c-cloud: #b39a00; --c-defense: #d23a2e; } .c-cloud { fill: var(--c-cloud); background: var(--c-cloud); } .c-defense { fill: var(--c-defense); background: var(--c-defense); }
