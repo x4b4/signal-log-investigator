@@ -182,3 +182,13 @@ falsepositives:
   const f = runRules(evs, DEFAULTS, {}, [{ id: 's1', sigma: rule }]).find(f => f.rule.sigma);
   assert.equal(f.severity, 3); assert.equal(f.rule.attack.id, 'T1105');
 });
+
+import { readFileSync, readdirSync } from 'node:fs';
+test('import map versions every module and the stylesheet with one version', () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const map = JSON.parse(html.match(/<script type="importmap">(.*?)<\/script>/s)[1]).imports;
+  const mods = readdirSync(new URL('../js/', import.meta.url)).filter(f => f.endsWith('.js'));
+  const versions = new Set([...Object.values(map).map(u => u.split('?v=')[1]), html.match(/app\.css\?v=(\w+)/)[1]]);
+  assert.deepEqual(Object.keys(map).sort(), mods.map(m => `./js/${m}`).sort(), 'every module is in the import map');
+  assert.equal(versions.size, 1, 'one version string everywhere');
+});

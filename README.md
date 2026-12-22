@@ -70,6 +70,10 @@ python3 -m http.server 8765 --bind 127.0.0.1
 
 Then open <http://127.0.0.1:8765>.
 
+## Releasing
+
+There is no build step, but browsers cache modules. `index.html` holds an import map that pins every module and the stylesheet to one version, so a returning visitor never mixes old and new files. Run `tools/bump-version.sh` before pushing a release; a test fails if a module is missing from the map.
+
 ## Tests
 
 The detection engine is plain ES modules with no dependencies, so it is tested directly in Node (≥ 20):
@@ -94,6 +98,7 @@ js/report.js      Markdown / JSON export
 js/samples.js     training scenarios (synthetic; documentation and private IP ranges only)
 js/app.js         workspace UI
 tools/ai_helper.py  optional local AI helper (Python standard library only)
+tools/bump-version.sh  cache-busting version bump
 tests/            node:test suite
 ```
 
