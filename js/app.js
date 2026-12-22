@@ -3,6 +3,7 @@ import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, buildStoryl
 import { SCENARIOS } from './samples.js';
 import { toMarkdown, toJSON, download } from './report.js';
 import { compile } from './query.js';
+import { compileSigma } from './sigma.js';
 import { makeRedactor, redactDeep, extractIndicators, checkCitations } from './evidence.js';
 
 const $ = id => document.getElementById(id);
@@ -463,7 +464,7 @@ function renderRules() {
   const count = id => state.findings.filter(f => f.rule.id === id).length;
   $('ruleCatalog').innerHTML = RULES.map(r => `<div class="rule-item"><label class="check"><input type="checkbox" data-rule="${r.id}" ${state.enabled[r.id] === false ? '' : 'checked'}> <strong>${esc(r.name)}</strong></label>
     <span class="muted small">${esc(r.logic(state.cfg))}</span><span class="small"><a href="https://attack.mitre.org/techniques/${r.attack.id.replace('.', '/')}/" target="_blank" rel="noopener">${r.attack.id}</a> · ${esc(r.attack.tactic)} · ${sevBadge(r.severity)} · <b>${count(r.id)}</b> hit${count(r.id) === 1 ? '' : 's'}</span></div>`).join('');
-  $('customList').innerHTML = state.custom.length ? `<h2 class="section">Your rules</h2><div class="panel">${state.custom.map(d => { const r = customRule(d); return `<div class="rule-item"><label class="check"><input type="checkbox" data-rule="${r.id}" ${state.enabled[r.id] === false ? '' : 'checked'}> <strong>${esc(r.name)}</strong></label><span class="muted small mono">${esc(d.query)}</span><span class="small">${esc(r.logic())} · ${sevBadge(r.severity)} · <b>${count(r.id)}</b> hits <button class="link" data-del-rule="${esc(d.id)}">Delete</button></span></div>`; }).join('')}</div>` : '';
+  $('customList').innerHTML = state.custom.length ? `<h2 class="section">Your rules</h2><div class="panel">${state.custom.map(d => { const r = customRule(d); return `<div class="rule-item"><label class="check"><input type="checkbox" data-rule="${r.id}" ${state.enabled[r.id] === false ? '' : 'checked'}> <strong>${esc(r.name)}</strong></label><span class="muted small mono">${d.sigma ? (r.error ? '<span class="sigma-err">✕ ' + esc(r.error) + '</span>' : 'Sigma · ' + esc(r.notes.join(' · '))) : esc(d.query)}</span><span class="small">${d.sigma ? esc(r.attack.id) + ' · ' + esc(r.attack.tactic) : esc(r.logic())} · ${sevBadge(r.severity)} · <b>${count(r.id)}</b> hits <button class="link" data-del-rule="${esc(d.id)}">Delete</button></span></div>`; }).join('')}</div>` : '';
 }
 const form = $('ruleForm');
 form.addEventListener('input', () => {
@@ -475,6 +476,39 @@ form.addEventListener('submit', e => {
   e.preventDefault(); const f = Object.fromEntries(new FormData(form));
   state.custom.push({ id: Date.now().toString(36), name: f.name.trim(), query: f.query.trim(), groupBy: f.groupBy, threshold: Math.max(1, parseInt(f.threshold, 10) || 1), windowMin: Math.max(0, parseInt(f.windowMin, 10) || 0), severity: Number(f.severity), tactic: f.tactic, technique: f.technique.trim() || undefined });
   saveSettings(); form.reset(); $('rulePreview').textContent = 'Rule added.'; analyze({ keepView: true }); selectTab('rules');
+});
+const SIGMA_EXAMPLE = `title: Remote script download with sudo
+id: 6f2c1d7e-signal-example
+status: experimental
+description: A privileged command downloads content from a remote URL
+level: high
+tags:
+  - attack.execution
+  - attack.t1105
+logsource:
+  product: linux
+  service: sudo
+detection:
+  selection:
+    CommandLine|contains:
+      - 'curl '
+      - 'wget '
+  filter_admin:
+    User: admin
+  condition: selection and not filter_admin
+falsepositives:
+  - Package or installer scripts run by administrators`;
+$('sigmaExample').onclick = () => { $('sigmaText').value = SIGMA_EXAMPLE; $('sigmaText').dispatchEvent(new Event('input')); };
+$('sigmaText').addEventListener('input', () => {
+  const y = $('sigmaText').value.trim(); if (!y) return;
+  try { const c = compileSigma(y); const n = state.events.filter(c.match).length;
+    $('sigmaPreview').innerHTML = `<strong>${esc(c.meta.title)}</strong> · ${sevBadge(c.meta.severity)} · ${esc(c.meta.technique || 'no ATT&CK tag')} · <b>${n}</b> matching event${n === 1 ? '' : 's'} in this case<br><span class="mono">${esc(c.notes.join(' · '))}</span>`;
+  } catch (err) { $('sigmaPreview').innerHTML = `<span class="sigma-err">✕ ${esc(err.message)}</span>`; }
+});
+$('sigmaForm').addEventListener('submit', e => {
+  e.preventDefault(); const y = $('sigmaText').value.trim(); if (!y) return;
+  try { const c = compileSigma(y); state.custom.push({ id: Date.now().toString(36), name: c.meta.title, sigma: y }); saveSettings(); $('sigmaText').value = ''; $('sigmaPreview').textContent = `Imported "${c.meta.title}".`; analyze({ keepView: true }); selectTab('rules'); }
+  catch (err) { $('sigmaPreview').innerHTML = `<span class="sigma-err">✕ ${esc(err.message)}</span>`; }
 });
 $('view-rules').addEventListener('click', e => { const d = e.target.closest('[data-del-rule]'); if (d && confirm('Delete this rule?')) { state.custom = state.custom.filter(r => r.id !== d.dataset.delRule); saveSettings(); analyze({ keepView: true }); } });
 

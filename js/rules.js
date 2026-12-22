@@ -1,5 +1,6 @@
 import { ipContext } from './parse.js';
 import { compile } from './query.js';
+import { compileSigma } from './sigma.js';
 // Signal — detection rules. Rules are plain data + a small function, so the UI
 // can show exactly what each one checks, which thresholds it used, which
 // ATT&CK technique it maps to, and what could make it a false positive.
@@ -316,6 +317,7 @@ export const TACTICS = ['Reconnaissance', 'Discovery', 'Credential Access', 'Ini
 
 /** Turn an analyst-written definition into a rule: "count events matching <query>, grouped by <field>, ≥ N within W minutes". */
 export function customRule(def) {
+  if (def.sigma) return sigmaRule(def);
   const match = compile(def.query);
   const by = def.groupBy || 'src';
   return {
@@ -332,6 +334,20 @@ export function customRule(def) {
         if (cl) out.push({ key: k, title: `${def.name}${k !== 'all' ? ` · ${k}` : ''}`, evidence: cl, summary: `${cl.length} matching events${cl.length > 1 ? ` in ${fmtSpan(span(cl))}` : ''}.`, confidence: 'medium' });
       }
       return out;
+    }
+  };
+}
+
+function sigmaRule(def) {
+  let c; try { c = compileSigma(def.sigma); } catch (err) { c = { match: () => false, notes: [], meta: { title: def.name || 'Sigma rule', severity: 2, tactic: 'Discovery', falsepositives: [] }, error: err.message }; }
+  const m = c.meta;
+  return {
+    id: `custom-${def.id}`, custom: true, sigma: true, error: c.error, notes: c.notes, name: m.title, severity: m.severity, entity: 'src',
+    attack: { id: m.technique || 'sigma', name: m.technique ? 'from Sigma tags' : 'Sigma rule', tactic: m.tactic },
+    logic: () => `Sigma rule "${m.title}"${m.description ? ': ' + m.description : ''} (fields: ${c.notes.join('; ') || 'none'})`,
+    benign: m.falsepositives.length ? m.falsepositives : ['See the rule author\'s notes'], next: ['Review the matching events', 'Check that the field mapping fits your logs'],
+    run(evs) {
+      return Object.entries(group(evs.filter(c.match), e => e.src || e.user || e.host || 'unattributed')).map(([k, items]) => ({ key: k, title: `${m.title} · ${k}`, evidence: items, summary: `${items.length} event(s) matched the Sigma rule.`, confidence: 'medium' }));
     }
   };
 }

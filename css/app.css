@@ -284,3 +284,5 @@ fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 0 0 12px; 
 [data-theme=light] .drawer { box-shadow: -20px 0 60px rgba(0, 0, 0, .12); }
 [data-theme=light] .scenario:hover { box-shadow: 0 6px 20px rgba(30, 60, 20, .08); }
 .theme-toggle { font-size: 16px; padding: 6px 10px; }
+.sigma-text { min-height: 180px; font-size: 12px; resize: vertical; }
+.sigma-err { color: var(--s4); font-weight: 600; }

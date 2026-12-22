@@ -26,6 +26,7 @@ Signal is a security log investigation workspace that runs entirely in your brow
 | **Workspace** | Overview (storylines, activity histogram, top findings, case notes), Findings by severity, Events table with a query language, Entities ranked by risk, Coverage |
 | **Query language** | `src:203.0.113.42 user:=deploy cat:auth -type:web status:>=400 "free text"`: `field:` substring, `field:=` exact, `>`/`<` numeric, `-` negates. Fields: `src` `user` `type` `cat` `outcome` `host` `parser` `status` `path` `port` `cmd` `agent` `method` `event` `line` |
 | **Custom rules** | Write your own detection in the Rules view: *count events matching a query, grouped by source/account/host, ≥ N within W minutes*, with a severity, tactic, and ATT&CK ID. Matches preview live as you type |
+| **Sigma import** | Paste a [Sigma](https://sigmahq.io) rule and Signal compiles it: field modifiers (`contains`, `startswith`, `endswith`, `re`, `all`), keyword lists, and `and`/`or`/`not`/`1 of`/`all of` conditions. Severity, ATT&CK technique, tactic, and false positives come from the rule's `level`, `tags`, and `falsepositives`. Signal shows how each Sigma field was mapped onto its events and previews matches before you import. Aggregation conditions are rejected with an explanation instead of being silently ignored |
 | **Indicators** | Addresses, URLs, dropped files, accounts of interest, and user agents pulled from findings you haven't marked benign. Copy them or export them as a list |
 | **Exports** | Markdown case report, JSON case file (re-open it later by dropping it back in), and an indicator list. Optional **redaction** replaces every IP, account, and host with a stable pseudonym (`ip-1`, `user-2`) so a report can be shared safely |
 | **Saved cases** | Opt-in. Save a case with its verdicts and notes to this browser and resume it from the start screen |
@@ -73,7 +74,7 @@ The detection engine is plain ES modules with no dependencies, so it is tested d
 node --test tests/*.test.mjs
 ```
 
-The suite covers timestamp clocks, every parser, each scenario's expected findings and storylines, the query language, custom rules, redaction (no address or account may survive), indicators, report output, and a 100,000-line performance run (about 0.3 s). GitHub Actions runs it on every push.
+The suite covers timestamp clocks, every parser, each scenario's expected findings and storylines, the query language, custom rules, Sigma import, redaction (no address or account may survive), indicators, report output, and a 100,000-line performance run (about 0.3 s). GitHub Actions runs it on every push.
 
 ## Project layout
 
@@ -82,6 +83,7 @@ index.html        UI shell
 css/app.css       styles
 js/parse.js       parsers → normalized events, timestamp clocks, IP context
 js/rules.js       detection rules (data + logic), scoring, storyline correlation
+js/sigma.js       Sigma rule compiler (YAML subset, modifiers, conditions)
 js/query.js       query language (shared by the event filter and custom rules)
 js/evidence.js    redaction and indicator extraction
 js/report.js      Markdown / JSON export

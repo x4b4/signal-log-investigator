@@ -149,3 +149,36 @@ test('behavioral rules: new source and off-hours', () => {
   const oh = r.findings.find(f => f.rule.id === 'off-hours'); assert.equal(oh.evidence.length, 2, '23:30 login and Saturday sudo');
   assert.equal(runRules(parseLogs(text).events, { ...DEFAULTS, utcOffset: -8 }).find(f => f.rule.id === 'off-hours').evidence.length, 2);
 });
+
+import { compileSigma, parseYAML } from '../js/sigma.js';
+test('Sigma import: YAML subset, modifiers, conditions, mapping', () => {
+  const y = parseYAML('title: X # c\ntags:\n  - attack.t1110.001\n  - attack.credential_access\nlist: [a, "b c"]\nnested:\n  k: 1\n');
+  assert.deepEqual(y, { title: 'X', tags: ['attack.t1110.001', 'attack.credential_access'], list: ['a', 'b c'], nested: { k: 1 } });
+  const rule = `title: Download via sudo
+level: high
+tags:
+  - attack.execution
+  - attack.t1105
+detection:
+  selection:
+    CommandLine|contains:
+      - 'curl '
+      - 'wget '
+  filter:
+    User: admin
+  condition: selection and not filter
+falsepositives:
+  - Package installs`;
+  const c = compileSigma(rule);
+  assert.equal(c.meta.severity, 3); assert.equal(c.meta.technique, 'T1105'); assert.equal(c.meta.tactic, 'Execution');
+  const evs = parseLogs(SCENARIOS[0].text).events;
+  assert.deepEqual(evs.filter(c.match).map(e => e.user), ['deploy']);
+  const web = compileSigma('title: env\ndetection:\n  a:\n    cs-uri-stem|endswith: /.env\n  b:\n    sc-status: 200\n  condition: 1 of a* or (a and b)');
+  assert.equal(evs.filter(web.match).length, 1);
+  const kw = compileSigma('title: k\ndetection:\n  keywords:\n    - zgrab\n  condition: keywords');
+  assert.ok(evs.filter(kw.match).length > 5);
+  assert.throws(() => compileSigma('title: t\ndetection:\n  s:\n    a: 1\n  condition: s | count() > 5'), /Aggregation/);
+  assert.throws(() => compileSigma('title: t'), /detection/);
+  const f = runRules(evs, DEFAULTS, {}, [{ id: 's1', sigma: rule }]).find(f => f.rule.sigma);
+  assert.equal(f.severity, 3); assert.equal(f.rule.attack.id, 'T1105');
+});

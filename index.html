@@ -110,6 +110,13 @@
               <p class="muted small" id="rulePreview" aria-live="polite">Type a query to preview matches.</p>
               <div class="row"><button class="primary" type="submit">Add rule</button><button class="ghost" type="reset">Clear</button></div>
             </form>
+            <h2 class="section">Import a Sigma rule</h2>
+            <form class="panel rule-form" id="sigmaForm">
+              <label for="sigmaText">Paste Sigma YAML</label>
+              <textarea id="sigmaText" class="mono sigma-text" spellcheck="false" placeholder="title: …&#10;detection:&#10;  selection:&#10;    CommandLine|contains: 'curl '&#10;  condition: selection"></textarea>
+              <p class="muted small" id="sigmaPreview" aria-live="polite">Supports field modifiers (contains, startswith, endswith, re, all), keyword lists, and and/or/not, "1 of", and "all of" conditions. Fields are mapped onto Signal's events.</p>
+              <div class="row"><button class="primary" type="submit">Import rule</button><button class="ghost" type="button" id="sigmaExample">Load an example</button></div>
+            </form>
             <div id="customList"></div>
           </section>
           <section><h2 class="section">Built-in rules</h2><div class="panel" id="ruleCatalog"></div></section>
