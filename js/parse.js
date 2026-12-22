@@ -169,7 +169,7 @@ export function parseLogs(text, cfg = {}) {
     for (const p of parsers) { ev = p.parse(l.raw, ts, cfg); if (ev) { parser = p; break; } }
     if (!ev) { unparsed.push(l); continue; }
     const time = ev.time !== undefined && ev.time !== null ? ev.time : ts;
-    const host = ts?.len ? (l.raw.slice(ts.len).trim().match(/^([A-Za-z][\w.-]*)\s+(?!\S*=)/)?.[1]) : undefined;
+    const host = ts?.len ? (l.raw.slice(ts.len).trim().match(/^([A-Za-z][\w.-]*)\s/)?.[1]) : undefined;
     events.push({ n: l.n, raw: l.raw, parser: parser.id, host, ...ev, time: time ? { time: time.time, clock: time.clock, label: time.label } : null, id: `e${l.n}` });
   }
   return { events, unparsed, lines };

@@ -1,0 +1,132 @@
+// Run with: node --test tests/
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { parseLogs, parseTimestamp, ipContext } from '../js/parse.js';
+import { runRules, buildStorylines, customRule, DEFAULTS } from '../js/rules.js';
+import { compile } from '../js/query.js';
+import { makeRedactor, extractIndicators } from '../js/evidence.js';
+import { toMarkdown, toJSON } from '../js/report.js';
+import { SCENARIOS } from '../js/samples.js';
+
+const one = line => parseLogs(line).events[0];
+const analyze = text => { const p = parseLogs(text); const findings = runRules(p.events, DEFAULTS); return { ...p, findings, storylines: buildStorylines(findings, p.events, DEFAULTS) }; };
+const ids = r => r.findings.map(f => f.rule.id);
+
+test('timestamps carry an honest clock', () => {
+  assert.equal(parseTimestamp('2026-11-30T08:00:00+02:00 x').time, Date.UTC(2026, 10, 30, 6));
+  assert.equal(parseTimestamp('2026-11-30T08:00:00+02:00 x').clock, 'abs');
+  assert.equal(parseTimestamp('2026-11-30 08:00:00 x').clock, 'local');
+  assert.equal(parseTimestamp('Nov 30 08:15:03 web-01').clock, 'local');
+  assert.equal(parseTimestamp('Nov 30 08:15:03 web-01', { syslogYear: 2026 }).clock, 'abs');
+  assert.equal(parseTimestamp('Feb 30 08:15:03 x'), null, 'impossible dates are rejected');
+  assert.equal(parseTimestamp('1764489600 x').time, 1764489600000);
+});
+
+test('web access log converts the zone offset to UTC', () => {
+  const e = one('203.0.113.9 - - [30/Nov/2026:10:00:00 +0200] "GET /a?b=1 HTTP/1.1" 404 12 "-" "curl/8"');
+  assert.equal(e.time.time, Date.UTC(2026, 10, 30, 8));
+  assert.deepEqual([e.src, e.fields.status, e.fields.path, e.fields.agent, e.outcome], ['203.0.113.9', 404, '/a?b=1', 'curl/8', 'failure']);
+});
+
+test('sshd, sudo, account, firewall and Windows parsers extract fields', () => {
+  let e = one('2026-11-30T08:00:00Z h sshd[1]: Failed password for invalid user oracle from 203.0.113.4 port 22 ssh2');
+  assert.deepEqual([e.type, e.user, e.src, e.fields.invalidUser, e.host], ['Failed login', 'oracle', '203.0.113.4', true, 'h']);
+  e = one('Nov 30 08:22:41 web-01 sudo: deploy : TTY=pts/0 ; PWD=/home ; USER=root ; COMMAND=/bin/bash');
+  assert.deepEqual([e.type, e.user, e.fields.runAs, e.fields.command], ['Privileged command', 'deploy', 'root', '/bin/bash']);
+  e = one('Nov 30 08:22:41 h sudo: eve : 3 incorrect password attempts ; TTY=pts/0 ; PWD=/ ; USER=root ; COMMAND=/bin/sh');
+  assert.equal(e.type, 'Privilege denied');
+  e = one("Nov 30 08:22:41 h usermod[2]: add 'sysupdate' to group 'sudo'");
+  assert.deepEqual([e.type, e.user, e.fields.group], ['Added to privileged group', 'sysupdate', 'sudo']);
+  e = one('Nov 30 08:22:41 fw kernel: [UFW BLOCK] SRC=203.0.113.4 DST=10.0.0.1 PROTO=TCP DPT=3389');
+  assert.deepEqual([e.type, e.src, e.fields.dport], ['Firewall deny', '203.0.113.4', 3389]);
+  e = one('2026-12-02T13:00:00Z DC01 EventID=4625 TargetUserName=j.smith IpAddress=198.51.100.31');
+  assert.deepEqual([e.type, e.user, e.src, e.host], ['Failed login', 'j.smith', '198.51.100.31', 'DC01']);
+});
+
+test('JSON lines map common field names', () => {
+  const e = one('{"@timestamp":"2026-11-30T08:00:00Z","event":{"action":"user-login","outcome":"failure"},"source":{"ip":"203.0.113.7"},"user":{"name":"bob"}}');
+  assert.deepEqual([e.type, e.src, e.user, e.time.clock], ['Failed login', '203.0.113.7', 'bob', 'abs']);
+});
+
+test('unparsed lines are reported, never dropped', () => {
+  const p = parseLogs('hello world\n\nNov 30 08:15:03 web-01 sshd[1]: Accepted publickey for a from 192.0.2.1 port 1 ssh2');
+  assert.equal(p.lines.length, 2); assert.equal(p.events.length, 1); assert.deepEqual(p.unparsed.map(l => l.n), [1]);
+});
+
+test('clocks are never mixed: yearless syslog does not correlate with ISO', () => {
+  const text = ['Nov 30 08:15:00 h sshd[1]: Failed password for a from 203.0.113.1 port 1 ssh2', 'Nov 30 08:15:01 h sshd[1]: Failed password for a from 203.0.113.1 port 1 ssh2',
+    '2000-11-30T08:15:02Z h sshd[1]: Failed password for a from 203.0.113.1 port 1 ssh2'].join('\n');
+  assert.ok(!ids(analyze(text)).includes('brute-force'));
+});
+
+test('breach scenario: full storyline from recon to persistence', () => {
+  const r = analyze(SCENARIOS.find(s => s.id === 'breach').text);
+  for (const id of ['brute-force', 'spray', 'success-after-fail', 'web-scan', 'web-exploit', 'port-sweep', 'risky-sudo', 'account-change']) assert.ok(ids(r).includes(id), id);
+  assert.equal(r.storylines[0].src, '203.0.113.42');
+  for (const t of ['Reconnaissance', 'Credential Access', 'Initial Access', 'Privilege Escalation', 'Persistence']) assert.ok(r.storylines[0].stages.includes(t), t);
+  assert.ok(!r.findings.some(f => f.rule.id === 'risky-sudo' && f.key === 'admin'), 'routine nginx restart is not risky');
+});
+
+test('windows scenario: coordinated attack is merged into one finding', () => {
+  const r = analyze(SCENARIOS.find(s => s.id === 'windows').text);
+  assert.equal(r.findings.filter(f => f.rule.id === 'distributed').length, 1);
+  assert.ok(ids(r).includes('log-cleared'));
+  assert.ok(r.storylines[0].stages.includes('Defense Evasion'));
+});
+
+test('internal sources get lower confidence and an explanation', () => {
+  const r = analyze(SCENARIOS.find(s => s.id === 'benign').text);
+  const f = r.findings.find(f => f.rule.id === 'success-after-fail');
+  assert.equal(f.confidence, 'medium'); assert.match(f.context, /private/);
+  assert.ok(!r.storylines.some(s => s.stages.includes('Persistence')), 'unrelated account creation is not chained');
+});
+
+test('query language', () => {
+  const evs = parseLogs(SCENARIOS[0].text).events;
+  assert.equal(evs.filter(compile('user:=deploy cat:priv')).length, 7);
+  assert.ok(evs.filter(compile('status:>=400')).every(e => e.fields.status >= 400));
+  assert.ok(evs.filter(compile('-cat:web')).every(e => e.category !== 'web'));
+  assert.ok(evs.filter(compile('"zgrab"')).length > 5);
+  assert.deepEqual(compile('bogus:1').unknownFields, ['bogus']);
+});
+
+test('custom rules', () => {
+  const evs = parseLogs(SCENARIOS[0].text).events;
+  const hits = customRule({ id: 'x', name: 'Root tries', query: 'user:=root cat:auth', groupBy: 'src', threshold: 1 }).run(evs);
+  assert.equal(hits.length, 1); assert.equal(hits[0].key, '203.0.113.42');
+  const f = runRules(evs, DEFAULTS, {}, [{ id: 'x', name: 'Root tries', query: 'user:=root', threshold: 1, severity: 4 }]).find(f => f.rule.custom);
+  assert.equal(f.severity, 4);
+});
+
+test('redaction removes every address and account', () => {
+  const text = SCENARIOS[0].text; const p = parseLogs(text); const fn = makeRedactor(p.events, p.lines); const out = fn(text);
+  assert.doesNotMatch(out, /\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/);
+  assert.doesNotMatch(out, /deploy|sysupdate/);
+  assert.equal(fn('203.0.113.42'), fn('203.0.113.42'), 'pseudonyms are stable');
+});
+
+test('indicators skip findings marked benign', () => {
+  const r = analyze(SCENARIOS[0].text);
+  const all = extractIndicators(r.findings, {});
+  assert.ok(all.urls.includes('http://198.51.100.200/x.sh')); assert.ok(all.files.includes('/tmp/.x')); assert.ok(all.accounts.includes('sysupdate'));
+  const verdicts = Object.fromEntries(r.findings.map(f => [f.id, 'benign']));
+  assert.equal(extractIndicators(r.findings, verdicts).addresses.length, 0);
+});
+
+test('reports render and JSON round-trips the log', () => {
+  const r = analyze(SCENARIOS[0].text);
+  const c = { name: 'T', cfg: DEFAULTS, ...r, verdicts: {}, notes: {}, caseNotes: '', log: SCENARIOS[0].text };
+  assert.match(toMarkdown(c), /## Attack storylines/);
+  const j = JSON.parse(toJSON(c)); assert.equal(j.tool, 'Signal'); assert.equal(j.log, SCENARIOS[0].text);
+});
+
+test('ip context', () => {
+  assert.deepEqual(['10.1.2.3', '172.20.0.1', '8.8.8.8', '203.0.113.5', '127.0.0.1', '100.64.0.1'].map(ipContext), ['private', 'private', 'public', 'documentation', 'loopback', 'CGNAT']);
+});
+
+test('100k lines analyze in reasonable time', () => {
+  const L = []; const base = Date.UTC(2026, 10, 30);
+  for (let i = 0; i < 100000; i++) L.push(`${new Date(base + i * 700).toISOString()} h sshd[1]: ${i % 3 ? 'Failed' : 'Accepted'} password for u${i % 40} from 198.51.100.${i % 50} port 1 ssh2`);
+  const t = performance.now(); const p = parseLogs(L.join('\n')); runRules(p.events, DEFAULTS);
+  assert.ok(performance.now() - t < 5000, `took ${performance.now() - t} ms`);
+});

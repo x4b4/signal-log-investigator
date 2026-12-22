@@ -42,7 +42,9 @@ function slide(events, ms, test) {
 }
 const group = (arr, key) => arr.reduce((m, e) => { const k = key(e); if (k) (m[k] ??= []).push(e); return m; }, Object.create(null));
 const uniq = arr => [...new Set(arr.filter(Boolean))];
-const span = evs => { const t = evs.filter(e => e.time).map(e => e.time.time); return t.length ? Math.max(...t) - Math.min(...t) : 0; };
+export const minOf = a => { let m = Infinity; for (const x of a) if (x < m) m = x; return m; };
+export const maxOf = a => { let m = -Infinity; for (const x of a) if (x > m) m = x; return m; };
+const span = evs => { const t = evs.filter(e => e.time).map(e => e.time.time); return t.length ? maxOf(t) - minOf(t) : 0; };
 export const fmtSpan = ms => ms < 60000 ? `${Math.round(ms / 1000)}s` : ms < 3600000 ? `${Math.round(ms / 60000)} min` : `${(ms / 3600000).toFixed(1)} h`;
 
 export const RULES = [
@@ -311,7 +313,7 @@ export function runRules(events, cfg, enabled = null, custom = []) {
         confidence = { high: 'medium', medium: 'low', low: 'low' }[confidence]; context = `Source is a ${ipContext(hit.key)} address: often an internal system, so confidence was lowered.`;
       }
       findings.push({ id: `${rule.id}:${hit.key}`, rule, key: hit.key, title: hit.title, summary: hit.summary, evidence: ev, confidence, context,
-        severity: sev, score: [1, 4, 10, 25, 50][sev] * ({ low: .6, medium: 1, high: 1.3 }[confidence] || 1), first: times.length ? Math.min(...times) : Infinity, last: times.length ? Math.max(...times) : -Infinity });
+        severity: sev, score: [1, 4, 10, 25, 50][sev] * ({ low: .6, medium: 1, high: 1.3 }[confidence] || 1), first: minOf(times), last: maxOf(times) });
     }
   }
   return findings.sort((a, b) => b.severity - a.severity || b.score - a.score);

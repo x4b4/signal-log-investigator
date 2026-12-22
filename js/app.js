@@ -1,8 +1,9 @@
 import { parseLogs, PARSERS, ipContext } from './parse.js';
-import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, buildStorylines, fmtSpan, customRule } from './rules.js';
+import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, buildStorylines, fmtSpan, customRule, minOf, maxOf } from './rules.js';
 import { SCENARIOS } from './samples.js';
 import { toMarkdown, toJSON, download } from './report.js';
 import { compile } from './query.js';
+import { makeRedactor, redactDeep, extractIndicators } from './evidence.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -112,7 +113,7 @@ function renderOverview() {
   const { findings, storylines } = state;
   const stories = storylines.length ? storylines.slice(0, 3).map(s => `
     <article class="story panel">
-      <header><div><h3 class="mono">${esc(s.src)}</h3><span class="muted small">${ipContext(s.src)} address · ${s.stages.length} tactics · ${s.findings.length} findings${s.findings[0].first !== Infinity ? ' · ' + fmtSpan(Math.max(...s.findings.map(f => f.last)) - Math.min(...s.findings.map(f => f.first))) : ''}</span></div><button class="secondary small" data-entity="src:${esc(s.src)}">Open source</button></header>
+      <header><div><h3 class="mono">${esc(s.src)}</h3><span class="muted small">${ipContext(s.src)} address · ${s.stages.length} tactics · ${s.findings.length} findings${s.findings[0].first !== Infinity ? ' · ' + fmtSpan(maxOf(s.findings.map(f => f.last)) - minOf(s.findings.map(f => f.first))) : ''}</span></div><button class="secondary small" data-entity="src:${esc(s.src)}">Open source</button></header>
       <ol class="kill-chain">${TACTIC_ORDER.map(t => `<li class="${s.stages.includes(t) ? 'on' : ''}">${t}</li>`).join('')}</ol>
       <ol class="story-steps">${s.findings.slice().sort((a, b) => a.first - b.first).map(f => `<li><span class="mono small muted">${f.first !== Infinity ? new Date(f.first).toISOString().slice(11, 19) : '—'}</span><button class="step" data-finding="${esc(f.id)}">${sevBadge(f.severity)}<span><small>${esc(f.rule.attack.tactic)} · ${esc(f.rule.attack.id)}</small>${esc(f.title)}</span></button></li>`).join('')}</ol>
     </article>`).join('')
@@ -138,14 +139,14 @@ function histogram() {
   if (!evs.length) return '<p class="muted">No timestamps to chart.</p>';
   const clock = evs.filter(e => e.time.clock === 'abs').length >= evs.length / 2 ? 'abs' : 'local';
   const pts = evs.filter(e => e.time.clock === clock);
-  const min = Math.min(...pts.map(e => e.time.time)), max = Math.max(...pts.map(e => e.time.time));
+  const min = minOf(pts.map(e => e.time.time)), max = maxOf(pts.map(e => e.time.time));
   const N = 48, step = Math.max(1000, (max - min) / N || 1000);
   const cats = ['auth', 'web', 'network', 'priv', 'account', 'other'];
   const bins = Array.from({ length: N }, () => Object.fromEntries(cats.map(c => [c, 0])));
   for (const e of pts) { const i = Math.min(N - 1, Math.floor((e.time.time - min) / step)); const c = cats.includes(e.category) ? e.category : 'other'; bins[i][c]++; }
   const flagged = new Set(state.findings.flatMap(f => f.evidence.map(e => e.n)));
   const hot = Array(N).fill(0); for (const e of pts) if (flagged.has(e.n)) hot[Math.min(N - 1, Math.floor((e.time.time - min) / step))]++;
-  const peak = Math.max(1, ...bins.map(b => cats.reduce((s, c) => s + b[c], 0)));
+  const peak = Math.max(1, maxOf(bins.map(b => cats.reduce((s, c) => s + b[c], 0))));
   const W = 600, H = 140, bw = W / N;
   state.hist = { min, step, clock };
   const bars = bins.map((b, i) => { let y = H; return `<g class="bin" data-bin="${i}" tabindex="-1"><rect class="hit" x="${(i * bw).toFixed(1)}" y="0" width="${bw.toFixed(1)}" height="${H}"></rect>` + cats.map(c => { const h = b[c] / peak * (H - 14); y -= h; return h ? `<rect x="${(i * bw + 1).toFixed(1)}" y="${y.toFixed(1)}" width="${(bw - 2).toFixed(1)}" height="${h.toFixed(1)}" class="c-${c}"><title>${b[c]} ${c} · ${new Date(min + i * step).toISOString().slice(11, 19)}</title></rect>` : ''; }).join('') + (hot[i] ? `<circle cx="${(i * bw + bw / 2).toFixed(1)}" cy="6" r="3" class="hotdot"><title>${hot[i]} flagged events</title></circle>` : '') + '</g>'; }).join('');
@@ -235,7 +236,7 @@ function entityStats() {
   return Object.values(ents).sort((a, b) => b.risk - a.risk || b.events.length - a.events.length);
 }
 function renderEntities() {
-  const all = entityStats(); const maxRisk = Math.max(1, ...all.map(x => x.risk));
+  const all = entityStats(); const maxRisk = Math.max(1, maxOf(all.map(x => x.risk)));
   const table = kind => { const list = all.filter(x => x.kind === kind); return list.length ? `<table class="ents"><thead><tr><th>${kind === 'src' ? 'Source' : 'Account'}</th><th>Risk</th><th>Events</th><th>Findings</th>${kind === 'src' ? '<th>Range</th>' : ''}</tr></thead><tbody>${list.slice(0, 200).map(x => `
     <tr><td><button class="link" data-entity="${kind}:${esc(x.key)}">${esc(x.key)}</button></td><td><span class="riskbar"><i style="width:${(x.risk / maxRisk * 100).toFixed(0)}%"></i></span> ${x.risk}</td><td>${x.events.length}</td><td>${x.findings.size}</td>${kind === 'src' ? `<td class="muted">${ipContext(x.key)}</td>` : ''}</tr>`).join('')}</tbody></table>` : '<p class="muted">None found.</p>'; };
   const ioc = indicators(); const labels = { addresses: 'External addresses', urls: 'URLs', files: 'Files', accounts: 'Accounts of interest', agents: 'User agents' };
@@ -299,8 +300,8 @@ function renderQuiz() {
 
 // ---------- drawer, tabs, delegation ----------
 let lastFocus = null;
-function showDrawer() { if ($('drawer').getAttribute('aria-hidden') === 'true') lastFocus = document.activeElement; $('drawer').setAttribute('aria-hidden', 'false'); document.body.classList.add('drawer-open'); $('drawer').scrollTop = 0; $('drawer').focus({ preventScroll: true }); }
-function closeDrawer() { $('drawer').setAttribute('aria-hidden', 'true'); document.body.classList.remove('drawer-open'); state.openFinding = null; lastFocus?.focus?.(); }
+function showDrawer() { if ($('drawer').getAttribute('aria-hidden') === 'true') lastFocus = document.activeElement; $('drawer').setAttribute('aria-hidden', 'false'); $('drawer').inert = false; document.body.classList.add('drawer-open'); $('drawer').scrollTop = 0; $('drawer').focus({ preventScroll: true }); }
+function closeDrawer() { $('drawer').setAttribute('aria-hidden', 'true'); $('drawer').inert = true; document.body.classList.remove('drawer-open'); state.openFinding = null; lastFocus?.focus?.(); }
 $('drawerClose').onclick = closeDrawer;
 
 const TABS = ['overview', 'findings', 'events', 'entities', 'coverage', 'rules'];
@@ -343,33 +344,8 @@ $('helpBtn').onclick = () => $('help').showModal();
 const caseData = () => ({ name: $('caseName').value || 'Untitled case', cfg: state.cfg, events: state.events, unparsed: state.unparsed, lines: state.lines, findings: state.findings, storylines: state.storylines, verdicts: state.verdicts, notes: state.notes, caseNotes: state.caseNotes, log: logs.value });
 const slug = () => ($('caseName').value || 'signal-case').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'signal-case';
 
-function redactor() {
-  const map = new Map(); const n = { ip: 0, user: 0, host: 0 };
-  const add = (v, kind) => { if (v && v.length > 1 && !map.has(v)) map.set(v, `${kind}-${++n[kind]}`); };
-  for (const e of state.events) { add(e.src, 'ip'); add(e.user, 'user'); add(e.host, 'host'); }
-  for (const l of state.lines) for (const m of l.raw.matchAll(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g)) add(m[0], 'ip');
-  const keys = [...map.keys()].sort((a, b) => b.length - a.length).map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  const re = keys.length ? new RegExp(`(?<![\\w.-])(?:${keys.join('|')})(?![\\w-]|\\.\\d)`, 'g') : null;
-  const fn = str => re ? String(str).replace(re, m => map.get(m)) : str;
-  fn.size = map.size; return fn;
-}
-function redactDeep(v, fn) { if (typeof v === 'string') return fn(v); if (Array.isArray(v)) return v.map(x => redactDeep(x, fn)); if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, redactDeep(x, fn)])); return v; }
-
-export function indicators(includeBenign = false) {
-  const fs = state.findings.filter(f => includeBenign || state.verdicts[f.id] !== 'benign');
-  const ev = [...new Map(fs.flatMap(f => f.evidence).map(e => [e.n, e])).values()];
-  const set = () => new Set();
-  const out = { addresses: set(), urls: set(), files: set(), accounts: set(), agents: set() };
-  for (const e of ev) {
-    if (e.src && !['private', 'loopback', 'link-local'].includes(ipContext(e.src))) out.addresses.add(e.src);
-    const text = [e.fields?.command, e.fields?.path].filter(Boolean).join(' ');
-    for (const m of text.matchAll(/https?:\/\/[^\s'"|;]+/g)) out.urls.add(m[0]);
-    for (const m of (e.fields?.command || '').matchAll(/(?:^|\s|=)(\/(?:tmp|dev\/shm|var\/tmp|var\/log|etc|root|home|usr\/local)\/[^\s;|&'"]+)/g)) out.files.add(m[1]);
-    if (e.fields?.agent && e.category === 'web') out.agents.add(e.fields.agent);
-  }
-  for (const f of fs) { if (f.rule.id === 'account-change') out.accounts.add(f.key); if (f.rule.id === 'success-after-fail') out.accounts.add(f.evidence[f.evidence.length - 1].user); }
-  return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, [...v].sort()]));
-}
+const redactor = () => makeRedactor(state.events, state.lines);
+const indicators = (includeBenign = false) => extractIndicators(state.findings, state.verdicts, includeBenign);
 const iocText = ioc => Object.entries(ioc).filter(([, v]) => v.length).map(([k, v]) => `# ${k}\n${v.join('\n')}`).join('\n\n') + '\n';
 
 $('exportBtn').onclick = () => { $('exportNote').textContent = `${state.findings.filter(f => state.verdicts[f.id] === 'benign').length} finding(s) are marked benign.`; $('exportDlg').showModal(); };

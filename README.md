@@ -1,5 +1,7 @@
 # ✳ Signal: evidence-first log investigation
 
+[![tests](https://github.com/x4b4/signal-log-investigator/actions/workflows/test.yml/badge.svg)](https://github.com/x4b4/signal-log-investigator/actions/workflows/test.yml)
+
 **[Try it →](https://x4b4.github.io/signal-log-investigator/)**
 
 Signal is a security log investigation workspace that runs entirely in your browser. Paste or drop logs, and Signal normalizes them into events, runs transparent detection rules mapped to **MITRE ATT&CK**, links related activity into **attack storylines**, and hands you the verdict.
@@ -44,6 +46,16 @@ python3 -m http.server 8765 --bind 127.0.0.1
 
 Then open <http://127.0.0.1:8765>.
 
+## Tests
+
+The detection engine is plain ES modules with no dependencies, so it is tested directly in Node (≥ 20):
+
+```bash
+node --test tests/
+```
+
+The suite covers timestamp clocks, every parser, each scenario's expected findings and storylines, the query language, custom rules, redaction (no address or account may survive), indicators, report output, and a 100,000-line performance run (about 0.3 s). GitHub Actions runs it on every push.
+
 ## Project layout
 
 ```
@@ -52,9 +64,11 @@ css/app.css       styles
 js/parse.js       parsers → normalized events, timestamp clocks, IP context
 js/rules.js       detection rules (data + logic), scoring, storyline correlation
 js/query.js       query language (shared by the event filter and custom rules)
+js/evidence.js    redaction and indicator extraction
 js/report.js      Markdown / JSON export
 js/samples.js     training scenarios (synthetic; documentation and private IP ranges only)
 js/app.js         workspace UI
+tests/            node:test suite
 ```
 
 ## Limits
