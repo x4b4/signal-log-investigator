@@ -1,13 +1,57 @@
-# Signal — security investigation workspace
+# ✳ Signal: evidence-first log investigation
 
-A browser-based learning project for reviewing security events. Paste or upload logs, analyze patterns, select a source to inspect its timeline, add notes, and download a text report. No server is needed for the rules. This is not a production SIEM or proof of compromise.
+**[Try it →](https://x4b4.github.io/signal-log-investigator/)**
 
-## Formats and detection
+Signal is a security log investigation workspace that runs entirely in your browser. Paste or drop logs, and Signal normalizes them into events, runs transparent detection rules mapped to **MITRE ATT&CK**, links related activity into **attack storylines**, and hands you the verdict.
 
-Signal recognizes common SSH authentication messages and sudo command entries with syslog or ISO 8601 timestamps, Common/Combined web access logs, and firewall deny entries containing `SRC=`. The coverage panel shows unrecognized lines. SSH failure bursts, success following failures, multiple accounts from a source, multiple sources targeting one account, and web request bursts use the selected time window. Web bursts use a fixed 20-request threshold. Firewall denies and sudo entries provide context. Rules are heuristics, and timestamps, formats, NAT, and incomplete logs can cause false positives or misses. Yearless syslog is treated as one assumed year and cannot correlate across New Year. Source timelines are sorted only when timestamp types can be compared. Commands without a source address are not automatically linked to a source.
+## Philosophy
 
-## Optional AI analysis
+1. **Show the evidence.** Every finding links to the exact log lines that triggered it, explains the rule and thresholds in plain language, and names its ATT&CK technique. Nothing is a black box.
+2. **The analyst decides.** Signal never says "you were hacked". Each finding lists innocent explanations and next steps, and you mark it *confirmed*, *benign*, or *undecided* with your reasoning. The report records your judgment, not the tool's.
+3. **Be honest about blind spots.** The Coverage view shows every line no parser understood and every timestamp that can't be compared, because what a tool can't read is where attacks hide.
+4. **Private by default.** No server, no upload, no tracking. Logs stay in the tab.
+5. **Teach investigation.** Built-in training scenarios include questions to answer, including a "noisy but harmless" set for practicing how to rule out false positives.
 
-GitHub Pages is static and cannot safely store an API key. To use the AI summary, download `ai_helper.py`, set `OPENAI_API_KEY` in your shell, and run `python3 ai_helper.py` on your own computer (Python 3.9+). Set `OPENAI_MODEL` to override the default `gpt-4.1-mini`. With the helper running, open the GitHub Pages site and click **Generate AI summary** after analyzing. The local helper sends the numbered logs to OpenAI; requests can incur charges. Sanitize logs first. The helper binds to localhost, accepts only the site or local preview origins, and reads the key from the environment. Do not expose it to the network.
+## Features
 
-The app checks whether cited line numbers exist, not whether they support the AI's claims. Verify every claim and citation. A browser may block requests from a public page to a localhost service; if so, serve the project locally with `python3 -m http.server 8765 --bind 127.0.0.1` and open `http://127.0.0.1:8765`.
+| | |
+|---|---|
+| **Parsers** | OpenSSH, sudo, Linux account changes (useradd/usermod/passwd/cron), iptables/UFW firewall, Apache/Nginx Common & Combined, Windows Security events (4624/4625/4672/4688/4720/4728/4732/4740/1102 in key=value form), and JSON lines (ECS-style and flat keys) |
+| **Detections** | Password guessing, password spraying, coordinated multi-source attacks, success-after-failures, web wordlist scanning, web exploit patterns (traversal, SQLi, XSS, Log4Shell, command injection), request bursts, firewall port sweeps, high-risk sudo commands, denied sudo, account creation and privilege grants, audit log clearing |
+| **Correlation** | Per-source storylines across ATT&CK tactics. Post-compromise activity on the same host is linked to the login that preceded it, and Signal says why it linked it |
+| **Context** | Private, loopback, CGNAT, and documentation ranges are recognized, and confidence is lowered automatically for internal sources |
+| **Workspace** | Overview (storylines, activity histogram, top findings, case notes), Findings by severity, Events table with a query language, Entities ranked by risk, Coverage |
+| **Query language** | `src:203.0.113.42 user:deploy cat:auth outcome:failure -type:web "free text"`. Fields: `src` `user` `type` `cat` `outcome` `host` `parser` `status` `path` `port` `line` |
+| **Reports** | Markdown case report (summary, storylines, findings with verdicts, reasoning, and evidence, coverage, settings) and a structured JSON export |
+| **Tuning** | Every threshold is adjustable, rules can be switched off, and yearless syslog can be anchored to a year/UTC so it correlates with other sources. Settings persist locally |
+| **Keyboard** | `⌘/Ctrl+Enter` investigate · `1–5` views · `/` filter · `j`/`k` step through findings · `c`/`b`/`u` set verdict · `Esc` close |
+
+## Timestamps, honestly
+
+Events carry a *clock*. Zoned ISO 8601, web logs, epoch times, and anchored syslog are absolute. Yearless syslog and unzoned ISO are "local" and are only compared with each other. Signal never silently mixes them, so it can't build a false sequence from logs in different time zones.
+
+## Run locally
+
+It's a static site with no build step:
+
+```bash
+python3 -m http.server 8765 --bind 127.0.0.1
+```
+
+Then open <http://127.0.0.1:8765>.
+
+## Project layout
+
+```
+index.html        UI shell
+css/app.css       styles
+js/parse.js       parsers → normalized events, timestamp clocks, IP context
+js/rules.js       detection rules (data + logic), scoring, storyline correlation
+js/report.js      Markdown / JSON export
+js/samples.js     training scenarios (synthetic; documentation and private IP ranges only)
+js/app.js         workspace UI
+```
+
+## Limits
+
+Signal is a learning and triage tool, not a SIEM. Its rules are heuristics: NAT, shared hosts, missing logs, and unusual formats cause false positives and misses. A finding is a place to look, not proof of compromise.

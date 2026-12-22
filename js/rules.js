@@ -1,0 +1,293 @@
+import { ipContext } from './parse.js';
+// Signal — detection rules. Rules are plain data + a small function, so the UI
+// can show exactly what each one checks, which thresholds it used, which
+// ATT&CK technique it maps to, and what could make it a false positive.
+
+export const SEVERITY = ['info', 'low', 'medium', 'high', 'critical'];
+export const TACTIC_ORDER = ['Reconnaissance', 'Discovery', 'Credential Access', 'Initial Access', 'Execution', 'Privilege Escalation', 'Persistence', 'Defense Evasion'];
+
+export const DEFAULTS = { failThreshold: 3, windowMin: 5, sprayUsers: 3, distributedSources: 3, webBurst: 20, scan404: 8, portSweep: 5, chainHours: 24 };
+
+const SENSITIVE_PATHS = /(\/\.env\b|\/\.git\/|wp-login\.php|xmlrpc\.php|phpmyadmin|\/admin\b|\/\.aws\/|\/server-status|\/actuator|\/cgi-bin\/|\/etc\/passwd|\/\.ssh\/|\/config\.(?:php|json|yml)|\/backup|\.sql\b|\/shell|\/vendor\/phpunit)/i;
+const ATTACK_PATTERNS = /(\.\.\/|\.\.%2f|%2e%2e|union(?:\s|%20|\+)+select|<script|%3cscript|\bor\s*1=1|'\s*or\s*'|\$\{jndi:|;\s*(?:cat|wget|curl)\b|\bexec\(|base64_decode)/i;
+const RISKY_COMMANDS = [
+  [/\b(?:ba|z|da)?sh\b(?:\s+-i)?\s*$|\/bin\/(?:ba)?sh\b|\bsu\s*(?:-|root)?\s*$/, 'opens a root shell'],
+  [/\b(?:wget|curl)\b.*\|\s*(?:ba)?sh|\b(?:wget|curl)\b.*https?:/, 'downloads remote content'],
+  [/\b(?:nc|ncat|netcat|socat)\b/, 'starts a network listener or relay'],
+  [/\buseradd\b|\badduser\b|\busermod\b.*-aG?\s*(?:sudo|wheel|root)/, 'creates or elevates an account'],
+  [/\/etc\/(?:shadow|sudoers)|\bvisudo\b|\bpasswd\b/, 'touches credential or sudo configuration'],
+  [/\bchmod\b.*(?:777|\+s|u\+s)/, 'sets world-writable or setuid permissions'],
+  [/\bbase64\b.*-d|\bpython\d?\s+-c|\bperl\s+-e/, 'runs encoded or inline code'],
+  [/\bhistory\s+-c|\/var\/log\/.*(?:rm|>)|\brm\b.*\/var\/log|\bshred\b|unset\s+HISTFILE/, 'erases logs or history'],
+  [/\bcrontab\b(?!\s+-l)|\/etc\/cron|systemctl\s+enable/, 'creates persistence']
+];
+
+/** Sliding window over time-sorted events; returns the first cluster that satisfies test(). */
+function slide(events, ms, test) {
+  const byClock = {};
+  for (const e of events) if (e.time) (byClock[e.time.clock] ??= []).push(e);
+  let best = null;
+  for (const list of Object.values(byClock)) {
+    list.sort((a, b) => a.time.time - b.time.time);
+    let j = 0;
+    for (let i = 0; i < list.length; i++) {
+      if (j < i) j = i;
+      while (j + 1 < list.length && list[j + 1].time.time - list[i].time.time <= ms) j++;
+      const cluster = list.slice(i, j + 1);
+      if (test(cluster) && (!best || cluster.length > best.length)) best = cluster;
+    }
+  }
+  return best;
+}
+const group = (arr, key) => arr.reduce((m, e) => { const k = key(e); if (k) (m[k] ??= []).push(e); return m; }, Object.create(null));
+const uniq = arr => [...new Set(arr.filter(Boolean))];
+const span = evs => { const t = evs.filter(e => e.time).map(e => e.time.time); return t.length ? Math.max(...t) - Math.min(...t) : 0; };
+export const fmtSpan = ms => ms < 60000 ? `${Math.round(ms / 1000)}s` : ms < 3600000 ? `${Math.round(ms / 60000)} min` : `${(ms / 3600000).toFixed(1)} h`;
+
+export const RULES = [
+  {
+    id: 'brute-force', name: 'Password guessing', severity: 2, entity: 'src',
+    attack: { id: 'T1110.001', name: 'Brute Force: Password Guessing', tactic: 'Credential Access' },
+    logic: c => `≥ ${c.failThreshold} failed logins from one source within ${c.windowMin} min`,
+    benign: ['A user or script with an outdated saved password', 'A monitoring check with expired credentials', 'Shared NAT address combining several users'],
+    next: ['Check whether any login from this source later succeeded', 'Look up the source address owner and reputation', 'Consider rate limiting, fail2ban, or key-only SSH'],
+    run(evs, c) {
+      const out = [];
+      for (const [src, items] of Object.entries(group(evs.filter(e => e.category === 'auth' && e.outcome === 'failure'), e => e.src))) {
+        const cl = slide(items, c.windowMin * 60000, x => x.length >= c.failThreshold);
+        if (cl) out.push({ key: src, title: `Password guessing from ${src}`, evidence: cl,
+          summary: `${cl.length} failed logins in ${fmtSpan(span(cl))} against ${uniq(cl.map(e => e.user)).length} account(s): ${uniq(cl.map(e => e.user)).slice(0, 5).join(', ')}.`,
+          confidence: cl.length >= c.failThreshold * 3 ? 'high' : 'medium', severityBoost: cl.length >= 20 ? 1 : 0 });
+      }
+      return out;
+    }
+  },
+  {
+    id: 'spray', name: 'Password spraying', severity: 3, entity: 'src',
+    attack: { id: 'T1110.003', name: 'Brute Force: Password Spraying', tactic: 'Credential Access' },
+    logic: c => `one source fails against ≥ ${c.sprayUsers} different accounts within ${c.windowMin} min`,
+    benign: ['A jump host or VPN concentrator shared by many people', 'An admin testing several accounts'],
+    next: ['List every account the source tried; check for any that exist and succeeded', 'Block or rate-limit the source'],
+    run(evs, c) {
+      const out = [];
+      for (const [src, items] of Object.entries(group(evs.filter(e => e.category === 'auth' && e.outcome === 'failure' && e.user), e => e.src))) {
+        const cl = slide(items, c.windowMin * 60000, x => uniq(x.map(e => e.user)).length >= c.sprayUsers);
+        if (cl) out.push({ key: src, title: `Password spraying from ${src}`, evidence: cl,
+          summary: `${uniq(cl.map(e => e.user)).length} distinct accounts tried in ${fmtSpan(span(cl))}; ${cl.filter(e => e.fields?.invalidUser).length} attempts used accounts that do not exist.`,
+          confidence: uniq(cl.map(e => e.user)).length >= c.sprayUsers * 2 ? 'high' : 'medium' });
+      }
+      return out;
+    }
+  },
+  {
+    id: 'distributed', name: 'Distributed attack on one account', severity: 3, entity: 'user',
+    attack: { id: 'T1110', name: 'Brute Force', tactic: 'Credential Access' },
+    logic: c => `≥ ${c.distributedSources} different sources fail against one account within ${c.windowMin} min`,
+    benign: ['A user roaming between networks (mobile, VPN, office)', 'A service account used from several servers with a stale password'],
+    next: ['Check the account for successful logins near this window', 'Force a password reset and enable MFA'],
+    run(evs, c) {
+      const out = [];
+      for (const [user, items] of Object.entries(group(evs.filter(e => e.category === 'auth' && e.outcome === 'failure' && e.src), e => e.user))) {
+        const cl = slide(items, c.windowMin * 60000, x => uniq(x.map(e => e.src)).length >= c.distributedSources);
+        if (cl) out.push({ key: user, users: [user], srcs: uniq(cl.map(e => e.src)).sort(), evidence: cl });
+      }
+      // one campaign hitting many accounts from the same sources becomes one finding
+      const merged = {};
+      for (const h of out) { const k = h.srcs.join(','); if (merged[k]) { merged[k].users.push(...h.users); merged[k].evidence.push(...h.evidence); } else merged[k] = h; }
+      return Object.values(merged).map(h => ({ key: h.users.length > 1 ? h.srcs.join(',') : h.key, evidence: h.evidence, confidence: h.users.length > 1 ? 'high' : 'medium',
+        title: h.users.length > 1 ? `Coordinated attack: ${h.srcs.length} sources × ${h.users.length} accounts` : `Account "${h.key}" targeted from ${h.srcs.length} sources`,
+        summary: `${h.evidence.length} failures from ${h.srcs.join(', ')} against ${h.users.slice(0, 6).join(', ')}${h.users.length > 6 ? ` and ${h.users.length - 6} more` : ''}.` }));
+    }
+  },
+  {
+    id: 'success-after-fail', name: 'Login succeeded after guessing', severity: 4, entity: 'src',
+    attack: { id: 'T1078', name: 'Valid Accounts', tactic: 'Initial Access' },
+    logic: c => `a successful login from a source within ${c.windowMin} min after it reached ${c.failThreshold} failures`,
+    benign: ['The real user finally typed the right password', 'A script retried with corrected credentials'],
+    next: ['Treat the account as possibly compromised until verified with its owner', 'Review everything this account and source did afterward', 'Rotate the credential and check for added keys in ~/.ssh/authorized_keys'],
+    run(evs, c) {
+      const out = []; const ms = c.windowMin * 60000;
+      for (const [src, items] of Object.entries(group(evs.filter(e => e.category === 'auth' && e.time), e => e.src))) {
+        const fails = items.filter(e => e.outcome === 'failure').sort((a, b) => a.time.time - b.time.time);
+        const wins = items.filter(e => e.outcome === 'success' && e.type === 'Successful login');
+        for (const w of wins) {
+          const prior = fails.filter(f => f.time.clock === w.time.clock && f.time.time <= w.time.time && w.time.time - f.time.time <= ms);
+          if (prior.length >= c.failThreshold) {
+            const sameUser = prior.some(f => f.user === w.user);
+            out.push({ key: src, title: `Login as "${w.user}" succeeded after ${prior.length} failures from ${src}`, evidence: [...prior, w],
+              summary: `${prior.length} failures then a ${w.fields?.method ? w.fields.method + ' ' : ''}success ${fmtSpan(w.time.time - prior[prior.length - 1].time.time)} later${sameUser ? ' for an account that had also failed' : ' for a different account than those that failed'}.`,
+              confidence: sameUser ? 'high' : 'medium' });
+            break;
+          }
+        }
+      }
+      return out;
+    }
+  },
+  {
+    id: 'web-scan', name: 'Web vulnerability scanning', severity: 2, entity: 'src',
+    attack: { id: 'T1595.003', name: 'Active Scanning: Wordlist Scanning', tactic: 'Reconnaissance' },
+    logic: c => `a source requests ≥ ${c.scan404} distinct missing paths or any known-sensitive path`,
+    benign: ['A broken link crawler or SEO tool', 'Your own vulnerability scanner'],
+    next: ['Check whether any probed path returned 200', 'Block the source at the WAF or CDN'],
+    run(evs, c) {
+      const out = [];
+      for (const [src, items] of Object.entries(group(evs.filter(e => e.category === 'web'), e => e.src))) {
+        const misses = items.filter(e => e.fields?.status === 404);
+        const sensitive = items.filter(e => SENSITIVE_PATHS.test(e.fields?.path || ''));
+        const distinct = uniq(misses.map(e => e.fields.path));
+        if (distinct.length >= c.scan404 || sensitive.length) {
+          const hits = sensitive.filter(e => e.fields.status < 400);
+          out.push({ key: src, title: `Web scanning from ${src}`, evidence: uniq([...sensitive, ...misses]).sort((a, b) => a.n - b.n),
+            summary: `${distinct.length} distinct missing paths, ${sensitive.length} requests for sensitive paths${hits.length ? `; ${hits.length} sensitive path(s) answered with success: ${uniq(hits.map(e => e.fields.path)).slice(0, 3).join(', ')}` : ''}.`,
+            confidence: sensitive.length >= 3 || distinct.length >= c.scan404 * 2 ? 'high' : 'medium', severityBoost: hits.length ? 1 : 0 });
+        }
+      }
+      return out;
+    }
+  },
+  {
+    id: 'web-exploit', name: 'Exploit attempt in web request', severity: 3, entity: 'src',
+    attack: { id: 'T1190', name: 'Exploit Public-Facing Application', tactic: 'Initial Access' },
+    logic: () => 'request path contains traversal, SQL injection, XSS, Log4Shell, or command-injection patterns',
+    benign: ['Security testing you authorized', 'Unusual but legitimate query strings (rare)'],
+    next: ['Check response codes and sizes: a 200 with a large body deserves a closer look', 'Review application logs for errors at the same time'],
+    run(evs) {
+      const out = [];
+      for (const [src, items] of Object.entries(group(evs.filter(e => e.category === 'web' && ATTACK_PATTERNS.test(decodeSafe(e.fields?.path || ''))), e => e.src))) {
+        const ok = items.filter(e => e.fields.status < 400);
+        out.push({ key: src, title: `Exploit attempts from ${src}`, evidence: items,
+          summary: `${items.length} request(s) with attack patterns; ${ok.length} returned a success status.`, confidence: 'high', severityBoost: ok.length ? 1 : 0 });
+      }
+      return out;
+    }
+  },
+  {
+    id: 'web-burst', name: 'High request rate', severity: 1, entity: 'src',
+    attack: { id: 'T1595', name: 'Active Scanning', tactic: 'Reconnaissance' },
+    logic: c => `≥ ${c.webBurst} web requests from one source within ${c.windowMin} min`,
+    benign: ['Busy legitimate client, API integration, or CDN edge', 'Search engine crawler'],
+    next: ['Compare against normal traffic for this source', 'Review status codes and user agent'],
+    run(evs, c) {
+      const out = [];
+      for (const [src, items] of Object.entries(group(evs.filter(e => e.category === 'web'), e => e.src))) {
+        const cl = slide(items, c.windowMin * 60000, x => x.length >= c.webBurst);
+        if (cl) out.push({ key: src, title: `Request burst from ${src}`, evidence: cl, summary: `${cl.length} requests in ${fmtSpan(span(cl))}.`, confidence: 'low' });
+      }
+      return out;
+    }
+  },
+  {
+    id: 'port-sweep', name: 'Port sweep blocked by firewall', severity: 2, entity: 'src',
+    attack: { id: 'T1046', name: 'Network Service Discovery', tactic: 'Discovery' },
+    logic: c => `firewall denies one source on ≥ ${c.portSweep} distinct destination ports within ${c.windowMin * 6} min`,
+    benign: ['Internet background noise (very common)', 'A misconfigured internal service'],
+    next: ['Check whether the source later reached an allowed service', 'No action is usually needed for blocked internet noise'],
+    run(evs, c) {
+      const out = [];
+      for (const [src, items] of Object.entries(group(evs.filter(e => e.type === 'Firewall deny'), e => e.src))) {
+        const cl = slide(items, c.windowMin * 6 * 60000, x => uniq(x.map(e => e.fields?.dport)).length >= c.portSweep);
+        if (cl) out.push({ key: src, title: `Port sweep from ${src}`, evidence: cl,
+          summary: `${uniq(cl.map(e => e.fields?.dport)).length} ports probed (${uniq(cl.map(e => e.fields?.dport)).sort((a, b) => a - b).slice(0, 10).join(', ')}) in ${fmtSpan(span(cl))}.`, confidence: 'high' });
+      }
+      return out;
+    }
+  },
+  {
+    id: 'risky-sudo', name: 'High-risk privileged command', severity: 3, entity: 'user',
+    attack: { id: 'T1548.003', name: 'Abuse Elevation Control: Sudo', tactic: 'Privilege Escalation' },
+    logic: () => 'sudo or process command matches a high-risk pattern (root shell, download, listener, account or log tampering)',
+    benign: ['Routine administration by an authorized admin', 'Configuration management (Ansible, Puppet) running as root'],
+    next: ['Confirm with the user that they ran the command', 'Correlate with the login that started the session'],
+    run(evs) {
+      const out = [];
+      for (const [user, items] of Object.entries(group(evs.filter(e => (e.category === 'priv' || e.category === 'process') && e.fields?.command), e => e.user || e.host || 'unknown'))) {
+        const risky = items.map(e => ({ e, why: RISKY_COMMANDS.find(([re]) => re.test(e.fields.command))?.[1] })).filter(x => x.why);
+        if (risky.length) out.push({ key: user, title: `High-risk commands by ${user}`, evidence: risky.map(x => x.e),
+          summary: risky.slice(0, 4).map(x => `"${x.e.fields.command.slice(0, 60)}" ${x.why}`).join('; ') + (risky.length > 4 ? ` (+${risky.length - 4} more)` : '') + '.',
+          confidence: 'medium', severityBoost: risky.some(x => /erases|listener/.test(x.why)) ? 1 : 0 });
+      }
+      return out;
+    }
+  },
+  {
+    id: 'priv-denied', name: 'Privilege escalation denied', severity: 2, entity: 'user',
+    attack: { id: 'T1548.003', name: 'Abuse Elevation Control: Sudo', tactic: 'Privilege Escalation' },
+    logic: () => 'sudo refused a command (wrong password or not in sudoers)',
+    benign: ['A typo in the sudo password', 'A new user who has not been granted sudo yet'],
+    next: ['Confirm the attempt with the user', 'Check what account the session logged in as and from where'],
+    run(evs) {
+      return Object.entries(group(evs.filter(e => e.type === 'Privilege denied'), e => e.user)).map(([user, items]) => ({ key: user, title: `sudo denied for ${user}`, evidence: items, summary: `${items.length} denied sudo attempt(s).`, confidence: 'medium' }));
+    }
+  },
+  {
+    id: 'account-change', name: 'Account created or elevated', severity: 3, entity: 'user',
+    attack: { id: 'T1136', name: 'Create Account', tactic: 'Persistence' },
+    logic: () => 'a new account was created, added to a group, or had its password changed',
+    benign: ['Onboarding of a new employee or service', 'Planned administrative change'],
+    next: ['Check for a matching change ticket', 'Disable the account if nobody can explain it'],
+    run(evs) {
+      return Object.entries(group(evs.filter(e => e.category === 'account'), e => e.user)).map(([user, items]) => ({ key: user, title: `Account changes for "${user}"`, evidence: items,
+        summary: uniq(items.map(e => e.type + (e.fields?.group ? ` (${e.fields.group})` : ''))).join(', ') + '.', confidence: 'medium',
+        severityBoost: items.some(e => /sudo|wheel|admin|root/i.test(e.fields?.group || '')) ? 1 : 0 }));
+    }
+  },
+  {
+    id: 'log-cleared', name: 'Audit log cleared', severity: 4, entity: 'user',
+    attack: { id: 'T1070.001', name: 'Indicator Removal: Clear Windows Event Logs', tactic: 'Defense Evasion' },
+    logic: () => 'Windows event 1102 (security log cleared)',
+    benign: ['Rare, documented maintenance'], next: ['Recover logs from a central collector', 'Treat the host as suspicious'],
+    run(evs) { return Object.entries(group(evs.filter(e => e.type === 'Audit log cleared'), e => e.user || e.host || 'unknown')).map(([k, items]) => ({ key: k, title: `Security log cleared (${k})`, evidence: items, summary: `${items.length} log-clear event(s).`, confidence: 'high' })); }
+  }
+];
+
+function decodeSafe(s) { try { return decodeURIComponent(s); } catch { return s; } }
+
+/**
+ * Correlation: tie findings into per-source "storylines" ordered by ATT&CK
+ * tactic. A source that progresses through more stages is ranked higher.
+ */
+export function buildStorylines(findings, events, cfg) {
+  const bySrc = {};
+  for (const f of findings) {
+    const srcs = f.rule.entity === 'src' ? [f.key] : uniq(f.evidence.map(e => e.src));
+    for (const s of srcs) (bySrc[s] ??= []).push(f);
+  }
+  // After a likely compromise (success-after-fail), user-level findings on the same host within
+  // chainHours that are not tied to any other source join that source's storyline.
+  for (const comp of findings.filter(f => f.rule.id === 'success-after-fail')) {
+    const win = comp.evidence[comp.evidence.length - 1]; if (!win.time) continue;
+    for (const f of findings) {
+      if (f.rule.entity !== 'user' || bySrc[comp.key]?.includes(f)) continue;
+      const foreign = f.evidence.some(e => e.src && e.src !== comp.key);
+      const linked = f.evidence.some(e => e.time && e.time.clock === win.time.clock && e.time.time >= win.time.time && e.time.time - win.time.time <= cfg.chainHours * 3600000 && (!e.host || !win.host || e.host === win.host));
+      const cmds = events.filter(e => e.user === win.user && e.fields?.command).map(e => e.fields.command);
+      const tied = f.evidence.some(e => e.user === win.user || e.raw.includes(win.user)) || cmds.some(c => c.includes(f.key));
+      if (!foreign && linked && tied) { (bySrc[comp.key] ??= []).push(f); f.linkedVia = `followed the ${win.user} login from ${comp.key}`; }
+    }
+  }
+  return Object.entries(bySrc).map(([src, fs]) => {
+    const stages = uniq(fs.map(f => f.rule.attack.tactic)).sort((a, b) => TACTIC_ORDER.indexOf(a) - TACTIC_ORDER.indexOf(b));
+    const score = fs.reduce((s, f) => s + f.score, 0) + stages.length * 10;
+    return { src, findings: fs.sort((a, b) => a.first - b.first || TACTIC_ORDER.indexOf(a.rule.attack.tactic) - TACTIC_ORDER.indexOf(b.rule.attack.tactic)), stages, score };
+  }).filter(s => s.stages.length >= 2).sort((a, b) => b.score - a.score);
+}
+
+export function runRules(events, cfg, enabled = null) {
+  const findings = [];
+  for (const rule of RULES) {
+    if (enabled && enabled[rule.id] === false) continue;
+    for (const hit of rule.run(events, cfg)) {
+      const sev = Math.min(4, rule.severity + (hit.severityBoost || 0));
+      const ev = [...new Map(hit.evidence.map(e => [e.n, e])).values()].sort((a, b) => a.n - b.n);
+      const times = ev.filter(e => e.time).map(e => e.time.time);
+      let confidence = hit.confidence, context = null;
+      if (rule.entity === 'src' && ['private', 'loopback', 'link-local'].includes(ipContext(hit.key))) {
+        confidence = { high: 'medium', medium: 'low', low: 'low' }[confidence]; context = `Source is a ${ipContext(hit.key)} address: often an internal system, so confidence was lowered.`;
+      }
+      findings.push({ id: `${rule.id}:${hit.key}`, rule, key: hit.key, title: hit.title, summary: hit.summary, evidence: ev, confidence, context,
+        severity: sev, score: [1, 4, 10, 25, 50][sev] * ({ low: .6, medium: 1, high: 1.3 }[confidence] || 1), first: times.length ? Math.min(...times) : Infinity, last: times.length ? Math.max(...times) : -Infinity });
+    }
+  }
+  return findings.sort((a, b) => b.severity - a.severity || b.score - a.score);
+}

@@ -1,0 +1,188 @@
+// Signal — log parsing. Every parser turns one raw line into a normalized event
+// or returns null. Nothing is guessed silently: each event records the parser
+// that produced it and how its timestamp should be trusted.
+
+export const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const IPV4 = '(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)(?:\\.(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)){3}';
+const IPV6 = '(?:[0-9a-fA-F]{1,4}:){2,7}[0-9a-fA-F]{0,4}|::1';
+export const IP_RE = new RegExp(`\\b(?:${IPV4})\\b|(?:${IPV6})`);
+
+/**
+ * Timestamps carry a "clock". Events are only compared when their clocks match:
+ *  - "abs"   absolute instant (ISO 8601 with zone, web logs, epoch, Windows UTC)
+ *  - "local" yearless syslog: month/day/time in an unknown year and zone
+ * If the analyst anchors syslog to a year and UTC, "local" becomes "abs".
+ */
+export function parseTimestamp(text, cfg = {}) {
+  let m = text.match(/^\s*(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(Z|[+-]\d{2}:?\d{2})?)/);
+  if (m) {
+    const zoned = Boolean(m[2]);
+    const t = Date.parse(m[1].replace(' ', 'T') + (zoned ? '' : 'Z'));
+    if (Number.isFinite(t)) return { time: t, clock: zoned ? 'abs' : 'local', len: m[0].length, label: zoned ? 'ISO 8601' : 'ISO 8601 (no zone)' };
+  }
+  m = text.match(/^\s*(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})\b/);
+  if (m) {
+    const month = MONTHS.indexOf(m[1]); const [d, h, mi, s] = m.slice(2).map(Number);
+    const anchored = Number.isInteger(cfg.syslogYear);
+    const t = Date.UTC(anchored ? cfg.syslogYear : 2000, month, d, h, mi, s);
+    const dt = new Date(t);
+    if (dt.getUTCMonth() !== month || dt.getUTCDate() !== d || h > 23 || mi > 59 || s > 59) return null;
+    return { time: t, clock: anchored ? 'abs' : 'local', len: m[0].length, label: anchored ? `syslog (anchored ${cfg.syslogYear} UTC)` : 'syslog (no year/zone)' };
+  }
+  m = text.match(/^\s*(\d{10})(?:\.(\d{1,6}))?\b/);
+  if (m) return { time: Number(m[1]) * 1000 + Math.floor(Number('0.' + (m[2] || '0')) * 1000), clock: 'abs', len: m[0].length, label: 'Unix epoch' };
+  return null;
+}
+
+function webTime(s) {
+  const m = s.match(/^(\d{2})\/(\w{3})\/(\d{4}):(\d{2}):(\d{2}):(\d{2}) ([+-])(\d{2})(\d{2})$/);
+  if (!m) return null;
+  const mon = MONTHS.indexOf(m[2]); if (mon < 0) return null;
+  const off = (m[7] === '-' ? -1 : 1) * (Number(m[8]) * 60 + Number(m[9]));
+  return { time: Date.UTC(+m[3], mon, +m[1], +m[4], +m[5], +m[6]) - off * 60000, clock: 'abs', label: 'web access (zoned)' };
+}
+
+function kv(text) {
+  const out = {};
+  for (const m of text.matchAll(/([A-Za-z_][\w.]*)=("([^"]*)"|'([^']*)'|[^\s,;]*)/g)) out[m[1].toLowerCase()] = m[3] ?? m[4] ?? m[2];
+  return out;
+}
+
+const pick = (o, ...keys) => { for (const k of keys) { const v = o[k.toLowerCase()]; if (v !== undefined && v !== '' && v !== '-') return v; } };
+
+// ---------- parsers (order matters: most specific first) ----------
+const parsers = [
+  {
+    id: 'json', name: 'JSON lines',
+    parse(line, ts, cfg) {
+      const t = line.trim(); if (!t.startsWith('{')) return null;
+      let o; try { o = JSON.parse(t); } catch { return null; }
+      const flat = {}; const walk = (v, p) => { if (v && typeof v === 'object' && !Array.isArray(v)) for (const k in v) walk(v[k], p ? `${p}.${k}` : k); else flat[p.toLowerCase()] = v; }; walk(o, '');
+      const tsv = pick(flat, 'timestamp', '@timestamp', 'time', 'ts', 'eventtime', 'date');
+      let time = null;
+      if (typeof tsv === 'number') time = { time: tsv > 1e12 ? tsv : tsv * 1000, clock: 'abs', label: 'JSON epoch' };
+      else if (typeof tsv === 'string') time = parseTimestamp(tsv, cfg);
+      const action = String(pick(flat, 'event.action', 'action', 'event', 'eventname', 'type', 'message', 'msg') ?? '').toLowerCase();
+      const outcomeRaw = String(pick(flat, 'event.outcome', 'outcome', 'result', 'status') ?? '').toLowerCase();
+      const outcome = /fail|deny|denied|error|reject|invalid/.test(outcomeRaw + ' ' + action) ? 'failure' : /success|ok|accept|allow|pass/.test(outcomeRaw + ' ' + action) ? 'success' : null;
+      const src = pick(flat, 'source.ip', 'src_ip', 'srcip', 'src', 'client_ip', 'clientip', 'ip', 'remote_addr', 'sourceipaddress');
+      const user = pick(flat, 'user.name', 'user', 'username', 'usr', 'account', 'useridentity.username');
+      let type = 'Other', category = 'system';
+      if (/login|logon|auth|signin|sign-in|ssh/.test(action)) { category = 'auth'; type = outcome === 'failure' ? 'Failed login' : outcome === 'success' ? 'Successful login' : 'Authentication'; }
+      else if (/request|http|get|post/.test(action) || pick(flat, 'http.request.method', 'method')) { category = 'web'; type = 'Web request'; }
+      else if (/deny|drop|block|firewall/.test(action)) { category = 'network'; type = 'Firewall deny'; }
+      else if (/sudo|privilege|elevat/.test(action)) { category = 'priv'; type = 'Privileged command'; }
+      else if (/user.?creat|account.?creat|useradd/.test(action)) { category = 'account'; type = 'Account created'; }
+      return { time, type, category, outcome, src: src && String(src), user: user && String(user), fields: { action, path: pick(flat, 'url.path', 'path', 'uri', 'url'), status: Number(pick(flat, 'http.response.status_code', 'status_code', 'status')) || undefined, method: pick(flat, 'http.request.method', 'method'), dport: Number(pick(flat, 'destination.port', 'dst_port', 'dpt', 'dport')) || undefined } };
+    }
+  },
+  {
+    id: 'web', name: 'Web access (Common/Combined)',
+    parse(line) {
+      const m = line.match(/^(\S+) \S+ (\S+) \[([^\]]+)\] "(\S+) (\S+)(?: (HTTP\/[\d.]+))?" (\d{3}) (\S+)(?: "([^"]*)" "([^"]*)")?/);
+      if (!m) return null;
+      return { time: webTime(m[3]), type: 'Web request', category: 'web', outcome: Number(m[7]) >= 400 ? 'failure' : 'success', src: m[1], user: m[2] !== '-' ? m[2] : undefined,
+        fields: { method: m[4], path: m[5], status: Number(m[7]), bytes: m[8] === '-' ? 0 : Number(m[8]), referrer: m[9], agent: m[10] } };
+    }
+  },
+  {
+    id: 'windows', name: 'Windows Security (key=value)',
+    parse(line) {
+      if (!/\bEvent(?:ID|Code)\s*[=:]\s*\d{4}\b/i.test(line)) return null;
+      const f = kv(line.replace(/\bEvent(?:ID|Code)\s*:\s*/i, 'EventID='));
+      const id = Number(pick(f, 'eventid', 'eventcode'));
+      const user = pick(f, 'targetusername', 'account_name', 'accountname', 'user', 'subjectusername');
+      const src = pick(f, 'ipaddress', 'source_network_address', 'sourcenetworkaddress', 'src');
+      const map = {
+        4624: ['Successful login', 'auth', 'success'], 4625: ['Failed login', 'auth', 'failure'],
+        4672: ['Special privileges assigned', 'priv', null], 4720: ['Account created', 'account', null],
+        4728: ['Added to privileged group', 'account', null], 4732: ['Added to privileged group', 'account', null],
+        4740: ['Account locked out', 'auth', 'failure'], 1102: ['Audit log cleared', 'defense', null], 4688: ['Process created', 'process', null]
+      }[id];
+      if (!map) return null;
+      return { type: map[0], category: map[1], outcome: map[2], src: src && !/^(::1|127\.0\.0\.1|-)$/.test(src) ? src : undefined, user, fields: { eventId: id, logonType: pick(f, 'logontype'), process: pick(f, 'newprocessname', 'processname'), command: pick(f, 'commandline'), group: pick(f, 'groupname', 'targetgroup') } };
+    }
+  },
+  {
+    id: 'firewall', name: 'Firewall (iptables / key=value)',
+    parse(line) {
+      if (!/\bSRC=\S+/.test(line)) return null;
+      const f = kv(line);
+      const denied = /\b(DROP|REJECT|DENY|BLOCK)(ED)?\b/i.test(line);
+      const allowed = /\b(ACCEPT|ALLOW)(ED)?\b/i.test(line);
+      if (!denied && !allowed) return null;
+      return { type: denied ? 'Firewall deny' : 'Firewall allow', category: 'network', outcome: denied ? 'failure' : 'success', src: f.src,
+        fields: { dst: f.dst, dport: Number(f.dpt) || undefined, proto: f.proto } };
+    }
+  },
+  {
+    id: 'sshd', name: 'OpenSSH (sshd)',
+    parse(line) {
+      if (!/\bsshd(?:\[\d+\])?:/.test(line)) return null;
+      let m = line.match(/Failed (password|publickey|keyboard-interactive\S*) for (invalid user )?(\S+) from (\S+)/);
+      if (m) return { type: 'Failed login', category: 'auth', outcome: 'failure', src: m[4], user: m[3], fields: { method: m[1], invalidUser: Boolean(m[2]) } };
+      m = line.match(/Accepted (password|publickey|keyboard-interactive\S*) for (\S+) from (\S+)/);
+      if (m) return { type: 'Successful login', category: 'auth', outcome: 'success', src: m[3], user: m[2], fields: { method: m[1] } };
+      m = line.match(/Invalid user (\S*) from (\S+)/);
+      if (m) return { type: 'Invalid user', category: 'auth', outcome: 'failure', src: m[2], user: m[1] || undefined, fields: { invalidUser: true } };
+      m = line.match(/Disconnected from (?:authenticating |invalid )?user (\S+) (\S+)/) || line.match(/Connection closed by (?:authenticating |invalid )?user (\S+) (\S+)/);
+      if (m) return { type: 'Session closed', category: 'auth', outcome: null, src: m[2], user: m[1], fields: {} };
+      return null;
+    }
+  },
+  {
+    id: 'sudo', name: 'sudo',
+    parse(line) {
+      if (!/\bsudo(?:\[\d+\])?:/.test(line)) return null;
+      const m = line.match(/sudo(?:\[\d+\])?:\s*(\S+)\s*:/);
+      if (!m || !/COMMAND=|incorrect password|NOT in sudoers/.test(line)) return null;
+      const failed = /incorrect password|not allowed|NOT in sudoers/i.test(line);
+      return { type: failed ? 'Privilege denied' : 'Privileged command', category: 'priv', outcome: failed ? 'failure' : 'success', user: m[1],
+        fields: { runAs: line.match(/USER=(\S+)/)?.[1], command: line.match(/COMMAND=(.*)$/)?.[1]?.trim() } };
+    }
+  },
+  {
+    id: 'accounts', name: 'Linux account changes',
+    parse(line) {
+      let m = line.match(/\buseradd(?:\[\d+\])?:\s*new user: name=([^,\s]+)/);
+      if (m) return { type: 'Account created', category: 'account', user: m[1], fields: {} };
+      m = line.match(/\busermod(?:\[\d+\])?:\s*add '([^']+)' to (?:shadow )?group '([^']+)'/);
+      if (m) return { type: 'Added to privileged group', category: 'account', user: m[1], fields: { group: m[2] } };
+      m = line.match(/\bpasswd(?:\[\d+\])?:.*password changed for (\S+)/);
+      if (m) return { type: 'Password changed', category: 'account', user: m[1], fields: {} };
+      m = line.match(/\bCRON(?:\[\d+\])?:\s*\((\S+)\) CMD \((.*)\)/);
+      if (m) return { type: 'Scheduled task ran', category: 'process', user: m[1], fields: { command: m[2] } };
+      return null;
+    }
+  }
+];
+
+export const PARSERS = parsers.map(({ id, name }) => ({ id, name }));
+
+/** Parse all text. Returns { events, unparsed, lines } — nothing is dropped silently. */
+export function parseLogs(text, cfg = {}) {
+  const lines = text.split(/\r?\n/).map((raw, i) => ({ n: i + 1, raw })).filter(l => l.raw.trim());
+  const events = [], unparsed = [];
+  for (const l of lines) {
+    const ts = parseTimestamp(l.raw, cfg);
+    let ev = null, parser = null;
+    for (const p of parsers) { ev = p.parse(l.raw, ts, cfg); if (ev) { parser = p; break; } }
+    if (!ev) { unparsed.push(l); continue; }
+    const time = ev.time !== undefined && ev.time !== null ? ev.time : ts;
+    const host = ts?.len ? (l.raw.slice(ts.len).trim().match(/^([A-Za-z][\w.-]*)\s+(?!\S*=)/)?.[1]) : undefined;
+    events.push({ n: l.n, raw: l.raw, parser: parser.id, host, ...ev, time: time ? { time: time.time, clock: time.clock, label: time.label } : null, id: `e${l.n}` });
+  }
+  return { events, unparsed, lines };
+}
+
+// ---------- address context ----------
+export function ipContext(ip) {
+  if (!ip || !/^\d+\.\d+\.\d+\.\d+$/.test(ip)) return ip && ip.includes(':') ? (ip === '::1' ? 'loopback' : /^f[cd]/i.test(ip) ? 'private' : /^fe80/i.test(ip) ? 'link-local' : 'public') : 'unknown';
+  const [a, b, c] = ip.split('.').map(Number);
+  if (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)) return 'private';
+  if (a === 127) return 'loopback';
+  if (a === 169 && b === 254) return 'link-local';
+  if (a === 100 && b >= 64 && b <= 127) return 'CGNAT';
+  if ((a === 192 && b === 0 && c === 2) || (a === 198 && b === 51 && c === 100) || (a === 203 && b === 0 && c === 113)) return 'documentation';
+  return 'public';
+}

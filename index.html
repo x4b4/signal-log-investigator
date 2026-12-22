@@ -1,7 +1,115 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Signal — Log Investigator</title><link rel="stylesheet" href="signal-v5.css"></head><body>
-<header><div class="header-inner"><a class="brand" href="#">✳ <span>Signal</span></a><span class="header-note">Security log investigator</span><a class="github" href="https://github.com/x4b4/signal-log-investigator">GitHub</a></div></header>
-<main><section class="intro"><h1>Make sense of your logs.</h1><p>Investigate authentication, web, and firewall activity.</p></section>
-<div class="workspace"><section class="panel input"><div class="panelhead"><div><h2>1. Add logs</h2><p>Paste a log or upload a text file.</p></div></div><div class="input-tools"><button class="secondary" id="sample">Load sample</button><label class="secondary uploadbutton">Upload file<input id="file" type="file" accept=".log,.txt,text/plain" class="file-input"></label><button class="subtle" id="clear">Clear</button></div><label class="fieldlabel" for="logs">Log entries <span id="count">0 lines</span></label><textarea id="logs" spellcheck="false" placeholder="Paste your log entries here..."></textarea><div class="actions"><button id="analyze" class="primary">Analyze logs</button><span class="privacy">Processed in your browser</span></div><details class="advanced"><summary>Advanced settings <span class="sr-only">Default: 3 failures in 5 minutes</span></summary><div class="settings"><label for="threshold">Flag a source after</label><input id="threshold" type="number" min="2" max="100" value="3"><span>failed logins within</span><label class="sr-only" for="window">Time window in minutes</label><input id="window" type="number" min="1" max="1440" value="5"><span>minutes</span></div><p>These defaults are fixed rules. Adjust them for your environment.</p></details></section>
-<section class="panel results"><div class="panelhead result-head"><div><h2>2. Review findings</h2><p id="status" role="status">Run an analysis to get started.</p></div><button id="download" class="secondary" hidden>Download report</button></div><div id="empty" class="empty"><div class="empty-icon">⌕</div><h3>Your findings will appear here</h3><p>Load the sample and select Analyze logs.</p></div><div id="report" hidden><div class="metrics" id="metrics"></div><div id="coverage"></div><section class="investigate"><h3>Investigate a source</h3><label for="source">Source address</label> <select id="source"><option value="">Choose a source</option></select><div id="sourceView"></div></section><div class="sectiontitle"><h3>Findings</h3><span id="findingCount"></span></div><div id="findings"></div><div class="ai"><h3>AI investigation</h3><p>Optional local AI helper required. Sending logs to OpenAI can expose sensitive data and incur charges. Sanitize before continuing.</p><button id="aiButton" class="secondary">Generate AI summary</button><div id="aiOutput" role="status" hidden></div></div><div class="notes"><label for="notes"><strong>Analyst notes</strong></label><textarea id="notes" placeholder="Record your conclusions and next steps."></textarea></div><p class="disclaimer">Findings need review and do not prove an incident.</p></div></section></div>
-<footer>Learning project · AI requests send logs to OpenAI.</footer></main><script src="signal-v5.js"></script></body></html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Signal — Log Investigator</title>
+<meta name="description" content="Signal is a browser-based security log investigation workspace. Evidence-first detections mapped to MITRE ATT&CK, attack storylines, and analyst verdicts. Your logs never leave your browser.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90' fill='%23c9ef89'>✳</text></svg>">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="brand" href="./">✳ <span>Signal</span></a>
+  <span class="tagline">Evidence-first log investigation</span>
+  <nav class="top-actions">
+    <button class="ghost" id="helpBtn" aria-haspopup="dialog">Shortcuts <kbd>?</kbd></button>
+    <a class="ghost" href="https://github.com/x4b4/signal-log-investigator">Source</a>
+  </nav>
+</header>
+
+<main id="main">
+  <!-- Intake ------------------------------------------------------------>
+  <section id="intake" class="intake">
+    <div class="intake-copy">
+      <h1>Every finding shows its evidence.</h1>
+      <p>Paste or drop logs. Signal normalizes them, runs transparent detection rules mapped to MITRE ATT&amp;CK, links related activity into attack storylines, and leaves the verdict to you. Nothing leaves your browser.</p>
+      <ul class="formats" aria-label="Supported formats"></ul>
+    </div>
+    <div class="intake-box panel">
+      <div class="drop" id="drop">
+        <label class="fieldlabel" for="logs"><span>Log data</span><span id="count">0 lines</span></label>
+        <textarea id="logs" spellcheck="false" placeholder="Paste log lines here, drop files, or pick a scenario below…"></textarea>
+        <div class="drop-hint" aria-hidden="true">Drop files to add them</div>
+      </div>
+      <div class="row">
+        <button id="analyze" class="primary">Investigate <kbd>⌘↵</kbd></button>
+        <label class="btn secondary">Add files<input id="file" type="file" multiple accept=".log,.txt,.json,.jsonl,.csv,text/plain" class="sr-only"></label>
+        <button class="ghost" id="clear">Clear</button>
+        <span class="privacy">🔒 Processed locally</span>
+      </div>
+      <details class="advanced">
+        <summary>Detection settings</summary>
+        <div class="settings" id="settings"></div>
+        <label class="check"><input type="checkbox" id="anchor"> Treat yearless syslog as UTC in year <input id="anchorYear" type="number" min="1990" max="2100" value="2026" aria-label="Syslog year"></label>
+        <p class="muted small">Without an anchor, yearless syslog can only be compared with other yearless syslog lines.</p>
+        <div id="ruleToggles" class="rule-toggles"></div>
+        <button class="ghost small" id="resetSettings">Reset to defaults</button>
+      </details>
+    </div>
+    <div class="scenarios">
+      <h2>Training scenarios</h2>
+      <p class="muted">Realistic, synthetic datasets with questions to answer. Every address is from a documentation or private range.</p>
+      <div id="scenarioList" class="scenario-list"></div>
+    </div>
+  </section>
+
+  <!-- Workspace --------------------------------------------------------->
+  <section id="workspace" class="workspace" hidden>
+    <div class="case-bar">
+      <button class="ghost" id="backBtn">← Logs</button>
+      <div class="case-title"><input id="caseName" value="Untitled case" aria-label="Case name"><span id="caseMeta" class="muted small"></span></div>
+      <div class="case-actions">
+        <button class="secondary" id="exportMd">Report (.md)</button>
+        <button class="ghost" id="exportJson">JSON</button>
+      </div>
+    </div>
+    <div class="metrics" id="metrics"></div>
+    <div id="quiz"></div>
+    <nav class="tabs" role="tablist" aria-label="Views">
+      <button role="tab" id="tab-overview" aria-controls="view-overview" aria-selected="true">Overview</button>
+      <button role="tab" id="tab-findings" aria-controls="view-findings" aria-selected="false">Findings <span class="pill" id="findingCount">0</span></button>
+      <button role="tab" id="tab-events" aria-controls="view-events" aria-selected="false">Events <span class="pill" id="eventCount">0</span></button>
+      <button role="tab" id="tab-entities" aria-controls="view-entities" aria-selected="false">Entities</button>
+      <button role="tab" id="tab-coverage" aria-controls="view-coverage" aria-selected="false">Coverage</button>
+    </nav>
+    <div class="views">
+      <div role="tabpanel" id="view-overview" aria-labelledby="tab-overview"></div>
+      <div role="tabpanel" id="view-findings" aria-labelledby="tab-findings" hidden></div>
+      <div role="tabpanel" id="view-events" aria-labelledby="tab-events" hidden>
+        <div class="query-row">
+          <label class="sr-only" for="query">Filter events</label>
+          <input id="query" type="search" placeholder='Filter: src:203.0.113.42 user:deploy cat:auth outcome:failure "free text"  (press / to focus)'>
+          <span id="queryCount" class="muted small"></span>
+        </div>
+        <div class="table-wrap"><table class="events"><thead><tr><th>Line</th><th>Time (UTC)</th><th>Type</th><th>Source</th><th>User</th><th>Detail</th></tr></thead><tbody id="eventRows"></tbody></table></div>
+      </div>
+      <div role="tabpanel" id="view-entities" aria-labelledby="tab-entities" hidden></div>
+      <div role="tabpanel" id="view-coverage" aria-labelledby="tab-coverage" hidden></div>
+    </div>
+  </section>
+</main>
+
+<aside id="drawer" class="drawer" aria-hidden="true" tabindex="-1">
+  <button class="ghost close" id="drawerClose" aria-label="Close details">✕</button>
+  <div id="drawerBody"></div>
+</aside>
+
+<dialog id="help">
+  <h2>Keyboard shortcuts</h2>
+  <dl class="keys">
+    <dt><kbd>⌘</kbd>/<kbd>Ctrl</kbd> + <kbd>↵</kbd></dt><dd>Investigate</dd>
+    <dt><kbd>1</kbd>–<kbd>5</kbd></dt><dd>Switch view</dd>
+    <dt><kbd>/</kbd></dt><dd>Filter events</dd>
+    <dt><kbd>j</kbd> / <kbd>k</kbd></dt><dd>Next / previous finding</dd>
+    <dt><kbd>c</kbd> <kbd>b</kbd> <kbd>u</kbd></dt><dd>Mark open finding confirmed / benign / undecided</dd>
+    <dt><kbd>Esc</kbd></dt><dd>Close panel</dd>
+  </dl>
+  <form method="dialog"><button class="primary">Close</button></form>
+</dialog>
+
+<footer class="foot">Signal is a learning project, not a SIEM. Detections are heuristics: they point at evidence, they do not prove an incident.</footer>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
