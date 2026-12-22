@@ -293,3 +293,16 @@ test('hunts: beacon timing, long tails, and every pivot query is valid', () => {
   for (const s of SCENARIOS) { const ev = parseLogs(s.text, { syslogYear: 2026 }).events;
     for (const h of HUNTS) for (const r of h.run(ev).rows) assert.ok(ev.filter(compile(r.q)).length > 0, `${s.id}/${h.id}: "${r.q}" finds its events`); }
 });
+
+test('Kubernetes audit: exec, privileged pod, cluster-admin binding, secrets, one storyline', () => {
+  const r = analyze(SCENARIOS.find(s => s.id === 'k8s').text);
+  assert.equal(r.unparsed.length, 0);
+  for (const id of ['cloud-enum', 'k8s-exec', 'k8s-priv-pod', 'account-change', 'sensitive-data']) assert.ok(ids(r).includes(id), id);
+  assert.match(r.findings.find(f => f.rule.id === 'k8s-priv-pod').summary, /hostPath \//);
+  const exec = r.findings.find(f => f.rule.id === 'k8s-exec' && /ci:builder/.test(f.title));
+  assert.match(exec.summary, /serviceaccount\/token/); assert.equal(exec.severity, 3, 'token theft boosts severity');
+  assert.match(r.findings.find(f => f.rule.id === 'account-change').summary, /cluster-admin/);
+  assert.equal(r.storylines.length, 1);
+  assert.deepEqual(r.storylines[0].stages, ['Discovery', 'Execution', 'Privilege Escalation', 'Persistence', 'Collection']);
+  assert.deepEqual(r.storylines[0].also, ['203.0.113.77']);
+});

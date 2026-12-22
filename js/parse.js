@@ -72,9 +72,38 @@ function cloudTrail(f, time) {
   return { ...base, category: 'cloud', outcome: err ? 'failure' : 'success', type: 'Cloud API call' };
 }
 
+/** Kubernetes API server audit event (audit.k8s.io, one JSON object per line). */
+function k8sAudit(o, f, time) {
+  const verb = String(f.verb || ''), res = String(f['objectref.resource'] || ''), sub = f['objectref.subresource'] ? String(f['objectref.subresource']) : '';
+  const ns = f['objectref.namespace'] ? String(f['objectref.namespace']) : '', name = f['objectref.name'] ? String(f['objectref.name']) : '';
+  const code = Number(f['responsestatus.code']) || 0, user = String(f['user.username'] || 'unknown');
+  const src = Array.isArray(o.sourceIPs) ? o.sourceIPs[0] : f.sourceips;
+  const action = `${verb} ${res}${sub ? '/' + sub : ''}`;
+  const path = [ns, res, name].filter(Boolean).join('/');
+  const fields = { action, service: 'kubernetes', path, status: code, agent: f.useragent, namespace: ns || undefined };
+  const base = { time, src: src && String(src), user, fields, outcome: code >= 400 ? 'failure' : 'success' };
+  if (code === 401 || code === 403) return { ...base, category: 'cloud', type: 'Kubernetes API denied' };
+  if (res === 'pods' && (sub === 'exec' || sub === 'attach')) {
+    const cmd = [...String(f.requesturi || '').matchAll(/[?&]command=([^&]*)/g)].map(m => { try { return decodeURIComponent(m[1].replace(/\+/g, ' ')); } catch { return m[1]; } }).join(' ');
+    return { ...base, category: 'priv', type: 'Container exec', fields: { ...fields, command: cmd || sub, pod: path } };
+  }
+  if (/^(create|update|patch)$/.test(verb) && /^(clusterrolebindings|rolebindings)$/.test(res)) {
+    const ro = o.requestObject || {}, subj = (ro.subjects || []).map(s => s.namespace ? `system:serviceaccount:${s.namespace}:${s.name}` : s.name);
+    return { ...base, category: 'account', type: 'Role binding created', fields: { ...fields, target: subj[0] || name || user, group: ro.roleRef?.name } };
+  }
+  if (verb === 'create' && res === 'pods') {
+    const spec = o.requestObject?.spec || {}, cs = [...(spec.containers || []), ...(spec.initContainers || [])];
+    const risky = [cs.some(c => c.securityContext?.privileged) && 'privileged container', spec.hostPID && 'hostPID', spec.hostNetwork && 'hostNetwork',
+      (spec.volumes || []).some(v => v.hostPath) && `hostPath ${(spec.volumes || []).filter(v => v.hostPath).map(v => v.hostPath.path).join(', ')}`].filter(Boolean);
+    return { ...base, category: risky.length ? 'priv' : 'cloud', type: risky.length ? 'Privileged pod created' : 'Kubernetes API call', fields: { ...fields, risky, image: cs.map(c => c.image).join(', ') } };
+  }
+  if (res === 'secrets' && /^(get|list|watch)$/.test(verb)) return { ...base, category: 'data', type: 'File accessed', fields: { ...fields, path: ns ? path : `all namespaces/secrets${name ? '/' + name : ''}` } };
+  return { ...base, category: 'cloud', type: 'Kubernetes API call' };
+}
+
 const parsers = [
   {
-    id: 'json', name: 'JSON lines (incl. AWS CloudTrail)',
+    id: 'json', name: 'JSON lines (incl. CloudTrail, Kubernetes audit)',
     parse(line, ts, cfg) {
       const t = line.trim(); if (!t.startsWith('{')) return null;
       let o; try { o = JSON.parse(t); } catch { return null; }
@@ -89,6 +118,7 @@ const parsers = [
       const src = pick(flat, 'source.ip', 'src_ip', 'srcip', 'src', 'client_ip', 'clientip', 'ip', 'remote_addr', 'sourceipaddress');
       const user = pick(flat, 'user.name', 'user', 'username', 'usr', 'account', 'useridentity.username');
       if (flat.eventsource && flat.eventname) return cloudTrail(flat, time);
+      if (String(flat.apiversion || '').startsWith('audit.k8s.io')) return k8sAudit(o, flat, time ?? parseTimestamp(String(flat.requestreceivedtimestamp || flat.stagetimestamp || ''), cfg));
       let type = 'Other', category = 'system';
       if (/login|logon|auth|signin|sign-in|ssh/.test(action)) { category = 'auth'; type = outcome === 'failure' ? 'Failed login' : outcome === 'success' ? 'Successful login' : 'Authentication'; }
       else if (/request|http|get|post/.test(action) || pick(flat, 'http.request.method', 'method')) { category = 'web'; type = 'Web request'; }

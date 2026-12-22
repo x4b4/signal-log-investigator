@@ -384,16 +384,16 @@ export const RULES = [
       summary: `${uniq(items.map(e => e.fields.action)).join(', ')}${items[0].fields.target ? ` on ${uniq(items.map(e => e.fields.target)).join(', ')}` : ''}.`, confidence: 'high' })); }
   },
   {
-    id: 'cloud-enum', name: 'Cloud permission probing', severity: 3, entity: 'user',
+    id: 'cloud-enum', name: 'API permission probing', severity: 3, entity: 'user',
     attack: { id: 'T1580', name: 'Cloud Infrastructure Discovery', tactic: 'Discovery' },
-    logic: c => `one principal gets access denied on ≥ ${c.failThreshold + 1} different API calls within ${c.windowMin * 3} min`,
+    logic: c => `one principal gets access denied on ≥ ${c.failThreshold + 1} different cloud or Kubernetes API calls within ${c.windowMin * 3} min`,
     benign: ['A misconfigured tool or a new role still being set up'],
     next: ['Find where this key or role came from and whether it should be used from this address', 'Review which calls succeeded around the denials'],
     run(evs, c) {
       const out = [];
-      for (const [u, items] of Object.entries(group(evs.filter(e => e.type === 'Cloud API denied'), e => e.user))) {
+      for (const [u, items] of Object.entries(group(evs.filter(e => e.type === 'Cloud API denied' || e.type === 'Kubernetes API denied'), e => e.user))) {
         const cl = slide(items, c.windowMin * 3 * 60000, c.failThreshold + 1, e => e.fields.action);
-        if (cl) out.push({ key: u, title: `${u} probed cloud permissions`, evidence: cl, srcs: uniq(cl.map(e => e.src)),
+        if (cl) out.push({ key: u, title: `${u.replace(/^system:serviceaccount:/, 'sa:')} probed API permissions`, evidence: cl, srcs: uniq(cl.map(e => e.src)),
           summary: `${uniq(cl.map(e => e.fields.action)).length} different calls denied in ${fmtSpan(span(cl))}: ${uniq(cl.map(e => e.fields.action)).slice(0, 6).join(', ')}.`, confidence: 'medium' });
       }
       return out;
@@ -407,6 +407,26 @@ export const RULES = [
     next: ['Confirm with the account owner', 'Check that root has MFA and no access keys'],
     run(evs) { return Object.entries(group(evs.filter(e => e.type === 'Successful login' && e.user === 'root' && e.fields?.service === 'signin'), e => e.src)).map(([src, items]) => ({ key: src, title: `Root console login from ${src}`, evidence: items, srcs: [src],
       summary: `${items.length} login(s); MFA: ${uniq(items.map(e => e.fields.mfa || 'unknown')).join(', ')}.`, confidence: 'medium', severityBoost: items.some(e => e.fields.mfa !== 'Yes') ? 1 : 0 })); }
+  },
+  {
+    id: 'k8s-exec', name: 'Command run inside a container', severity: 2, entity: 'user',
+    attack: { id: 'T1609', name: 'Container Administration Command', tactic: 'Execution' },
+    logic: () => 'someone used kubectl exec or attach to run a command in a running pod',
+    benign: ['An engineer debugging a pod', 'Runbooks that use exec for maintenance'],
+    next: ['Check what the command read or changed', 'Ask whether this principal normally execs into production pods'],
+    run(evs) { return Object.entries(group(evs.filter(e => e.type === 'Container exec'), e => e.user)).map(([u, items]) => ({ key: u, title: `${u.replace(/^system:serviceaccount:/, 'sa:')} ran commands in pods`, evidence: items, srcs: uniq(items.map(e => e.src)),
+      summary: items.slice(0, 4).map(e => `"${e.fields.command}" in ${e.fields.pod}`).join('; ') + '.', confidence: 'medium',
+      severityBoost: items.some(e => /serviceaccount\/token|\/etc\/shadow|\bsh\b|\bbash\b|curl|wget|nc\b/.test(e.fields.command)) ? 1 : 0 })); }
+  },
+  {
+    id: 'k8s-priv-pod', name: 'Privileged pod created', severity: 3, entity: 'user',
+    attack: { id: 'T1611', name: 'Escape to Host', tactic: 'Privilege Escalation' },
+    logic: () => 'a pod was created with a privileged container, hostPID, hostNetwork, or a hostPath volume',
+    benign: ['Node agents and CNI plugins (usually DaemonSets owned by the platform team)'],
+    next: ['Check the image and who owns it', 'Delete the pod if unexpected and rotate credentials on that node'],
+    run(evs) { return Object.entries(group(evs.filter(e => e.type === 'Privileged pod created'), e => e.user)).map(([u, items]) => ({ key: u, title: `${u.replace(/^system:serviceaccount:/, 'sa:')} created a privileged pod`, evidence: items, srcs: uniq(items.map(e => e.src)),
+      summary: items.map(e => `${e.fields.path}: ${e.fields.risky.join(', ')} (image ${e.fields.image})`).join('; ') + '.', confidence: 'high',
+      severityBoost: items.some(e => e.fields.risky.some(r => /hostPath \/(,|$)|hostPID/.test(r))) ? 1 : 0 })); }
   },
   {
     id: 'log-cleared', name: 'Audit log cleared', severity: 4, entity: 'user',
