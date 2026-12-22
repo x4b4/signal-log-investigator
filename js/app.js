@@ -83,9 +83,9 @@ function analyze({ keepView = false } = {}) {
   state.baseline = baseRaw ? buildBaseline(parseLogs(baseRaw, { syslogYear: state.anchorYear ?? undefined }).events) : null;
   state.findings = runRules(events, { ...state.cfg, baseline: state.baseline }, state.enabled, state.custom.filter(r => state.enabled['custom-' + r.id] !== false));
   state.storylines = buildStorylines(state.findings, events, state.cfg);
-  state.near = null;
+  state.near = nearMisses(events, { ...state.cfg, baseline: null }, state.enabled, state.findings);
   state.ms = performance.now() - t0;
-  if (!keepView) { state.ai = null; state.verdicts = {}; state.notes = {}; state.caseNotes = ''; state.query = ''; state.timeRange = null; $('query').value = ''; }
+  if (!keepView) { state.triage = { seen: {}, saved: false, near: false }; state.ai = null; state.verdicts = {}; state.notes = {}; state.caseNotes = ''; state.query = ''; state.timeRange = null; $('query').value = ''; }
   $('intake').hidden = true; $('workspace').hidden = false;
   renderAll();
   if (!keepView) selectTab('overview');
@@ -129,7 +129,8 @@ function renderOverview() {
   $('view-overview').innerHTML = `
     <div class="grid-2">
       <section><h2 class="section">Attack storylines</h2>${stories}</section>
-      <section><h2 class="section">Activity</h2><div class="panel">${histogram()}</div>
+      <section><h2 class="section">Triage checklist <span class="muted small" id="triageScore" style="text-transform:none;letter-spacing:0"></span></h2><div class="panel" id="triage"></div>
+        <h2 class="section">Activity</h2><div class="panel">${histogram()}</div>
         <h2 class="section">Top findings</h2><div class="panel list">${findings.slice(0, 6).map(findingRow).join('') || '<p class="muted">No rules matched. That does not mean nothing happened; check Coverage.</p>'}</div>
         <h2 class="section">Case notes</h2><textarea id="caseNotes" class="notes" placeholder="Your working theory, open questions, next steps…">${esc(state.caseNotes)}</textarea>
         <h2 class="section">AI second opinion <span class="pill">optional</span></h2>
@@ -145,7 +146,8 @@ function renderOverview() {
         </div>
       </section>
     </div>`;
-  $('caseNotes').oninput = e => { state.caseNotes = e.target.value; };
+  $('caseNotes').oninput = e => { state.caseNotes = e.target.value; renderTriage(); };
+  renderTriage();
   $('aiBtn').onclick = askAI;
 }
 
@@ -214,6 +216,7 @@ function renderFindings() {
   $('view-findings').innerHTML = groups.length ? groups.map(([s, list]) => `<h2 class="section">${sevBadge(s)} ${list.length}</h2><div class="panel list">${list.map(findingRow).join('')}</div>`).join('')
     : '<div class="panel quiet"><h3>No findings</h3><p class="muted">These rules did not match. Review Coverage for lines Signal could not read, and remember that absence of a finding is not absence of an attack.</p></div>';
   const near = state.near ??= nearMisses(state.events, { ...state.cfg, baseline: null }, state.enabled, state.findings);
+  if (near.length) queueMicrotask(() => document.querySelector('details.near')?.addEventListener('toggle', () => { state.triage.near = true; renderTriage(); }, { once: true }));
   if (near.length) $('view-findings').insertAdjacentHTML('beforeend', `<details class="near"><summary><h2 class="section" style="display:inline">Near misses <span class="pill">${near.length}</span></h2> <span class="muted small">would fire with thresholds one notch lower</span></summary>
     <p class="muted small">Not findings. Thresholds trade missed attacks for noise; these show what sits just below yours. Lower a threshold in Detection settings if any of these matter.</p>
     <div class="panel list">${near.map(f => `<div class="row near-row"><span class="sev s0">near</span><div><strong>${esc(f.title)}</strong><p class="muted small">${esc(f.summary)}${f.near.length ? ` <em>Fires at ${f.near.map(x => `${LABEL[x.k] || x.k} = ${x.to} (yours: ${x.from})`).join(' or ')}.</em>` : ''}</p></div>${f.near.length ? `<button class="secondary small" data-relax="${f.near[0].k}:${f.near[0].to}">Lower to ${f.near[0].to}</button>` : ''}</div>`).join('')}</div></details>`);
@@ -258,6 +261,23 @@ function highlight(raw, f) {
   for (const k of keys) h = h.split(esc(k)).join(`<mark>${esc(k)}</mark>`);
   return h;
 }
+function renderTriage() {
+  const el = $('triage'); if (!el || !state.triage) return;
+  const T = state.triage, urgent = state.findings.filter(f => f.severity >= 3), decided = urgent.filter(f => state.verdicts[f.id]);
+  const near = state.near ?? [];
+  const steps = [
+    { done: T.seen.coverage, label: 'Check what Signal could not read', hint: state.unparsed.length ? `${state.unparsed.length} unparsed line(s) in Coverage` : 'Coverage: every line parsed', go: 'coverage' },
+    { done: urgent.length === decided.length, label: 'Decide every critical and high finding', hint: urgent.length ? `${decided.length} of ${urgent.length} decided · open one and press c or b` : 'none in this case', go: urgent.find(f => !state.verdicts[f.id])?.id, finding: true },
+    { done: !near.length || T.near, label: 'Look at the near misses', hint: near.length ? `${near.length} just below your thresholds` : 'none', go: 'findings' },
+    { done: T.seen.events || T.seen.entities, label: 'Pivot through the raw events', hint: 'check what happened around each finding', go: 'events' },
+    { done: state.caseNotes.trim().length >= 20, label: 'Write down what happened', hint: 'case notes, below: your theory in your words' },
+    { done: T.saved, label: 'Save or export the case', hint: 'so someone else can check your work' }
+  ];
+  const n = steps.filter(x => x.done).length;
+  $('triageScore').textContent = `${n}/${steps.length}`;
+  el.innerHTML = `<ol class="triage">${steps.map(x => `<li class="${x.done ? 'done' : ''}"><span class="tick" aria-hidden="true">${x.done ? '✓' : ''}</span><div>${x.go && !x.done ? `<button class="link" ${x.finding ? `data-finding="${esc(x.go)}"` : `data-tab="${x.go}"`}>${esc(x.label)}</button>` : esc(x.label)}<small>${esc(x.hint)}</small></div><span class="sr-only">${x.done ? 'done' : 'to do'}</span></li>`).join('')}</ol>`;
+}
+
 function setVerdict(val) {
   if (!state.openFinding) return;
   if (val) state.verdicts[state.openFinding] = val; else delete state.verdicts[state.openFinding];
@@ -445,7 +465,7 @@ function closeDrawer() { $('drawer').setAttribute('aria-hidden', 'true'); $('dra
 $('drawerClose').onclick = closeDrawer;
 
 const TABS = ['overview', 'findings', 'events', 'entities', 'coverage', 'rules'];
-function selectTab(name) { for (const t of TABS) { const on = t === name; $('tab-' + t).setAttribute('aria-selected', on); $('tab-' + t).tabIndex = on ? 0 : -1; $('view-' + t).hidden = !on; } }
+function selectTab(name) { if (state.triage) state.triage.seen[name] = true; if (name !== 'overview') queueMicrotask(renderTriage); for (const t of TABS) { const on = t === name; $('tab-' + t).setAttribute('aria-selected', on); $('tab-' + t).tabIndex = on ? 0 : -1; $('view-' + t).hidden = !on; } }
 document.querySelector('.tabs').addEventListener('click', e => { const b = e.target.closest('[role=tab]'); if (b) selectTab(b.id.slice(4)); });
 document.querySelector('.tabs').addEventListener('keydown', e => {
   if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return; const cur = TABS.findIndex(t => $('tab-' + t).getAttribute('aria-selected') === 'true');
@@ -456,7 +476,8 @@ document.addEventListener('click', e => {
   if (e.target.id === 'copyIoc') { navigator.clipboard?.writeText(iocText(indicators())).then(() => flash(e.target, 'Copied ✓'), () => alert('Clipboard unavailable. Use Export → Indicator list.')); return; }
   const bin = e.target.closest('[data-bin]');
   if (bin && state.hist) { const i = Number(bin.dataset.bin); state.timeRange = { from: state.hist.min + i * state.hist.step, to: state.hist.min + (i + 1) * state.hist.step + 1, clock: state.hist.clock }; state.query = ''; $('query').value = ''; selectTab('events'); renderEvents(); return; }
-  const t = e.target.closest('[data-finding],[data-entity],[data-line],[data-raw],[data-verdict],[data-filter],[data-filter-q],[data-inspect],[data-relax]'); if (!t) return;
+  const t = e.target.closest('[data-finding],[data-entity],[data-line],[data-raw],[data-verdict],[data-filter],[data-filter-q],[data-inspect],[data-relax],[data-tab]'); if (!t) return;
+  if (t.dataset.tab) { selectTab(t.dataset.tab); $('tab-' + t.dataset.tab).focus(); if (t.dataset.tab === 'findings') document.querySelector('details.near')?.scrollIntoView({ block: 'start' }); return; }
   if (t.dataset.relax) { const [k, v] = t.dataset.relax.split(':'); state.cfg[k] = Number(v); saveSettings(); const inp = document.querySelector(`[data-cfg="${k}"]`); if (inp) inp.value = v; analyze({ keepView: true }); return; }
   if (t.dataset.inspect) inspectLine(Number(t.dataset.inspect));
   else if (t.dataset.finding) openFinding(t.dataset.finding);
@@ -498,6 +519,7 @@ const iocText = ioc => Object.entries(ioc).filter(([, v]) => v.length).map(([k, 
 $('exportBtn').onclick = () => { $('exportNote').textContent = `${state.findings.filter(f => state.verdicts[f.id] === 'benign').length} finding(s) are marked benign.`; $('exportDlg').showModal(); };
 $('exportDlg').addEventListener('close', () => {
   if ($('exportDlg').returnValue !== 'go') return;
+  if (state.triage) state.triage.saved = true; queueMicrotask(renderTriage);
   const fd = new FormData($('exportForm')); const fmt = fd.get('fmt'), redact = fd.has('redact'), keepBenign = fd.has('benign');
   const fn = redact ? redactor() : s => s; const sfx = redact ? '-redacted' : '';
   const c = caseData(); if (!keepBenign) c.findings = c.findings.filter(f => c.verdicts[f.id] !== 'benign');
@@ -515,7 +537,7 @@ function printHTML(html) {
 // ---------- saved cases (opt-in, this browser only) ----------
 const CASES_KEY = 'signal.cases.v1';
 const loadCases = () => { try { return JSON.parse(localStorage.getItem(CASES_KEY) || '[]'); } catch { return []; } };
-function saveCase() {
+function saveCase() { if (state.triage) state.triage.saved = true;
   const cases = loadCases(); state.caseId ??= Date.now().toString(36);
   const c = { id: state.caseId, name: $('caseName').value || 'Untitled case', saved: Date.now(), raw: logs.value, baseline: $('baselineLogs').value, verdicts: state.verdicts, notes: state.notes, caseNotes: state.caseNotes, scenario: state.scenario?.id || null, lines: state.lines.length, findings: state.findings.length };
   const i = cases.findIndex(x => x.id === c.id); if (i >= 0) cases[i] = c; else cases.unshift(c);
