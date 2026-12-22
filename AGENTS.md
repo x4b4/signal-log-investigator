@@ -27,31 +27,35 @@ This needs Node 20 or newer and Python 3. It runs offline and costs nothing. To 
 
 These rules apply to any AI service that runs on a schedule or without the owner watching. If the owner asks for something directly, follow the owner.
 
-**Before starting, stop without changing anything if:**
+**Name your branches** `agent/<service>/<YYYYMMDD-HHMM>-<task>`, using the UTC time. For example: `agent/claude/20261222-2100-fix-export` or `agent/codex/20261222-2100-add-tests`. The daily report uses the service name to show who did what.
+
+**Leave this repository alone if:**
 
 - a branch here has a commit from the last 2 hours. Ignore `agent/` and Dependabot branches.
-- 5 agent pull requests are already open across the owner's repositories. An agent pull request is one whose branch starts with `agent/`. If you can only see this repository, stop if it has 1 open.
-- an open pull request already covers the same task or edits the same files.
+- another agent started here in the last 3 hours and hasn't opened its pull request yet. Its branch name shows when it started.
 
-**Pick one small task, in this order:**
+**Check the limit.** At most 5 agent pull requests may be open across all the owner's repositories, counting every service together. An agent pull request is one whose branch starts with `agent/`. If you can only see this repository, allow 1 here. At the limit, don't open another. Instead, fix one of your own service's open pull requests if it has a conflict, a failed check or a comment from `x4b4`. If none needs work, stop.
+
+**Pick one worthwhile task.** It can be big or small. Look in this order:
 
 1. An open issue written by `x4b4` or labeled `agent-ok`
 2. A bug you can reproduce
-3. A missing test for something that matters
-4. An accessibility, speed or documentation fix
+3. A useful feature or improvement that fits what the project is for
+4. Better speed, accessibility, structure or test coverage
+5. Clearer documentation
 
-If nothing is worth doing, stop. Don't make changes just to have something to show.
+Skip anything an open pull request already covers, and don't edit the same files as one. Prefer work that makes a real difference over busywork. If nothing is worth doing, stop.
 
 **Do the work:**
 
-- Start from the latest `main`, on a branch named `agent/<short-task-name>`.
-- Keep the change small enough to review in a few minutes. Don't mix in unrelated cleanup.
-- Run the checks in this file. If they fail because of your change and you can't fix it, don't open a pull request.
-- Open one pull request that says what changed, why, what you tested and what you couldn't test.
+- Start from the latest `main`. Push your branch before you begin, so other agents can see the task is taken.
+- Big changes are welcome, but keep each pull request about one thing. Split a large one into clear commits.
+- Run the checks in this file, and add tests for new behavior. If a check fails because of your change and you can't fix it, don't open a pull request.
+- Start the pull request with one plain-English sentence saying what is better now. Then say why, what you tested, what you couldn't test, and anything the owner should look at closely.
 
 **Never:**
 
-- merge, turn on auto-merge, push to `main`, force-push, or edit a branch you didn't create
+- merge, turn on auto-merge, push to `main`, force-push, or edit another service's branch
 - change secrets, repository settings, workflows, licenses or releases
 - add a dependency or a paid service, or redesign how something looks, without the owner's approval
 - weaken or delete a test to make it pass
