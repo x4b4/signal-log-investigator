@@ -10,6 +10,7 @@ import { compileSigma, toSigma } from './sigma.js';
 import { STAGES, URGENCY, GLOSSARY, QUICK_FILTERS, meaning, describeEvent, shortAnswer } from './plain.js';
 import { prepare, decodeFile, SYSTEMS, guessSystem } from './collect.js';
 import { desktopKey, startDesktop } from './desktop.js';
+import { startRoutes, addressFor } from './route.js';
 import { makeRedactor, redactDeep, extractIndicators, checkCitations } from './evidence.js';
 
 const $ = id => document.getElementById(id);
@@ -122,14 +123,16 @@ const LEVELS = ['Beginner', 'Intermediate', 'Advanced'];
 $('scenarioList').innerHTML = SCENARIOS.slice().sort((a, b) => LEVELS.indexOf(a.level) - LEVELS.indexOf(b.level)).map(s => `<button class="scenario" data-scenario="${s.id}">
   <span class="level">${esc(s.level)}</span><strong>${esc(s.title)}</strong><span>${esc(s.blurb)}</span><span class="muted small">${s.text.split('\n').length} lines · ${s.questions.length} question${s.questions.length === 1 ? '' : 's'}${s.baseline ? ' · includes a baseline' : ''}</span></button>`).join('');
 $('scenarioList').addEventListener('click', e => {
-  const b = e.target.closest('[data-scenario]'); if (!b) return;
-  const s = SCENARIOS.find(x => x.id === b.dataset.scenario); logs.value = s.text; $('baselineLogs').value = s.baseline || ''; updateBaselineCount(); updateCount(); state.scenario = s; state.own = state.desk = false; intakeNote(''); $('caseName').value = s.title; analyze();
+  const b = e.target.closest('[data-scenario]'); if (b) openExample(b.dataset.scenario);
 });
+function openExample(id) {
+  const s = SCENARIOS.find(x => x.id === id); logs.value = s.text; $('baselineLogs').value = s.baseline || ''; updateBaselineCount(); updateCount(); state.scenario = s; state.own = state.desk = false; intakeNote(''); $('caseName').value = s.title; analyze({ link: true });
+}
 
 // ---------- analysis ----------
 // Evenings and weekends are normal on your own computer, so the work-hours check stays off there.
 const enabledNow = () => state.own ? { 'off-hours': false, ...state.enabled } : state.enabled;
-function analyze({ keepView = false, stay = false } = {}) {
+function analyze({ keepView = false, stay = false, link = false } = {}) {
   if (!logs.value.trim()) { logs.focus(); logs.placeholder = 'Paste some log lines here first, or press "Show me an example".'; return; }
   const ready = prepare(logs.value); if (ready.text !== logs.value) { logs.value = ready.text; updateCount(); } if (ready.note) intakeNote(ready.note);
   const t0 = performance.now();
@@ -144,6 +147,11 @@ function analyze({ keepView = false, stay = false } = {}) {
   state.near = nearMisses(events, { ...state.cfg, baseline: null }, enabledNow(), state.findings);
   state.ms = performance.now() - t0;
   if (!keepView) { state.triage = { seen: {}, saved: false, near: false }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; state.query = ''; state.timeRange = null; $('query').value = ''; }
+  if (!keepView || !$('intake').hidden) {
+    if (!$('intake').hidden) startScroll = scrollY;
+    state.linked = link ? state.scenario.id : null; state.routeId = routes.opened(state.linked, !$('intake').hidden);
+    $('copyLink').hidden = !state.linked || Boolean(deskKey);
+  }
   $('intake').hidden = true; $('workspace').hidden = false;
   renderAll();
   if (!keepView) selectTab('overview');
@@ -151,7 +159,27 @@ function analyze({ keepView = false, stay = false } = {}) {
   if (!stay) window.scrollTo({ top: 0 });
 }
 $('analyze').onclick = () => analyze();
-$('backBtn').onclick = () => { closeDrawer(); $('workspace').hidden = true; $('intake').hidden = false; logs.focus(); };
+// The start page and the open case each get a place in the browser's history, so Back works.
+let startScroll = 0;
+const routes = startRoutes({
+  ids: SCENARIOS.map(s => s.id), openExample,
+  showStart() {
+    if ($('workspace').hidden) return;
+    closeDrawer(); $('workspace').hidden = true; $('intake').hidden = false; window.scrollTo({ top: startScroll, behavior: 'instant' });
+    (document.querySelector(`[data-scenario="${state.linked}"]`) ?? logs).focus({ preventScroll: true });
+  },
+  showCase(id) {
+    if (id !== state.routeId) return false;
+    if ($('workspace').hidden) { startScroll = scrollY; $('intake').hidden = true; $('workspace').hidden = false; window.scrollTo({ top: 0, behavior: 'instant' }); }
+    return true;
+  },
+  missing() { intakeNote('That link is for an example that doesn\'t exist. Pick one from the list below.'); }
+});
+$('backBtn').onclick = () => routes.back();
+$('copyLink').onclick = async e => {
+  const link = location.origin + addressFor(location.pathname, state.linked);
+  try { await navigator.clipboard.writeText(link); flash(e.target, 'Copied ✓'); } catch { prompt('Copy this link:', link); }
+};
 
 function renderAll() {
   const { events, findings, lines, unparsed } = state;
@@ -783,3 +811,4 @@ if (deskKey) startDesktop({
     updateCount(); state.scenario = null; state.own = state.desk = true; analyze({ keepView: quiet, stay: quiet });
   }
 });
+routes.start();
