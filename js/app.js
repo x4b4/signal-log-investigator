@@ -5,7 +5,7 @@ import { toMarkdown, toJSON, download, toHTML, toCSV } from './report.js';
 import { HUNTS } from './hunts.js';
 import { labData, labRow, labVerdict } from './lab.js';
 import { compile } from './query.js';
-import { compileSigma } from './sigma.js';
+import { compileSigma, toSigma } from './sigma.js';
 import { makeRedactor, redactDeep, extractIndicators, checkCitations } from './evidence.js';
 
 const $ = id => document.getElementById(id);
@@ -492,7 +492,8 @@ document.addEventListener('click', e => {
   if (e.target.id === 'copyIoc') { navigator.clipboard?.writeText(iocText(indicators())).then(() => flash(e.target, 'Copied ✓'), () => alert('Clipboard unavailable. Use Export → Indicator list.')); return; }
   const bin = e.target.closest('[data-bin]');
   if (bin && state.hist) { const i = Number(bin.dataset.bin); state.timeRange = { from: state.hist.min + i * state.hist.step, to: state.hist.min + (i + 1) * state.hist.step + 1, clock: state.hist.clock }; state.query = ''; $('query').value = ''; selectTab('events'); renderEvents(); return; }
-  const t = e.target.closest('[data-finding],[data-entity],[data-line],[data-raw],[data-verdict],[data-filter],[data-filter-q],[data-inspect],[data-relax],[data-tab]'); if (!t) return;
+  const t = e.target.closest('[data-to-sigma],[data-finding],[data-entity],[data-line],[data-raw],[data-verdict],[data-filter],[data-filter-q],[data-inspect],[data-relax],[data-tab]'); if (!t) return;
+  if (t.dataset.toSigma) { showSigma(state.custom.find(d => d.id === t.dataset.toSigma)); return; }
   if (t.dataset.tab) { selectTab(t.dataset.tab); $('tab-' + t.dataset.tab).focus(); if (t.dataset.tab === 'findings') document.querySelector('details.near')?.scrollIntoView({ block: 'start' }); return; }
   if (t.dataset.relax) { const [k, v] = t.dataset.relax.split(':'); state.cfg[k] = Number(v); saveSettings(); const inp = document.querySelector(`[data-cfg="${k}"]`); if (inp) inp.value = v; analyze({ keepView: true }); return; }
   if (t.dataset.inspect) inspectLine(Number(t.dataset.inspect));
@@ -596,12 +597,23 @@ function renderLab() {
     </tbody></table></div>`;
 }
 
+function showSigma(def) {
+  if (!def) return;
+  const { yaml, warnings } = toSigma(def, compile(def.query).terms);
+  $('sigmaOut').textContent = yaml;
+  $('sigmaWarn').innerHTML = warnings.map(w => `<li>${esc(w)}</li>`).join('');
+  $('sigmaCopy').onclick = async () => { try { await navigator.clipboard.writeText(yaml); $('sigmaCopy').textContent = 'Copied'; setTimeout(() => $('sigmaCopy').textContent = 'Copy', 1500); } catch { $('sigmaCopy').textContent = 'Select and copy'; } };
+  $('sigmaDl').onclick = () => download(`${(def.name || 'signal-rule').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.yml`, yaml, 'application/yaml');
+  $('sigmaClose').onclick = () => $('sigmaDlg').close();
+  $('sigmaDlg').showModal();
+}
+
 function renderRules() {
   renderLab();
   const count = id => state.findings.filter(f => f.rule.id === id).length;
   $('ruleCatalog').innerHTML = RULES.map(r => `<div class="rule-item"><label class="check"><input type="checkbox" data-rule="${r.id}" ${state.enabled[r.id] === false ? '' : 'checked'}> <strong>${esc(r.name)}</strong></label>
     <span class="muted small">${esc(r.logic(state.cfg))}</span><span class="small"><a href="https://attack.mitre.org/techniques/${r.attack.id.replace('.', '/')}/" target="_blank" rel="noopener">${r.attack.id}</a> · ${esc(r.attack.tactic)} · ${sevBadge(r.severity)} · <b>${count(r.id)}</b> hit${count(r.id) === 1 ? '' : 's'}</span></div>`).join('');
-  $('customList').innerHTML = state.custom.length ? `<h2 class="section">Your rules</h2><div class="panel">${state.custom.map(d => { const r = customRule(d); return `<div class="rule-item"><label class="check"><input type="checkbox" data-rule="${r.id}" ${state.enabled[r.id] === false ? '' : 'checked'}> <strong>${esc(r.name)}</strong></label><span class="muted small mono">${d.sigma ? (r.error ? '<span class="sigma-err">✕ ' + esc(r.error) + '</span>' : 'Sigma · ' + esc(r.notes.join(' · '))) : esc(d.query)}</span><span class="small">${d.sigma ? esc(r.attack.id) + ' · ' + esc(r.attack.tactic) : esc(r.logic())} · ${sevBadge(r.severity)} · <b>${count(r.id)}</b> hits <button class="link" data-del-rule="${esc(d.id)}">Delete</button></span></div>`; }).join('')}</div>` : '';
+  $('customList').innerHTML = state.custom.length ? `<h2 class="section">Your rules</h2><div class="panel">${state.custom.map(d => { const r = customRule(d); return `<div class="rule-item"><label class="check"><input type="checkbox" data-rule="${r.id}" ${state.enabled[r.id] === false ? '' : 'checked'}> <strong>${esc(r.name)}</strong></label><span class="muted small mono">${d.sigma ? (r.error ? '<span class="sigma-err">✕ ' + esc(r.error) + '</span>' : 'Sigma · ' + esc(r.notes.join(' · '))) : esc(d.query)}</span><span class="small">${d.sigma ? esc(r.attack.id) + ' · ' + esc(r.attack.tactic) : esc(r.logic())} · ${sevBadge(r.severity)} · <b>${count(r.id)}</b> hits${d.sigma ? '' : ` <button class="link" data-to-sigma="${esc(d.id)}">Sigma ↗</button>`} <button class="link" data-del-rule="${esc(d.id)}">Delete</button></span></div>`; }).join('')}</div>` : '';
 }
 const form = $('ruleForm');
 form.addEventListener('input', () => {

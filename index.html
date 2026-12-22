@@ -7,8 +7,8 @@
 <meta name="description" content="Signal is a browser-based security log investigation workspace. Evidence-first detections mapped to MITRE ATT&CK, attack storylines, and analyst verdicts. Your logs never leave your browser.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90' fill='%23c9ef89'>✳</text></svg>">
 <script>try{const t=localStorage.getItem("signal.theme")||(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");document.documentElement.dataset.theme=t}catch{}</script>
-<link rel="stylesheet" href="css/app.css?v=21">
-<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=21", "./js/evidence.js": "./js/evidence.js?v=21", "./js/hunts.js": "./js/hunts.js?v=21", "./js/lab.js": "./js/lab.js?v=21", "./js/parse.js": "./js/parse.js?v=21", "./js/query.js": "./js/query.js?v=21", "./js/report.js": "./js/report.js?v=21", "./js/rules.js": "./js/rules.js?v=21", "./js/samples.js": "./js/samples.js?v=21", "./js/sigma.js": "./js/sigma.js?v=21"}}</script>
+<link rel="stylesheet" href="css/app.css?v=22">
+<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=22", "./js/evidence.js": "./js/evidence.js?v=22", "./js/hunts.js": "./js/hunts.js?v=22", "./js/lab.js": "./js/lab.js?v=22", "./js/parse.js": "./js/parse.js?v=22", "./js/query.js": "./js/query.js?v=22", "./js/report.js": "./js/report.js?v=22", "./js/rules.js": "./js/rules.js?v=22", "./js/samples.js": "./js/samples.js?v=22", "./js/sigma.js": "./js/sigma.js?v=22"}}</script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -153,6 +153,13 @@
   <form method="dialog"><button class="primary">Close</button></form>
 </dialog>
 
+<dialog id="sigmaDlg" aria-labelledby="sigmaDlgTitle">
+  <h2 id="sigmaDlgTitle">Export as Sigma</h2>
+  <p class="muted small">Sigma is a vendor-neutral rule format that converts to Splunk, Elastic, Sentinel and other SIEM queries. Review the field names and <code>logsource</code> for your data before deploying.</p>
+  <ul class="small" id="sigmaWarn"></ul>
+  <pre class="sigma-out" id="sigmaOut"></pre>
+  <div class="row"><button class="primary" id="sigmaCopy">Copy</button><button class="secondary" id="sigmaDl">Download .yml</button><button class="ghost" id="sigmaClose">Close</button></div>
+</dialog>
 <dialog id="exportDlg">
   <h2>Export case</h2>
   <form method="dialog" id="exportForm">

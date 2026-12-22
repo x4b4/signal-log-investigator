@@ -331,3 +331,19 @@ test('detection lab: rows per scenario, false-positive column, draft rules', () 
   const draft = customRule({ id: 'd', name: 'wget', query: 'wget', groupBy: 'src', threshold: 1, windowMin: 0 });
   const row = labRow(draft); assert.ok(row.find(c => c.id === 'webshell').n >= 1); assert.equal(row.find(c => c.harmless).n, 0);
 });
+
+import { toSigma } from '../js/sigma.js';
+test('Sigma export round-trips: re-imported rules select the same events', () => {
+  for (const q of ['cmd:curl user:=deploy', 'agent:python -src:=10.20.0.9', 'wget', 'cmd:useradd -user:=root', 'path:/wp-content method:=post']) {
+    const doc = toSigma({ name: q, query: q }, compile(q).terms, 'u').yaml;
+    for (const s of SCENARIOS) { const ev = parseLogs(s.text, { syslogYear: 2026 }).events;
+      assert.deepEqual(ev.filter(compileSigma(doc).match).map(e => e.n), ev.filter(compile(q)).map(e => e.n), `${q} on ${s.id}`); }
+  }
+  const t = toSigma({ name: "O'Brien", query: 'status:>=400', threshold: 3, windowMin: 5, groupBy: 'src', severity: 4 }, compile('status:>=400').terms, 'x');
+  assert.match(t.yaml, /title: 'O''Brien'/); assert.match(t.yaml, /sc-status\|gte: 400\n/); assert.match(t.yaml, /type: event_count[\s\S]*gte: 3/); assert.match(t.yaml, /level: critical/);
+  assert.equal(t.warnings.length, 2);
+  const ev = parseLogs(SCENARIOS[0].text).events, q = 'status:>=400 method:=get';
+  const numeric = compileSigma(toSigma({ name: 'n', query: q }, compile(q).terms, 'u').yaml.split('\n---')[0]);
+  assert.equal(ev.filter(numeric.match).length, ev.filter(compile(q)).length, 'numeric modifiers round-trip');
+  assert.throws(() => compileSigma("title: x\ndetection:\n  sel:\n    CommandLine|base64: 'x'\n  condition: sel"), /not supported/);
+});

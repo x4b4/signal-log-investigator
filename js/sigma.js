@@ -67,7 +67,13 @@ const GET = {
   agent: e => e.fields?.agent, port: e => e.fields?.dport, host: e => e.host
 };
 
+const KNOWN_MODS = new Set(['contains', 'startswith', 'endswith', 're', 'i', 'all', 'gt', 'gte', 'lt', 'lte']);
 function valueTest(mods, value) {
+  const unknown = mods.filter(m => !KNOWN_MODS.has(m));
+  if (unknown.length) throw new Error(`Sigma modifier |${unknown.join('|')} is not supported here`);
+  const num = mods.find(m => /^(gt|gte|lt|lte)$/.test(m));
+  if (num) { const b = Number(Array.isArray(value) ? value[0] : value); if (!Number.isFinite(b)) throw new Error(`|${num} needs a number`);
+    return s => { const a = Number(s); return s != null && s !== '' && Number.isFinite(a) && ({ gt: a > b, gte: a >= b, lt: a < b, lte: a <= b })[num]; }; }
   const all = mods.includes('all'); const values = (Array.isArray(value) ? value : [value]).map(v => v === null ? '' : String(v));
   let one;
   if (mods.includes('re')) { const res = values.map(v => new RegExp(v, mods.includes('i') ? 'i' : '')); one = (s, k) => res[k].test(s); }
@@ -128,4 +134,48 @@ export function compileSigma(yaml) {
   const tech = tags.map(t => t.match(/^attack\.(t\d{4}(?:\.\d{3})?)$/i)?.[1]).find(Boolean)?.toUpperCase();
   const tactic = tags.map(t => TACTIC_TAGS[t.replace(/^attack\./, '').toLowerCase()]).find(Boolean) || 'Discovery';
   return { match, notes: [...notes], meta: { title: String(doc.title || 'Sigma rule'), id: doc.id ? String(doc.id) : null, description: doc.description ? String(doc.description) : '', severity: LEVELS[String(doc.level || 'medium').toLowerCase()] ?? 2, technique: tech, tactic, falsepositives: (doc.falsepositives || []).map(String), logsource: doc.logsource || {} } };
+}
+
+// ---------- export: Signal custom rule → Sigma ----------
+const TO_SIGMA = { cmd: 'CommandLine', command: 'CommandLine', user: 'User', src: 'SourceIp', ip: 'SourceIp', path: 'c-uri', status: 'sc-status',
+  event: 'EventID', method: 'cs-method', agent: 'c-useragent', port: 'DestinationPort', host: 'Computer' };
+const OUT_LEVELS = ['informational', 'low', 'medium', 'high', 'critical'];
+const yq = v => `'${String(v).replace(/'/g, "''")}'`;
+
+/**
+ * Translate a query-based custom rule into a Sigma rule (YAML text).
+ * Returns { yaml, warnings }. Terms Sigma can't express are listed in warnings and as comments.
+ */
+export function toSigma(def, terms, uuid = globalThis.crypto?.randomUUID?.() || 'signal-' + Date.now().toString(36)) {
+  const warnings = [], sel = [], neg = [], keywords = [];
+  for (const t of terms) {
+    const field = t.field && TO_SIGMA[t.field];
+    if (!t.field) { (t.neg ? neg : keywords).push(t.neg ? [null, '|contains', t.value] : t.value); continue; }
+    if (!field) { warnings.push(`${t.neg ? '-' : ''}${t.field}:${t.op === ':' ? '' : t.op}${t.value} has no Sigma field; kept as a keyword`); (t.neg ? neg : keywords).push(t.neg ? [null, '|contains', t.value] : t.value); continue; }
+    if (/[<>]/.test(t.op)) { warnings.push(`${t.field}${t.op}${t.value} uses a numeric Sigma modifier (gt/gte/lt/lte); check that your backend supports it`); }
+    const mod = t.op === ':' ? '|contains' : t.op === '=' ? '' : { '>': '|gt', '>=': '|gte', '<': '|lt', '<=': '|lte' }[t.op];
+    (t.neg ? neg : sel).push([field, mod, /[<>]/.test(t.op) && Number.isFinite(Number(t.value)) ? Number(t.value) : t.value]);
+  }
+  if (!sel.length && !keywords.length) warnings.push('The rule only excludes events; Sigma needs something to select');
+  const block = (name, items) => items.length ? [`  ${name}:`, ...items.map(([f, m, v]) => `    ${f}${m}: ${typeof v === 'number' ? v : yq(v)}`)] : [];
+  const kw = keywords.length ? ['  keywords:', ...keywords.map(k => `    - ${yq(k)}`)] : [];
+  const negKw = neg.filter(([f]) => !f), negFields = neg.filter(([f]) => f);
+  const lines = [
+    `title: ${yq(def.name || 'Signal custom rule')}`, `id: ${uuid}`, 'status: experimental',
+    `description: ${yq(`Exported from Signal. Original query: ${def.query}`)}`, 'author: Signal export', `date: ${new Date().toISOString().slice(0, 10).replace(/-/g, '/')}`,
+    'tags:', `  - attack.${String(def.tactic || 'discovery').toLowerCase().replace(/\s+/g, '_')}`, ...(def.technique ? [`  - attack.${def.technique.toLowerCase()}`] : []),
+    'logsource:', '  product: linux  # adjust to your data source', 'detection:',
+    ...block('selection', sel), ...kw, ...block('filter', negFields),
+    ...(negKw.length ? ['  filter_keywords:', ...negKw.map(([, , v]) => `    - ${yq(v)}`)] : []),
+    `  condition: ${[sel.length && 'selection', kw.length && 'keywords'].filter(Boolean).join(' and ') || 'selection'}${negFields.length ? ' and not filter' : ''}${negKw.length ? ' and not filter_keywords' : ''}`,
+    'falsepositives:', '  - Unknown; review matches before deploying',
+    `level: ${OUT_LEVELS[Math.max(0, Math.min(4, Number(def.severity) || 2))]}`
+  ];
+  if (def.threshold > 1 || def.windowMin) {
+    const g = { src: 'SourceIp', user: 'User', host: 'Computer' }[def.groupBy];
+    warnings.push(`Signal also requires ≥ ${def.threshold} events${def.windowMin ? ` within ${def.windowMin} min` : ''}${g ? ` per ${g}` : ''}; that is in a separate Sigma correlation rule below`);
+    lines.push('---', `title: ${yq(`${def.name || 'Signal custom rule'} (threshold)`)}`, 'correlation:', '  type: event_count', '  rules:', `    - ${uuid}`,
+      ...(g ? ['  group-by:', `    - ${g}`] : []), `  timespan: ${def.windowMin || 1440}m`, '  condition:', `    gte: ${def.threshold}`, `level: ${OUT_LEVELS[Math.max(0, Math.min(4, Number(def.severity) || 2))]}`);
+  }
+  return { yaml: lines.join('\n') + '\n', warnings };
 }
