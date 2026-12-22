@@ -80,7 +80,8 @@ function analyze({ keepView = false } = {}) {
   if (lines.length > 100000) { alert('Signal handles up to 100,000 lines per case in the browser.'); return; }
   Object.assign(state, { events, unparsed, lines });
   const baseRaw = $('baselineLogs').value.trim();
-  state.baseline = baseRaw ? buildBaseline(parseLogs(baseRaw, { syslogYear: state.anchorYear ?? undefined }).events) : null;
+  state.baselineParsed = baseRaw ? parseLogs(baseRaw, { syslogYear: state.anchorYear ?? undefined }) : null;
+  state.baseline = state.baselineParsed ? buildBaseline(state.baselineParsed.events) : null;
   state.findings = runRules(events, { ...state.cfg, baseline: state.baseline }, state.enabled, state.custom.filter(r => state.enabled['custom-' + r.id] !== false));
   state.storylines = buildStorylines(state.findings, events, state.cfg);
   state.near = nearMisses(events, { ...state.cfg, baseline: null }, state.enabled, state.findings);
@@ -135,7 +136,7 @@ function renderOverview() {
         <h2 class="section">Case notes</h2><textarea id="caseNotes" class="notes" placeholder="Your working theory, open questions, next steps…">${esc(state.caseNotes)}</textarea>
         <h2 class="section">AI second opinion <span class="pill">optional</span></h2>
         <div class="panel ai">
-          <p class="muted small">Sends evidence to the local helper (<code>tools/ai_helper.py</code>), which forwards it to an AI provider. Requests can cost money. Signal checks every paragraph's citations against the lines it sent.</p>
+          <p class="muted small">Sends evidence to the local helper (<code>tools/ai_helper.py</code>), which forwards it to Claude (Anthropic's API). Requests are billed to your Anthropic account. Signal checks every paragraph's citations against the lines it sent.</p>
           <div class="ai-opts">
             <label class="check"><input type="checkbox" id="aiRedact" checked> Redact identifiers before sending</label>
             <label class="check"><input type="radio" name="aiScope" value="flagged" checked> Flagged evidence only (${new Set(state.findings.flatMap(f => f.evidence.map(e => e.n))).size} lines)</label>
@@ -202,10 +203,10 @@ async function askAI() {
     const data = await res.json(); if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
     const ids = redact ? [...fn.map.values()] : [...new Set(state.events.flatMap(e => [e.src, e.user]).filter(x => x && x.length > 2))];
     const checks = checkCitations(data.summary, sent.map(l => ({ n: l.line, text: l.text })), ids, redact ? /\b(?:ip|user|host)-\d+\b/g : null).map(c => ({ ...c, para: redact ? fn.reverse(c.para) : c.para }));
-    state.ai = { checks, redacted: redact, sent: sent.length, at: Date.now(), text: redact ? fn.reverse(data.summary) : data.summary };
+    state.ai = { checks, redacted: redact, sent: sent.length, at: Date.now(), model: data.model, text: redact ? fn.reverse(data.summary) : data.summary };
     $('aiOut').innerHTML = aiHtml(state.ai);
   } catch (e) {
-    $('aiOut').innerHTML = `<p class="note">Helper unavailable: ${esc(e.message)}. Start it with <code>python3 tools/ai_helper.py</code> after setting <code>OPENAI_API_KEY</code>. See the README.</p>`;
+    $('aiOut').innerHTML = `<p class="note">Helper unavailable: ${esc(e.message)}. Install it with <code>pip install anthropic</code>, sign in with <code>ant auth login</code> (or set <code>ANTHROPIC_API_KEY</code>), then run <code>python3 tools/ai_helper.py</code>. See the README.</p>`;
   } finally { btn.disabled = false; }
 }
 
@@ -512,7 +513,7 @@ syncTheme();
 const caseData = () => ({ name: $('caseName').value || 'Untitled case', cfg: state.cfg, events: state.events, unparsed: state.unparsed, lines: state.lines, findings: state.findings, storylines: state.storylines, verdicts: state.verdicts, notes: state.notes, caseNotes: state.caseNotes, log: logs.value, ai: state.ai });
 const slug = () => ($('caseName').value || 'signal-case').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'signal-case';
 
-const redactor = () => makeRedactor(state.events, state.lines);
+const redactor = () => makeRedactor([...state.events, ...(state.baselineParsed?.events || [])], [...state.lines, ...(state.baselineParsed?.lines || [])]);
 const indicators = (includeBenign = false) => extractIndicators(state.findings, state.verdicts, includeBenign);
 const iocText = ioc => Object.entries(ioc).filter(([, v]) => v.length).map(([k, v]) => `# ${k}\n${v.join('\n')}`).join('\n\n') + '\n';
 

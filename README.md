@@ -55,11 +55,20 @@ Signal's rules do the detecting. An AI model can act as a second analyst, but Si
 GitHub Pages is static and can't hold an API key, so the request goes through a small local helper:
 
 ```bash
-export OPENAI_API_KEY=...        # stays in your shell; never sent to the page
+pip install anthropic            # the official Anthropic Python SDK
+```
+
+```bash
+ant auth login                   # browser sign-in to a Claude Console account; or export ANTHROPIC_API_KEY=...
+```
+
+```bash
 python3 tools/ai_helper.py       # listens on 127.0.0.1:8766 only
 ```
 
-`OPENAI_MODEL` overrides the default `gpt-4.1-mini`. The helper accepts only the GitHub Pages and local preview origins and caps request size. Requests are billed by the provider. If your browser blocks a public page from calling localhost, run Signal locally (below).
+The helper calls **Claude Opus 5.5** (`claude-opus-5-5`) through the Anthropic SDK at `high` effort, with the evidence in the user message and the instructions in the system prompt. Server-side refusal fallback is on (`fallbacks: "default"`): if the model declines a request, the API retries it on a suitable fallback model in the same call, and if the whole chain declines, Signal says so instead of showing an empty answer. `SIGNAL_MODEL` and `SIGNAL_EFFORT` override the model and effort. Credentials stay in your shell and are never sent to the page. The helper accepts only the GitHub Pages and local preview origins, caps request size, and doesn't log request contents. Requests are billed to your Anthropic account.
+
+If Claude Code warns that its own `/login` is expiring or has ended, run `/login` before going on. Otherwise Claude Code can switch to the `ant auth login` sign-in without asking, which sends that conversation to your Console organization and bills it there. If your browser blocks a public page from calling localhost, run Signal locally (below).
 
 ## Timestamps, honestly
 
@@ -85,6 +94,7 @@ The detection engine is plain ES modules with no dependencies, so it is tested d
 
 ```bash
 node --test tests/*.test.mjs
+python3 -m unittest tests/test_ai_helper.py   # AI helper, with a fake Claude client: no network, no cost
 ```
 
 The suite covers timestamp clocks, every parser, each scenario's expected findings and storylines, the query language, custom rules, Sigma import, redaction (no address or account may survive), indicators, report output, near misses, the printable report, and a 100,000-line performance run. Sliding windows use a two-pointer scan with running distinct counts, so dense logs stay linear: 100k lines parse and run all rules in about 0.35 s. GitHub Actions runs it on every push.
@@ -102,7 +112,7 @@ js/evidence.js    redaction and indicator extraction
 js/report.js      Markdown / JSON export
 js/samples.js     training scenarios (synthetic; documentation and private IP ranges only)
 js/app.js         workspace UI
-tools/ai_helper.py  optional local AI helper (Python standard library only)
+tools/ai_helper.py  optional local AI helper (calls Claude via the anthropic SDK)
 tools/bump-version.sh  cache-busting version bump
 tests/            node:test suite
 ```

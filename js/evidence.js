@@ -2,15 +2,17 @@
 import { ipContext } from './parse.js';
 
 export function makeRedactor(events, lines) {
-  const map = new Map(); const n = { ip: 0, user: 0, host: 0 };
+  const map = new Map(), back = new Map(); const n = { ip: 0, user: 0, host: 0 };
   const add = (v, kind) => { if (v && v.length > 1 && !map.has(v)) map.set(v, `${kind}-${++n[kind]}`); };
   for (const e of events) { add(e.src, 'ip'); add(e.user, 'user'); add(e.host, 'host'); }
   for (const l of lines) for (const m of l.raw.matchAll(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g)) add(m[0], 'ip');
   const keys = [...map.keys()].sort((a, b) => b.length - a.length).map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   const re = keys.length ? new RegExp(`(?<![\\w.-])(?:${keys.join('|')})(?![\\w-]|\\.\\d)`, 'g') : null;
-  const fn = str => re ? String(str).replace(re, m => map.get(m)) : str;
+  // Backstop: any IPv4 address the event list didn't know about (e.g. one quoted in a finding summary) still gets a pseudonym.
+  const IPV4 = /(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w]|\.\d)/g;
+  const fn = str => { const s = re ? String(str).replace(re, m => map.get(m)) : String(str); return s.replace(IPV4, m => { if (!map.has(m)) { add(m, 'ip'); back.set(map.get(m), m); fn.size = map.size; } return map.get(m); }); };
+  for (const [k, v] of map) back.set(v, k);
   fn.size = map.size; fn.map = map;
-  const back = new Map([...map].map(([k, v]) => [v, k]));
   fn.reverse = str => String(str).replace(/\b(?:ip|user|host)-\d+\b/g, m => back.get(m) ?? m);
   return fn;
 }

@@ -9,3 +9,4 @@ jobs:
         with:
           node-version: 22
       - run: node --test tests/*.test.mjs
+      - run: python3 -m unittest tests/test_ai_helper.py

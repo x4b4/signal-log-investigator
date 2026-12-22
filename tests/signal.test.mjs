@@ -267,3 +267,17 @@ test('CloudTrail parser maps console logins and root', () => {
   const f = runRules([ok], DEFAULTS).find(x => x.rule.id === 'root-login');
   assert.ok(f && f.severity === 4, 'root without MFA is critical');
 });
+
+test('redaction catches addresses quoted outside the event list (baseline summaries)', () => {
+  const s = SCENARIOS.find(x => x.id === 'breach');
+  const base = parseLogs(s.baseline), main = parseLogs(s.text);
+  const f = runRules(main.events, { ...DEFAULTS, baseline: buildBaseline(base.events) });
+  const summary = f.find(x => x.rule.id === 'baseline-login').summary;
+  assert.match(summary, /192\.0\.2\.30/);
+  const onlyMain = makeRedactor(main.events, main.lines);
+  assert.doesNotMatch(onlyMain(summary), /\d+\.\d+\.\d+\.\d+/, 'backstop pseudonymizes unknown IPv4');
+  const both = makeRedactor([...main.events, ...base.events], [...main.lines, ...base.lines]);
+  const red = both(summary); assert.doesNotMatch(red, /192\.0\.2\.30|deploy/);
+  assert.equal(both.reverse(red), summary, 'reverse mapping restores it');
+  assert.equal(onlyMain.reverse(onlyMain('seen 203.0.113.250')), 'seen 203.0.113.250', 'backstop pseudonyms reverse too');
+});
