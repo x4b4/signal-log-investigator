@@ -8,6 +8,21 @@
 
 Computers write down what happens on them in logs. Signal reads those logs and answers three questions: did something bad happen, what exactly happened, and what should you do now? It runs in your browser, so your logs don't get uploaded anywhere.
 
+## Let it read your logs for you
+
+A website isn't allowed to open the logs on your computer, so I made a desktop version that can. It asks first.
+
+1. Download this project (**Code**, then **Download ZIP**) and unzip it. You need [Python 3](https://www.python.org/downloads/), and nothing else.
+2. Open `Start-Signal.command` on a Mac, or `Start-Signal.bat` on Windows. On Linux, run `python3 signal_desktop.py`.
+3. Tick the logs it's allowed to read and press **Allow and scan**.
+
+- **It asks every time you start it.** It reads nothing until you press Allow, and only what you ticked. Each log has an "Exactly what it reads" line.
+- **It only reads.** It doesn't change your logs or ask for your password.
+- **Nothing leaves your computer.** The page is blocked from contacting the internet. Logs are only kept if you press Save case.
+- **It can keep checking.** Turn on "Check every 10 minutes" and it tells you when something new shows up. This stops when you press Stop or close it.
+
+Some logs are locked to administrators. On Windows, right-click `Start-Signal.bat` and pick **Run as administrator**. On Linux, your account may need to be in the `adm` or `systemd-journal` group. If Signal can't read a log, it says so.
+
 ## How to use it
 
 1. **Add your logs.** Paste them in or drop a file. If you don't have any, pick one of the ten examples, or press **Check my own computer** and it shows you how to get them on Windows, Mac or Linux.

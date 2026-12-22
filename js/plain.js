@@ -62,6 +62,10 @@ export function describeEvent(e) {
     case 'Invalid user': return `Someone${from} tried an account that doesn't exist${e.user ? ` (${who})` : ''}${on}.`;
     case 'Successful login': return `${who} logged in${from}${on}.${f.method === 'publickey' ? ' It used a key file instead of a password.' : ''}`;
     case 'Audit syscall': return `${who} ran ${f.exe || 'a program'}${on}.`;
+    case 'Screen unlocked': return `The screen was unlocked${on}.`;
+    case 'Screen unlock failed': return `Someone tried to unlock the screen${on} and it didn't work.`;
+    case 'System change approved': return `${f.program.split('/').pop()} was allowed to make a system change${on} (${f.right}).`;
+    case 'System change refused': return `${f.program.split('/').pop()} asked to make a system change${on} and was refused (${f.right}).`;
     case 'Windows background activity': return `Windows logged itself in to do background work${on}. This is normal.`;
     case 'Other Windows event': return `Windows recorded event ${f.eventId}${on}. Signal has no check for this one.`;
     case 'Routine message': return `A routine message from ${f.program}${on}: ${f.message}`;

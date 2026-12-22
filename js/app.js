@@ -9,6 +9,7 @@ import { narrate, responsePlan, PHASES, attackSteps } from './narrative.js';
 import { compileSigma, toSigma } from './sigma.js';
 import { STAGES, URGENCY, GLOSSARY, QUICK_FILTERS, meaning, describeEvent, shortAnswer } from './plain.js';
 import { prepare, decodeFile, SYSTEMS, guessSystem } from './collect.js';
+import { desktopKey, startDesktop } from './desktop.js';
 import { makeRedactor, redactDeep, extractIndicators, checkCitations } from './evidence.js';
 
 const $ = id => document.getElementById(id);
@@ -72,10 +73,10 @@ function rerunIfOpen() { if (!$('workspace').hidden) analyze({ keepView: true })
 // ---------- intake ----------
 const logs = $('logs');
 const updateCount = () => { const n = logs.value ? logs.value.split(/\r?\n/).filter(l => l.trim()).length : 0; $('count').textContent = `${n.toLocaleString()} line${n === 1 ? '' : 's'}`; };
-logs.addEventListener('input', () => { state.scenario = null; updateCount(); });
+logs.addEventListener('input', () => { state.scenario = null; state.desk = false; updateCount(); });
 const updateBaselineCount = () => { const n = $('baselineLogs').value.split(/\r?\n/).filter(l => l.trim()).length; $('baselineCount').textContent = n ? `· ${n.toLocaleString()} lines` : ''; };
 $('baselineLogs').addEventListener('input', updateBaselineCount);
-$('clear').onclick = () => { logs.value = ''; $('baselineLogs').value = ''; updateBaselineCount(); state.scenario = null; state.own = false; intakeNote(''); updateCount(); logs.focus(); };
+$('clear').onclick = () => { logs.value = ''; $('baselineLogs').value = ''; updateBaselineCount(); state.scenario = null; state.own = state.desk = false; intakeNote(''); updateCount(); logs.focus(); };
 $('example').onclick = () => document.querySelector('[data-scenario="breach"]').click();
 $('glossaryList').innerHTML = GLOSSARY.map(([t, d]) => `<dt>${esc(t)}</dt><dd>${esc(d)}</dd>`).join('');
 $('glossaryBtn').onclick = () => $('glossary').showModal();
@@ -108,7 +109,7 @@ async function addFiles(files) {
     if (/\.json$/i.test(f.name)) { try { const c = JSON.parse(text); if (c.tool === 'Signal' && typeof c.log === 'string') { openCase({ name: c.case, raw: c.log, verdicts: Object.fromEntries(c.findings.filter(x => x.verdict).map(x => [x.id, x.verdict])), notes: Object.fromEntries(c.findings.filter(x => x.reasoning).map(x => [x.id, x.reasoning])), caseNotes: c.notes || '' }); return false; } } catch {} }
     parts.push(text.trimEnd());
   }
-  if (parts.length) { logs.value = [logs.value.trimEnd(), ...parts].filter(Boolean).join('\n'); state.scenario = null; updateCount(); }
+  if (parts.length) { logs.value = [logs.value.trimEnd(), ...parts].filter(Boolean).join('\n'); state.scenario = null; state.desk = false; updateCount(); }
   return parts.length > 0;
 }
 $('file').onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };
@@ -122,13 +123,13 @@ $('scenarioList').innerHTML = SCENARIOS.slice().sort((a, b) => LEVELS.indexOf(a.
   <span class="level">${esc(s.level)}</span><strong>${esc(s.title)}</strong><span>${esc(s.blurb)}</span><span class="muted small">${s.text.split('\n').length} lines · ${s.questions.length} question${s.questions.length === 1 ? '' : 's'}${s.baseline ? ' · includes a baseline' : ''}</span></button>`).join('');
 $('scenarioList').addEventListener('click', e => {
   const b = e.target.closest('[data-scenario]'); if (!b) return;
-  const s = SCENARIOS.find(x => x.id === b.dataset.scenario); logs.value = s.text; $('baselineLogs').value = s.baseline || ''; updateBaselineCount(); updateCount(); state.scenario = s; state.own = false; intakeNote(''); $('caseName').value = s.title; analyze();
+  const s = SCENARIOS.find(x => x.id === b.dataset.scenario); logs.value = s.text; $('baselineLogs').value = s.baseline || ''; updateBaselineCount(); updateCount(); state.scenario = s; state.own = state.desk = false; intakeNote(''); $('caseName').value = s.title; analyze();
 });
 
 // ---------- analysis ----------
 // Evenings and weekends are normal on your own computer, so the work-hours check stays off there.
 const enabledNow = () => state.own ? { 'off-hours': false, ...state.enabled } : state.enabled;
-function analyze({ keepView = false } = {}) {
+function analyze({ keepView = false, stay = false } = {}) {
   if (!logs.value.trim()) { logs.focus(); logs.placeholder = 'Paste some log lines here first, or press "Show me an example".'; return; }
   const ready = prepare(logs.value); if (ready.text !== logs.value) { logs.value = ready.text; updateCount(); } if (ready.note) intakeNote(ready.note);
   const t0 = performance.now();
@@ -146,7 +147,8 @@ function analyze({ keepView = false } = {}) {
   $('intake').hidden = true; $('workspace').hidden = false;
   renderAll();
   if (!keepView) selectTab('overview');
-  window.scrollTo({ top: 0 });
+  $('deskBar').hidden = !state.desk;
+  if (!stay) window.scrollTo({ top: 0 });
 }
 $('analyze').onclick = () => analyze();
 $('backBtn').onclick = () => { closeDrawer(); $('workspace').hidden = true; $('intake').hidden = false; logs.focus(); };
@@ -669,6 +671,7 @@ function saveCase() { if (state.triage) state.triage.saved = true;
 }
 function flash(btn, text) { const o = btn.textContent; btn.textContent = text; btn.disabled = true; setTimeout(() => { btn.textContent = o; btn.disabled = false; }, 1400); }
 function openCase(c) {
+  state.desk = false;
   logs.value = c.raw; $('baselineLogs').value = c.baseline || ''; updateBaselineCount(); updateCount(); state.scenario = SCENARIOS.find(s => s.id === c.scenario) || null; $('caseName').value = c.name || 'Untitled case';
   analyze(); state.caseId = c.id || null; state.verdicts = c.verdicts || {}; state.notes = c.notes || {}; state.plan = c.plan || {}; state.caseNotes = c.caseNotes || ''; renderAll();
 }
@@ -769,3 +772,14 @@ $('view-rules').addEventListener('click', e => { const d = e.target.closest('[da
 
 // ---------- boot ----------
 loadSettings(); renderSettings(); updateCount(); renderSaved();
+const deskKey = desktopKey();
+if (deskKey) startDesktop({
+  key: deskKey, $, esc, findings: () => state.findings,
+  isCurrent: set => { if (set !== undefined) state.desk = set; return Boolean(state.desk); },
+  // A quiet recheck keeps their place, and waits if they're in the middle of typing.
+  load(text, quiet) {
+    if (quiet && (text === state.deskText || document.activeElement?.matches('textarea, input:not([type=checkbox])'))) return;
+    state.deskText = logs.value = text; if (!quiet) { $('baselineLogs').value = ''; updateBaselineCount(); $('caseName').value = 'My computer'; state.caseId = null; }
+    updateCount(); state.scenario = null; state.own = state.desk = true; analyze({ keepView: quiet, stay: quiet });
+  }
+});

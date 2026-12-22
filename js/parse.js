@@ -233,6 +233,17 @@ const parsers = [
     }
   },
   {
+    id: 'mac', name: 'Mac approvals and screen sharing',
+    parse(line) {
+      let m = line.match(/\bscreensharingd(?:\[\d+\])?:.*?Authentication: (\w+) :: User Name: (.*?) :: Viewer Address: (\S+)/);
+      if (m) { const ok = /^SUCC/i.test(m[1]); return { type: ok ? 'Successful login' : 'Failed login', category: 'auth', outcome: ok ? 'success' : 'failure', user: m[2] || undefined, src: m[3], fields: { method: 'screen sharing' } }; }
+      m = line.match(/\bauthd(?:\[\d+\])?:.*?(Succeeded|Failed) (?:authorizing|to authorize) right '([^']+)' by client '([^']+)'/);
+      if (!m) return null;
+      const ok = m[1] === 'Succeeded', unlock = m[2] === 'system.login.screensaver';
+      return { type: unlock ? (ok ? 'Screen unlocked' : 'Screen unlock failed') : ok ? 'System change approved' : 'System change refused', category: 'system', outcome: ok ? 'success' : 'failure', fields: { right: m[2], program: m[3] } };
+    }
+  },
+  {
     id: 'routine', name: 'Routine Linux login messages',
     parse(line) {
       const m = line.match(/\b(sshd(?:-session|-auth)?|sudo|su|CRON|systemd-logind|passwd)(?:\[\d+\])?:\s*(pam_unix\([^)]*\): session (?:opened|closed) for user (\S+?)(?:\(|\s|$).*|Server listening on .*|Received disconnect from .*|Connection (?:closed|reset) by .*)/);

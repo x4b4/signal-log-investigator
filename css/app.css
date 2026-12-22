@@ -421,3 +421,9 @@ code { font-family: var(--mono); font-size: .92em; }
 #collect { max-width: 680px; } #collect h2 { margin-top: 0; } #collect .how { margin: 20px 0 14px; } #collect .how li > * { grid-column: 2; } #collect .how li { min-width: 0; }
 .command { display: flex; gap: 10px; align-items: flex-start; margin-top: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
 .command code { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 12.5px; line-height: 1.5; user-select: all; }
+
+.scan { grid-column: 1 / -1; padding: 22px; } .scan h2 { margin: 0 0 4px; } .scan .row { margin-top: 14px; gap: 18px; flex-wrap: wrap; }
+.scan-list { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 12px; } .scan-list .check { align-items: flex-start; } .scan-list small { display: block; color: var(--muted); font-size: 13.5px; }
+.scan-list details { margin: 4px 0 0 28px; font-size: 13px; color: var(--muted); } .scan-list summary { cursor: pointer; } .scan-list code { display: block; margin-top: 6px; overflow-wrap: anywhere; }
+.scan-results { margin: 6px 0 0; padding-left: 18px; } .scan-results:empty, #scanStatus:empty { display: none; }
+.desk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 14px; margin-bottom: 14px; } .desk-bar[hidden], .scan[hidden] { display: none; } .desk-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-left: auto; }

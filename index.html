@@ -7,8 +7,8 @@
 <meta name="description" content="Signal reads security logs and tells you in plain English if someone broke in, what they did, and which log lines prove it. Your logs never leave your browser.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90' fill='%23c9ef89'>✳</text></svg>">
 <script>try{const t=localStorage.getItem("signal.theme")||(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");document.documentElement.dataset.theme=t}catch{}</script>
-<link rel="stylesheet" href="css/app.css?v=30">
-<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=30", "./js/collect.js": "./js/collect.js?v=30", "./js/evidence.js": "./js/evidence.js?v=30", "./js/hunts.js": "./js/hunts.js?v=30", "./js/lab.js": "./js/lab.js?v=30", "./js/narrative.js": "./js/narrative.js?v=30", "./js/parse.js": "./js/parse.js?v=30", "./js/plain.js": "./js/plain.js?v=30", "./js/query.js": "./js/query.js?v=30", "./js/report.js": "./js/report.js?v=30", "./js/rules.js": "./js/rules.js?v=30", "./js/samples.js": "./js/samples.js?v=30", "./js/sigma.js": "./js/sigma.js?v=30"}}</script>
+<link rel="stylesheet" href="css/app.css?v=32">
+<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=32", "./js/collect.js": "./js/collect.js?v=32", "./js/desktop.js": "./js/desktop.js?v=32", "./js/evidence.js": "./js/evidence.js?v=32", "./js/hunts.js": "./js/hunts.js?v=32", "./js/lab.js": "./js/lab.js?v=32", "./js/narrative.js": "./js/narrative.js?v=32", "./js/parse.js": "./js/parse.js?v=32", "./js/plain.js": "./js/plain.js?v=32", "./js/query.js": "./js/query.js?v=32", "./js/report.js": "./js/report.js?v=32", "./js/rules.js": "./js/rules.js?v=32", "./js/samples.js": "./js/samples.js?v=32", "./js/sigma.js": "./js/sigma.js?v=32"}}</script>
 </head>
 <body class="simple">
 <a class="skip" href="#main">Skip to content</a>
@@ -26,6 +26,15 @@
 <main id="main">
   <!-- Intake ------------------------------------------------------------>
   <section id="intake" class="intake">
+    <div class="panel scan" id="scan" hidden>
+      <h2>Can Signal read your logs?</h2>
+      <p class="muted">Pick what it's allowed to read. It hasn't read anything yet, and it won't until you press Allow.</p>
+      <ul class="scan-list" id="scanList"></ul>
+      <div class="row"><label>Go back <select id="scanDays"><option value="1">1 day</option><option value="3" selected>3 days</option><option value="7">7 days</option></select></label>
+        <label class="check"><input type="checkbox" id="scanWatch"> Check again every 10 minutes while Signal is open</label></div>
+      <div class="row"><button class="primary big" id="scanGo" disabled>Allow and scan</button><span class="privacy">🔒 Only reads. Nothing leaves this computer.</span></div>
+      <p class="small" id="scanStatus" role="status"></p><ul class="scan-results small" id="scanResults"></ul>
+    </div>
     <div class="intake-copy">
       <h1>Did someone break in?</h1>
       <p>Computers write down what happens on them in logs. Signal reads those logs, tells you in plain English if something looks wrong, and shows you the exact lines that prove it.</p>
@@ -94,6 +103,8 @@
         <button class="secondary" id="exportBtn" aria-haspopup="dialog">Export</button>
       </div>
     </div>
+    <div class="desk-bar panel" id="deskBar" hidden><span id="deskText" class="small" role="status"></span><button class="link" id="deskNew" hidden></button>
+      <span class="desk-actions"><label class="check small"><input type="checkbox" id="deskWatch"> Check every 10 minutes</label><button class="secondary small" id="scanAgain">Scan again</button><button class="ghost small" id="scanStop">Stop</button></span></div>
     <div class="metrics" id="metrics"></div>
     <div id="quiz"></div>
     <nav class="tabs" role="tablist" aria-label="Views">
@@ -166,7 +177,8 @@
   <ol class="how" id="collectSteps"></ol>
   <p class="muted small" id="collectNote"></p>
   <div class="row"><label class="btn primary">Choose the file<input id="ownFile" type="file" multiple accept=".xml,.txt,.log,.evtx,text/plain" class="sr-only"></label><form method="dialog"><button class="secondary">Close</button></form></div>
-  <p class="muted small">🔒 The file stays in this browser. Signal doesn't upload it.</p></dialog>
+  <p class="muted small">🔒 The file stays in this browser. Signal doesn't upload it.</p>
+  <p class="small">Don't want to do this by hand? <a href="https://github.com/x4b4/signal-log-investigator#let-it-read-your-logs-for-you" target="_blank" rel="noopener">Get the desktop version</a>. It asks first, then reads your logs for you.</p></dialog>
 <dialog id="glossary" aria-labelledby="glossaryTitle"><h2 id="glossaryTitle">What do these words mean?</h2><dl class="gloss" id="glossaryList"></dl><form method="dialog"><button class="secondary">Close</button></form></dialog>
 <dialog id="help">
   <h2>Keyboard shortcuts</h2>

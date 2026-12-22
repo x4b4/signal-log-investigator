@@ -1,3 +1,4 @@
+import { scanSummary } from '../js/desktop.js';
 // Run with: node --test tests/
 import { prepare, decodeFile, SYSTEMS, guessSystem } from '../js/collect.js';
 import { test } from 'node:test';
@@ -485,4 +486,17 @@ test('modern Linux and Mac log lines are read', () => {
 test('every system has three steps and a command that only reads', () => {
   for (const s of SYSTEMS) { assert.equal(s.steps.length, 3); assert.doesNotMatch(s.command, /\brm\b|Remove-|Clear-|Set-(?!Content)/); }
   assert.deepEqual(['Windows NT 10.0', 'Macintosh; Intel Mac OS X', 'X11; Linux x86_64'].map(guessSystem), ['windows', 'mac', 'linux']);
+});
+
+test('Mac approvals, unlocks and screen sharing are read', () => {
+  const at = '2026-12-21 09:00:03.123456-0600  localhost ', by = "by client '/usr/libexec/storagekitd' [2] for authorization created by '/x' [2] (B,0)";
+  const p = parseLogs([`${at}authd[1]: [com.apple.Authorization:authd] Succeeded authorizing right 'system.login.screensaver' ${by}`, `${at}authd[1]: [com.apple.Authorization:authd] Failed to authorize right 'system.preferences' ${by}`,
+    `${at}screensharingd[5]: Authentication: FAILED :: User Name: sam :: Viewer Address: 203.0.113.8 :: Type: DH`].join('\n'));
+  assert.deepEqual(p.events.map(e => e.type), ['Screen unlocked', 'System change refused', 'Failed login']); assert.equal(p.events[2].src, '203.0.113.8'); assert.equal(p.events[2].user, 'sam');
+  assert.match(describeEvent(p.events[1]), /storagekitd asked .* refused/);
+});
+
+test('scan summary says what was and was not read', () => {
+  assert.equal(scanSummary([{ name: 'A', lines: 1, status: 'ok' }, { name: 'Firewall', lines: 0, status: 'denied' }]), "Read 1 line from 1 log. It couldn't read firewall.");
+  assert.match(scanSummary([{ name: 'A', lines: 0, status: 'empty' }]), /nothing to read/);
 });
