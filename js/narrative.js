@@ -1,0 +1,92 @@
+// Plain-English account of a storyline, and a response plan built from its evidence.
+// Both are drafts for the analyst: every sentence and step names the findings it rests on.
+import { TACTIC_ORDER, isPrivate, fmtSpan } from './rules.js';
+
+const uniq = a => [...new Set(a.filter(Boolean))];
+const list = (a, w = 'and') => a.length <= 1 ? (a[0] || '') : a.length === 2 ? `${a[0]} ${w} ${a[1]}` : `${a.slice(0, -1).join(', ')} ${w} ${a.at(-1)}`;
+const CONTEXT = new Set(['off-hours', 'new-source', 'baseline-login']);
+/** The findings that are steps of the attack (not context such as off-hours activity). */
+export const attackSteps = story => { const s = story.findings.filter(f => !CONTEXT.has(f.rule.id)); return s.length ? s : story.findings; };
+const clip = (a, n = 4) => a.length > n ? [...a.slice(0, n), `${a.length - n} more`] : a;
+const users = f => uniq(f.evidence.map(e => e.user));
+const hosts = f => uniq(f.evidence.map(e => e.host));
+const cmds = f => uniq(f.evidence.map(e => e.fields?.command)).map(c => `\`${c.length > 90 ? c.slice(0, 87) + '…' : c}\``);
+
+function when(ms, multiDay) {
+  if (!Number.isFinite(ms)) return 'At an unknown time';
+  const d = new Date(ms).toISOString();
+  return `At ${multiDay ? d.slice(5, 10) + ' ' : ''}${d.slice(11, 16)}`;
+}
+
+const SENTENCE = {
+  'brute-force': f => `${f.key} started guessing passwords: ${f.evidence.length} failed logins against ${list(clip(users(f)))}.`,
+  spray: f => `${f.key} tried a few passwords against many accounts (${list(clip(users(f)))}), a password spray.`,
+  distributed: f => `Several sources took turns guessing the password for ${f.key}.`,
+  'success-after-fail': f => `The guessing worked: ${f.evidence.at(-1).user} logged in from ${f.key}${f.evidence.at(-1).host ? ` on ${f.evidence.at(-1).host}` : ''}.`,
+  'web-scan': f => `${f.key} scanned the web server for weak spots.`,
+  'web-exploit': f => `${f.key} sent exploit attempts to the web server${/returned a success/.test(f.summary) ? ', and some of them succeeded' : ''}.`,
+  'web-shell': f => `A web shell was used to run commands through the web server (${list(clip(uniq(f.evidence.map(e => String(e.fields?.path || '').split('?')[0])), 2))}).`,
+  'risky-sudo': f => `${f.key} ran high-risk commands as an administrator, including ${list(clip(cmds(f), 2))}.`,
+  'account-change': f => `The account ${f.key} was created or given more rights${users(f).filter(u => u !== f.key).length ? ` by ${list(users(f).filter(u => u !== f.key))}` : ''}, a way back in later.`,
+  'mfa-registered': f => `A new MFA device was registered for ${f.key}, which lets whoever added it pass future sign-in checks.`,
+  'sensitive-data': f => `${f.key} opened or downloaded sensitive data.`,
+  lateral: f => `Using ${f.key}, the attacker moved across the network: ${f.summary.replace(/\.$/, '')}.`,
+  'archive-staging': f => `${f.key} packed data into an archive: ${list(clip(cmds(f), 1))}.`,
+  'exfil-tool': f => `Data was sent out: ${f.title.replace(/^Upload by \S+ /, `${f.key} uploaded files `)}.`,
+  'exfil-web': f => `${f.title}, mostly from ${f.summary.match(/Most bytes: ([^ (]+)/)?.[1] || 'the web server'}: data leaving through the website.`,
+  'c2-port': f => `${f.key} kept connecting out on a port used by remote-control tools.`,
+  'log-cleared': f => `Logs were cleared${hosts(f).length ? ` on ${list(hosts(f))}` : ''}, hiding what came before.`,
+  'audit-disabled': f => `${f.key} switched off the audit system, so later activity may not be recorded.`,
+  'cloud-logging-off': f => `Cloud logging was switched off by ${f.key}.`,
+  cryptominer: f => `A cryptocurrency miner was started by ${f.key}.`,
+  'k8s-exec': f => `${f.key} ran commands inside running containers.`,
+  'k8s-priv-pod': f => `${f.key} started a privileged pod that can reach the host machine.`,
+  'cloud-enum': f => `${f.key} probed which cloud or cluster permissions it had.`,
+};
+
+/** A few paragraphs, oldest first, with the finding ids each sentence rests on. */
+export function narrate(story) {
+  const fs = story.findings, steps = fs.filter(f => !CONTEXT.has(f.rule.id)), core = steps.length ? steps : fs;
+  const start = Math.min(...core.map(f => f.first).filter(Number.isFinite)), end = Math.max(...core.map(f => f.last).filter(Number.isFinite));
+  const multiDay = Number.isFinite(start) && new Date(start).toISOString().slice(0, 10) !== new Date(end).toISOString().slice(0, 10);
+  const sources = [story.src, ...story.also];
+  const out = [{ text: `Activity from ${list(sources)} ${Number.isFinite(start) ? `over ${fmtSpan(end - start)} ` : ''}moved through ${story.stages.length} attack stages: ${story.stages.join(' → ')}.`, ids: [] }];
+  for (const f of fs) {
+    if (CONTEXT.has(f.rule.id) && steps.length) continue; // context, not steps
+    const s = SENTENCE[f.rule.id]?.(f) ?? `${f.title}. ${f.summary}`;
+    out.push({ text: `${when(f.first, multiDay)}: ${s}`, ids: [f.id] });
+  }
+  for (const h of story.handoffs || []) out.push({ text: `Signal followed the attacker from ${story.src} to ${h.to} because both used the account ${h.via}.`, ids: [] });
+  const seen = new Set(story.stages);
+  const missing = ['Persistence', 'Defense Evasion', 'Command and Control', 'Exfiltration'].filter(t => !seen.has(t) && TACTIC_ORDER.indexOf(t) > TACTIC_ORDER.indexOf(story.stages[0]));
+  if (missing.length) out.push({ text: `No sign of ${list(missing, 'or')} was found in these logs. That is not proof there was none: check sources these logs don't cover.`, ids: [], caveat: true });
+  return out;
+}
+
+/** Ordered response steps: preserve → contain → eradicate → recover. */
+export function responsePlan(story) {
+  const steps = [], add = (phase, text, ids) => { if (!steps.some(s => s.text === text)) steps.push({ phase, text, ids: uniq(ids) }); };
+  const fs = story.findings, by = id => fs.filter(f => f.rule.id === id);
+  add('preserve', 'Export this case (JSON) and keep copies of the original logs before changing any system.', []);
+  for (const src of [story.src, ...story.also]) {
+    const ids = fs.filter(f => f.key === src || f.evidence.some(e => e.src === src)).map(f => f.id);
+    add('contain', isPrivate(src) ? `Find and isolate the internal machine at ${src}: the attacker worked from it.` : `Block ${src} at the firewall or web application firewall.`, ids);
+  }
+  const accounts = uniq([...by('success-after-fail').map(f => f.evidence.at(-1).user), ...by('lateral').map(f => f.key), ...by('cloud-enum').map(f => f.key), ...by('k8s-exec').map(f => f.key), ...by('mfa-registered').map(f => f.key), ...story.handoffs?.map(h => h.via) || []]);
+  for (const u of accounts) add('contain', `Reset the password and sessions for ${u}, and check where else it is used (service accounts often share one secret).`, fs.filter(f => f.key === u || users(f).includes(u)).map(f => f.id));
+  for (const f of by('account-change')) add('eradicate', `Disable or remove the account ${f.key} unless it was a planned change.`, [f.id]);
+  for (const f of by('mfa-registered')) add('eradicate', `Remove the MFA device added for ${f.key} and confirm with the owner which devices are theirs.`, [f.id]);
+  for (const f of by('web-shell')) add('eradicate', `Delete the web shell (${list(uniq(f.evidence.map(e => String(e.fields?.path || '').split('?')[0])).slice(0, 2))}) and find how it was uploaded.`, [f.id]);
+  for (const f of [...by('cryptominer'), ...by('risky-sudo')].filter(f => cmds(f).some(c => /cron|systemd|@reboot|authorized_keys/.test(c)))) add('eradicate', `Remove the persistence set up by ${f.key} (cron, systemd or SSH key entries in the commands).`, [f.id]);
+  for (const f of by('cryptominer')) add('eradicate', `Kill the miner run by ${f.key} and delete its binary.`, [f.id]);
+  for (const f of by('k8s-priv-pod')) add('eradicate', `Delete the privileged pod started by ${f.key} and treat its node as compromised.`, [f.id]);
+  const touched = uniq(fs.filter(f => ['Execution', 'Privilege Escalation', 'Persistence', 'Defense Evasion', 'Impact', 'Collection'].includes(f.rule.attack.tactic)).flatMap(hosts));
+  if (touched.length) add('eradicate', `Image, then rebuild or clean ${list(clip(touched, 6))}: commands ran there with elevated rights.`, fs.filter(f => hosts(f).some(h => touched.includes(h))).map(f => f.id));
+  for (const f of [...by('log-cleared'), ...by('audit-disabled'), ...by('cloud-logging-off')]) add('recover', `Turn logging back on${hosts(f).length ? ` for ${list(hosts(f))}` : ''} and pull logs from another source (SIEM, EDR, cloud) for the gap.`, [f.id]);
+  const exfil = fs.filter(f => f.rule.attack.tactic === 'Exfiltration' || f.rule.id === 'sensitive-data' || f.rule.id === 'archive-staging');
+  if (exfil.length) add('recover', 'Work out what data left and who it belongs to; data protection laws may require you to notify people within a deadline.', exfil.map(f => f.id));
+  add('recover', 'Watch for the same sources, accounts and commands for at least two weeks (save the queries from this case as custom rules).', []);
+  return steps;
+}
+
+export const PHASES = { preserve: 'Preserve evidence', contain: 'Contain', eradicate: 'Remove what the attacker left', recover: 'Recover and follow up' };

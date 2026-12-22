@@ -381,3 +381,22 @@ test('lateral movement and exfiltration: hops, uploads, big web transfer, one st
     assert.ok(!o.findings.some(f => ['lateral', 'exfil-web', 'exfil-tool', 'archive-staging'].includes(f.rule.id)), `no new-rule hits in ${sc.id}`);
   }
 });
+
+import { narrate, responsePlan } from '../js/narrative.js';
+test('narrative and response plan: ordered, cited, honest about gaps', () => {
+  const r = analyze(SCENARIOS.find(s => s.id === 'lateral').text), s = r.storylines[0];
+  const n = narrate(s);
+  assert.match(n[0].text, /203\.0\.113\.88 and 10\.0\.2\.15 over \d+ min/, 'span ignores context-only findings');
+  assert.ok(n.some(p => /moved across the network: FS01/.test(p.text)));
+  assert.ok(n.some(p => p.caveat && /Persistence or Command and Control/.test(p.text)));
+  for (const p of n.filter(p => p.ids.length)) for (const id of p.ids) assert.ok(r.findings.some(f => f.id === id), 'cites real findings');
+  const plan = responsePlan(s), text = plan.map(p => p.text).join('\n');
+  assert.equal(plan[0].phase, 'preserve');
+  assert.match(text, /Block 203\.0\.113\.88/); assert.match(text, /isolate the internal machine at 10\.0\.2\.15/); assert.match(text, /Reset the password and sessions for svc_backup/);
+  assert.match(text, /what data left/);
+  const order = ['preserve', 'contain', 'eradicate', 'recover']; assert.deepEqual(plan.map(p => order.indexOf(p.phase)), plan.map(p => order.indexOf(p.phase)).slice().sort());
+  const cloud = analyze(SCENARIOS.find(x => x.id === 'cloud').text).storylines[0];
+  assert.match(responsePlan(cloud).map(p => p.text).join('\n'), /Reset the password and sessions for dev-sam/);
+  const md = toMarkdown({ name: 'x', cfg: DEFAULTS, events: r.events, unparsed: [], lines: r.lines, findings: r.findings, storylines: r.storylines, verdicts: {}, notes: {}, caseNotes: '', plan: { '203.0.113.88:1': true } });
+  assert.match(md, /#### What happened/); assert.match(md, /- \[x\] Block 203\.0\.113\.88/); assert.match(md, /- \[ \] Find and isolate/);
+});

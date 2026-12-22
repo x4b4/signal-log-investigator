@@ -5,6 +5,7 @@ import { toMarkdown, toJSON, download, toHTML, toCSV } from './report.js';
 import { HUNTS } from './hunts.js';
 import { labData, labRow, labVerdict } from './lab.js';
 import { compile } from './query.js';
+import { narrate, responsePlan, PHASES, attackSteps } from './narrative.js';
 import { compileSigma, toSigma } from './sigma.js';
 import { makeRedactor, redactDeep, extractIndicators, checkCitations } from './evidence.js';
 
@@ -15,7 +16,7 @@ const SETTINGS_KEY = 'signal.settings.v1';
 const state = {
   cfg: { ...DEFAULTS }, enabled: {}, anchorYear: null,
   events: [], unparsed: [], lines: [], findings: [], storylines: [],
-  verdicts: {}, notes: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, custom: [], caseId: null
+  verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, custom: [], caseId: null
 };
 
 // ---------- settings ----------
@@ -35,6 +36,12 @@ function renderSettings() {
 $('settings').addEventListener('change', e => {
   const k = e.target.dataset.cfg; if (!k) return; const [, min, max] = SETTING_LABELS[k];
   const n = parseInt(e.target.value, 10); const v = Math.max(min, Math.min(max, Number.isFinite(n) ? n : DEFAULTS[k])); e.target.value = v; state.cfg[k] = v; saveSettings(); rerunIfOpen();
+});
+document.addEventListener('change', e => {
+  const k = e.target.dataset?.plan; if (!k) return;
+  if (e.target.checked) state.plan[k] = true; else delete state.plan[k];
+  const box = e.target.closest('details.brief'), all = box.querySelectorAll('[data-plan]');
+  box.querySelector('summary .small').textContent = `${[...all].filter(x => x.checked).length}/${all.length} steps done`;
 });
 document.addEventListener('change', e => { const id = e.target.dataset?.rule; if (!id) return; state.enabled[id] = e.target.checked; saveSettings(); rerunIfOpen(); });
 const anchorChanged = () => { state.anchorYear = $('anchor').checked ? (parseInt($('anchorYear').value, 10) || 2026) : null; saveSettings(); rerunIfOpen(); };
@@ -88,7 +95,7 @@ function analyze({ keepView = false } = {}) {
   state.storylines = buildStorylines(state.findings, events, state.cfg);
   state.near = nearMisses(events, { ...state.cfg, baseline: null }, state.enabled, state.findings);
   state.ms = performance.now() - t0;
-  if (!keepView) { state.triage = { seen: {}, saved: false, near: false }; state.ai = null; state.verdicts = {}; state.notes = {}; state.caseNotes = ''; state.query = ''; state.timeRange = null; $('query').value = ''; }
+  if (!keepView) { state.triage = { seen: {}, saved: false, near: false }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; state.query = ''; state.timeRange = null; $('query').value = ''; }
   $('intake').hidden = true; $('workspace').hidden = false;
   renderAll();
   if (!keepView) selectTab('overview');
@@ -118,15 +125,27 @@ function renderAll() {
 function sevBadge(s) { return `<span class="sev sev-${s}">${SEVERITY[s]}</span>`; }
 const fmtTime = e => e?.time ? new Date(e.time.time).toISOString().replace('T', ' ').slice(e.time.clock === 'local' ? 5 : 0, 19) + (e.time.clock === 'local' ? ' ?' : '') : '—';
 
+function storyBrief(s, si) {
+  const cite = ids => ids.map(id => `<button class="link cite" data-finding="${esc(id)}" title="Open the finding">${esc(state.findings.find(f => f.id === id)?.rule.attack.id || 'evidence')}</button>`).join(' ');
+  const plan = responsePlan(s);
+  const done = plan.filter((p, i) => state.plan[`${s.src}:${i}`]).length;
+  return `<details class="brief"${si === 0 ? ' open' : ''}><summary>What happened, and what to do <span class="muted small">${done}/${plan.length} steps done</span></summary>
+    <div class="narrative">${narrate(s).map(p => `<p class="${p.caveat ? 'caveat' : ''}">${esc(p.text).replace(/`([^`]+)`/g, '<code>$1</code>')} ${cite(p.ids)}</p>`).join('')}</div>
+    <h4>Response plan <span class="muted small">a draft from the evidence: adapt it to your environment</span></h4>
+    ${Object.entries(PHASES).map(([ph, label]) => { const items = plan.map((p, i) => ({ ...p, i })).filter(p => p.phase === ph); return items.length ? `<p class="phase">${label}</p><ul class="plan">${items.map(p => `<li><label><input type="checkbox" data-plan="${esc(s.src)}:${p.i}" ${state.plan[`${s.src}:${p.i}`] ? 'checked' : ''}> <span>${esc(p.text)}</span></label> ${cite(p.ids.slice(0, 3))}</li>`).join('')}</ul>` : ''; }).join('')}
+  </details>`;
+}
+
 function renderOverview() {
   const { findings, storylines } = state;
-  const stories = storylines.length ? storylines.slice(0, 3).map(s => `
+  const stories = storylines.length ? storylines.slice(0, 3).map((s, si) => `
     <article class="story panel">
-      <header><div><h3 class="mono">${esc(s.src)}${s.also.length ? ` <span class="handoff">→ ${s.also.map(esc).join(" → ")}</span>` : ""}</h3><span class="muted small">${ipContext(s.src)} address · ${s.stages.length} tactics · ${s.findings.length} findings${s.findings[0].first !== Infinity ? ' · ' + fmtSpan(maxOf(s.findings.map(f => f.last)) - minOf(s.findings.map(f => f.first))) : ''}</span></div><button class="secondary small" data-entity="src:${esc(s.src)}">Open source</button></header>
+      <header><div><h3 class="mono">${esc(s.src)}${s.also.length ? ` <span class="handoff">→ ${s.also.map(esc).join(" → ")}</span>` : ""}</h3><span class="muted small">${ipContext(s.src)} address · ${s.stages.length} tactics · ${s.findings.length} findings${s.findings[0].first !== Infinity ? ' · ' + fmtSpan(maxOf(attackSteps(s).map(f => f.last)) - minOf(attackSteps(s).map(f => f.first))) : ''}</span></div><button class="secondary small" data-entity="src:${esc(s.src)}">Open source</button></header>
       <div class="chain" role="img" aria-label="ATT&CK tactics reached: ${esc(s.stages.join(', '))}">${TACTIC_ORDER.map(t => `<i class="${s.stages.includes(t) ? 'on' : ''}" title="${t}"></i>`).join('')}</div>
       <p class="chain-path">${s.stages.map(t => `<span>${esc(t)}</span>`).join('<b>→</b>')}</p>
       ${s.handoffs.map(h => `<p class="note small">⛓ Continues at ${esc(h.to)} as <code>${esc(h.via)}</code>${h.kind === 'pivot' ? ', the account whose password was guessed earlier in this storyline, now used from inside the network' : ', an account created earlier in this storyline'}.</p>`).join('')}
       <ol class="story-steps">${s.findings.slice().sort((a, b) => a.first - b.first).map(f => `<li><span class="mono small muted">${f.first !== Infinity ? new Date(f.first).toISOString().slice(11, 19) : '—'}</span><button class="step" data-finding="${esc(f.id)}">${sevBadge(f.severity)}<span><small>${esc(f.rule.attack.tactic)} · ${esc(f.rule.attack.id)}</small>${esc(f.title)}</span></button></li>`).join('')}</ol>
+      ${storyBrief(s, si)}
     </article>`).join('')
     : `<div class="panel quiet"><h3>No multi-stage storylines</h3><p class="muted">Storylines appear when one source shows up in two or more ATT&amp;CK tactics, for example scanning and then a successful login.</p></div>`;
   $('view-overview').innerHTML = `
@@ -526,7 +545,7 @@ $('themeBtn').onclick = () => { const t = document.documentElement.dataset.theme
 syncTheme();
 
 // ---------- export, redaction, indicators ----------
-const caseData = () => ({ name: $('caseName').value || 'Untitled case', cfg: state.cfg, events: state.events, unparsed: state.unparsed, lines: state.lines, findings: state.findings, storylines: state.storylines, verdicts: state.verdicts, notes: state.notes, caseNotes: state.caseNotes, log: logs.value, ai: state.ai });
+const caseData = () => ({ name: $('caseName').value || 'Untitled case', cfg: state.cfg, events: state.events, unparsed: state.unparsed, lines: state.lines, findings: state.findings, storylines: state.storylines, plan: state.plan, verdicts: state.verdicts, notes: state.notes, caseNotes: state.caseNotes, log: logs.value, ai: state.ai });
 const slug = () => ($('caseName').value || 'signal-case').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'signal-case';
 
 const redactor = () => makeRedactor([...state.events, ...(state.baselineParsed?.events || [])], [...state.lines, ...(state.baselineParsed?.lines || [])]);
@@ -557,7 +576,7 @@ const CASES_KEY = 'signal.cases.v1';
 const loadCases = () => { try { return JSON.parse(localStorage.getItem(CASES_KEY) || '[]'); } catch { return []; } };
 function saveCase() { if (state.triage) state.triage.saved = true;
   const cases = loadCases(); state.caseId ??= Date.now().toString(36);
-  const c = { id: state.caseId, name: $('caseName').value || 'Untitled case', saved: Date.now(), raw: logs.value, baseline: $('baselineLogs').value, verdicts: state.verdicts, notes: state.notes, caseNotes: state.caseNotes, scenario: state.scenario?.id || null, lines: state.lines.length, findings: state.findings.length };
+  const c = { id: state.caseId, name: $('caseName').value || 'Untitled case', saved: Date.now(), raw: logs.value, baseline: $('baselineLogs').value, verdicts: state.verdicts, notes: state.notes, plan: state.plan, caseNotes: state.caseNotes, scenario: state.scenario?.id || null, lines: state.lines.length, findings: state.findings.length };
   const i = cases.findIndex(x => x.id === c.id); if (i >= 0) cases[i] = c; else cases.unshift(c);
   try { localStorage.setItem(CASES_KEY, JSON.stringify(cases)); flash($('saveCase'), 'Saved ✓'); }
   catch { alert('This case is too large for browser storage. Export it as JSON instead.'); }
@@ -566,7 +585,7 @@ function saveCase() { if (state.triage) state.triage.saved = true;
 function flash(btn, text) { const o = btn.textContent; btn.textContent = text; btn.disabled = true; setTimeout(() => { btn.textContent = o; btn.disabled = false; }, 1400); }
 function openCase(c) {
   logs.value = c.raw; $('baselineLogs').value = c.baseline || ''; updateBaselineCount(); updateCount(); state.scenario = SCENARIOS.find(s => s.id === c.scenario) || null; $('caseName').value = c.name || 'Untitled case';
-  analyze(); state.caseId = c.id || null; state.verdicts = c.verdicts || {}; state.notes = c.notes || {}; state.caseNotes = c.caseNotes || ''; renderAll();
+  analyze(); state.caseId = c.id || null; state.verdicts = c.verdicts || {}; state.notes = c.notes || {}; state.plan = c.plan || {}; state.caseNotes = c.caseNotes || ''; renderAll();
 }
 function renderSaved() {
   const cases = loadCases(); $('savedCases').hidden = !cases.length;

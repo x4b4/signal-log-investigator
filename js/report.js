@@ -1,4 +1,5 @@
 import { SEVERITY } from './rules.js';
+import { narrate, responsePlan, PHASES } from './narrative.js';
 
 const iso = t => (t === Infinity || t === -Infinity || t == null) ? 'n/a' : new Date(t).toISOString().replace('.000', '');
 const fence = s => s.replace(/`/g, 'ˋ');
@@ -18,7 +19,10 @@ export function toMarkdown(c) {
     for (const s of c.storylines) {
       out.push(`### ${s.src}`, '', `Stages: ${s.stages.join(' → ')}`, '');
       for (const f of s.findings) out.push(`1. **${f.rule.attack.tactic}** — ${f.title} (${f.rule.attack.id}, ${iso(f.first)})`);
-      out.push('');
+      out.push('', '#### What happened', '', ...narrate(s).map(p => p.caveat ? `_${p.text}_` : p.text).flatMap(t => [t, '']));
+      const plan = responsePlan(s);
+      out.push('#### Response plan', '');
+      for (const [ph, label] of Object.entries(PHASES)) { const items = plan.map((p, i) => ({ ...p, i })).filter(p => p.phase === ph); if (items.length) out.push(`**${label}**`, '', ...items.map(p => `- [${c.plan?.[`${s.src}:${p.i}`] ? 'x' : ' '}] ${p.text}`), ''); }
     }
   }
   if (c.ai) {
