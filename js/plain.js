@@ -62,6 +62,9 @@ export function describeEvent(e) {
     case 'Invalid user': return `Someone${from} tried an account that doesn't exist${e.user ? ` (${who})` : ''}${on}.`;
     case 'Successful login': return `${who} logged in${from}${on}.${f.method === 'publickey' ? ' It used a key file instead of a password.' : ''}`;
     case 'Audit syscall': return `${who} ran ${f.exe || 'a program'}${on}.`;
+    case 'Windows background activity': return `Windows logged itself in to do background work${on}. This is normal.`;
+    case 'Other Windows event': return `Windows recorded event ${f.eventId}${on}. Signal has no check for this one.`;
+    case 'Routine message': return `A routine message from ${f.program}${on}: ${f.message}`;
     case 'Session closed': return `${who} logged out${on}.`;
     case 'Web request': return `${e.src || 'Someone'} asked the website for ${f.path || 'a page'}${f.status ? `, and ${WEB(Number(f.status))}` : ''}.`;
     case 'Firewall deny': return `The firewall blocked ${e.src || 'a connection'} from reaching ${f.dst ? `${f.dst} on ` : ''}${port}.`;

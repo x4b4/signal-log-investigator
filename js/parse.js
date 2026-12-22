@@ -17,7 +17,7 @@ export function parseTimestamp(text, cfg = {}) {
   let m = text.match(/^\s*(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(Z|[+-]\d{2}:?\d{2})?)/);
   if (m) {
     const zoned = Boolean(m[2]);
-    const t = Date.parse(m[1].replace(' ', 'T') + (zoned ? '' : 'Z'));
+    const t = Date.parse(m[1].replace(' ', 'T').replace(/(\.\d{3})\d+/, '$1').replace(/([+-]\d{2})(\d{2})$/, '$1:$2') + (zoned ? '' : 'Z'));
     if (Number.isFinite(t)) return { time: t, clock: zoned ? 'abs' : 'local', len: m[0].length, label: zoned ? 'ISO 8601' : 'ISO 8601 (no zone)' };
   }
   m = text.match(/^\s*(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})\b/);
@@ -182,9 +182,14 @@ const parsers = [
         4624: ['Successful login', 'auth', 'success'], 4625: ['Failed login', 'auth', 'failure'],
         4672: ['Special privileges assigned', 'priv', null], 4720: ['Account created', 'account', null],
         4728: ['Added to privileged group', 'account', null], 4732: ['Added to privileged group', 'account', null],
+        4634: ['Session closed', 'auth', null], 4647: ['Session closed', 'auth', null],
         4740: ['Account locked out', 'auth', 'failure'], 1102: ['Audit log cleared', 'defense', null], 4688: ['Process created', 'process', null]
       }[id];
-      if (!map) return null;
+      const other = { user, fields: { eventId: id } };
+      if (!map) return { ...other, type: 'Other Windows event', category: 'system', outcome: null };
+      // Windows logs itself in all day long. Those aren't people, so they don't count as logins.
+      if ((id === 4624 || id === 4672 || id === 4634) && (/^(SYSTEM|LOCAL SERVICE|NETWORK SERVICE|(DWM|UMFD)-\d+)$/i.test(user || '') || /\$$/.test(user || '') || /^[05]$/.test(pick(f, 'logontype') || '')))
+        return { ...other, type: 'Windows background activity', category: 'system', outcome: null, fields: { eventId: id, logonType: pick(f, 'logontype') } };
       return { type: map[0], category: map[1], outcome: map[2], src: src && !/^(::1|127\.0\.0\.1|-)$/.test(src) ? src : undefined, user, fields: { eventId: id, logonType: pick(f, 'logontype'), process: pick(f, 'newprocessname', 'processname'), command: pick(f, 'commandline'), group: pick(f, 'groupname', 'targetgroup') } };
     }
   },
@@ -203,7 +208,8 @@ const parsers = [
   {
     id: 'sshd', name: 'OpenSSH (sshd)',
     parse(line) {
-      if (!/\bsshd(?:\[\d+\])?:/.test(line)) return null;
+      // Newer OpenSSH splits the server up, so logins come from "sshd-session".
+      if (!/\bsshd(?:-session|-auth)?(?:\[\d+\])?:/.test(line)) return null;
       let m = line.match(/Failed (password|publickey|keyboard-interactive\S*) for (invalid user )?(\S+) from (\S+)/);
       if (m) return { type: 'Failed login', category: 'auth', outcome: 'failure', src: m[4], user: m[3], fields: { method: m[1], invalidUser: Boolean(m[2]) } };
       m = line.match(/Accepted (password|publickey|keyboard-interactive\S*) for (\S+) from (\S+)/);
@@ -224,6 +230,13 @@ const parsers = [
       const failed = /incorrect password|not allowed|NOT in sudoers/i.test(line);
       return { type: failed ? 'Privilege denied' : 'Privileged command', category: 'priv', outcome: failed ? 'failure' : 'success', user: m[1],
         fields: { runAs: line.match(/USER=(\S+)/)?.[1], command: line.match(/COMMAND=(.*)$/)?.[1]?.trim() } };
+    }
+  },
+  {
+    id: 'routine', name: 'Routine Linux login messages',
+    parse(line) {
+      const m = line.match(/\b(sshd(?:-session|-auth)?|sudo|su|CRON|systemd-logind|passwd)(?:\[\d+\])?:\s*(pam_unix\([^)]*\): session (?:opened|closed) for user (\S+?)(?:\(|\s|$).*|Server listening on .*|Received disconnect from .*|Connection (?:closed|reset) by .*)/);
+      return m ? { type: 'Routine message', category: 'system', outcome: null, user: m[3], fields: { program: m[1], message: m[2] } } : null;
     }
   },
   {

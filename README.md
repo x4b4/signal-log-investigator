@@ -10,7 +10,7 @@ Computers write down what happens on them in logs. Signal reads those logs and a
 
 ## How to use it
 
-1. **Add your logs.** Paste them in or drop a file. If you don't have any, pick one of the ten examples.
+1. **Add your logs.** Paste them in or drop a file. If you don't have any, pick one of the ten examples, or press **Check my own computer** and it shows you how to get them on Windows, Mac or Linux.
 2. **Read the short answer.** Signal tells you if it looks like a break-in, a failed attempt, a possible mistake or nothing at all, and what to do first.
 3. **Check the proof.** Every finding links to the exact log lines behind it.
 4. **Decide.** Mark each finding as a real problem or harmless. The answer updates as you go.
@@ -33,7 +33,7 @@ Signal opens in the **Simple** view. It shows the answer, what happened in order
 
 | | |
 |---|---|
-| **Parsers** | OpenSSH, sudo, Linux account changes (useradd/usermod/passwd/cron), iptables/UFW firewall, Apache/Nginx Common & Combined, Windows Security events (4624/4625/4672/4688/4720/4728/4732/4740/1102 in key=value form), and JSON lines (ECS-style and flat keys). AWS CloudTrail records (one per line, e.g. `jq -c '.Records[]'`) are recognized inside JSON: console logins, access denials, IAM changes, logging changes, and S3/Secrets reads. Kubernetes API audit events (`audit.k8s.io`) are recognized too: exec and attach with the command decoded, privileged pods, role bindings, secret reads, and denials. Linux auditd (raw or enriched): the account comes from the SYSCALL record, EXECVE arguments are decoded from hex, plus logins and audit-rule changes |
+| **Parsers** | OpenSSH, sudo, Linux account changes (useradd/usermod/passwd/cron), iptables/UFW firewall, Apache/Nginx Common & Combined, Windows Security events (4624/4625/4672/4688/4720/4728/4732/4740/1102, from Event Viewer or PowerShell XML or in key=value form; Windows logging itself in is kept apart from people logging in), and JSON lines (ECS-style and flat keys). AWS CloudTrail records (one per line, e.g. `jq -c '.Records[]'`) are recognized inside JSON: console logins, access denials, IAM changes, logging changes, and S3/Secrets reads. Kubernetes API audit events (`audit.k8s.io`) are recognized too: exec and attach with the command decoded, privileged pods, role bindings, secret reads, and denials. Linux auditd (raw or enriched): the account comes from the SYSCALL record, EXECVE arguments are decoded from hex, plus logins and audit-rule changes |
 | **Detections** | Password guessing, password spraying, coordinated multi-source attacks, success-after-failures, web wordlist scanning, web exploit patterns (traversal, SQLi, XSS, Log4Shell, command injection), request bursts, firewall port sweeps, high-risk sudo commands, denied sudo, account creation and privilege grants, audit log clearing, web shells (command-style parameters on uploaded scripts), outbound connections on reverse-shell/C2 ports, new MFA device registration, sensitive file access, and two behavioral rules: logins from a source an account hasn't used before, and privileged activity outside configurable working hours. Cloud rules: permission probing (T1580), cloud logging disabled (T1562.008), and root console login (T1078.004). Container rules: commands run in pods (T1609) and privileged pods that can reach the host (T1611). Host rules: cryptocurrency miners (T1496) and audit-system tampering (T1562.012). Lateral movement (one account reaching several hosts from inside the network, T1021), large web transfers to one client (T1041), uploads with scp/rsync/rclone/curl/cloud CLIs (T1048), and archive staging (T1560.001), so every ATT&CK tactic in the matrix now has at least one rule |
 | **Pivots** | Every finding answers the questions an analyst would ask next, straight from the case: *Did this source ever log in? What else did it do? Where else did this account log in from? What did it run as root? Were accounts changed? Do the logs stop right after?* Each answer opens the matching events in one click |
 | **Correlation** | Per-source storylines across ATT&CK tactics. Post-compromise activity on the same host is linked to the login that preceded it, and Signal says why it linked it |
@@ -123,6 +123,7 @@ The suite covers timestamp clocks, every parser, each scenario's expected findin
 ```
 index.html        UI shell
 css/app.css       styles
+js/collect.js     how to get logs off your own computer; turns Windows XML into lines
 js/parse.js       parsers → normalized events, timestamp clocks, IP context
 js/rules.js       detection rules (data + logic), scoring, storyline correlation
 js/sigma.js       Sigma rule compiler (YAML subset, modifiers, conditions)
@@ -138,5 +139,7 @@ tests/            node:test suite
 ```
 
 ## Limits
+
+I tested the Windows import with made-up events in the format Event Viewer uses, not with a file from a real Windows computer yet.
 
 Signal is a learning and triage tool, not a SIEM. Its rules are heuristics: NAT, shared hosts, missing logs, and unusual formats cause false positives and misses. A finding is a place to look, not proof of compromise.

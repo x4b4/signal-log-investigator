@@ -1,4 +1,5 @@
 // Run with: node --test tests/
+import { prepare, decodeFile, SYSTEMS, guessSystem } from '../js/collect.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext } from '../js/parse.js';
@@ -439,4 +440,49 @@ test('quick filters are valid queries, and the report leads with the short answe
   for (const [, q] of QUICK_FILTERS) assert.deepEqual(compile(q).unknownFields, []);
   const md = toMarkdown({ ...caseOf(SCENARIOS.find(s => s.title === 'Linux web server breach').id), name: 'x', notes: {}, caseNotes: '', cfg: DEFAULTS });
   assert.ok(md.indexOf('## The short answer') < md.indexOf('## Summary')); assert.match(md, /This looks like a break-in/); assert.match(md, /In plain English/);
+});
+
+const winEvent = (id, sec, data, extra = '') => `<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><Provider Name='Microsoft-Windows-Security-Auditing'/><EventID>${id}</EventID><TimeCreated SystemTime='2026-12-21T15:00:${String(sec).padStart(2, '0')}.1234567Z'/><Channel>Security</Channel><Computer>FRONT-DESK</Computer></System>${extra || `<EventData>${Object.entries(data).map(([k, v]) => `<Data Name='${k}'>${v}</Data>`).join('\n')}</EventData>`}</Event>`;
+const winLog = [
+  winEvent(4624, 0, { TargetUserName: 'SYSTEM', LogonType: 5, IpAddress: '-' }), winEvent(4672, 1, { SubjectUserName: 'SYSTEM' }), winEvent(4624, 1, { TargetUserName: 'FRONT-DESK$', LogonType: 3 }), winEvent(5379, 2, { SubjectUserName: 'pat' }),
+  ...[3, 4, 5, 6].map(s => winEvent(4625, s, { TargetUserName: 'pat', LogonType: 10, IpAddress: '203.0.113.50' })),
+  winEvent(4624, 9, { TargetUserName: 'pat', LogonType: 10, IpAddress: '203.0.113.50' }), winEvent(4720, 20, { TargetUserName: 'helper', SubjectUserName: 'pat' }),
+  winEvent(4732, 21, { MemberName: '-', MemberSid: 'S-1-5-21-1', TargetUserName: 'Administrators', SubjectUserName: 'pat' }),
+  winEvent(1102, 30, {}, "<UserData><LogFileCleared xmlns='x'><SubjectUserName>pat</SubjectUserName></LogFileCleared></UserData>")];
+
+test('Windows Event Viewer XML: one line per event, and the break-in is found', () => {
+  for (const xml of [`<?xml version="1.0"?><Events>${winLog.join('')}</Events>`, winLog.join('\r\n')]) {
+    const p = prepare(xml); assert.equal(p.converted, winLog.length); assert.match(p.note, /12 Windows events/);
+    const r = analyze(p.text); assert.equal(r.unparsed.length, 0); assert.equal(r.events.length, winLog.length);
+    const by = t => r.events.filter(e => e.type === t);
+    assert.equal(by('Windows background activity').length, 3); assert.equal(by('Other Windows event').length, 1);
+    assert.equal(by('Failed login').length, 4); assert.equal(by('Successful login').length, 1); assert.equal(by('Failed login')[0].host, 'FRONT-DESK');
+    assert.deepEqual([by('Added to privileged group')[0].user, by('Added to privileged group')[0].fields.group], ['S-1-5-21-1', 'Administrators']);
+    assert.equal(by('Audit log cleared')[0].user, 'pat'); assert.equal(by('Failed login')[0].time.time, Date.UTC(2026, 11, 21, 15, 0, 3, 123));
+    for (const id of ['success-after-fail', 'account-change', 'log-cleared']) assert.ok(ids(r).includes(id), id);
+    assert.equal(shortAnswer(r).title, 'This looks like a break-in');
+  }
+});
+
+test('collecting logs: hostile values, encodings and wrong file types', () => {
+  const trick = prepare(winEvent(4625, 1, { TargetUserName: 'x&quot; IpAddress=&quot;10.0.0.1', IpAddress: '203.0.113.9' }) + '\nNov 30 08:15:03 web-01 sshd[1]: Accepted publickey for a from 192.0.2.1 port 1 ssh2');
+  const r = parseLogs(trick.text); assert.equal(r.events.length, 2); assert.equal(r.events[0].src, '203.0.113.9'); assert.equal(r.events[1].src, '192.0.2.1');
+  const plain = 'hello\n\nworld'; assert.equal(prepare(plain).text, plain);
+  assert.match(prepare('Keywords,Date and Time,Source,Event ID,Task Category\nAudit Failure,12/1/2026').note, /choose XML/);
+  const wide = new Uint8Array([0xff, 0xfe, ...[...'héllo'].flatMap(c => [c.charCodeAt(0) & 255, c.charCodeAt(0) >> 8])]);
+  assert.equal(decodeFile(wide.buffer).text, 'héllo'); assert.equal(decodeFile(new TextEncoder().encode('\uFEFFhi').buffer).text, 'hi');
+  assert.match(decodeFile(new TextEncoder().encode('ElfFile\0abc').buffer).problem, /XML/);
+});
+
+test('modern Linux and Mac log lines are read', () => {
+  const p = parseLogs(prepare(['-- Boot 1234 --', '2026-12-21T09:00:00-0600 pi sshd-session[9]: Failed password for root from 203.0.113.7 port 22 ssh2', '2026-12-21T09:00:01-0600 pi sshd[9]: Server listening on 0.0.0.0 port 22.',
+    '2026-12-21T09:00:02-0600 pi sudo[9]: pam_unix(sudo:session): session opened for user root(uid=0) by sam(uid=1000)', 'Timestamp                       (process)[PID]    ',
+    '2026-12-21 09:00:03.123456-0600  localhost sudo[77]:     sam : TTY=ttys001 ; PWD=/Users/sam ; USER=root ; COMMAND=/bin/ls'].join('\n')).text);
+  assert.deepEqual(p.unparsed, []); assert.deepEqual(p.events.map(e => e.type), ['Failed login', 'Routine message', 'Routine message', 'Privileged command']);
+  assert.equal(p.events[0].time.time, Date.UTC(2026, 11, 21, 15)); assert.equal(p.events[3].fields.command, '/bin/ls'); assert.equal(p.events[3].host, 'localhost');
+});
+
+test('every system has three steps and a command that only reads', () => {
+  for (const s of SYSTEMS) { assert.equal(s.steps.length, 3); assert.doesNotMatch(s.command, /\brm\b|Remove-|Clear-|Set-(?!Content)/); }
+  assert.deepEqual(['Windows NT 10.0', 'Macintosh; Intel Mac OS X', 'X11; Linux x86_64'].map(guessSystem), ['windows', 'mac', 'linux']);
 });

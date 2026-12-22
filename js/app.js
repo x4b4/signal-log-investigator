@@ -8,6 +8,7 @@ import { compile } from './query.js';
 import { narrate, responsePlan, PHASES, attackSteps } from './narrative.js';
 import { compileSigma, toSigma } from './sigma.js';
 import { STAGES, URGENCY, GLOSSARY, QUICK_FILTERS, meaning, describeEvent, shortAnswer } from './plain.js';
+import { prepare, decodeFile, SYSTEMS, guessSystem } from './collect.js';
 import { makeRedactor, redactDeep, extractIndicators, checkCitations } from './evidence.js';
 
 const $ = id => document.getElementById(id);
@@ -74,20 +75,41 @@ const updateCount = () => { const n = logs.value ? logs.value.split(/\r?\n/).fil
 logs.addEventListener('input', () => { state.scenario = null; updateCount(); });
 const updateBaselineCount = () => { const n = $('baselineLogs').value.split(/\r?\n/).filter(l => l.trim()).length; $('baselineCount').textContent = n ? `· ${n.toLocaleString()} lines` : ''; };
 $('baselineLogs').addEventListener('input', updateBaselineCount);
-$('clear').onclick = () => { logs.value = ''; $('baselineLogs').value = ''; updateBaselineCount(); state.scenario = null; updateCount(); logs.focus(); };
+$('clear').onclick = () => { logs.value = ''; $('baselineLogs').value = ''; updateBaselineCount(); state.scenario = null; state.own = false; intakeNote(''); updateCount(); logs.focus(); };
 $('example').onclick = () => document.querySelector('[data-scenario="breach"]').click();
 $('glossaryList').innerHTML = GLOSSARY.map(([t, d]) => `<dt>${esc(t)}</dt><dd>${esc(d)}</dd>`).join('');
 $('glossaryBtn').onclick = () => $('glossary').showModal();
+const intakeNote = text => { $('intakeNote').textContent = text; $('intakeNote').hidden = !text; };
+
+// ---------- check my own computer ----------
+let system = guessSystem(navigator.userAgent);
+function renderCollect() {
+  const s = SYSTEMS.find(x => x.id === system);
+  $('systems').innerHTML = SYSTEMS.map(x => `<button type="button" data-system="${x.id}" aria-pressed="${x.id === system}">${esc(x.name)}</button>`).join('');
+  $('collectSteps').innerHTML = s.steps.map(([t, d], i) => `<li><b>${esc(t)}</b><span>${esc(d)}</span>${i === 1 ? `<div class="command"><code>${esc(s.command)}</code><button type="button" class="secondary small" id="copyCommand">Copy</button></div>` : ''}</li>`).join('');
+  $('collectNote').textContent = s.note;
+  $('copyCommand').onclick = async e => { try { await navigator.clipboard.writeText(s.command); flash(e.target, 'Copied'); } catch { getSelection().selectAllChildren($('collectSteps').querySelector('code')); } };
+}
+$('systems').onclick = e => { const b = e.target.closest('[data-system]'); if (b) { system = b.dataset.system; renderCollect(); $('systems').querySelector(`[data-system="${system}"]`).focus(); } };
+$('own').onclick = () => { renderCollect(); $('collect').showModal(); };
+$('ownFile').onchange = async e => {
+  const files = [...e.target.files]; e.target.value = ''; if (!files.length) return;
+  logs.value = ''; $('baselineLogs').value = ''; updateBaselineCount(); $('collect').close();
+  if (await addFiles(files) && logs.value.trim()) { state.own = true; $('caseName').value = 'My computer'; analyze(); }
+};
 
 async function addFiles(files) {
   const parts = [];
   for (const f of files) {
-    if (f.size > 5_000_000) { alert(`${f.name} is larger than 5 MB and was skipped.`); continue; }
-    const text = await f.text();
-    if (/\.json$/i.test(f.name)) { try { const c = JSON.parse(text); if (c.tool === 'Signal' && typeof c.log === 'string') { openCase({ name: c.case, raw: c.log, verdicts: Object.fromEntries(c.findings.filter(x => x.verdict).map(x => [x.id, x.verdict])), notes: Object.fromEntries(c.findings.filter(x => x.reasoning).map(x => [x.id, x.reasoning])), caseNotes: c.notes || '' }); return; } } catch {} }
+    if (f.size > 40_000_000) { intakeNote(`${f.name} is larger than 40 MB, so Signal skipped it. Try fewer days.`); continue; }
+    const { text: raw, problem } = decodeFile(await f.arrayBuffer());
+    if (problem) { intakeNote(problem); continue; }
+    const { text, note } = prepare(raw); if (note) intakeNote(note);
+    if (/\.json$/i.test(f.name)) { try { const c = JSON.parse(text); if (c.tool === 'Signal' && typeof c.log === 'string') { openCase({ name: c.case, raw: c.log, verdicts: Object.fromEntries(c.findings.filter(x => x.verdict).map(x => [x.id, x.verdict])), notes: Object.fromEntries(c.findings.filter(x => x.reasoning).map(x => [x.id, x.reasoning])), caseNotes: c.notes || '' }); return false; } } catch {} }
     parts.push(text.trimEnd());
   }
   if (parts.length) { logs.value = [logs.value.trimEnd(), ...parts].filter(Boolean).join('\n'); state.scenario = null; updateCount(); }
+  return parts.length > 0;
 }
 $('file').onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };
 const drop = $('drop');
@@ -100,12 +122,15 @@ $('scenarioList').innerHTML = SCENARIOS.slice().sort((a, b) => LEVELS.indexOf(a.
   <span class="level">${esc(s.level)}</span><strong>${esc(s.title)}</strong><span>${esc(s.blurb)}</span><span class="muted small">${s.text.split('\n').length} lines · ${s.questions.length} question${s.questions.length === 1 ? '' : 's'}${s.baseline ? ' · includes a baseline' : ''}</span></button>`).join('');
 $('scenarioList').addEventListener('click', e => {
   const b = e.target.closest('[data-scenario]'); if (!b) return;
-  const s = SCENARIOS.find(x => x.id === b.dataset.scenario); logs.value = s.text; $('baselineLogs').value = s.baseline || ''; updateBaselineCount(); updateCount(); state.scenario = s; $('caseName').value = s.title; analyze();
+  const s = SCENARIOS.find(x => x.id === b.dataset.scenario); logs.value = s.text; $('baselineLogs').value = s.baseline || ''; updateBaselineCount(); updateCount(); state.scenario = s; state.own = false; intakeNote(''); $('caseName').value = s.title; analyze();
 });
 
 // ---------- analysis ----------
+// Evenings and weekends are normal on your own computer, so the work-hours check stays off there.
+const enabledNow = () => state.own ? { 'off-hours': false, ...state.enabled } : state.enabled;
 function analyze({ keepView = false } = {}) {
   if (!logs.value.trim()) { logs.focus(); logs.placeholder = 'Paste some log lines here first, or press "Show me an example".'; return; }
+  const ready = prepare(logs.value); if (ready.text !== logs.value) { logs.value = ready.text; updateCount(); } if (ready.note) intakeNote(ready.note);
   const t0 = performance.now();
   const { events, unparsed, lines } = parseLogs(logs.value, { syslogYear: state.anchorYear ?? undefined });
   if (lines.length > 100000) { alert('Signal handles up to 100,000 lines per case in the browser.'); return; }
@@ -113,9 +138,9 @@ function analyze({ keepView = false } = {}) {
   const baseRaw = $('baselineLogs').value.trim();
   state.baselineParsed = baseRaw ? parseLogs(baseRaw, { syslogYear: state.anchorYear ?? undefined }) : null;
   state.baseline = state.baselineParsed ? buildBaseline(state.baselineParsed.events) : null;
-  state.findings = runRules(events, { ...state.cfg, baseline: state.baseline }, state.enabled, state.custom.filter(r => state.enabled['custom-' + r.id] !== false));
+  state.findings = runRules(events, { ...state.cfg, baseline: state.baseline }, enabledNow(), state.custom.filter(r => state.enabled['custom-' + r.id] !== false));
   state.storylines = buildStorylines(state.findings, events, state.cfg);
-  state.near = nearMisses(events, { ...state.cfg, baseline: null }, state.enabled, state.findings);
+  state.near = nearMisses(events, { ...state.cfg, baseline: null }, enabledNow(), state.findings);
   state.ms = performance.now() - t0;
   if (!keepView) { state.triage = { seen: {}, saved: false, near: false }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; state.query = ''; state.timeRange = null; $('query').value = ''; }
   $('intake').hidden = true; $('workspace').hidden = false;
@@ -129,7 +154,7 @@ $('backBtn').onclick = () => { closeDrawer(); $('workspace').hidden = true; $('i
 function renderAll() {
   const { events, findings, lines, unparsed } = state;
   const reviewed = findings.filter(f => state.verdicts[f.id]).length;
-  $('caseMeta').textContent = `${lines.length.toLocaleString()} lines · analyzed in ${state.ms.toFixed(0)} ms`;
+  $('caseMeta').textContent = `${lines.length.toLocaleString()} lines · analyzed in ${state.ms.toFixed(0)} ms${state.own ? ' · work-hours check off' : ''}`;
   const srcs = new Set(events.map(e => e.src).filter(Boolean)), users = new Set(events.map(e => e.user).filter(Boolean));
   const top = findings[0]?.severity ?? -1;
   $('metrics').innerHTML = [
@@ -291,7 +316,7 @@ function renderFindings() {
   const groups = [4, 3, 2, 1, 0].map(s => [s, state.findings.filter(f => f.severity === s)]).filter(([, l]) => l.length);
   $('view-findings').innerHTML = groups.length ? groups.map(([s, list]) => `<h2 class="section">${sevBadge(s)} ${list.length}</h2><div class="panel list">${list.map(findingRow).join('')}</div>`).join('')
     : '<div class="panel quiet"><h3>No findings</h3><p class="muted">These rules did not match. Review Coverage for lines Signal could not read, and remember that absence of a finding is not absence of an attack.</p></div>';
-  const near = state.near ??= nearMisses(state.events, { ...state.cfg, baseline: null }, state.enabled, state.findings);
+  const near = state.near ??= nearMisses(state.events, { ...state.cfg, baseline: null }, enabledNow(), state.findings);
   if (near.length) queueMicrotask(() => document.querySelector('details.near')?.addEventListener('toggle', () => { state.triage.near = true; renderTriage(); }, { once: true }));
   if (near.length) $('view-findings').insertAdjacentHTML('beforeend', `<details class="near"><summary><h2 class="section" style="display:inline">Near misses <span class="pill">${near.length}</span></h2> <span class="muted small">would fire with thresholds one notch lower</span></summary>
     <p class="muted small">Not findings. Thresholds trade missed attacks for noise; these show what sits just below yours. Lower a threshold in Detection settings if any of these matter.</p>

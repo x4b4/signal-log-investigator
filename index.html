@@ -7,8 +7,8 @@
 <meta name="description" content="Signal reads security logs and tells you in plain English if someone broke in, what they did, and which log lines prove it. Your logs never leave your browser.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90' fill='%23c9ef89'>✳</text></svg>">
 <script>try{const t=localStorage.getItem("signal.theme")||(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");document.documentElement.dataset.theme=t}catch{}</script>
-<link rel="stylesheet" href="css/app.css?v=28">
-<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=28", "./js/evidence.js": "./js/evidence.js?v=28", "./js/hunts.js": "./js/hunts.js?v=28", "./js/lab.js": "./js/lab.js?v=28", "./js/narrative.js": "./js/narrative.js?v=28", "./js/parse.js": "./js/parse.js?v=28", "./js/plain.js": "./js/plain.js?v=28", "./js/query.js": "./js/query.js?v=28", "./js/report.js": "./js/report.js?v=28", "./js/rules.js": "./js/rules.js?v=28", "./js/samples.js": "./js/samples.js?v=28", "./js/sigma.js": "./js/sigma.js?v=28"}}</script>
+<link rel="stylesheet" href="css/app.css?v=30">
+<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=30", "./js/collect.js": "./js/collect.js?v=30", "./js/evidence.js": "./js/evidence.js?v=30", "./js/hunts.js": "./js/hunts.js?v=30", "./js/lab.js": "./js/lab.js?v=30", "./js/narrative.js": "./js/narrative.js?v=30", "./js/parse.js": "./js/parse.js?v=30", "./js/plain.js": "./js/plain.js?v=30", "./js/query.js": "./js/query.js?v=30", "./js/report.js": "./js/report.js?v=30", "./js/rules.js": "./js/rules.js?v=30", "./js/samples.js": "./js/samples.js?v=30", "./js/sigma.js": "./js/sigma.js?v=30"}}</script>
 </head>
 <body class="simple">
 <a class="skip" href="#main">Skip to content</a>
@@ -29,7 +29,7 @@
     <div class="intake-copy">
       <h1>Did someone break in?</h1>
       <p>Computers write down what happens on them in logs. Signal reads those logs, tells you in plain English if something looks wrong, and shows you the exact lines that prove it.</p>
-      <div class="row hero-actions"><button class="primary big" id="example">Show me an example</button><span class="muted small">No setup or account needed</span></div>
+      <div class="row hero-actions"><button class="primary big" id="example">Show me an example</button><button class="secondary big" id="own" aria-haspopup="dialog">Check my own computer</button><span class="muted small">No setup or account needed</span></div>
       <ol class="how">
         <li><b>Add your logs</b><span>Paste them in or drop a file.</span></li>
         <li><b>Get a short answer</b><span>See what happened, in order.</span></li>
@@ -44,10 +44,11 @@
       </div>
       <div class="row">
         <button id="analyze" class="primary">Investigate <kbd>⌘↵</kbd></button>
-        <label class="btn secondary">Add files<input id="file" type="file" multiple accept=".log,.txt,.json,.jsonl,.csv,text/plain" class="sr-only"></label>
+        <label class="btn secondary">Add files<input id="file" type="file" multiple accept=".log,.txt,.json,.jsonl,.csv,.xml,.evtx,text/plain" class="sr-only"></label>
         <button class="ghost" id="clear">Clear</button>
         <span class="privacy">🔒 Your logs stay in this browser</span>
       </div>
+      <p class="note small" id="intakeNote" role="status" hidden></p>
       <details class="advanced">
         <summary>What logs can I use?</summary>
         <dl class="kinds">
@@ -55,7 +56,7 @@
           <dt>Website visits</dt><dd>Apache or Nginx access logs, like <code>/var/log/nginx/access.log</code></dd>
           <dt>Linux activity recording</dt><dd><code>/var/log/audit/audit.log</code></dd>
           <dt>Firewall</dt><dd>iptables or UFW, like <code>/var/log/ufw.log</code></dd>
-          <dt>Windows security events</dt><dd>As text with <code>EventID=4625</code> style fields</dd>
+          <dt>Windows security events</dt><dd>Saved from Event Viewer as XML, or as text with <code>EventID=4625</code> style fields</dd>
           <dt>Cloud and sign-in services</dt><dd>JSON with one event per line, including AWS CloudTrail and Kubernetes audit logs</dd>
         </dl>
         <p class="muted small">You can mix different kinds together. If Signal can't read a line, it tells you.</p>
@@ -160,6 +161,12 @@
   <div id="drawerBody"></div>
 </aside>
 
+<dialog id="collect" aria-labelledby="collectTitle"><h2 id="collectTitle">Check your own computer</h2><p class="muted">Copy your logs into a file, then add it here. Only do this on a computer you own or look after.</p>
+  <div class="view-toggle" id="systems" role="group" aria-label="What kind of computer is it?"></div>
+  <ol class="how" id="collectSteps"></ol>
+  <p class="muted small" id="collectNote"></p>
+  <div class="row"><label class="btn primary">Choose the file<input id="ownFile" type="file" multiple accept=".xml,.txt,.log,.evtx,text/plain" class="sr-only"></label><form method="dialog"><button class="secondary">Close</button></form></div>
+  <p class="muted small">🔒 The file stays in this browser. Signal doesn't upload it.</p></dialog>
 <dialog id="glossary" aria-labelledby="glossaryTitle"><h2 id="glossaryTitle">What do these words mean?</h2><dl class="gloss" id="glossaryList"></dl><form method="dialog"><button class="secondary">Close</button></form></dialog>
 <dialog id="help">
   <h2>Keyboard shortcuts</h2>
