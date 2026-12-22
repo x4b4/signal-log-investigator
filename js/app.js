@@ -285,7 +285,7 @@ function renderEvents() {
   $('queryCount').textContent = `${rows.length.toLocaleString()} of ${state.events.length.toLocaleString()}`;
   const detail = e => e.fields?.path ? `${e.fields.method || ''} ${e.fields.path} → ${e.fields.status}` : e.fields?.command ? e.fields.command : e.fields?.dport ? `port ${e.fields.dport}/${e.fields.proto || ''}` : e.fields?.group ? `group ${e.fields.group}` : e.fields?.eventId ? `event ${e.fields.eventId}` : '';
   $('eventRows').innerHTML = rows.slice(0, 1000).map(e => { const f = flagged.get(e.n); return `<tr id="row-${e.n}" class="${f ? 'flag sev-row-' + f.severity : ''}">
-    <td><button class="link" data-raw="${e.n}">${e.n}</button></td><td class="mono">${fmtTime(e)}</td><td>${f ? `<button class="link" data-finding="${esc(f.id)}" title="${esc(f.title)}">●</button> ` : ''}${esc(e.type)}</td>
+    <td><button class="link" data-inspect="${e.n}" title="How Signal read this line">${e.n}</button></td><td class="mono">${fmtTime(e)}</td><td>${f ? `<button class="link" data-finding="${esc(f.id)}" title="${esc(f.title)}">●</button> ` : ''}${esc(e.type)}</td>
     <td>${e.src ? `<button class="link" data-entity="src:${esc(e.src)}">${esc(e.src)}</button>` : ''}</td><td>${e.user ? `<button class="link" data-entity="user:${esc(e.user)}">${esc(e.user)}</button>` : ''}</td><td class="mono detail">${esc(detail(e))}</td></tr>`; }).join('')
     + (rows.length > 1000 ? `<tr><td colspan="6" class="muted">Showing the first 1,000 matches. Narrow the filter to see more.</td></tr>` : '');
 }
@@ -310,6 +310,8 @@ function renderEntities() {
   const iocHtml = Object.entries(ioc).filter(([, v]) => v.length).map(([k, v]) => `<div class="ioc"><h3>${labels[k]} <span class="pill">${v.length}</span></h3><ul>${v.slice(0, 50).map(x => `<li class="mono">${esc(x)}</li>`).join('')}</ul></div>`).join('');
   $('view-entities').innerHTML = `<h2 class="section">Indicators <span class="muted small" style="text-transform:none;letter-spacing:0">from findings not marked benign</span> ${iocHtml ? '<button class="ghost small" id="copyIoc">Copy all</button>' : ''}</h2>
     <div class="panel ioc-grid">${iocHtml || '<p class="muted">No indicators: every finding is benign or there are no findings.</p>'}</div>
+    <h2 class="section">Relationship map <span class="muted small" style="text-transform:none;letter-spacing:0">who touched what · click a node</span></h2>
+    <div class="panel">${relationMap(all)}</div>
     <div class="grid-2"><section><h2 class="section">Sources</h2><div class="panel">${table('src')}</div></section><section><h2 class="section">Accounts</h2><div class="panel">${table('user')}</div></section></div>`;
 }
 function openEntity(ref) {
@@ -328,6 +330,47 @@ function openEntity(ref) {
     <h3>Timeline</h3><div class="timeline">${evs.slice(0, 200).map(e => `<div class="tl"><span class="mono small">${fmtTime(e)}</span><strong>${esc(e.type)}</strong><button class="link ln" data-line="${e.n}">L${e.n}</button><code>${esc(e.raw)}</code></div>`).join('')}</div>
     <button class="secondary" data-filter="${kind}:${esc(key)}">Show in event table</button>`;
   showDrawer();
+}
+
+function relationMap(all) {
+  const top = (kind, n) => all.filter(x => x.kind === kind).slice(0, n);
+  const srcs = top('src', 10), users = top('user', 10);
+  const hostCount = {}; for (const e of state.events) if (e.host) hostCount[e.host] = (hostCount[e.host] || 0) + 1;
+  const hosts = Object.entries(hostCount).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([key, n]) => ({ kind: 'host', key, risk: 0, n }));
+  if (!srcs.length && !users.length) return '<p class="muted">No sources or accounts to map.</p>';
+  const W = 760, rows = Math.max(srcs.length, users.length, hosts.length, 1), H = Math.max(140, rows * 38 + 30);
+  const cols = { src: 130, user: 390, host: 640 };
+  const place = (list, kind) => list.map((x, i) => ({ ...x, x: cols[kind], y: 30 + (i + .5) * ((H - 40) / list.length) }));
+  const S = place(srcs, 'src'), U = place(users, 'user'), Hn = place(hosts, 'host');
+  const find = (list, k) => list.find(x => x.key === k);
+  const edges = {};
+  for (const e of state.events) {
+    if (e.src && e.user && e.category === 'auth') { const a = find(S, e.src), b = find(U, e.user); if (a && b) { const k = `s|${e.src}|${e.user}`; const x = edges[k] ??= { a, b, ok: 0, bad: 0 }; e.outcome === 'success' ? x.ok++ : x.bad++; } }
+    if (e.user && e.host) { const a = find(U, e.user), b = find(Hn, e.host); if (a && b) { const k = `h|${e.user}|${e.host}`; const x = edges[k] ??= { a, b, ok: 0, bad: 0 }; e.outcome === 'failure' ? x.bad++ : x.ok++; } }
+  }
+  const maxR = Math.max(1, maxOf(all.map(x => x.risk)));
+  const path = ({ a, b }) => { const mx = (a.x + b.x) / 2; return `M${a.x + 10},${a.y} C${mx},${a.y} ${mx},${b.y} ${b.x - 10},${b.y}`; };
+  const edgeSvg = Object.values(edges).map(x => { const n = x.ok + x.bad; const cls = x.ok && x.bad ? 'mixed' : x.ok ? 'ok' : 'bad';
+    return `<path d="${path(x)}" class="edge e-${cls}" stroke-width="${(1 + Math.log2(n) * 1.2).toFixed(1)}"><title>${esc(x.a.key)} → ${esc(x.b.key)}: ${x.ok} success, ${x.bad} failure</title></path>`; }).join('');
+  const node = (x, anchor) => { const r = 6 + (x.risk / maxR) * 8; const attr = x.kind === 'host' ? `data-filter-q="host:=${esc(x.key)}"` : `data-entity="${x.kind}:${esc(x.key)}"`;
+    return `<g class="node ${x.risk ? 'risky' : ''}" ${attr} tabindex="0" role="button" aria-label="${x.kind} ${esc(x.key)}"><circle cx="${x.x}" cy="${x.y}" r="${r.toFixed(1)}"></circle><text x="${x.x + (anchor === 'end' ? -r - 6 : r + 6)}" y="${x.y + 4}" text-anchor="${anchor}">${esc(x.key.length > 22 ? x.key.slice(0, 21) + '…' : x.key)}</text></g>`; };
+  return `<svg viewBox="0 0 ${W} ${H}" class="relmap" role="img" aria-label="Map of sources, accounts and hosts">
+    <text x="${cols.src}" y="14" class="colhead" text-anchor="middle">SOURCES</text><text x="${cols.user}" y="14" class="colhead" text-anchor="middle">ACCOUNTS</text><text x="${cols.host}" y="14" class="colhead" text-anchor="middle">HOSTS</text>
+    ${edgeSvg}${S.map(x => node(x, 'end')).join('')}${U.map(x => node(x, 'start')).join('')}${Hn.map(x => node(x, 'start')).join('')}</svg>
+    <div class="legend"><span><i class="lg-ok"></i>successful</span><span><i class="lg-bad"></i>failed</span><span><i class="lg-mixed"></i>both</span><span>node size = risk · line width = event count</span></div>`;
+}
+
+// ---------- event inspector ----------
+function inspectLine(n) {
+  const e = state.events.find(x => x.n === n), raw = state.lines.find(l => l.n === n)?.raw;
+  const used = state.findings.filter(f => f.evidence.some(x => x.n === n));
+  const fields = e ? Object.entries({ type: e.type, category: e.category, outcome: e.outcome, source: e.src, account: e.user, host: e.host, time: e.time ? `${new Date(e.time.time).toISOString()} (${e.time.label}${e.time.clock === 'local' ? ', not comparable with zoned clocks' : ''})` : 'none found', parser: PARSERS.find(p => p.id === e.parser)?.name, ...Object.fromEntries(Object.entries(e.fields || {}).filter(([, v]) => v !== undefined && v !== '' && v !== false)) }).filter(([, v]) => v !== undefined && v !== null) : [];
+  $('drawerBody').innerHTML = `<p class="eyebrow">Line ${n}</p><h2>How Signal read this line</h2>
+    <pre class="rawline">${esc(raw)}</pre>
+    ${e ? `<table class="ents kv"><tbody>${fields.map(([k, v]) => `<tr><th scope="row">${esc(k)}</th><td class="mono">${esc(typeof v === 'object' ? JSON.stringify(v) : v)}</td></tr>`).join('')}</tbody></table>` : '<p class="note">No parser recognized this line, so no rule evaluated it. It appears under Coverage → Blind spots.</p>'}
+    <h3>Used as evidence by</h3><div class="list">${used.map(findingRow).join('') || '<p class="muted">No finding uses this line.</p>'}</div>
+    <button class="secondary" data-line="${n}">Show in event table</button>`;
+  state.openFinding = null; showDrawer();
 }
 
 // ---------- coverage ----------
@@ -383,8 +426,9 @@ document.addEventListener('click', e => {
   if (e.target.id === 'copyIoc') { navigator.clipboard?.writeText(iocText(indicators())).then(() => flash(e.target, 'Copied ✓'), () => alert('Clipboard unavailable. Use Export → Indicator list.')); return; }
   const bin = e.target.closest('[data-bin]');
   if (bin && state.hist) { const i = Number(bin.dataset.bin); state.timeRange = { from: state.hist.min + i * state.hist.step, to: state.hist.min + (i + 1) * state.hist.step + 1, clock: state.hist.clock }; state.query = ''; $('query').value = ''; selectTab('events'); renderEvents(); return; }
-  const t = e.target.closest('[data-finding],[data-entity],[data-line],[data-raw],[data-verdict],[data-filter],[data-filter-q]'); if (!t) return;
-  if (t.dataset.finding) openFinding(t.dataset.finding);
+  const t = e.target.closest('[data-finding],[data-entity],[data-line],[data-raw],[data-verdict],[data-filter],[data-filter-q],[data-inspect]'); if (!t) return;
+  if (t.dataset.inspect) inspectLine(Number(t.dataset.inspect));
+  else if (t.dataset.finding) openFinding(t.dataset.finding);
   else if (t.dataset.entity) openEntity(t.dataset.entity);
   else if (t.dataset.line || t.dataset.raw) { closeDrawer(); jumpToLine(Number(t.dataset.line || t.dataset.raw)); }
   else if (t.dataset.verdict !== undefined) setVerdict(t.dataset.verdict);
@@ -397,6 +441,7 @@ document.addEventListener('keydown', e => {
   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); if (!$('intake').hidden) analyze(); return; }
   if (e.key === 'Escape') { if ($('drawer').getAttribute('aria-hidden') === 'false') { closeDrawer(); e.preventDefault(); } return; }
   if (typing || e.metaKey || e.ctrlKey || e.altKey || $('workspace').hidden) { if (e.key === '?' && !typing) $('help').showModal(); return; }
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.closest?.('.node')) { e.preventDefault(); e.target.closest('.node').dispatchEvent(new MouseEvent('click', { bubbles: true })); return; }
   if (e.key === '?') $('help').showModal();
   else if (/^[1-6]$/.test(e.key)) selectTab(TABS[Number(e.key) - 1]);
   else if (e.key === '/') { e.preventDefault(); selectTab('events'); $('query').focus(); }

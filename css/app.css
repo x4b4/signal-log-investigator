@@ -286,3 +286,17 @@ fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 0 0 12px; 
 .theme-toggle { font-size: 16px; padding: 6px 10px; }
 .sigma-text { min-height: 180px; font-size: 12px; resize: vertical; }
 .sigma-err { color: var(--s4); font-weight: 600; }
+
+/* relationship map & inspector */
+.relmap { width: 100%; height: auto; display: block; }
+.relmap .colhead { fill: var(--muted); font: 700 10px var(--sans); letter-spacing: .08em; }
+.relmap .edge { fill: none; opacity: .55; } .relmap .edge:hover { opacity: 1; }
+.e-ok { stroke: var(--accent); } .e-bad { stroke: var(--s4); } .e-mixed { stroke: var(--s2); }
+.lg-ok, .lg-bad, .lg-mixed { display: inline-block; width: 14px; height: 3px; border-radius: 2px; margin-right: 5px; vertical-align: 3px; }
+.lg-ok { background: var(--accent); } .lg-bad { background: var(--s4); } .lg-mixed { background: var(--s2); }
+.relmap .node { cursor: pointer; } .relmap .node circle { fill: var(--panel2); stroke: var(--line2); stroke-width: 2; }
+.relmap .node.risky circle { fill: #ff9f5a33; stroke: var(--s3); }
+.relmap .node text { fill: var(--text); font: 11px var(--mono); }
+.relmap .node:hover circle, .relmap .node:focus circle { stroke: var(--accent); } .relmap .node:focus { outline: none; }
+pre.rawline { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 var(--mono); background: var(--bg); border: 1px solid var(--line); padding: 10px 12px; border-radius: 8px; }
+.kv th { position: static; width: 34%; background: none; text-transform: none; letter-spacing: 0; font-size: 12px; }
