@@ -4,6 +4,8 @@
 
 **[Try it →](https://x4b4.github.io/signal-log-investigator/)**
 
+![Signal investigating the Linux web server breach scenario: an attack storyline from port sweep to persistence, an activity histogram, and top findings](docs/screenshot.jpg)
+
 Signal is a security log investigation workspace that runs entirely in your browser. Paste or drop logs, and Signal normalizes them into events, runs transparent detection rules mapped to **MITRE ATT&CK**, links related activity into **attack storylines**, and hands you the verdict.
 
 ## Philosophy
