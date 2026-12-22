@@ -7,7 +7,7 @@ import { compile } from './query.js';
 export const SEVERITY = ['info', 'low', 'medium', 'high', 'critical'];
 export const TACTIC_ORDER = ['Reconnaissance', 'Discovery', 'Credential Access', 'Initial Access', 'Execution', 'Privilege Escalation', 'Persistence', 'Defense Evasion'];
 
-export const DEFAULTS = { failThreshold: 3, windowMin: 5, sprayUsers: 3, distributedSources: 3, webBurst: 20, scan404: 8, portSweep: 5, chainHours: 24 };
+export const DEFAULTS = { failThreshold: 3, windowMin: 5, sprayUsers: 3, distributedSources: 3, webBurst: 20, scan404: 8, portSweep: 5, chainHours: 24, workStart: 7, workEnd: 19, utcOffset: 0 };
 
 const SENSITIVE_PATHS = /(\/\.env\b|\/\.git\/|wp-login\.php|xmlrpc\.php|phpmyadmin|\/admin\b|\/\.aws\/|\/server-status|\/actuator|\/cgi-bin\/|\/etc\/passwd|\/\.ssh\/|\/config\.(?:php|json|yml)|\/backup|\.sql\b|\/shell|\/vendor\/phpunit)/i;
 const ATTACK_PATTERNS = /(\.\.\/|\.\.%2f|%2e%2e|union(?:\s|%20|\+)+select|<script|%3cscript|\bor\s*1=1|'\s*or\s*'|\$\{jndi:|;\s*(?:cat|wget|curl)\b|\bexec\(|base64_decode)/i;
@@ -233,6 +233,42 @@ export const RULES = [
       return Object.entries(group(evs.filter(e => e.category === 'account'), e => e.user)).map(([user, items]) => ({ key: user, title: `Account changes for "${user}"`, evidence: items,
         summary: uniq(items.map(e => e.type + (e.fields?.group ? ` (${e.fields.group})` : ''))).join(', ') + '.', confidence: 'medium',
         severityBoost: items.some(e => /sudo|wheel|admin|root/i.test(e.fields?.group || '')) ? 1 : 0 }));
+    }
+  },
+  {
+    id: 'new-source', name: 'Login from a new source', severity: 2, entity: 'user',
+    attack: { id: 'T1078', name: 'Valid Accounts', tactic: 'Initial Access' },
+    logic: () => 'an account that already logged in from somewhere else logs in from a source it has not used before in these logs',
+    benign: ['A new laptop, phone, or home network', 'A VPN or cloud egress address that changed', 'The logs only cover a short period, so "new" may just mean "first seen here"'],
+    next: ['Ask the account owner whether they recognize the source', 'Compare with longer-term login history if you have it'],
+    run(evs) {
+      const out = []; const seen = {};
+      const wins = evs.filter(e => e.type === 'Successful login' && e.user && e.src).sort((a, b) => (a.time && b.time && a.time.clock === b.time.clock) ? a.time.time - b.time.time : a.n - b.n);
+      for (const e of wins) {
+        const prior = seen[e.user] ??= new Map();
+        if (prior.size && !prior.has(e.src)) {
+          const shift = ![...prior.keys()].some(k => ipContext(k) === ipContext(e.src));
+          out.push({ key: `${e.user}@${e.src}`, title: `"${e.user}" logged in from new source ${e.src}`, evidence: [...prior.values(), e],
+            summary: `Earlier logins came from ${[...prior.keys()].join(', ')} (${ipContext([...prior.keys()][0])}); this one came from a ${ipContext(e.src)} address${shift ? ', a different kind of network' : ''}.`, confidence: shift ? 'medium' : 'low' });
+        }
+        if (!prior.has(e.src)) prior.set(e.src, e);
+      }
+      return out;
+    }
+  },
+  {
+    id: 'off-hours', name: 'Privileged activity outside working hours', severity: 1, entity: 'user',
+    attack: { id: 'T1078', name: 'Valid Accounts', tactic: 'Initial Access' },
+    logic: c => `logins and sudo commands before ${c.workStart}:00, after ${c.workEnd}:00, or on weekends (UTC${c.utcOffset >= 0 ? '+' : ''}${c.utcOffset})`,
+    benign: ['On-call or maintenance work', 'Scheduled jobs and automation', 'Staff in another time zone (adjust the offset in settings)'],
+    next: ['Check the on-call schedule or change calendar', 'Look at what the session did'],
+    run(evs, c) {
+      const off = evs.filter(e => e.time && e.user && (e.type === 'Successful login' || e.category === 'priv') && (() => {
+        const d = new Date(e.time.time + (e.time.clock === 'abs' ? c.utcOffset * 3600000 : 0)); const h = d.getUTCHours(), wd = d.getUTCDay();
+        return h < c.workStart || h >= c.workEnd || (e.time.clock === 'abs' && (wd === 0 || wd === 6));
+      })());
+      return Object.entries(group(off, e => e.user)).map(([user, items]) => ({ key: user, title: `Off-hours activity by ${user}`, evidence: items,
+        summary: `${items.length} login or sudo event(s) outside ${c.workStart}:00–${c.workEnd}:00${items.some(e => e.time.clock === 'local') ? ' (yearless syslog: weekends not checked)' : ''}.`, confidence: 'low' }));
     }
   },
   {

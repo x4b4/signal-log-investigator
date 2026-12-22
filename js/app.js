@@ -18,7 +18,7 @@ const state = {
 // ---------- settings ----------
 const SETTING_LABELS = {
   failThreshold: ['Failed logins to flag', 2, 100], windowMin: ['Time window (minutes)', 1, 1440], sprayUsers: ['Accounts for spraying', 2, 50],
-  distributedSources: ['Sources for distributed attack', 2, 50], webBurst: ['Requests for a burst', 5, 10000], scan404: ['Missing paths for a scan', 3, 500], portSweep: ['Ports for a sweep', 3, 1000]
+  distributedSources: ['Sources for distributed attack', 2, 50], webBurst: ['Requests for a burst', 5, 10000], scan404: ['Missing paths for a scan', 3, 500], portSweep: ['Ports for a sweep', 3, 1000], workStart: ['Working hours start (0–23)', 0, 23], workEnd: ['Working hours end (1–24)', 1, 24], utcOffset: ['Local time zone (UTC offset)', -12, 14]
 };
 function loadSettings() {
   try { const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'); Object.assign(state.cfg, s.cfg || {}); state.enabled = s.enabled || {}; state.anchorYear = s.anchorYear ?? null; state.custom = Array.isArray(s.custom) ? s.custom : []; } catch {}
@@ -31,7 +31,7 @@ function renderSettings() {
 }
 $('settings').addEventListener('change', e => {
   const k = e.target.dataset.cfg; if (!k) return; const [, min, max] = SETTING_LABELS[k];
-  const v = Math.max(min, Math.min(max, parseInt(e.target.value, 10) || DEFAULTS[k])); e.target.value = v; state.cfg[k] = v; saveSettings(); rerunIfOpen();
+  const n = parseInt(e.target.value, 10); const v = Math.max(min, Math.min(max, Number.isFinite(n) ? n : DEFAULTS[k])); e.target.value = v; state.cfg[k] = v; saveSettings(); rerunIfOpen();
 });
 document.addEventListener('change', e => { const id = e.target.dataset?.rule; if (!id) return; state.enabled[id] = e.target.checked; saveSettings(); rerunIfOpen(); });
 const anchorChanged = () => { state.anchorYear = $('anchor').checked ? (parseInt($('anchorYear').value, 10) || 2026) : null; saveSettings(); rerunIfOpen(); };
@@ -227,6 +227,8 @@ function openFinding(id) {
       <div><h3>Could be benign if…</h3><ul>${f.rule.benign.map(b => `<li>${esc(b)}</li>`).join('')}</ul></div>
       <div><h3>Next steps</h3><ul>${f.rule.next.map(b => `<li>${esc(b)}</li>`).join('')}</ul></div>
     </div>
+    <h3>Pivots <span class="muted small">questions an analyst would ask next, answered from this case</span></h3>
+    <div class="pivots">${pivots(f).map(p => `<div class="pivot"><span class="q">${esc(p.q)}</span><span class="a ${p.n ? '' : 'muted'}">${esc(p.a)}</span>${p.query ? `<button class="ghost small" data-filter-q="${esc(p.query)}">Show ${p.n}</button>` : ''}</div>`).join('')}</div>
     ${others.length ? `<h3>Related findings</h3><div class="list">${others.map(findingRow).join('')}</div>` : ''}
     <h3>Your verdict</h3>
     <div class="verdicts" role="radiogroup" aria-label="Verdict">
@@ -247,6 +249,27 @@ function setVerdict(val) {
   if (!state.openFinding) return;
   if (val) state.verdicts[state.openFinding] = val; else delete state.verdicts[state.openFinding];
   const id = state.openFinding; renderAll(); openFinding(id);
+}
+
+// ---------- pivots ----------
+const quote = v => /[\s"]/.test(v) ? `"${v.replace(/"/g, '')}"` : v;
+function pivots(f) {
+  const out = []; const count = q => state.events.filter(compile(q));
+  const ask = (q, query, describe) => { const hits = count(query); out.push({ q, query, n: hits.length, a: describe(hits) }); };
+  const srcs = [...new Set(f.evidence.map(e => e.src).filter(Boolean))].slice(0, 2);
+  const lastT = f.last;
+  for (const src of srcs) {
+    ask(`Did ${src} ever log in successfully?`, `src:=${quote(src)} type:"Successful login"`, h => h.length ? `Yes: ${[...new Set(h.map(e => e.user))].join(', ')} (first at L${h[0].n})` : 'No successful login in these logs');
+    ask(`What else did ${src} do?`, `src:=${quote(src)} -cat:${f.evidence[0].category}`, h => h.length ? Object.entries(h.reduce((m, e) => (m[e.type] = (m[e.type] || 0) + 1, m), {})).map(([t, n]) => `${n} ${t}`).join(', ') : 'Nothing outside this activity');
+  }
+  const winners = state.events.filter(e => e.type === 'Successful login' && srcs.includes(e.src));
+  for (const user of [...new Set([...winners.map(e => e.user), ...(f.rule.entity === 'user' ? [f.key] : [])])].slice(0, 2)) {
+    ask(`Where else did ${user} log in from?`, `user:=${quote(user)} type:"Successful login"`, h => { const s = [...new Set(h.map(e => e.src).filter(Boolean))]; return s.length ? s.join(', ') : 'No logins recorded'; });
+    ask(`What did ${user} run as root?`, `user:=${quote(user)} cat:priv`, h => h.length ? h.slice(0, 3).map(e => e.fields?.command?.split(' ')[0] || e.type).join(', ') + (h.length > 3 ? ` +${h.length - 3}` : '') : 'No privileged commands');
+  }
+  if ((winners.length || f.rule.entity === 'user') && f.rule.id !== 'account-change') ask('Were any accounts created or changed?', 'cat:account', h => h.length ? [...new Set(h.map(e => `${e.user} (${e.type.toLowerCase()})`))].join(', ') : 'None');
+  if (lastT !== -Infinity) ask('Is there a gap in the logs right after this?', '', () => { const after = state.events.filter(e => e.time && e.time.time > lastT).sort((a, b) => a.time.time - b.time.time)[0]; return after ? `Next event ${fmtSpan(after.time.time - lastT)} later (L${after.n})` : 'This is the last event in the logs: activity may continue beyond them'; });
+  return out;
 }
 
 // ---------- events ----------
@@ -359,11 +382,12 @@ document.addEventListener('click', e => {
   if (e.target.id === 'copyIoc') { navigator.clipboard?.writeText(iocText(indicators())).then(() => flash(e.target, 'Copied ✓'), () => alert('Clipboard unavailable. Use Export → Indicator list.')); return; }
   const bin = e.target.closest('[data-bin]');
   if (bin && state.hist) { const i = Number(bin.dataset.bin); state.timeRange = { from: state.hist.min + i * state.hist.step, to: state.hist.min + (i + 1) * state.hist.step + 1, clock: state.hist.clock }; state.query = ''; $('query').value = ''; selectTab('events'); renderEvents(); return; }
-  const t = e.target.closest('[data-finding],[data-entity],[data-line],[data-raw],[data-verdict],[data-filter]'); if (!t) return;
+  const t = e.target.closest('[data-finding],[data-entity],[data-line],[data-raw],[data-verdict],[data-filter],[data-filter-q]'); if (!t) return;
   if (t.dataset.finding) openFinding(t.dataset.finding);
   else if (t.dataset.entity) openEntity(t.dataset.entity);
   else if (t.dataset.line || t.dataset.raw) { closeDrawer(); jumpToLine(Number(t.dataset.line || t.dataset.raw)); }
   else if (t.dataset.verdict !== undefined) setVerdict(t.dataset.verdict);
+  else if (t.dataset.filterQ !== undefined) { closeDrawer(); filterEvents(t.dataset.filterQ); }
   else if (t.dataset.filter) { closeDrawer(); filterEvents(t.dataset.filter.replace(/^(\w+):(.*)$/, (_, k, v) => `${k}:"${v}"`)); }
 });
 
@@ -382,6 +406,9 @@ document.addEventListener('keydown', e => {
   else if (state.openFinding && 'cbu'.includes(e.key)) setVerdict({ c: 'confirmed', b: 'benign', u: '' }[e.key]);
 });
 $('helpBtn').onclick = () => $('help').showModal();
+const syncTheme = () => { const light = document.documentElement.dataset.theme === 'light'; $('themeBtn').textContent = light ? '☾' : '☀'; $('themeBtn').setAttribute('aria-label', `Switch to ${light ? 'dark' : 'light'} theme`); };
+$('themeBtn').onclick = () => { const t = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'; document.documentElement.dataset.theme = t; try { localStorage.setItem('signal.theme', t); } catch {} syncTheme(); };
+syncTheme();
 
 // ---------- export, redaction, indicators ----------
 const caseData = () => ({ name: $('caseName').value || 'Untitled case', cfg: state.cfg, events: state.events, unparsed: state.unparsed, lines: state.lines, findings: state.findings, storylines: state.storylines, verdicts: state.verdicts, notes: state.notes, caseNotes: state.caseNotes, log: logs.value, ai: state.ai });

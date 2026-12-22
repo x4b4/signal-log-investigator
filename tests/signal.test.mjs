@@ -139,3 +139,13 @@ test('AI citation checker labels each paragraph', () => {
   assert.deepEqual(out[2].missing, ['user-9']);
   assert.deepEqual(checkCitations('Range claim about deploy (L1-L2).', lines, ['deploy'])[0].refs, [1, 2]);
 });
+
+test('behavioral rules: new source and off-hours', () => {
+  const text = ['2026-12-01T10:00:00Z h sshd[1]: Accepted publickey for ana from 10.0.0.5 port 1 ssh2',
+    '2026-12-01T23:30:00Z h sshd[1]: Accepted password for ana from 203.0.113.80 port 1 ssh2',
+    '2026-12-05T12:00:00Z h sudo: ana : TTY=pts/0 ; PWD=/ ; USER=root ; COMMAND=/usr/bin/id'].join('\n');
+  const r = analyze(text);
+  const ns = r.findings.find(f => f.rule.id === 'new-source'); assert.ok(ns); assert.equal(ns.confidence, 'medium');
+  const oh = r.findings.find(f => f.rule.id === 'off-hours'); assert.equal(oh.evidence.length, 2, '23:30 login and Saturday sudo');
+  assert.equal(runRules(parseLogs(text).events, { ...DEFAULTS, utcOffset: -8 }).find(f => f.rule.id === 'off-hours').evidence.length, 2);
+});

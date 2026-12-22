@@ -19,7 +19,8 @@ Signal is a security log investigation workspace that runs entirely in your brow
 | | |
 |---|---|
 | **Parsers** | OpenSSH, sudo, Linux account changes (useradd/usermod/passwd/cron), iptables/UFW firewall, Apache/Nginx Common & Combined, Windows Security events (4624/4625/4672/4688/4720/4728/4732/4740/1102 in key=value form), and JSON lines (ECS-style and flat keys) |
-| **Detections** | Password guessing, password spraying, coordinated multi-source attacks, success-after-failures, web wordlist scanning, web exploit patterns (traversal, SQLi, XSS, Log4Shell, command injection), request bursts, firewall port sweeps, high-risk sudo commands, denied sudo, account creation and privilege grants, audit log clearing |
+| **Detections** | Password guessing, password spraying, coordinated multi-source attacks, success-after-failures, web wordlist scanning, web exploit patterns (traversal, SQLi, XSS, Log4Shell, command injection), request bursts, firewall port sweeps, high-risk sudo commands, denied sudo, account creation and privilege grants, audit log clearing, and two behavioral rules: logins from a source an account hasn't used before, and privileged activity outside configurable working hours |
+| **Pivots** | Every finding answers the questions an analyst would ask next, straight from the case: *Did this source ever log in? What else did it do? Where else did this account log in from? What did it run as root? Were accounts changed? Do the logs stop right after?* Each answer opens the matching events in one click |
 | **Correlation** | Per-source storylines across ATT&CK tactics. Post-compromise activity on the same host is linked to the login that preceded it, and Signal says why it linked it |
 | **Context** | Private, loopback, CGNAT, and documentation ranges are recognized, and confidence is lowered automatically for internal sources |
 | **Workspace** | Overview (storylines, activity histogram, top findings, case notes), Findings by severity, Events table with a query language, Entities ranked by risk, Coverage |
@@ -30,6 +31,7 @@ Signal is a security log investigation workspace that runs entirely in your brow
 | **Saved cases** | Opt-in. Save a case with its verdicts and notes to this browser and resume it from the start screen |
 | **Timeline** | Click any bar in the activity histogram to filter the event table to that time slice |
 | **Tuning** | Every threshold is adjustable, rules can be switched off, and yearless syslog can be anchored to a year/UTC so it correlates with other sources. Settings persist locally |
+| **Themes** | Dark and light, following your system setting by default |
 | **Keyboard** | `⌘/Ctrl+Enter` investigate · `1–6` views · `/` filter · `j`/`k` step through findings · `c`/`b`/`u` set verdict · `Esc` close |
 
 ## AI second opinion (optional)

@@ -6,6 +6,7 @@
 <title>Signal — Log Investigator</title>
 <meta name="description" content="Signal is a browser-based security log investigation workspace. Evidence-first detections mapped to MITRE ATT&CK, attack storylines, and analyst verdicts. Your logs never leave your browser.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90' fill='%23c9ef89'>✳</text></svg>">
+<script>try{const t=localStorage.getItem("signal.theme")||(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");document.documentElement.dataset.theme=t}catch{}</script>
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
@@ -14,6 +15,7 @@
   <a class="brand" href="./">✳ <span>Signal</span></a>
   <span class="tagline">Evidence-first log investigation</span>
   <nav class="top-actions">
+    <button class="ghost theme-toggle" id="themeBtn" aria-label="Switch to light theme">☀</button>
     <button class="ghost" id="helpBtn" aria-haspopup="dialog">Shortcuts <kbd>?</kbd></button>
     <a class="ghost" href="https://github.com/x4b4/signal-log-investigator">Source</a>
   </nav>
