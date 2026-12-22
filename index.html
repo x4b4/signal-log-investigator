@@ -7,8 +7,8 @@
 <meta name="description" content="Signal is a browser-based security log investigation workspace. Evidence-first detections mapped to MITRE ATT&CK, attack storylines, and analyst verdicts. Your logs never leave your browser.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90' fill='%23c9ef89'>✳</text></svg>">
 <script>try{const t=localStorage.getItem("signal.theme")||(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");document.documentElement.dataset.theme=t}catch{}</script>
-<link rel="stylesheet" href="css/app.css?v=20">
-<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=20", "./js/evidence.js": "./js/evidence.js?v=20", "./js/hunts.js": "./js/hunts.js?v=20", "./js/parse.js": "./js/parse.js?v=20", "./js/query.js": "./js/query.js?v=20", "./js/report.js": "./js/report.js?v=20", "./js/rules.js": "./js/rules.js?v=20", "./js/samples.js": "./js/samples.js?v=20", "./js/sigma.js": "./js/sigma.js?v=20"}}</script>
+<link rel="stylesheet" href="css/app.css?v=21">
+<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=21", "./js/evidence.js": "./js/evidence.js?v=21", "./js/hunts.js": "./js/hunts.js?v=21", "./js/lab.js": "./js/lab.js?v=21", "./js/parse.js": "./js/parse.js?v=21", "./js/query.js": "./js/query.js?v=21", "./js/report.js": "./js/report.js?v=21", "./js/rules.js": "./js/rules.js?v=21", "./js/samples.js": "./js/samples.js?v=21", "./js/sigma.js": "./js/sigma.js?v=21"}}</script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -129,6 +129,7 @@
           </section>
           <section><h2 class="section">Built-in rules</h2><div class="panel" id="ruleCatalog"></div></section>
         </div>
+        <details class="lab" id="labBox"><summary><h2 class="section" style="display:inline">Detection lab</h2> <span class="muted small">every rule against all training scenarios</span></summary><div id="lab"></div></details>
       </div>
     </div>
   </section>

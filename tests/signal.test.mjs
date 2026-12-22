@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext } from '../js/parse.js';
-import { runRules, buildStorylines, customRule, DEFAULTS } from '../js/rules.js';
+import { RULES, runRules, buildStorylines, customRule, DEFAULTS } from '../js/rules.js';
 import { compile } from '../js/query.js';
 import { makeRedactor, extractIndicators } from '../js/evidence.js';
 import { toMarkdown, toJSON } from '../js/report.js';
@@ -320,4 +320,14 @@ test('CSV timeline: one row per event, findings attached, formulas defused, reda
   assert.ok(rows.some(x => x.includes('confirmed') && x.includes('critical')));
   const red = makeRedactor(r.events, r.lines);
   assert.doesNotMatch(toCSV(c, red), /203\.0\.113\.42|\bdeploy\b/);
+});
+
+import { labRow, labVerdict } from '../js/lab.js';
+test('detection lab: rows per scenario, false-positive column, draft rules', () => {
+  const by = id => labRow(RULES.find(r => r.id === id));
+  const v = labVerdict(by('k8s-priv-pod')); assert.equal(v.attacks, 1); assert.equal(v.falsePositives, 0);
+  assert.match(labVerdict(by('web-burst')).text, /only on harmless/);
+  assert.match(labVerdict(by('root-login')).text, /never fires/);
+  const draft = customRule({ id: 'd', name: 'wget', query: 'wget', groupBy: 'src', threshold: 1, windowMin: 0 });
+  const row = labRow(draft); assert.ok(row.find(c => c.id === 'webshell').n >= 1); assert.equal(row.find(c => c.harmless).n, 0);
 });

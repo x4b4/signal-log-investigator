@@ -3,6 +3,7 @@ import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, buildStoryl
 import { SCENARIOS } from './samples.js';
 import { toMarkdown, toJSON, download, toHTML, toCSV } from './report.js';
 import { HUNTS } from './hunts.js';
+import { labData, labRow, labVerdict } from './lab.js';
 import { compile } from './query.js';
 import { compileSigma } from './sigma.js';
 import { makeRedactor, redactDeep, extractIndicators, checkCitations } from './evidence.js';
@@ -580,7 +581,23 @@ $('savedCases').addEventListener('click', e => {
 
 // ---------- rules view ----------
 $('tacticSelect').innerHTML = TACTICS.map(t => `<option>${t}</option>`).join('');
+function labPreview(rule) {
+  const row = labRow(rule, state.cfg), v = labVerdict(row);
+  return `<br><span class="lab-line">Training data: ${row.map(c => `<span class="lab-chip ${c.n ? (c.harmless ? 'fp' : 'hit') : ''}" title="${esc(labData().find(s => s.id === c.id).title)}">${esc(c.id)} ${c.n ?? '!'}</span>`).join('')}</span> <span class="muted">${esc(v.text)}.</span>`;
+}
+function renderLab() {
+  const box = $('labBox'); if (!box.open) { box.ontoggle = () => box.open && renderLab(); return; }
+  const data = labData();
+  const rules = [...RULES, ...state.custom.map(d => { try { return customRule(d); } catch { return null; } }).filter(Boolean)];
+  const rows = rules.map(r => ({ r, row: labRow(r, state.cfg) }));
+  $('lab').innerHTML = `<p class="muted small">Each cell counts the findings a rule produces on one scenario with your current thresholds. Attack scenarios should light up; the harmless scenario is the false-positive check, so anything there needs a reason. Rules that never fire may be broken, or may simply need data the scenarios don't include.</p>
+    <div class="lab-wrap"><table class="lab-table"><thead><tr><th>Rule</th>${data.map(s => `<th class="${s.harmless ? 'harmless' : ''}" title="${esc(s.title)}">${esc(s.id)}</th>`).join('')}<th>Verdict</th></tr></thead><tbody>
+    ${rows.map(({ r, row }) => { const v = labVerdict(row); return `<tr class="${r.custom ? 'custom' : ''}"><th scope="row">${esc(r.name)}${r.custom ? ' <span class="pill">yours</span>' : ''}</th>${row.map(c => `<td class="${c.n ? (c.harmless ? 'fp' : 'hit') : ''}" title="${esc(c.keys.join(', '))}">${c.n ?? '!'}</td>`).join('')}<td class="small ${v.falsePositives ? 'warn' : v.attacks ? '' : 'muted'}">${esc(v.text)}</td></tr>`; }).join('')}
+    </tbody></table></div>`;
+}
+
 function renderRules() {
+  renderLab();
   const count = id => state.findings.filter(f => f.rule.id === id).length;
   $('ruleCatalog').innerHTML = RULES.map(r => `<div class="rule-item"><label class="check"><input type="checkbox" data-rule="${r.id}" ${state.enabled[r.id] === false ? '' : 'checked'}> <strong>${esc(r.name)}</strong></label>
     <span class="muted small">${esc(r.logic(state.cfg))}</span><span class="small"><a href="https://attack.mitre.org/techniques/${r.attack.id.replace('.', '/')}/" target="_blank" rel="noopener">${r.attack.id}</a> · ${esc(r.attack.tactic)} · ${sevBadge(r.severity)} · <b>${count(r.id)}</b> hit${count(r.id) === 1 ? '' : 's'}</span></div>`).join('');
@@ -590,7 +607,9 @@ const form = $('ruleForm');
 form.addEventListener('input', () => {
   const q = form.query.value.trim(); if (!q) { $('rulePreview').textContent = 'Type a query to preview matches.'; return; }
   const m = compile(q); const n = state.events.filter(m).length;
-  $('rulePreview').textContent = `${n} event${n === 1 ? '' : 's'} in this case match${n === 1 ? 'es' : ''}.` + (m.unknownFields.length ? ` Unknown field: ${m.unknownFields.join(', ')}.` : '');
+  const f = Object.fromEntries(new FormData(form));
+  const draft = customRule({ id: 'draft', name: f.name || 'Draft', query: q, groupBy: f.groupBy, threshold: Math.max(1, parseInt(f.threshold, 10) || 1), windowMin: Math.max(0, parseInt(f.windowMin, 10) || 0) });
+  $('rulePreview').innerHTML = esc(`${n} event${n === 1 ? '' : 's'} in this case match${n === 1 ? 'es' : ''}.` + (m.unknownFields.length ? ` Unknown field: ${m.unknownFields.join(', ')}.` : '')) + labPreview(draft);
 });
 form.addEventListener('submit', e => {
   e.preventDefault(); const f = Object.fromEntries(new FormData(form));
@@ -622,7 +641,7 @@ $('sigmaExample').onclick = () => { $('sigmaText').value = SIGMA_EXAMPLE; $('sig
 $('sigmaText').addEventListener('input', () => {
   const y = $('sigmaText').value.trim(); if (!y) return;
   try { const c = compileSigma(y); const n = state.events.filter(c.match).length;
-    $('sigmaPreview').innerHTML = `<strong>${esc(c.meta.title)}</strong> · ${sevBadge(c.meta.severity)} · ${esc(c.meta.technique || 'no ATT&CK tag')} · <b>${n}</b> matching event${n === 1 ? '' : 's'} in this case<br><span class="mono">${esc(c.notes.join(' · '))}</span>`;
+    $('sigmaPreview').innerHTML = `<strong>${esc(c.meta.title)}</strong> · ${sevBadge(c.meta.severity)} · ${esc(c.meta.technique || 'no ATT&CK tag')} · <b>${n}</b> matching event${n === 1 ? '' : 's'} in this case<br><span class="mono">${esc(c.notes.join(' · '))}</span>${labPreview(customRule({ id: 'draft', sigma: y }))}`;
   } catch (err) { $('sigmaPreview').innerHTML = `<span class="sigma-err">✕ ${esc(err.message)}</span>`; }
 });
 $('sigmaForm').addEventListener('submit', e => {
