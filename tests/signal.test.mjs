@@ -365,6 +365,31 @@ test('auditd: users from SYSCALL, hex-encoded EXECVE args, miner, audit tamperin
   assert.match(miner.linkedVia, /web service account "jenkins"/);
 });
 
+test('auditd: identical serials never borrow the account or executable from another event', () => {
+  const logs = [
+    'node=alpha type=SYSCALL msg=audit(1766400000.001:42): auid=1001 AUID="alice" exe="/usr/bin/printf" success=yes',
+    'node=beta type=SYSCALL msg=audit(1766400000.001:42): auid=1002 AUID="bob" exe="/usr/bin/echo" success=yes',
+    'node=alpha type=EXECVE msg=audit(1766400000.001:42): argc=2 a0="printf" a1="hello"',
+    'node=beta type=EXECVE msg=audit(1766400000.001:42): argc=2 a0="echo" a1="world"',
+    // A restarted host can reuse the serial; an unrelated SYSCALL is not proof.
+    'node=alpha type=EXECVE msg=audit(1766400100.001:42): argc=1 a0="date"',
+    // A record without a host cannot borrow a named host's context.
+    'type=EXECVE msg=audit(1766400000.001:42): argc=1 a0="whoami"',
+    'type=SYSCALL msg=audit(1766400001.001:42): auid=1003 AUID="charlie" exe="/usr/bin/id" success=yes',
+    'type=EXECVE msg=audit(1766400001.001:42): argc=1 a0="id"'
+  ].join('\n');
+  const { events, unparsed } = parseLogs(logs);
+  assert.equal(unparsed.length, 0);
+  const execs = events.filter(e => e.type === 'Process created');
+  assert.deepEqual(execs.map(e => [e.n, e.host, e.user, e.fields.exe, e.fields.command]), [
+    [3, 'alpha', 'alice', '/usr/bin/printf', 'printf hello'],
+    [4, 'beta', 'bob', '/usr/bin/echo', 'echo world'],
+    [5, 'alpha', undefined, undefined, 'date'],
+    [6, undefined, undefined, undefined, 'whoami'],
+    [8, undefined, 'charlie', '/usr/bin/id', 'id']
+  ]);
+});
+
 test('lateral movement and exfiltration: hops, uploads, big web transfer, one storyline across the pivot', () => {
   const r = analyze(SCENARIOS.find(s => s.id === 'lateral').text);
   const by = id => r.findings.filter(f => f.rule.id === id);
