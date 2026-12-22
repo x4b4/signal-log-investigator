@@ -362,3 +362,22 @@ test('auditd: users from SYSCALL, hex-encoded EXECVE args, miner, audit tamperin
   assert.equal(s.src, '198.51.100.200'); assert.deepEqual(s.stages, ['Initial Access', 'Privilege Escalation', 'Defense Evasion', 'Impact']);
   assert.match(miner.linkedVia, /web service account "jenkins"/);
 });
+
+test('lateral movement and exfiltration: hops, uploads, big web transfer, one storyline across the pivot', () => {
+  const r = analyze(SCENARIOS.find(s => s.id === 'lateral').text);
+  const by = id => r.findings.filter(f => f.rule.id === id);
+  assert.equal(by('lateral').length, 1); assert.match(by('lateral')[0].summary, /FS01 → DB01 → HR01 → fs02/);
+  assert.match(by('exfil-tool')[0].title, /transfer\.example\.net/);
+  assert.match(by('exfil-web')[0].summary, /\/api\/export\/customers/);
+  assert.equal(by('archive-staging').length, 1);
+  assert.match(by('risky-sudo')[0].summary, /uploads data/); assert.doesNotMatch(by('risky-sudo')[0].summary, /temporary directory|downloads/);
+  assert.equal(r.storylines.length, 1);
+  const s = r.storylines[0];
+  assert.equal(s.src, '203.0.113.88'); assert.deepEqual(s.also, ['10.0.2.15']); assert.equal(s.handoffs[0].kind, 'pivot');
+  for (const t of ['Lateral Movement', 'Collection', 'Exfiltration']) assert.ok(s.stages.includes(t), t);
+  assert.ok(nearMisses(r.events, DEFAULTS, {}, r.findings).some(n => n.rule.id === 'lateral' && /it\.admin/.test(n.title)), 'two-host admin is a near miss');
+  for (const sc of SCENARIOS.filter(x => x.id !== 'lateral')) {
+    const o = analyze(sc.text);
+    assert.ok(!o.findings.some(f => ['lateral', 'exfil-web', 'exfil-tool', 'archive-staging'].includes(f.rule.id)), `no new-rule hits in ${sc.id}`);
+  }
+});

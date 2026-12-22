@@ -21,7 +21,7 @@ const state = {
 // ---------- settings ----------
 const SETTING_LABELS = {
   failThreshold: ['Failed logins to flag', 2, 100], windowMin: ['Time window (minutes)', 1, 1440], sprayUsers: ['Accounts for spraying', 2, 50],
-  distributedSources: ['Sources for distributed attack', 2, 50], webBurst: ['Requests for a burst', 5, 10000], scan404: ['Missing paths for a scan', 3, 500], portSweep: ['Ports for a sweep', 3, 1000], workStart: ['Working hours start (0–23)', 0, 23], workEnd: ['Working hours end (1–24)', 1, 24], utcOffset: ['Local time zone (UTC offset)', -12, 14]
+  distributedSources: ['Sources for distributed attack', 2, 50], webBurst: ['Requests for a burst', 5, 10000], scan404: ['Missing paths for a scan', 3, 500], portSweep: ['Ports for a sweep', 3, 1000], lateralHosts: ['Hosts for lateral movement', 2, 100], exfilMB: ['MB for a large transfer', 1, 100000], workStart: ['Working hours start (0–23)', 0, 23], workEnd: ['Working hours end (1–24)', 1, 24], utcOffset: ['Local time zone (UTC offset)', -12, 14]
 };
 function loadSettings() {
   try { const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'); Object.assign(state.cfg, s.cfg || {}); state.enabled = s.enabled || {}; state.anchorYear = s.anchorYear ?? null; state.custom = Array.isArray(s.custom) ? s.custom : []; } catch {}
@@ -125,7 +125,7 @@ function renderOverview() {
       <header><div><h3 class="mono">${esc(s.src)}${s.also.length ? ` <span class="handoff">→ ${s.also.map(esc).join(" → ")}</span>` : ""}</h3><span class="muted small">${ipContext(s.src)} address · ${s.stages.length} tactics · ${s.findings.length} findings${s.findings[0].first !== Infinity ? ' · ' + fmtSpan(maxOf(s.findings.map(f => f.last)) - minOf(s.findings.map(f => f.first))) : ''}</span></div><button class="secondary small" data-entity="src:${esc(s.src)}">Open source</button></header>
       <div class="chain" role="img" aria-label="ATT&CK tactics reached: ${esc(s.stages.join(', '))}">${TACTIC_ORDER.map(t => `<i class="${s.stages.includes(t) ? 'on' : ''}" title="${t}"></i>`).join('')}</div>
       <p class="chain-path">${s.stages.map(t => `<span>${esc(t)}</span>`).join('<b>→</b>')}</p>
-      ${s.handoffs.map(h => `<p class="note small">⛓ Continues at ${esc(h.to)} as <code>${esc(h.via)}</code>, an account created earlier in this storyline.</p>`).join('')}
+      ${s.handoffs.map(h => `<p class="note small">⛓ Continues at ${esc(h.to)} as <code>${esc(h.via)}</code>${h.kind === 'pivot' ? ', the account whose password was guessed earlier in this storyline, now used from inside the network' : ', an account created earlier in this storyline'}.</p>`).join('')}
       <ol class="story-steps">${s.findings.slice().sort((a, b) => a.first - b.first).map(f => `<li><span class="mono small muted">${f.first !== Infinity ? new Date(f.first).toISOString().slice(11, 19) : '—'}</span><button class="step" data-finding="${esc(f.id)}">${sevBadge(f.severity)}<span><small>${esc(f.rule.attack.tactic)} · ${esc(f.rule.attack.id)}</small>${esc(f.title)}</span></button></li>`).join('')}</ol>
     </article>`).join('')
     : `<div class="panel quiet"><h3>No multi-stage storylines</h3><p class="muted">Storylines appear when one source shows up in two or more ATT&amp;CK tactics, for example scanning and then a successful login.</p></div>`;
@@ -213,7 +213,7 @@ async function askAI() {
 }
 
 // ---------- findings ----------
-const LABEL = { failThreshold: 'failed-login threshold', sprayUsers: 'spray account count', distributedSources: 'distributed source count', scan404: 'scan threshold', webBurst: 'request burst size', portSweep: 'port sweep size' };
+const LABEL = { failThreshold: 'failed-login threshold', sprayUsers: 'spray account count', distributedSources: 'distributed source count', scan404: 'scan threshold', webBurst: 'request burst size', portSweep: 'port sweep size', lateralHosts: 'lateral host count', exfilMB: 'large-transfer size (MB)' };
 function renderFindings() {
   const groups = [4, 3, 2, 1, 0].map(s => [s, state.findings.filter(f => f.severity === s)]).filter(([, l]) => l.length);
   $('view-findings').innerHTML = groups.length ? groups.map(([s, list]) => `<h2 class="section">${sevBadge(s)} ${list.length}</h2><div class="panel list">${list.map(findingRow).join('')}</div>`).join('')

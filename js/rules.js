@@ -8,12 +8,14 @@ import { compileSigma } from './sigma.js';
 export const SEVERITY = ['info', 'low', 'medium', 'high', 'critical'];
 export const TACTIC_ORDER = ['Reconnaissance', 'Discovery', 'Credential Access', 'Initial Access', 'Execution', 'Privilege Escalation', 'Persistence', 'Defense Evasion', 'Lateral Movement', 'Collection', 'Command and Control', 'Exfiltration', 'Impact'];
 
-export const DEFAULTS = { suspiciousPorts: '4444,1337,31337,5555,6666,9001,3333,14444', failThreshold: 3, windowMin: 5, sprayUsers: 3, distributedSources: 3, webBurst: 20, scan404: 8, portSweep: 5, chainHours: 24, workStart: 7, workEnd: 19, utcOffset: 0 };
+export const DEFAULTS = { suspiciousPorts: '4444,1337,31337,5555,6666,9001,3333,14444', failThreshold: 3, windowMin: 5, sprayUsers: 3, distributedSources: 3, webBurst: 20, scan404: 8, portSweep: 5, lateralHosts: 3, exfilMB: 100, chainHours: 24, workStart: 7, workEnd: 19, utcOffset: 0 };
 
 const SENSITIVE_PATHS = /(\/\.env\b|\/\.git\/|wp-login\.php|xmlrpc\.php|phpmyadmin|\/admin\b|\/\.aws\/|\/server-status|\/actuator|\/cgi-bin\/|\/etc\/passwd|\/\.ssh\/|\/config\.(?:php|json|yml)|\/backup|\.sql\b|\/shell|\/vendor\/phpunit)/i;
 const ATTACK_PATTERNS = /(\.execute\(\)|\/scriptText\b|[?&](?:cmd|exec|command)=|\/etc\/passwd|\.\.\/|\.\.%2f|%2e%2e|union(?:\s|%20|\+)+select|<script|%3cscript|\bor\s*1=1|'\s*or\s*'|\$\{jndi:|;\s*(?:cat|wget|curl)\b|\bexec\(|base64_decode)/i;
+const UPLOAD = /\b(?:scp|rsync)\b.*\s(?:\S+@)?[\w.-]+:\S*\s*$|\brclone\s+(?:copy|copyto|sync|move)\b|\bcurl\b.*(?:\s-\w*T\s|--upload-file|\s-F\s*\S*=@|--data-binary\s+@)|\baws\s+s3\s+(?:cp|sync|mv)\s+(?!s3:)\S+\s+s3:\/\/|\bgsutil\s+(?:-m\s+)?cp\b.*\sgs:\/\/|\bazcopy\s+(?:copy|sync)\b/;
 const RISKY_COMMANDS = [
   [/(?<![\w./-])(?:ba|z|da)?sh(?:\s+-i)?\s*$|\/bin\/(?:ba)?sh\b|\bsu\s*(?:-|root)?\s*$/, 'opens a root shell'],
+  [UPLOAD, 'uploads data to a remote server'],
   [/\b(?:wget|curl)\b.*\|\s*(?:ba)?sh|\b(?:wget|curl)\b.*https?:/, 'downloads remote content'],
   [/\b(?:nc|ncat|netcat|socat)\b/, 'starts a network listener or relay'],
   [/\buseradd\b|\badduser\b|\busermod\b.*-aG?\s*(?:sudo|wheel|root)/, 'creates or elevates an account'],
@@ -22,7 +24,7 @@ const RISKY_COMMANDS = [
   [/\bbase64\b.*-d|\bpython\d?\s+-c|\bperl\s+-e/, 'runs encoded or inline code'],
   [/\bhistory\s+-c|\/var\/log\/.*(?:rm|>)|\brm\b.*\/var\/log|\bshred\b|unset\s+HISTFILE/, 'erases logs or history'],
   [/\bcrontab\b(?!\s+-l)|\/etc\/cron|systemctl\s+enable/, 'creates persistence'],
-  [/(?:^|\s|\()\/(?:tmp|dev\/shm|var\/tmp)\/\S+/, 'runs a file from a temporary directory'],
+  [/(?:^|[;&|(]\s*|\b(?:ba|z|da)?sh\s+|\bexec\s+|\bsudo\s+)\/(?:tmp|dev\/shm|var\/tmp)\/\S+/, 'runs a file from a temporary directory'],
   [/\bpkill\b.*\b(xmrig|kdevtmpfsi|kinsing|minerd)\b/i, 'kills a competing miner'],
   [/\bchattr\s+\+i\b/, 'makes a file immutable'],
   [/\bhistory\s+-c\b|HISTFILE=\/dev\/null|unset\s+HISTFILE/, 'erases shell history'],
@@ -55,6 +57,7 @@ function slide(events, ms, min, key = null) {
 }
 const group = (arr, key) => arr.reduce((m, e) => { const k = key(e); if (k) (m[k] ??= []).push(e); return m; }, Object.create(null));
 const uniq = arr => [...new Set(arr.filter(Boolean))];
+export const isPrivate = ip => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.|f[cd][0-9a-f]{2}:|fe80:)/i.test(String(ip || ''));
 export const minOf = a => { let m = Infinity; for (const x of a) if (x < m) m = x; return m; };
 export const maxOf = a => { let m = -Infinity; for (const x of a) if (x > m) m = x; return m; };
 const span = evs => { const t = evs.filter(e => e.time).map(e => e.time.time); return t.length ? maxOf(t) - minOf(t) : 0; };
@@ -316,7 +319,7 @@ export const RULES = [
         if (prior.size && !prior.has(e.src)) {
           const shift = ![...prior.keys()].some(k => ipContext(k) === ipContext(e.src));
           out.push({ key: `${e.user}@${e.src}`, srcs: [e.src], focus: [e], title: `"${e.user}" logged in from new source ${e.src}`, evidence: [...prior.values(), e],
-            summary: `Earlier logins came from ${[...prior.keys()].join(', ')} (${ipContext([...prior.keys()][0])}); this one came from a ${ipContext(e.src)} address${shift ? ', a different kind of network' : ''}.`, confidence: shift ? 'medium' : 'low' });
+            summary: `Earlier logins came from ${[...prior.keys()].map(ip => `${ip} (${ipContext(ip)})`).join(', ')}; this one came from a ${ipContext(e.src)} address${shift ? ', a different kind of network' : ''}.`, confidence: shift ? 'medium' : 'low' });
         }
         if (!prior.has(e.src)) prior.set(e.src, e);
       }
@@ -461,6 +464,81 @@ export const RULES = [
     }
   },
   {
+    id: 'lateral', name: 'Account hopping between hosts', severity: 3, entity: 'user',
+    attack: { id: 'T1021', name: 'Remote Services', tactic: 'Lateral Movement' },
+    logic: c => `one account logs in successfully to ≥ ${c.lateralHosts} different hosts from internal addresses within ${c.windowMin * 12} min (console logins are ignored)`,
+    benign: ['An administrator or jump host doing routine maintenance', 'Configuration-management or backup tools that log in everywhere (check whether this is their usual schedule)'],
+    next: ['Check whether this account normally reaches these hosts (paste a baseline)', 'Look at what ran on each host after the login', 'If the account was compromised elsewhere, reset it and check every host it reached'],
+    run(evs, c) {
+      const out = [];
+      const ok = evs.filter(e => e.category === 'auth' && e.outcome === 'success' && e.host && e.user && (!e.src || isPrivate(e.src)) && !['2', '5', '7', '11'].includes(String(e.fields?.logonType ?? '')));
+      for (const [u, items] of Object.entries(group(ok, e => e.user.toLowerCase()))) {
+        const cl = slide(items, c.windowMin * 12 * 60000, c.lateralHosts, e => e.host.toLowerCase());
+        if (!cl) continue;
+        const hosts = uniq(cl.map(e => e.host)), srcs = uniq(cl.map(e => e.src));
+        out.push({ key: cl[0].user, title: `${cl[0].user} logged in to ${hosts.length} hosts`, evidence: cl, srcs: srcs.length ? srcs : undefined, hosts,
+          summary: `${hosts.join(' → ')} in ${fmtSpan(span(cl))}${srcs.length ? `, from ${srcs.join(', ')}` : ''}.`, confidence: srcs.length === 1 ? 'high' : 'medium' });
+      }
+      return out;
+    }
+  },
+  {
+    id: 'exfil-web', name: 'Large data transfer to one client', severity: 3, entity: 'src',
+    attack: { id: 'T1041', name: 'Exfiltration Over C2 Channel', tactic: 'Exfiltration' },
+    logic: c => `the web server sends ≥ ${c.exfilMB} MB in successful responses to one client within ${c.windowMin * 12} min`,
+    benign: ['A legitimate large download (installer, backup, media)', 'A crawler or sync client'],
+    next: ['Check which paths made up most of the bytes', 'If they are exports or data files, check whether this client should have them'],
+    run(evs, c) {
+      const out = [], limit = c.exfilMB * 1e6, ms = c.windowMin * 12 * 60000;
+      const web = evs.filter(e => e.src && e.time && e.fields?.method && e.fields.bytes > 0 && e.fields.status >= 200 && e.fields.status < 300);
+      for (const [src, items] of Object.entries(group(web, e => e.src))) {
+        items.sort((a, b) => a.time.time - b.time.time);
+        let sum = 0, j = 0, best = null, bestSum = 0;
+        for (let i = 0; i < items.length; i++) {
+          sum += items[i].fields.bytes;
+          while (items[i].time.time - items[j].time.time > ms || items[i].time.clock !== items[j].time.clock) sum -= items[j++].fields.bytes;
+          if (sum > bestSum) { bestSum = sum; best = [j, i]; }
+        }
+        if (bestSum < limit) continue;
+        const cl = items.slice(best[0], best[1] + 1);
+        const byPath = {}; for (const e of cl) { const p = String(e.fields.path || '').split('?')[0]; byPath[p] = (byPath[p] || 0) + e.fields.bytes; }
+        const top = Object.entries(byPath).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([p, b]) => `${p} (${(b / 1e6).toFixed(0)} MB)`);
+        out.push({ key: src, title: `${(bestSum / 1e6).toFixed(0)} MB sent to ${src}`, evidence: cl,
+          summary: `${cl.length} responses totalling ${(bestSum / 1e6).toFixed(1)} MB in ${fmtSpan(span(cl))}. Most bytes: ${top.join(', ')}.`, confidence: 'medium' });
+      }
+      return out;
+    }
+  },
+  {
+    id: 'exfil-tool', name: 'Data uploaded with a transfer tool', severity: 3, entity: 'user',
+    attack: { id: 'T1048', name: 'Exfiltration Over Alternative Protocol', tactic: 'Exfiltration' },
+    logic: () => 'a command uploads files to a remote host or cloud storage: scp or rsync to host:path, rclone copy/sync/move, curl -T / --upload-file / -F @file, aws s3 cp to s3://, gsutil cp to gs://, azcopy',
+    benign: ['A backup or deployment job pushing files to a known server or bucket'],
+    next: ['Identify the destination and whether your organisation owns it', 'Find out what the uploaded file contained (look for the command that created it)'],
+    run(evs) {
+      const hits = evs.filter(e => UPLOAD.test(e.fields?.command || ''));
+      return Object.entries(group(hits, e => e.user || e.host || 'unknown')).map(([u, items]) => {
+        const dest = uniq(items.map(e => e.fields.command.match(/(?:https?|s3|gs|ftp):\/\/[^\s/'"]+|\b[\w-]+:(?!\/)\S*\s*$|(?:\S+@)?[\w.-]+\.[a-z]{2,}:\S*/i)?.[0]?.trim()));
+        return { key: u, title: `Upload by ${u}${dest.length ? ` to ${dest[0]}` : ''}`, evidence: items,
+          summary: items.slice(0, 3).map(e => `"${e.fields.command.slice(0, 120)}"`).join('; ') + '.', confidence: 'high' };
+      });
+    }
+  },
+  {
+    id: 'archive-staging', name: 'Data packed into an archive', severity: 2, entity: 'user',
+    attack: { id: 'T1560.001', name: 'Archive Collected Data: Archive via Utility', tactic: 'Collection' },
+    logic: () => 'tar, zip, 7z or rar creates an archive in a temporary or hidden location, or packs home, web, database or /etc directories',
+    benign: ['A scheduled backup (check its usual time and destination)'],
+    next: ['Check whether the archive was sent anywhere afterwards', 'List what the archived paths contain'],
+    run(evs) {
+      const make = /\btar\s+-?\w*c|\bzip\s+-?\w*\s*\S+\.zip|\b7za?\s+a\b|\brar\s+a\b/;
+      const where = /\s\/(?:tmp|dev\/shm|var\/tmp)\/|\/\.[\w-]+\.(?:tgz|tar|gz|zip|7z|rar)\b|\s\/(?:home|srv|root|etc|var\/www|var\/lib\/mysql)\b|\.sql\b/;
+      const hits = evs.filter(e => make.test(e.fields?.command || '') && where.test(e.fields.command));
+      return Object.entries(group(hits, e => e.user || e.host || 'unknown')).map(([u, items]) => ({ key: u, title: `Archive created by ${u}`, evidence: items,
+        summary: items.slice(0, 3).map(e => `"${e.fields.command.slice(0, 120)}"`).join('; ') + '.', confidence: 'medium' }));
+    }
+  },
+  {
     id: 'log-cleared', name: 'Audit log cleared', severity: 4, entity: 'user',
     attack: { id: 'T1070.001', name: 'Indicator Removal: Clear Windows Event Logs', tactic: 'Defense Evasion' },
     logic: () => 'Windows event 1102 (security log cleared)',
@@ -507,12 +585,30 @@ export function buildStorylines(findings, events, cfg) {
       if (near) { (bySrc[ex.key] ??= []).push(f); f.linkedVia ||= `ran as the web service account "${f.key}" within ${cfg.windowMin * 6} min of the successful exploit from ${ex.key}`; }
     }
   }
+  // Account hops: user findings on the hosts an account hopped to, after the hop, belong to the hop's source.
+  for (const lat of findings.filter(f => f.rule.id === 'lateral' && f.srcs?.length === 1)) {
+    const hosts = new Set(lat.evidence.map(e => e.host?.toLowerCase()).filter(Boolean)), u = lat.key.toLowerCase(), src = lat.srcs[0];
+    for (const f of findings) {
+      if (f === lat || f.rule.entity !== 'user' || bySrc[src]?.includes(f) || f.evidence.some(e => e.src && e.src !== src)) continue;
+      if (f.key.toLowerCase() !== u && !f.evidence.some(e => e.user?.toLowerCase() === u)) continue;
+      if (f.evidence.some(e => e.host && hosts.has(e.host.toLowerCase()) && e.time && e.time.time >= lat.first)) { (bySrc[src] ??= []).push(f); f.linkedVia ||= `${lat.key} reached ${f.evidence.find(e => e.host)?.host} from ${src} just before this`; }
+    }
+  }
   // Identity hand-off: an account created or changed by one source, then used from another, continues the same storyline.
   const groups = Object.entries(bySrc).map(([src, fs]) => ({ src, also: [], fs: [...fs] }));
   for (let changed = true; changed;) {
     changed = false;
     for (const a of groups) for (const b of groups) {
       if (a === b || !a.fs.length || !b.fs.length) continue;
+      // Compromised account moved inward: guessed from outside (a), then used from an internal address (b).
+      const win = a.fs.find(f => f.rule.id === 'success-after-fail' && f.key === a.src)?.evidence.at(-1);
+      if (win?.user && win.time && isPrivate(b.src) && !isPrivate(a.src)) {
+        const u = win.user.toLowerCase(), startB = minOf(b.fs.filter(f => !a.fs.includes(f)).map(f => f.first));
+        if (startB >= win.time.time && startB - win.time.time <= cfg.chainHours * 3600000 && b.fs.some(f => f.key?.toLowerCase() === u || f.evidence.some(e => e.user?.toLowerCase() === u))) {
+          for (const f of b.fs) { if (!a.fs.includes(f)) { a.fs.push(f); f.linkedVia ||= `used the "${win.user}" account guessed from ${a.src}, now from inside the network (${b.src})`; } }
+          a.also.push(b.src, ...b.also); a.handoffs = [...(a.handoffs || []), { to: b.src, via: win.user, kind: 'pivot' }, ...(b.handoffs || [])]; b.fs = []; changed = true; continue;
+        }
+      }
       const made = a.fs.filter(f => f.rule.id === 'account-change' && f.evidence.some(e => e.fields?.target && e.fields.target !== e.user && e.src === a.src)).map(f => f.key);
       const via = made.find(k => b.fs.some(f => f.key === k || f.evidence.some(e => e.user === k && e.src === b.src)));
       if (!via) continue;
@@ -570,7 +666,8 @@ function sigmaRule(def) {
 
 /** Thresholds lowered one notch; used to show findings that almost fired. */
 export const NEAR = { failThreshold: c => Math.max(2, c.failThreshold - 1), sprayUsers: c => Math.max(2, c.sprayUsers - 1), distributedSources: c => Math.max(2, c.distributedSources - 1),
-  scan404: c => Math.max(3, Math.floor(c.scan404 * .6)), webBurst: c => Math.max(5, Math.floor(c.webBurst * .6)), portSweep: c => Math.max(3, c.portSweep - 1) };
+  scan404: c => Math.max(3, Math.floor(c.scan404 * .6)), webBurst: c => Math.max(5, Math.floor(c.webBurst * .6)), portSweep: c => Math.max(3, c.portSweep - 1),
+  lateralHosts: c => Math.max(2, c.lateralHosts - 1), exfilMB: c => Math.max(1, Math.floor(c.exfilMB * .6)) };
 export function nearMisses(events, cfg, enabled, found) {
   const relaxed = { ...cfg }; for (const [k, f] of Object.entries(NEAR)) relaxed[k] = f(cfg);
   const have = new Set(found.map(f => f.id));
