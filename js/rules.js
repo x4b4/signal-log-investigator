@@ -6,14 +6,14 @@ import { compileSigma } from './sigma.js';
 // ATT&CK technique it maps to, and what could make it a false positive.
 
 export const SEVERITY = ['info', 'low', 'medium', 'high', 'critical'];
-export const TACTIC_ORDER = ['Reconnaissance', 'Discovery', 'Credential Access', 'Initial Access', 'Execution', 'Privilege Escalation', 'Persistence', 'Defense Evasion', 'Collection', 'Command and Control', 'Exfiltration'];
+export const TACTIC_ORDER = ['Reconnaissance', 'Discovery', 'Credential Access', 'Initial Access', 'Execution', 'Privilege Escalation', 'Persistence', 'Defense Evasion', 'Lateral Movement', 'Collection', 'Command and Control', 'Exfiltration', 'Impact'];
 
-export const DEFAULTS = { suspiciousPorts: '4444,1337,31337,5555,6666,9001', failThreshold: 3, windowMin: 5, sprayUsers: 3, distributedSources: 3, webBurst: 20, scan404: 8, portSweep: 5, chainHours: 24, workStart: 7, workEnd: 19, utcOffset: 0 };
+export const DEFAULTS = { suspiciousPorts: '4444,1337,31337,5555,6666,9001,3333,14444', failThreshold: 3, windowMin: 5, sprayUsers: 3, distributedSources: 3, webBurst: 20, scan404: 8, portSweep: 5, chainHours: 24, workStart: 7, workEnd: 19, utcOffset: 0 };
 
 const SENSITIVE_PATHS = /(\/\.env\b|\/\.git\/|wp-login\.php|xmlrpc\.php|phpmyadmin|\/admin\b|\/\.aws\/|\/server-status|\/actuator|\/cgi-bin\/|\/etc\/passwd|\/\.ssh\/|\/config\.(?:php|json|yml)|\/backup|\.sql\b|\/shell|\/vendor\/phpunit)/i;
-const ATTACK_PATTERNS = /([?&](?:cmd|exec|command)=|\/etc\/passwd|\.\.\/|\.\.%2f|%2e%2e|union(?:\s|%20|\+)+select|<script|%3cscript|\bor\s*1=1|'\s*or\s*'|\$\{jndi:|;\s*(?:cat|wget|curl)\b|\bexec\(|base64_decode)/i;
+const ATTACK_PATTERNS = /(\.execute\(\)|\/scriptText\b|[?&](?:cmd|exec|command)=|\/etc\/passwd|\.\.\/|\.\.%2f|%2e%2e|union(?:\s|%20|\+)+select|<script|%3cscript|\bor\s*1=1|'\s*or\s*'|\$\{jndi:|;\s*(?:cat|wget|curl)\b|\bexec\(|base64_decode)/i;
 const RISKY_COMMANDS = [
-  [/\b(?:ba|z|da)?sh\b(?:\s+-i)?\s*$|\/bin\/(?:ba)?sh\b|\bsu\s*(?:-|root)?\s*$/, 'opens a root shell'],
+  [/(?<![\w./-])(?:ba|z|da)?sh(?:\s+-i)?\s*$|\/bin\/(?:ba)?sh\b|\bsu\s*(?:-|root)?\s*$/, 'opens a root shell'],
   [/\b(?:wget|curl)\b.*\|\s*(?:ba)?sh|\b(?:wget|curl)\b.*https?:/, 'downloads remote content'],
   [/\b(?:nc|ncat|netcat|socat)\b/, 'starts a network listener or relay'],
   [/\buseradd\b|\badduser\b|\busermod\b.*-aG?\s*(?:sudo|wheel|root)/, 'creates or elevates an account'],
@@ -22,7 +22,11 @@ const RISKY_COMMANDS = [
   [/\bbase64\b.*-d|\bpython\d?\s+-c|\bperl\s+-e/, 'runs encoded or inline code'],
   [/\bhistory\s+-c|\/var\/log\/.*(?:rm|>)|\brm\b.*\/var\/log|\bshred\b|unset\s+HISTFILE/, 'erases logs or history'],
   [/\bcrontab\b(?!\s+-l)|\/etc\/cron|systemctl\s+enable/, 'creates persistence'],
-  [/(?:^|\s|\()\/(?:tmp|dev\/shm|var\/tmp)\/\S+/, 'runs a file from a temporary directory']
+  [/(?:^|\s|\()\/(?:tmp|dev\/shm|var\/tmp)\/\S+/, 'runs a file from a temporary directory'],
+  [/\bpkill\b.*\b(xmrig|kdevtmpfsi|kinsing|minerd)\b/i, 'kills a competing miner'],
+  [/\bchattr\s+\+i\b/, 'makes a file immutable'],
+  [/\bhistory\s+-c\b|HISTFILE=\/dev\/null|unset\s+HISTFILE/, 'erases shell history'],
+  [/\bauditctl\s+(-D|-e\s*0)|\b(systemctl|service)\s+stop\s+auditd/, 'turns off the audit system']
 ];
 
 /** Sliding window over time-sorted events; returns the first cluster that satisfies test(). */
@@ -267,7 +271,8 @@ export const RULES = [
     run(evs) {
       const out = [];
       for (const [user, items] of Object.entries(group(evs.filter(e => (e.category === 'priv' || e.category === 'process') && e.fields?.command), e => e.user || e.host || 'unknown'))) {
-        const risky = items.map(e => ({ e, why: RISKY_COMMANDS.find(([re]) => re.test(e.fields.command))?.[1] })).filter(x => x.why);
+        const risky = items.map(e => ({ e, why: RISKY_COMMANDS.find(([re]) => re.test(e.fields.command))?.[1] })).filter(x => x.why)
+          .map(x => ({ ...x, why: x.e.category === 'priv' ? x.why : x.why.replace('a root shell', 'a shell') }));
         if (risky.length) out.push({ key: user, title: `High-risk commands by ${user}`, evidence: risky.map(x => x.e),
           summary: risky.slice(0, 4).map(x => `"${x.e.fields.command.slice(0, 60)}" ${x.why}`).join('; ') + (risky.length > 4 ? ` (+${risky.length - 4} more)` : '') + '.',
           confidence: 'medium', severityBoost: risky.some(x => /erases|listener/.test(x.why)) ? 1 : 0 });
@@ -429,6 +434,33 @@ export const RULES = [
       severityBoost: items.some(e => e.fields.risky.some(r => /hostPath \/(,|$)|hostPID/.test(r))) ? 1 : 0 })); }
   },
   {
+    id: 'cryptominer', name: 'Cryptocurrency miner', severity: 4, entity: 'user',
+    attack: { id: 'T1496', name: 'Resource Hijacking', tactic: 'Impact' },
+    logic: () => 'a process command line names a miner (xmrig, minerd, cpuminer), a stratum pool URL, or miner-only flags such as --donate-level',
+    benign: ['An approved mining or benchmarking workload (rare on servers)'],
+    next: ['Kill the process and remove the binary and its persistence (cron, systemd)', 'Find how it got in: the miner is usually the second stage, not the first'],
+    run(evs) {
+      const re = /\b(xmrig|minerd|cpuminer|ccminer|nbminer)\b|stratum\+(tcp|ssl):\/\/|--donate-level|--coin[= ]|\bcryptonight\b|\brandomx\b/i;
+      return Object.entries(group(evs.filter(e => re.test(e.fields?.command || '') && !/^\s*(\S*\/)?(pkill|kill|killall)\b/.test(e.fields.command)), e => e.user || e.host || 'unknown')).map(([u, items]) => ({ key: u, title: `Cryptominer run by ${u}`, evidence: items,
+        summary: items.slice(0, 3).map(e => `"${e.fields.command.slice(0, 120)}"`).join('; ') + `${items[0].fields.command.match(/stratum\+\w+:\/\/([^\s/]+)/) ? `. Pool: ${items[0].fields.command.match(/stratum\+\w+:\/\/([^\s/]+)/)[1]}` : ''}.`, confidence: 'high' }));
+    }
+  },
+  {
+    id: 'audit-disabled', name: 'Linux audit rules removed', severity: 4, entity: 'user',
+    attack: { id: 'T1562.012', name: 'Impair Defenses: Disable or Modify Linux Audit System', tactic: 'Defense Evasion' },
+    logic: () => 'auditd rules were deleted or the audit daemon stopped (CONFIG_CHANGE remove_rule, DAEMON_END, or auditctl -D / -e 0)',
+    benign: ['A planned change to audit rules by the team that owns them'],
+    next: ['Restore the audit rules', 'Treat activity after this point as unrecorded: check other sources (network, cloud, EDR)'],
+    run(evs) {
+      const cmdRe = /\bauditctl\s+(-D|-e\s*0)|\b(systemctl|service)\s+stop\s+auditd/;
+      const cmds = evs.filter(e => cmdRe.test(e.fields?.command || ''));
+      // An audit CONFIG_CHANGE often carries no user; attribute it to the command that caused it on the same host, if one ran within 10 s.
+      const hits = [...cmds, ...evs.filter(e => e.type === 'Audit rules removed').map(e => e.user ? e : { ...e, user: cmds.find(c => c.host === e.host && c.time && e.time && Math.abs(c.time.time - e.time.time) <= 10000)?.user })];
+      return Object.entries(group(hits, e => e.user || e.host || 'unknown')).map(([u, items]) => ({ key: u, title: `Audit system tampered with by ${u}`, evidence: items,
+        summary: `${uniq(items.map(e => e.fields?.op || e.fields?.command)).join(', ')}.`, confidence: 'high' }));
+    }
+  },
+  {
     id: 'log-cleared', name: 'Audit log cleared', severity: 4, entity: 'user',
     attack: { id: 'T1070.001', name: 'Indicator Removal: Clear Windows Event Logs', tactic: 'Defense Evasion' },
     logic: () => 'Windows event 1102 (security log cleared)',
@@ -460,6 +492,19 @@ export function buildStorylines(findings, events, cfg) {
       const cmds = events.filter(e => e.user === win.user && e.fields?.command).map(e => e.fields.command);
       const tied = f.evidence.some(e => e.user === win.user || e.raw.includes(win.user)) || cmds.some(c => c.includes(f.key));
       if (!foreign && linked && tied) { (bySrc[comp.key] ??= []).push(f); f.linkedVia = `followed the ${win.user} login from ${comp.key}`; }
+    }
+  }
+  // Web foothold: after an exploit request that succeeded, findings for a web service account soon afterwards
+  // (with no other source of their own) are what that request ran, so they join the exploiting source.
+  const SERVICE = /^(www-data|apache|nginx|httpd|tomcat\d*|jenkins|node|git|wildfly|jboss|iis apppool\\.+)$/i;
+  for (const ex of findings.filter(f => f.rule.id === 'web-exploit' || f.rule.id === 'web-shell')) {
+    const ok = ex.evidence.filter(e => e.time && e.fields?.status >= 200 && e.fields.status < 400); if (!ok.length) continue;
+    const t0 = minOf(ok.map(e => e.time.time)), win = cfg.windowMin * 6 * 60000;
+    for (const f of findings) {
+      if (f.rule.entity !== 'user' || bySrc[ex.key]?.includes(f) || !SERVICE.test(f.key)) continue;
+      if (f.evidence.some(e => e.src && e.src !== ex.key)) continue;
+      const near = f.evidence.some(e => e.time && e.time.clock === ok[0].time.clock && e.time.time >= t0 && e.time.time - t0 <= win);
+      if (near) { (bySrc[ex.key] ??= []).push(f); f.linkedVia ||= `ran as the web service account "${f.key}" within ${cfg.windowMin * 6} min of the successful exploit from ${ex.key}`; }
     }
   }
   // Identity hand-off: an account created or changed by one source, then used from another, continues the same storyline.

@@ -101,7 +101,38 @@ function k8sAudit(o, f, time) {
   return { ...base, category: 'cloud', type: 'Kubernetes API call' };
 }
 
+/** Linux audit (auditd) records. Raw or enriched format; EXECVE args may be hex-encoded. */
+const hexArg = v => /^(?:[0-9A-F]{2})+$/.test(v) && !/^\d+$/.test(v) ? v.match(/../g).map(h => String.fromCharCode(parseInt(h, 16))).join('') : v;
+function auditd(line, ctx) {
+  const m = line.match(/^(?:node=(\S+) )?type=(\w+) msg=audit\((\d+)(?:\.(\d+))?:(\d+)\):\s?(.*)$/); if (!m) return null;
+  const [, node, type, sec, frac, serial, rest] = m;
+  const time = { time: Number(sec) * 1000 + Number((frac || '0').padEnd(3, '0').slice(0, 3)), clock: 'abs', label: 'auditd epoch' };
+  const f = {}, raw = {};
+  for (const x of rest.replace(/\x1d/g, ' ').matchAll(/([\w-]+)=("([^"]*)"|'([^']*)|[^\s']+)/g)) { f[x[1]] = (x[3] ?? x[4] ?? x[2]).replace(/'$/, ''); raw[x[1]] = x[3] === undefined && x[4] === undefined; }
+  const sess = ctx.audit ??= new Map();
+  const who = v => v && v !== 'unset' && v !== '4294967295' ? v : undefined;
+  const base = { time, host: node, fields: { auditType: type, key: f.key && f.key !== '(null)' ? f.key : undefined } };
+  if (type === 'SYSCALL') {
+    const user = who(f.AUID) || who(f.UID) || who(f.auid); sess.set(serial, { user, exe: f.exe });
+    return { ...base, type: 'Audit syscall', category: 'system', outcome: f.success === 'no' ? 'failure' : 'success', user, fields: { ...base.fields, exe: f.exe, syscall: f.SYSCALL || f.syscall } };
+  }
+  if (type === 'EXECVE') {
+    const n = Number(f.argc) || 0, args = [];
+    for (let i = 0; i < n; i++) if (f['a' + i] !== undefined) args.push(raw['a' + i] ? hexArg(f['a' + i]) : f['a' + i]);
+    const s = sess.get(serial) || {};
+    return { ...base, type: 'Process created', category: 'process', outcome: 'success', user: s.user, fields: { ...base.fields, command: args.join(' '), exe: s.exe } };
+  }
+  if (/^USER_(LOGIN|AUTH|ERR)$/.test(type) && f.acct) {
+    const ok = /^success/.test(f.res || '');
+    return { ...base, type: ok ? 'Successful login' : 'Failed login', category: 'auth', outcome: ok ? 'success' : 'failure', user: f.acct, src: f.addr && f.addr !== '?' ? f.addr : undefined, fields: { ...base.fields, exe: f.exe } };
+  }
+  if (type === 'CONFIG_CHANGE' && /remove_rule|remove|delete/.test(f.op || '') || type === 'DAEMON_END')
+    return { ...base, type: 'Audit rules removed', category: 'defense', outcome: 'success', user: who(f.AUID) || who(f.auid), fields: { ...base.fields, op: f.op || type } };
+  return { ...base, type: 'Audit record', category: 'system', outcome: null, user: who(f.AUID) || who(f.auid) };
+}
+
 const parsers = [
+  { id: 'auditd', name: 'Linux auditd', parse: (line, ts, cfg, ctx) => auditd(line, ctx) },
   {
     id: 'json', name: 'JSON lines (incl. CloudTrail, Kubernetes audit)',
     parse(line, ts, cfg) {
@@ -216,11 +247,11 @@ export const PARSERS = parsers.map(({ id, name }) => ({ id, name }));
 /** Parse all text. Returns { events, unparsed, lines } — nothing is dropped silently. */
 export function parseLogs(text, cfg = {}) {
   const lines = text.split(/\r?\n/).map((raw, i) => ({ n: i + 1, raw })).filter(l => l.raw.trim());
-  const events = [], unparsed = [];
+  const events = [], unparsed = [], ctx = {};
   for (const l of lines) {
     const ts = parseTimestamp(l.raw, cfg);
     let ev = null, parser = null;
-    for (const p of parsers) { ev = p.parse(l.raw, ts, cfg); if (ev) { parser = p; break; } }
+    for (const p of parsers) { ev = p.parse(l.raw, ts, cfg, ctx); if (ev) { parser = p; break; } }
     if (!ev) { unparsed.push(l); continue; }
     const time = ev.time !== undefined && ev.time !== null ? ev.time : ts;
     const host = ts?.len ? (l.raw.slice(ts.len).trim().match(/^([A-Za-z][\w.-]*)\s/)?.[1]) : undefined;

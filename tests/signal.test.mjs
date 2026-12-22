@@ -347,3 +347,18 @@ test('Sigma export round-trips: re-imported rules select the same events', () =>
   assert.equal(ev.filter(numeric.match).length, ev.filter(compile(q)).length, 'numeric modifiers round-trip');
   assert.throws(() => compileSigma("title: x\ndetection:\n  sel:\n    CommandLine|base64: 'x'\n  condition: sel"), /not supported/);
 });
+
+test('auditd: users from SYSCALL, hex-encoded EXECVE args, miner, audit tampering, web foothold storyline', () => {
+  const r = analyze(SCENARIOS.find(s => s.id === 'miner').text);
+  assert.equal(r.unparsed.length, 0);
+  const cron = r.events.find(e => /crontab -$/.test(e.fields?.command || ''));
+  assert.equal(cron.user, 'jenkins'); assert.match(cron.fields.command, /@reboot \/tmp\/\.cache\/kswapd0/, 'hex argument decoded');
+  const miner = r.findings.find(f => f.rule.id === 'cryptominer');
+  assert.match(miner.summary, /Pool: pool\.example\.net:3333/); assert.ok(!miner.evidence.some(e => /pkill/.test(e.fields.command)), 'killing a rival miner is not running one');
+  const audit = r.findings.filter(f => f.rule.id === 'audit-disabled');
+  assert.equal(audit.length, 1); assert.equal(audit[0].key, 'jenkins'); assert.equal(audit[0].evidence.length, 2);
+  assert.ok(!/root shell/.test(r.findings.find(f => f.rule.id === 'risky-sudo').summary), 'curl to a .sh file is a download, not a root shell');
+  const s = r.storylines[0];
+  assert.equal(s.src, '198.51.100.200'); assert.deepEqual(s.stages, ['Initial Access', 'Privilege Escalation', 'Defense Evasion', 'Impact']);
+  assert.match(miner.linkedVia, /web service account "jenkins"/);
+});

@@ -62,9 +62,11 @@ export const HUNTS = [
     innocent: 'Install scripts, package managers, health checks.',
     run(evs) {
       const re = /\b(curl|wget|Invoke-WebRequest|iwr|DownloadString|DownloadFile|certutil\s+-urlcache|bitsadmin|Start-BitsTransfer)\b/i;
-      const hits = evs.filter(e => re.test(e.fields?.command || '') || re.test(decodeURIComponent(safe(e.fields?.path))) );
-      const by = count(hits, e => e.raw.match(re)?.[1]?.toLowerCase() || 'download');
-      return { rows: [...by].map(([tool, n]) => ({ label: tool, detail: `${n} event(s): ${hits.filter(e => (e.raw.match(re)?.[1] || '').toLowerCase() === tool).slice(0, 2).map(e => `L${e.n}`).join(', ')}`, n, q: tool })) };
+      const text = e => e.fields?.command || safe(e.fields?.path);
+      const tool = e => text(e).match(re)?.[1]?.toLowerCase().replace(/\s+/g, ' ');
+      const hits = evs.filter(e => tool(e));
+      const by = count(hits, tool);
+      return { rows: [...by].map(([t, n]) => ({ label: t, detail: `${n} event(s): ${hits.filter(e => tool(e) === t).slice(0, 4).map(e => `L${e.n}`).join(', ')}`, n, q: t.split(' ')[0] })) };
     }
   },
   {
