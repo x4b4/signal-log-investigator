@@ -327,6 +327,47 @@ export const RULES = [
     }
   },
   {
+    id: 'baseline-login', name: 'Login not seen in baseline', severity: 2, entity: 'user', needsBaseline: true,
+    attack: { id: 'T1078', name: 'Valid Accounts', tactic: 'Initial Access' },
+    logic: () => 'a successful login whose account-and-source pair never appears in the baseline logs',
+    benign: ['The baseline period was too short to include this normal login', 'A new employee or a changed office network'],
+    next: ['Confirm the login with the account owner', 'Extend the baseline if this turns out to be normal'],
+    run(evs, c) {
+      if (!c.baseline) return [];
+      return Object.entries(group(evs.filter(e => e.type === 'Successful login' && e.user && e.src && !c.baseline.logins.has(`${e.user}|${e.src}`)), e => e.user)).map(([user, items]) => ({
+        key: user, title: `${user} logged in from ${uniq(items.map(e => e.src)).join(', ')}, not seen in baseline`, evidence: items, srcs: uniq(items.map(e => e.src)),
+        summary: c.baseline.users.has(user) ? `In the baseline, ${user} only logged in from ${[...c.baseline.logins].filter(k => k.startsWith(user + '|')).map(k => k.split('|')[1]).join(', ') || 'nowhere'}.` : `${user} does not appear in the baseline at all.`,
+        confidence: c.baseline.users.has(user) ? 'medium' : 'high' }));
+    }
+  },
+  {
+    id: 'baseline-command', name: 'Privileged command not seen in baseline', severity: 2, entity: 'user', needsBaseline: true,
+    attack: { id: 'T1059.004', name: 'Command and Scripting Interpreter: Unix Shell', tactic: 'Execution' },
+    logic: () => 'an account runs a privileged program it never ran in the baseline logs',
+    benign: ['One-off maintenance', 'A baseline that did not cover this kind of work'],
+    next: ['Ask the account owner what the command was for', 'Check what the program changed'],
+    run(evs, c) {
+      if (!c.baseline) return [];
+      const exe = e => (e.fields.command || '').trim().split(/\s+/)[0];
+      return Object.entries(group(evs.filter(e => e.category === 'priv' && e.fields?.command && !c.baseline.cmds.has(`${e.user}|${exe(e)}`)), e => e.user)).map(([user, items]) => ({
+        key: user, title: `New privileged programs for ${user}`, evidence: items,
+        summary: `${uniq(items.map(exe)).length} program(s) never run in the baseline: ${uniq(items.map(exe)).slice(0, 6).join(', ')}.`, confidence: 'medium' }));
+    }
+  },
+  {
+    id: 'baseline-egress', name: 'Outbound destination not seen in baseline', severity: 2, entity: 'src', needsBaseline: true,
+    attack: { id: 'T1071', name: 'Application Layer Protocol', tactic: 'Command and Control' },
+    logic: () => 'an allowed outbound connection to a destination and port never contacted in the baseline logs',
+    benign: ['A new SaaS service or software update server'],
+    next: ['Identify the process that made the connection', 'Look up who owns the destination'],
+    run(evs, c) {
+      if (!c.baseline) return [];
+      return Object.entries(group(evs.filter(e => e.type === 'Firewall allow' && e.fields?.dst && !c.baseline.egress.has(`${e.fields.dst}:${e.fields.dport}`)), e => e.src)).map(([src, items]) => ({
+        key: src, title: `${src} reached new destinations`, evidence: items, srcs: [src],
+        summary: `${uniq(items.map(e => `${e.fields.dst}:${e.fields.dport}`)).join(', ')} never appear in the baseline.`, confidence: 'medium' }));
+    }
+  },
+  {
     id: 'log-cleared', name: 'Audit log cleared', severity: 4, entity: 'user',
     attack: { id: 'T1070.001', name: 'Indicator Removal: Clear Windows Event Logs', tactic: 'Defense Evasion' },
     logic: () => 'Windows event 1102 (security log cleared)',
@@ -404,6 +445,18 @@ function sigmaRule(def) {
       return Object.entries(group(evs.filter(c.match), e => e.src || e.user || e.host || 'unattributed')).map(([k, items]) => ({ key: k, title: `${m.title} · ${k}`, evidence: items, summary: `${items.length} event(s) matched the Sigma rule.`, confidence: 'medium' }));
     }
   };
+}
+
+/** Summarize known-good logs into the sets the baseline rules compare against. */
+export function buildBaseline(events) {
+  const b = { logins: new Set(), cmds: new Set(), egress: new Set(), users: new Set(), events: events.length };
+  for (const e of events) {
+    if (e.user) b.users.add(e.user);
+    if (e.type === 'Successful login' && e.user && e.src) b.logins.add(`${e.user}|${e.src}`);
+    if (e.category === 'priv' && e.fields?.command) b.cmds.add(`${e.user}|${e.fields.command.trim().split(/\s+/)[0]}`);
+    if (e.type === 'Firewall allow' && e.fields?.dst) b.egress.add(`${e.fields.dst}:${e.fields.dport}`);
+  }
+  return b;
 }
 
 export function runRules(events, cfg, enabled = null, custom = []) {

@@ -207,3 +207,15 @@ test('stolen credentials scenario: JSON identity logs build a storyline', () => 
   const s = r.storylines[0]; assert.equal(s.src, '203.0.113.155'); assert.deepEqual(s.stages, ['Initial Access', 'Persistence', 'Collection']);
   assert.ok(!r.storylines.some(x => x.src === '10.8.1.34'), 'the user\'s normal source is not part of the storyline');
 });
+
+import { buildBaseline } from '../js/rules.js';
+test('baseline rules flag only what the known-good logs never show', () => {
+  const s = SCENARIOS.find(x => x.id === 'breach');
+  const base = buildBaseline(parseLogs(s.baseline).events);
+  const f = runRules(parseLogs(s.text).events, { ...DEFAULTS, baseline: base });
+  const login = f.find(x => x.rule.id === 'baseline-login');
+  assert.ok(login && /192\.0\.2\.30/.test(login.summary), 'compares with the usual source');
+  const cmds = f.find(x => x.rule.id === 'baseline-command');
+  assert.ok(cmds && !/\/usr\/bin\/id\b/.test(cmds.summary), 'a program seen in baseline is not flagged');
+  assert.ok(!runRules(parseLogs(s.text).events, DEFAULTS).some(x => x.rule.needsBaseline), 'no baseline, no baseline findings');
+});

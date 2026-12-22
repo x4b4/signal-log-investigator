@@ -23,7 +23,8 @@ export const SCENARIOS = [
     "q": "Which file did the attacker try to destroy?",
     "a": "/var/log/auth.log.1"
    }
-  ]
+  ],
+  "baseline": "2026-11-26T08:00:00+00:00 web-01 sshd[900]: Accepted publickey for admin from 192.0.2.18 port 50011 ssh2\n2026-11-26T08:05:00+00:00 web-01 sudo:   admin : TTY=pts/1 ; PWD=/home/admin ; USER=root ; COMMAND=/usr/bin/systemctl restart nginx\n2026-11-26T08:07:00+00:00 web-01 sudo:   admin : TTY=pts/1 ; PWD=/home/admin ; USER=root ; COMMAND=/usr/bin/journalctl -u nginx --since today\n2026-11-26T10:00:00+00:00 web-01 sshd[910]: Accepted publickey for deploy from 192.0.2.30 port 41022 ssh2\n2026-11-26T10:01:00+00:00 web-01 sudo:   deploy : TTY=pts/0 ; PWD=/srv/app ; USER=root ; COMMAND=/usr/bin/systemctl restart app\n2026-11-26T10:02:00+00:00 web-01 sudo:   deploy : TTY=pts/0 ; PWD=/srv/app ; USER=root ; COMMAND=/usr/bin/id\n2026-11-27T08:00:00+00:00 web-01 sshd[900]: Accepted publickey for admin from 192.0.2.18 port 50111 ssh2\n2026-11-27T08:05:00+00:00 web-01 sudo:   admin : TTY=pts/1 ; PWD=/home/admin ; USER=root ; COMMAND=/usr/bin/systemctl restart nginx\n2026-11-27T08:07:00+00:00 web-01 sudo:   admin : TTY=pts/1 ; PWD=/home/admin ; USER=root ; COMMAND=/usr/bin/journalctl -u nginx --since today\n2026-11-27T10:00:00+00:00 web-01 sshd[910]: Accepted publickey for deploy from 192.0.2.30 port 41122 ssh2\n2026-11-27T10:01:00+00:00 web-01 sudo:   deploy : TTY=pts/0 ; PWD=/srv/app ; USER=root ; COMMAND=/usr/bin/systemctl restart app\n2026-11-27T10:02:00+00:00 web-01 sudo:   deploy : TTY=pts/0 ; PWD=/srv/app ; USER=root ; COMMAND=/usr/bin/id\n2026-11-28T08:00:00+00:00 web-01 sshd[900]: Accepted publickey for admin from 192.0.2.18 port 50211 ssh2\n2026-11-28T08:05:00+00:00 web-01 sudo:   admin : TTY=pts/1 ; PWD=/home/admin ; USER=root ; COMMAND=/usr/bin/systemctl restart nginx\n2026-11-28T08:07:00+00:00 web-01 sudo:   admin : TTY=pts/1 ; PWD=/home/admin ; USER=root ; COMMAND=/usr/bin/journalctl -u nginx --since today\n2026-11-28T10:00:00+00:00 web-01 sshd[910]: Accepted publickey for deploy from 192.0.2.30 port 41222 ssh2\n2026-11-28T10:01:00+00:00 web-01 sudo:   deploy : TTY=pts/0 ; PWD=/srv/app ; USER=root ; COMMAND=/usr/bin/systemctl restart app\n2026-11-28T10:02:00+00:00 web-01 sudo:   deploy : TTY=pts/0 ; PWD=/srv/app ; USER=root ; COMMAND=/usr/bin/id"
  },
  {
   "id": "windows",
@@ -69,7 +70,8 @@ export const SCENARIOS = [
     "q": "Which destination port did the reverse shell use?",
     "a": "4444"
    }
-  ]
+  ],
+  "baseline": "2026-12-05T03:00:00+00:00 fw-01 kernel: [UFW ALLOW] IN= OUT=eth0 SRC=10.20.0.5 DST=192.0.2.53 PROTO=UDP SPT=52000 DPT=53\n2026-12-05T03:10:00+00:00 fw-01 kernel: [UFW ALLOW] IN= OUT=eth0 SRC=10.20.0.5 DST=198.51.100.10 PROTO=TCP SPT=52001 DPT=443\n2026-12-05T03:20:00+00:00 fw-01 kernel: [UFW ALLOW] IN= OUT=eth0 SRC=10.20.0.5 DST=198.51.100.11 PROTO=TCP SPT=52002 DPT=443\n2026-12-05T04:00:00+00:00 shop-01 CRON[2001]: (root) CMD (/usr/local/bin/backup-db.sh)\n2026-12-06T03:00:00+00:00 fw-01 kernel: [UFW ALLOW] IN= OUT=eth0 SRC=10.20.0.5 DST=192.0.2.53 PROTO=UDP SPT=52000 DPT=53\n2026-12-06T03:10:00+00:00 fw-01 kernel: [UFW ALLOW] IN= OUT=eth0 SRC=10.20.0.5 DST=198.51.100.10 PROTO=TCP SPT=52001 DPT=443\n2026-12-06T03:20:00+00:00 fw-01 kernel: [UFW ALLOW] IN= OUT=eth0 SRC=10.20.0.5 DST=198.51.100.11 PROTO=TCP SPT=52002 DPT=443\n2026-12-06T04:00:00+00:00 shop-01 CRON[2001]: (root) CMD (/usr/local/bin/backup-db.sh)\n2026-12-07T03:00:00+00:00 fw-01 kernel: [UFW ALLOW] IN= OUT=eth0 SRC=10.20.0.5 DST=192.0.2.53 PROTO=UDP SPT=52000 DPT=53\n2026-12-07T03:10:00+00:00 fw-01 kernel: [UFW ALLOW] IN= OUT=eth0 SRC=10.20.0.5 DST=198.51.100.10 PROTO=TCP SPT=52001 DPT=443\n2026-12-07T03:20:00+00:00 fw-01 kernel: [UFW ALLOW] IN= OUT=eth0 SRC=10.20.0.5 DST=198.51.100.11 PROTO=TCP SPT=52002 DPT=443\n2026-12-07T04:00:00+00:00 shop-01 CRON[2001]: (root) CMD (/usr/local/bin/backup-db.sh)"
  },
  {
   "id": "creds",

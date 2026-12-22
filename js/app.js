@@ -1,5 +1,5 @@
 import { parseLogs, PARSERS, ipContext } from './parse.js';
-import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, buildStorylines, fmtSpan, customRule, minOf, maxOf } from './rules.js';
+import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, buildStorylines, fmtSpan, customRule, minOf, maxOf, buildBaseline } from './rules.js';
 import { SCENARIOS } from './samples.js';
 import { toMarkdown, toJSON, download } from './report.js';
 import { compile } from './query.js';
@@ -44,7 +44,9 @@ function rerunIfOpen() { if (!$('workspace').hidden) analyze({ keepView: true })
 const logs = $('logs');
 const updateCount = () => { const n = logs.value ? logs.value.split(/\r?\n/).filter(l => l.trim()).length : 0; $('count').textContent = `${n.toLocaleString()} line${n === 1 ? '' : 's'}`; };
 logs.addEventListener('input', () => { state.scenario = null; updateCount(); });
-$('clear').onclick = () => { logs.value = ''; state.scenario = null; updateCount(); logs.focus(); };
+const updateBaselineCount = () => { const n = $('baselineLogs').value.split(/\r?\n/).filter(l => l.trim()).length; $('baselineCount').textContent = n ? `· ${n.toLocaleString()} lines` : ''; };
+$('baselineLogs').addEventListener('input', updateBaselineCount);
+$('clear').onclick = () => { logs.value = ''; $('baselineLogs').value = ''; updateBaselineCount(); state.scenario = null; updateCount(); logs.focus(); };
 document.querySelector('.formats').innerHTML = PARSERS.map(p => `<li>${esc(p.name)}</li>`).join('');
 
 async function addFiles(files) {
@@ -64,10 +66,10 @@ const drop = $('drop');
 drop.addEventListener('drop', e => addFiles([...e.dataTransfer.files]));
 
 $('scenarioList').innerHTML = SCENARIOS.map(s => `<button class="scenario" data-scenario="${s.id}">
-  <span class="level">${esc(s.level)}</span><strong>${esc(s.title)}</strong><span>${esc(s.blurb)}</span><span class="muted small">${s.text.split('\n').length} lines · ${s.questions.length} questions</span></button>`).join('');
+  <span class="level">${esc(s.level)}</span><strong>${esc(s.title)}</strong><span>${esc(s.blurb)}</span><span class="muted small">${s.text.split('\n').length} lines · ${s.questions.length} questions${s.baseline ? ' · includes a baseline' : ''}</span></button>`).join('');
 $('scenarioList').addEventListener('click', e => {
   const b = e.target.closest('[data-scenario]'); if (!b) return;
-  const s = SCENARIOS.find(x => x.id === b.dataset.scenario); logs.value = s.text; updateCount(); state.scenario = s; $('caseName').value = s.title; analyze();
+  const s = SCENARIOS.find(x => x.id === b.dataset.scenario); logs.value = s.text; $('baselineLogs').value = s.baseline || ''; updateBaselineCount(); updateCount(); state.scenario = s; $('caseName').value = s.title; analyze();
 });
 
 // ---------- analysis ----------
@@ -77,7 +79,9 @@ function analyze({ keepView = false } = {}) {
   const { events, unparsed, lines } = parseLogs(logs.value, { syslogYear: state.anchorYear ?? undefined });
   if (lines.length > 100000) { alert('Signal handles up to 100,000 lines per case in the browser.'); return; }
   Object.assign(state, { events, unparsed, lines });
-  state.findings = runRules(events, state.cfg, state.enabled, state.custom.filter(r => state.enabled['custom-' + r.id] !== false));
+  const baseRaw = $('baselineLogs').value.trim();
+  state.baseline = baseRaw ? buildBaseline(parseLogs(baseRaw, { syslogYear: state.anchorYear ?? undefined }).events) : null;
+  state.findings = runRules(events, { ...state.cfg, baseline: state.baseline }, state.enabled, state.custom.filter(r => state.enabled['custom-' + r.id] !== false));
   state.storylines = buildStorylines(state.findings, events, state.cfg);
   state.ms = performance.now() - t0;
   if (!keepView) { state.ai = null; state.verdicts = {}; state.notes = {}; state.caseNotes = ''; state.query = ''; state.timeRange = null; $('query').value = ''; }
@@ -385,11 +389,12 @@ function renderCoverage() {
         <div class="cov-meter"><i style="width:${pct}%"></i></div><p><strong>${pct}%</strong> of ${state.lines.length.toLocaleString()} non-empty lines became events.</p>
         <table class="ents"><thead><tr><th>Parser</th><th>Lines</th></tr></thead><tbody>${PARSERS.map(p => `<tr><td>${esc(p.name)}</td><td>${byParser[p.id] || 0}</td></tr>`).join('')}</tbody></table>
         <h3>Timestamps</h3><table class="ents"><tbody>${Object.entries(clocks).map(([k, n]) => `<tr><td>${esc(k)}</td><td>${n}</td></tr>`).join('')}</tbody></table>
+        <h3>Baseline</h3><p class="small">${state.baseline ? `${state.baseline.events} known-good events: ${state.baseline.logins.size} login pairs, ${state.baseline.cmds.size} privileged programs, ${state.baseline.egress.size} outbound destinations. Baseline rules are active.` : 'None. Add known-good logs on the start screen to enable the three baseline rules.'}</p>
         <p class="muted small">Events are only correlated when their clocks match. Yearless syslog stays on its own clock unless you anchor it in Detection settings.</p>
       </div></section>
       <section><h2 class="section">Blind spots <span class="pill">${state.unparsed.length}</span></h2><div class="panel">
         ${state.unparsed.length ? `<p class="muted">These lines matched no parser, so no rule saw them. An attacker's activity could be here.</p><pre class="unparsed">${state.unparsed.slice(0, 500).map(l => `L${l.n}  ${esc(l.raw)}`).join('\n')}</pre>` : '<p>Every line was recognized.</p>'}
-        <h3>Rules that ran</h3><ul class="small">${RULES.filter(r => state.enabled[r.id] !== false).map(r => `<li><strong>${esc(r.name)}</strong> · ${esc(r.logic(state.cfg))}</li>`).join('')}</ul>
+        <h3>Rules that ran</h3><ul class="small">${RULES.filter(r => state.enabled[r.id] !== false && (!r.needsBaseline || state.baseline)).map(r => `<li><strong>${esc(r.name)}</strong> · ${esc(r.logic(state.cfg))}</li>`).join('')}</ul>
       </div></section>
     </div>`;
 }
@@ -481,7 +486,7 @@ const CASES_KEY = 'signal.cases.v1';
 const loadCases = () => { try { return JSON.parse(localStorage.getItem(CASES_KEY) || '[]'); } catch { return []; } };
 function saveCase() {
   const cases = loadCases(); state.caseId ??= Date.now().toString(36);
-  const c = { id: state.caseId, name: $('caseName').value || 'Untitled case', saved: Date.now(), raw: logs.value, verdicts: state.verdicts, notes: state.notes, caseNotes: state.caseNotes, scenario: state.scenario?.id || null, lines: state.lines.length, findings: state.findings.length };
+  const c = { id: state.caseId, name: $('caseName').value || 'Untitled case', saved: Date.now(), raw: logs.value, baseline: $('baselineLogs').value, verdicts: state.verdicts, notes: state.notes, caseNotes: state.caseNotes, scenario: state.scenario?.id || null, lines: state.lines.length, findings: state.findings.length };
   const i = cases.findIndex(x => x.id === c.id); if (i >= 0) cases[i] = c; else cases.unshift(c);
   try { localStorage.setItem(CASES_KEY, JSON.stringify(cases)); flash($('saveCase'), 'Saved ✓'); }
   catch { alert('This case is too large for browser storage. Export it as JSON instead.'); }
@@ -489,7 +494,7 @@ function saveCase() {
 }
 function flash(btn, text) { const o = btn.textContent; btn.textContent = text; btn.disabled = true; setTimeout(() => { btn.textContent = o; btn.disabled = false; }, 1400); }
 function openCase(c) {
-  logs.value = c.raw; updateCount(); state.scenario = SCENARIOS.find(s => s.id === c.scenario) || null; $('caseName').value = c.name || 'Untitled case';
+  logs.value = c.raw; $('baselineLogs').value = c.baseline || ''; updateBaselineCount(); updateCount(); state.scenario = SCENARIOS.find(s => s.id === c.scenario) || null; $('caseName').value = c.name || 'Untitled case';
   analyze(); state.caseId = c.id || null; state.verdicts = c.verdicts || {}; state.notes = c.notes || {}; state.caseNotes = c.caseNotes || ''; renderAll();
 }
 function renderSaved() {

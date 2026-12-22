@@ -7,8 +7,8 @@
 <meta name="description" content="Signal is a browser-based security log investigation workspace. Evidence-first detections mapped to MITRE ATT&CK, attack storylines, and analyst verdicts. Your logs never leave your browser.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90' fill='%23c9ef89'>✳</text></svg>">
 <script>try{const t=localStorage.getItem("signal.theme")||(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");document.documentElement.dataset.theme=t}catch{}</script>
-<link rel="stylesheet" href="css/app.css?v=9">
-<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=9", "./js/evidence.js": "./js/evidence.js?v=9", "./js/parse.js": "./js/parse.js?v=9", "./js/query.js": "./js/query.js?v=9", "./js/report.js": "./js/report.js?v=9", "./js/rules.js": "./js/rules.js?v=9", "./js/samples.js": "./js/samples.js?v=9", "./js/sigma.js": "./js/sigma.js?v=9"}}</script>
+<link rel="stylesheet" href="css/app.css?v=10">
+<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=10", "./js/evidence.js": "./js/evidence.js?v=10", "./js/parse.js": "./js/parse.js?v=10", "./js/query.js": "./js/query.js?v=10", "./js/report.js": "./js/report.js?v=10", "./js/rules.js": "./js/rules.js?v=10", "./js/samples.js": "./js/samples.js?v=10", "./js/sigma.js": "./js/sigma.js?v=10"}}</script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -42,6 +42,11 @@
         <button class="ghost" id="clear">Clear</button>
         <span class="privacy">🔒 Processed locally</span>
       </div>
+      <details class="advanced" id="baselineBox">
+        <summary>Baseline: known-good logs to compare against <span class="muted" id="baselineCount"></span></summary>
+        <p class="muted small">Paste logs from a period you trust. Signal flags logins, privileged programs, and outbound destinations that never appear in them. Baselines stay in this tab like everything else.</p>
+        <textarea id="baselineLogs" class="baseline" spellcheck="false" placeholder="Known-good log lines…"></textarea>
+      </details>
       <details class="advanced">
         <summary>Detection settings</summary>
         <div class="settings" id="settings"></div>
