@@ -34,7 +34,15 @@ These rules apply to any AI service that runs on a schedule or without the owner
 - a branch here has a commit from the last 2 hours. Ignore `agent/` and Dependabot branches.
 - another agent started here in the last 3 hours and hasn't opened its pull request yet. Its branch name shows when it started.
 
-**Check the limit.** At most 5 agent pull requests may be open across all the owner's repositories, counting every service together. An agent pull request is one whose branch starts with `agent/`. If you can only see this repository, allow 1 here. At the limit, don't open another. Instead, fix one of your own service's open pull requests if it has a conflict, a failed check or a comment from `x4b4`. If none needs work, stop.
+**Check your service's limit** across all the owner's repositories. Each service counts only its own pull requests.
+
+| Service | Limit |
+| --- | --- |
+| Claude (`agent/claude/`) | At most 5 open at once |
+| Codex (`agent/codex/`) | At most 1 new one per hour |
+| Any other service | At most 1 open at once |
+
+`agent/link-preview-tags` and `agent/add-agents-md` also count as Claude's. At your limit, don't open another. Instead, fix one of your own service's open pull requests if it has a conflict, a failed check or a comment from `x4b4`. If none needs work, stop.
 
 **Pick one worthwhile task.** It can be big or small. Look in this order:
 
@@ -51,7 +59,7 @@ Skip anything an open pull request already covers, and don't edit the same files
 - Start from the latest `main`. Push your branch before you begin, so other agents can see the task is taken.
 - Big changes are welcome, but keep each pull request about one thing. Split a large one into clear commits.
 - Run the checks in this file, and add tests for new behavior. If a check fails because of your change and you can't fix it, don't open a pull request.
-- Start the pull request with one plain-English sentence saying what is better now. Then say why, what you tested, what you couldn't test, and anything the owner should look at closely.
+- Start the pull request with one plain-English sentence saying what is better now. Then say why, what you tested, what you couldn't test, and anything the owner should look at closely. If the portfolio site should change too, add a line starting with `Portfolio:` that says what to update.
 
 **Never:**
 
