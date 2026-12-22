@@ -11,6 +11,7 @@ import { STAGES, URGENCY, GLOSSARY, QUICK_FILTERS, meaning, describeEvent, short
 import { prepare, decodeFile, SYSTEMS, guessSystem } from './collect.js';
 import { desktopKey, startDesktop } from './desktop.js';
 import { startRoutes, addressFor } from './route.js';
+import { startPractice, inOrder, isRight } from './practice.js';
 import { makeRedactor, redactDeep, extractIndicators, checkCitations } from './evidence.js';
 
 const $ = id => document.getElementById(id);
@@ -119,9 +120,19 @@ const drop = $('drop');
 ['dragleave', 'drop'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.remove('over'); }));
 drop.addEventListener('drop', e => addFiles([...e.dataTransfer.files]));
 
-const LEVELS = ['Beginner', 'Intermediate', 'Advanced'];
-$('scenarioList').innerHTML = SCENARIOS.slice().sort((a, b) => LEVELS.indexOf(a.level) - LEVELS.indexOf(b.level)).map(s => `<button class="scenario" data-scenario="${s.id}">
-  <span class="level">${esc(s.level)}</span><strong>${esc(s.title)}</strong><span>${esc(s.blurb)}</span><span class="muted small">${s.text.split('\n').length} lines · ${s.questions.length} question${s.questions.length === 1 ? '' : 's'}${s.baseline ? ' · includes a baseline' : ''}</span></button>`).join('');
+const practice = startPractice(SCENARIOS), typed = {}; // typed: unfinished answers, kept until you leave the page
+function renderPractice() {
+  const n = practice.total();
+  $('practiceNote').textContent = n === SCENARIOS.length ? 'You solved all ten. Nice work.' : n ? `You've solved ${n} of ${SCENARIOS.length}.` : '';
+  $('practiceReset').hidden = !practice.started();
+  $('scenarioList').innerHTML = inOrder(SCENARIOS).map(s => {
+    const total = s.questions.length, got = practice.count(s);
+    return `<button class="scenario${practice.solved(s) ? ' solved' : ''}" data-scenario="${s.id}">
+  <span class="level">${esc(s.level)}</span><strong>${esc(s.title)}</strong><span>${esc(s.blurb)}</span><span class="muted small">${s.text.split('\n').length} lines · ${practice.solved(s) ? '<b class="solved-mark">✓ Solved</b>' : got ? `${got} of ${total} answered` : `${total} question${total === 1 ? '' : 's'}`}${s.baseline ? ' · includes a baseline' : ''}</span></button>`;
+  }).join('');
+}
+$('practiceReset').onclick = () => { if (!confirm('Clear your progress on the examples?')) return; practice.reset(); for (const k in typed) delete typed[k]; renderPractice(); $('practiceNote').textContent = 'Progress cleared.'; };
+renderPractice();
 $('scenarioList').addEventListener('click', e => {
   const b = e.target.closest('[data-scenario]'); if (b) openExample(b.dataset.scenario);
 });
@@ -165,7 +176,7 @@ const routes = startRoutes({
   ids: SCENARIOS.map(s => s.id), openExample,
   showStart() {
     if ($('workspace').hidden) return;
-    closeDrawer(); $('workspace').hidden = true; $('intake').hidden = false; window.scrollTo({ top: startScroll, behavior: 'instant' });
+    closeDrawer(); renderPractice(); $('workspace').hidden = true; $('intake').hidden = false; window.scrollTo({ top: startScroll, behavior: 'instant' });
     (document.querySelector(`[data-scenario="${state.linked}"]`) ?? logs).focus({ preventScroll: true });
   },
   showCase(id) {
@@ -591,19 +602,37 @@ function attackMatrix() {
 }
 
 // ---------- training quiz ----------
+let quizOpen = null; // the example whose questions are open, so changing the view doesn't close them
 function renderQuiz() {
   const s = state.scenario;
   if (!s) { $('quiz').innerHTML = ''; return; }
-  $('quiz').innerHTML = `<details class="quiz panel"><summary><strong>${simple ? 'Test yourself' : 'Scenario questions'}</strong> · ${esc(s.title)} <span class="muted small" id="quizScore"></span></summary>
-    <ol>${s.questions.map((q, i) => `<li><label for="q${i}">${esc(q.q)}</label><span class="qa"><input id="q${i}" data-q="${i}" autocomplete="off"><span class="qres" id="qr${i}" aria-live="polite"></span></span></li>`).join('')}</ol>
-    <button class="ghost small" id="reveal">Reveal answers</button></details>`;
-  const score = () => { const ok = s.questions.filter((q, i) => $('q' + i).value.trim().toLowerCase() === q.a.toLowerCase()).length; $('quizScore').textContent = `${ok}/${s.questions.length} correct`; };
-  $('quiz').querySelectorAll('input[data-q]').forEach(inp => inp.addEventListener('input', () => {
-    const q = s.questions[inp.dataset.q]; const v = inp.value.trim().toLowerCase();
-    $('qr' + inp.dataset.q).textContent = !v ? '' : v === q.a.toLowerCase() ? '✓ correct' : ''; score();
-  }));
-  $('reveal').onclick = () => s.questions.forEach((q, i) => { $('qr' + i).textContent = `answer: ${q.a}`; });
+  const mine = typed[s.id] ??= {}, given = i => mine[i] ?? (practice.answered(s, i) ? s.questions[i].a : '');
+  $('quiz').innerHTML = `<details class="quiz panel"${quizOpen === s.id ? ' open' : ''}><summary><strong>${simple ? 'Test yourself' : 'Scenario questions'}</strong> · ${esc(s.title)} <span class="muted small" id="quizScore"></span></summary>
+    <ol>${s.questions.map((q, i) => `<li><label for="q${i}">${esc(q.q)}</label><span class="qa"><input id="q${i}" data-q="${i}" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(given(i))}" aria-describedby="qr${i}"><span class="qres" id="qr${i}" aria-live="polite"></span></span></li>`).join('')}</ol>
+    <div class="quiz-end"><button class="ghost small" id="reveal">Reveal answers</button><span id="quizDone" role="status"></span></div></details>`;
+  const box = $('quiz').querySelector('details');
+  box.ontoggle = () => { if (box.isConnected) quizOpen = box.open ? s.id : null; };
+  const result = (i, text, cls = '') => { $('qr' + i).textContent = text; $('qr' + i).className = `qres ${cls}`; };
+  const check = (i, finished) => {
+    const q = s.questions[i], value = $('q' + i).value;
+    if (isRight(q, value)) { practice.record(s, i); result(i, `✓ Correct${q.why ? `. ${q.why}` : ''}`); }
+    else result(i, finished && value.trim() ? 'Not quite. Look through the log lines again.' : '', 'wrong');
+  };
+  const score = () => {
+    $('quizScore').textContent = `${practice.count(s)} of ${s.questions.length} answered`;
+    if (!practice.solved(s) || $('quizDone').innerHTML) return;
+    const next = practice.next(s);
+    $('quizDone').innerHTML = next ? `<b>Case solved.</b> Next: <button class="link" data-next-case="${next.id}">${esc(next.title)} →</button>` : '<b>Case solved.</b> That\'s all ten. Nice work.';
+  };
+  s.questions.forEach((q, i) => { if (given(i)) check(i, true); }); score();
+  box.querySelectorAll('input[data-q]').forEach(inp => {
+    const i = Number(inp.dataset.q);
+    inp.addEventListener('input', () => { mine[i] = inp.value; check(i, false); score(); });
+    inp.addEventListener('change', () => check(i, true));
+  });
+  $('reveal').onclick = () => s.questions.forEach((q, i) => { if (!isRight(q, $('q' + i).value)) result(i, `Answer: ${q.a}${q.why ? `. ${q.why}` : ''}`); });
 }
+$('quiz').addEventListener('click', e => { const b = e.target.closest('[data-next-case]'); if (b) { quizOpen = null; openExample(b.dataset.nextCase); $('backBtn').focus({ preventScroll: true }); } });
 
 // ---------- drawer, tabs, delegation ----------
 let lastFocus = null;

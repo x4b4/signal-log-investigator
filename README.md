@@ -31,7 +31,7 @@ Some logs are locked to administrators. On Windows, right-click `Start-Signal.ba
 4. **Decide.** Mark each finding as a real problem or harmless. The answer updates as you go.
 5. **Save a report.** It starts with the short answer, so anyone can read it.
 
-New to this? The **Glossary** explains the words you'll run into, and each example has questions so you can test yourself.
+New to this? The **Glossary** explains the words you'll run into, and each example has questions so you can test yourself. Signal remembers which ones you've answered, in this browser only, and suggests the next case.
 
 ## Simple and Expert
 
@@ -147,6 +147,7 @@ js/query.js       query language (shared by the event filter and custom rules)
 js/evidence.js    redaction and indicator extraction
 js/report.js      Markdown / JSON export
 js/route.js       links to examples and the Back button
+js/practice.js    questions answered in the examples (kept in this browser)
 js/plain.js       short answer, plain-English explanations, glossary
 js/samples.js     training scenarios (synthetic; documentation and private IP ranges only)
 js/app.js         workspace UI

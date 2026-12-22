@@ -9,6 +9,7 @@ import { compile } from '../js/query.js';
 import { makeRedactor, extractIndicators } from '../js/evidence.js';
 import { toMarkdown, toJSON } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
+import { startPractice, inOrder, isRight } from '../js/practice.js';
 
 const one = line => parseLogs(line).events[0];
 const analyze = text => { const p = parseLogs(text); const findings = runRules(p.events, DEFAULTS); return { ...p, findings, storylines: buildStorylines(findings, p.events, DEFAULTS) }; };
@@ -590,4 +591,41 @@ test('a wrong link says so, and "Skip to content" does not close a case', () => 
   const win = fakeWindow(), open = fakePage(win); open.routes.start(); open.open('breach', 'breach');
   win.history.pushState(null, '', '/app/#main'); win.go(0); assert.equal(open.on, 'breach');
   open.routes.back(); assert.equal(open.on, 'start');
+});
+
+const memory = (start = {}) => { const m = { ...start }; return { m, getItem: k => m[k] ?? null, setItem: (k, v) => { m[k] = v; }, removeItem: k => { delete m[k]; } }; };
+test('practice answers forgive capitals, quotes and a full stop, but not a different answer', () => {
+  const q = { a: 'deploy', also: ['deploy account'] };
+  for (const ok of ['deploy', ' Deploy ', '"deploy"', 'deploy.', 'Deploy  account']) assert.ok(isRight(q, ok), ok);
+  for (const no of ['', '  ', '.', 'deploy2', 'root']) assert.ok(!isRight(q, no), no);
+  assert.ok(isRight({ a: '/' }, '/'));
+});
+test('every example can be solved by typing its answers, and a short answer is in its logs', () => {
+  const p = startPractice(SCENARIOS, memory());
+  for (const s of SCENARIOS) {
+    s.questions.forEach((q, i) => {
+      assert.ok(isRight(q, q.a) && q.a.length <= 40, `${s.id}: "${q.a}" is short enough to type`); p.record(s, i);
+    });
+    assert.ok(p.solved(s));
+  }
+  assert.equal(p.total(), SCENARIOS.length); assert.equal(p.next(SCENARIOS[0]), null);
+  const lateral = SCENARIOS.find(s => s.id === 'lateral'), hosts = new Set(parseLogs(lateral.text).events.filter(e => e.user === 'it.admin').map(e => e.host));
+  assert.equal(String(hosts.size), lateral.questions[3].a); assert.ok(lateral.text.includes(lateral.questions[2].a));
+});
+test('practice progress survives a reload, holds only question numbers, and can be cleared', () => {
+  const store = memory(), first = inOrder(SCENARIOS)[0], p = startPractice(SCENARIOS, store);
+  p.record(first, 0); p.record(first, 0);
+  assert.deepEqual(Object.values(store.m), [JSON.stringify({ [first.id]: [0] })]);
+  const again = startPractice(SCENARIOS, store); assert.equal(again.count(first), 1); assert.ok(again.answered(first, 0) && !again.solved(first));
+  again.reset(); assert.deepEqual(store.m, {}); assert.equal(again.started(), false);
+});
+test('damaged or missing storage never breaks practice', () => {
+  const s = SCENARIOS[0];
+  for (const bad of ['nope', 'null', '[]', '7', `{"${s.id}":[99,-1,"0",null,{}],"gone":[0]}`, `{"${s.id}":"012"}`]) assert.equal(startPractice(SCENARIOS, memory({ 'signal.practice.v1': bad })).started(), false, bad);
+  const p = startPractice(SCENARIOS, undefined); p.record(s, 0); assert.equal(p.count(s), 1, 'still works for this visit'); p.reset();
+});
+test('the next case is the next unsolved one, easiest first', () => {
+  const p = startPractice(SCENARIOS, memory()), all = inOrder(SCENARIOS), solve = s => s.questions.forEach((_, i) => p.record(s, i));
+  assert.equal(all[0].level, 'Beginner'); solve(all[1]);
+  assert.equal(p.next(all[0]).id, all[2].id); assert.equal(p.next(all.at(-1)).id, all[0].id);
 });
