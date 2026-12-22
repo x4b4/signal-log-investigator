@@ -440,3 +440,16 @@ test('quick filters are valid queries, and the report leads with the short answe
   const md = toMarkdown({ ...caseOf(SCENARIOS.find(s => s.title === 'Linux web server breach').id), name: 'x', notes: {}, caseNotes: '', cfg: DEFAULTS });
   assert.ok(md.indexOf('## The short answer') < md.indexOf('## Summary')); assert.match(md, /This looks like a break-in/); assert.match(md, /In plain English/);
 });
+
+test('link preview tags match the page and point at a real image', () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const meta = key => html.match(new RegExp(`<meta (?:name|property)="${key}" content="([^"]*)">`))?.[1];
+  const site = 'https://x4b4.github.io/signal-log-investigator/';
+  assert.equal(meta('og:title'), html.match(/<title>([^<]*)<\/title>/)[1]);
+  assert.equal(meta('og:description'), meta('description'));
+  assert.equal(meta('og:url'), site);
+  assert.equal(meta('twitter:card'), 'summary_large_image');
+  assert.ok(meta('og:image').startsWith(site), 'preview image must be an absolute URL on the site');
+  const image = readFileSync(new URL('../' + meta('og:image').slice(site.length), import.meta.url));
+  assert.deepEqual([...image.subarray(0, 2)], [0xff, 0xd8], 'preview image is a JPEG');
+});
