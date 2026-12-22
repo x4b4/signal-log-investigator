@@ -1,5 +1,5 @@
 import { parseLogs, PARSERS, ipContext } from './parse.js';
-import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, buildStorylines, fmtSpan, customRule, minOf, maxOf, buildBaseline } from './rules.js';
+import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, buildStorylines, fmtSpan, customRule, minOf, maxOf, buildBaseline, nearMisses } from './rules.js';
 import { SCENARIOS } from './samples.js';
 import { toMarkdown, toJSON, download } from './report.js';
 import { compile } from './query.js';
@@ -206,10 +206,15 @@ async function askAI() {
 }
 
 // ---------- findings ----------
+const LABEL = { failThreshold: 'failed-login threshold', sprayUsers: 'spray account count', distributedSources: 'distributed source count', scan404: 'scan threshold', webBurst: 'request burst size', portSweep: 'port sweep size' };
 function renderFindings() {
   const groups = [4, 3, 2, 1, 0].map(s => [s, state.findings.filter(f => f.severity === s)]).filter(([, l]) => l.length);
   $('view-findings').innerHTML = groups.length ? groups.map(([s, list]) => `<h2 class="section">${sevBadge(s)} ${list.length}</h2><div class="panel list">${list.map(findingRow).join('')}</div>`).join('')
     : '<div class="panel quiet"><h3>No findings</h3><p class="muted">These rules did not match. Review Coverage for lines Signal could not read, and remember that absence of a finding is not absence of an attack.</p></div>';
+  const near = nearMisses(state.events, { ...state.cfg, baseline: null }, state.enabled, state.findings);
+  if (near.length) $('view-findings').insertAdjacentHTML('beforeend', `<details class="near"><summary><h2 class="section" style="display:inline">Near misses <span class="pill">${near.length}</span></h2> <span class="muted small">would fire with thresholds one notch lower</span></summary>
+    <p class="muted small">Not findings. Thresholds trade missed attacks for noise; these show what sits just below yours. Lower a threshold in Detection settings if any of these matter.</p>
+    <div class="panel list">${near.map(f => `<div class="row near-row"><span class="sev s0">near</span><div><strong>${esc(f.title)}</strong><p class="muted small">${esc(f.summary)}${f.near.length ? ` <em>Fires at ${f.near.map(x => `${LABEL[x.k] || x.k} = ${x.to} (yours: ${x.from})`).join(' or ')}.</em>` : ''}</p></div>${f.near.length ? `<button class="secondary small" data-relax="${f.near[0].k}:${f.near[0].to}">Lower to ${f.near[0].to}</button>` : ''}</div>`).join('')}</div></details>`);
 }
 
 function openFinding(id) {
@@ -449,7 +454,8 @@ document.addEventListener('click', e => {
   if (e.target.id === 'copyIoc') { navigator.clipboard?.writeText(iocText(indicators())).then(() => flash(e.target, 'Copied ✓'), () => alert('Clipboard unavailable. Use Export → Indicator list.')); return; }
   const bin = e.target.closest('[data-bin]');
   if (bin && state.hist) { const i = Number(bin.dataset.bin); state.timeRange = { from: state.hist.min + i * state.hist.step, to: state.hist.min + (i + 1) * state.hist.step + 1, clock: state.hist.clock }; state.query = ''; $('query').value = ''; selectTab('events'); renderEvents(); return; }
-  const t = e.target.closest('[data-finding],[data-entity],[data-line],[data-raw],[data-verdict],[data-filter],[data-filter-q],[data-inspect]'); if (!t) return;
+  const t = e.target.closest('[data-finding],[data-entity],[data-line],[data-raw],[data-verdict],[data-filter],[data-filter-q],[data-inspect],[data-relax]'); if (!t) return;
+  if (t.dataset.relax) { const [k, v] = t.dataset.relax.split(':'); state.cfg[k] = Number(v); saveSettings(); const inp = document.querySelector(`[data-cfg="${k}"]`); if (inp) inp.value = v; analyze({ keepView: true }); return; }
   if (t.dataset.inspect) inspectLine(Number(t.dataset.inspect));
   else if (t.dataset.finding) openFinding(t.dataset.finding);
   else if (t.dataset.entity) openEntity(t.dataset.entity);

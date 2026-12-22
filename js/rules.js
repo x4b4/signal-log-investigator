@@ -447,6 +447,17 @@ function sigmaRule(def) {
   };
 }
 
+/** Thresholds lowered one notch; used to show findings that almost fired. */
+export const NEAR = { failThreshold: c => Math.max(2, c.failThreshold - 1), sprayUsers: c => Math.max(2, c.sprayUsers - 1), distributedSources: c => Math.max(2, c.distributedSources - 1),
+  scan404: c => Math.max(3, Math.floor(c.scan404 * .6)), webBurst: c => Math.max(5, Math.floor(c.webBurst * .6)), portSweep: c => Math.max(3, c.portSweep - 1) };
+export function nearMisses(events, cfg, enabled, found) {
+  const relaxed = { ...cfg }; for (const [k, f] of Object.entries(NEAR)) relaxed[k] = f(cfg);
+  const have = new Set(found.map(f => f.id));
+  const changed = Object.keys(NEAR).filter(k => relaxed[k] !== cfg[k]);
+  return runRules(events, relaxed, enabled).filter(f => !have.has(f.id) && !f.rule.needsBaseline && !found.some(g => g.rule.id === f.rule.id && g.evidence.some(e => f.evidence.includes(e))))
+    .map(f => { const only = Object.fromEntries(RULES.map(r => [r.id, r.id === f.rule.id])); return { ...f, near: changed.filter(k => runRules(events, { ...cfg, [k]: relaxed[k] }, only).some(g => g.id === f.id)).map(k => ({ k, from: cfg[k], to: relaxed[k] })) }; });
+}
+
 /** Summarize known-good logs into the sets the baseline rules compare against. */
 export function buildBaseline(events) {
   const b = { logins: new Set(), cmds: new Set(), egress: new Set(), users: new Set(), events: events.length };

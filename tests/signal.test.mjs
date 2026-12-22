@@ -219,3 +219,14 @@ test('baseline rules flag only what the known-good logs never show', () => {
   assert.ok(cmds && !/\/usr\/bin\/id\b/.test(cmds.summary), 'a program seen in baseline is not flagged');
   assert.ok(!runRules(parseLogs(s.text).events, DEFAULTS).some(x => x.rule.needsBaseline), 'no baseline, no baseline findings');
 });
+
+import { nearMisses } from '../js/rules.js';
+test('near misses show what one notch lower would catch, and why', () => {
+  const ev = parseLogs(SCENARIOS.find(s => s.id === 'creds').text).events;
+  const found = runRules(ev, DEFAULTS);
+  const near = nearMisses(ev, DEFAULTS, null, found);
+  const hit = near.find(f => f.rule.id === 'success-after-fail');
+  assert.ok(hit, 'attacker\'s 2 failures before success sit just below the threshold');
+  assert.deepEqual(hit.near, [{ k: 'failThreshold', from: 3, to: 2 }]);
+  assert.ok(!near.some(f => found.some(g => g.id === f.id)), 'never repeats a real finding');
+});
