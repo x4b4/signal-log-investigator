@@ -51,7 +51,7 @@ Then open <http://127.0.0.1:8765>.
 The detection engine is plain ES modules with no dependencies, so it is tested directly in Node (≥ 20):
 
 ```bash
-node --test tests/
+node --test tests/*.test.mjs
 ```
 
 The suite covers timestamp clocks, every parser, each scenario's expected findings and storylines, the query language, custom rules, redaction (no address or account may survive), indicators, report output, and a 100,000-line performance run (about 0.3 s). GitHub Actions runs it on every push.
