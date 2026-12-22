@@ -1,7 +1,7 @@
 import { parseLogs, PARSERS, ipContext } from './parse.js';
 import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, buildStorylines, fmtSpan, customRule, minOf, maxOf, buildBaseline, nearMisses } from './rules.js';
 import { SCENARIOS } from './samples.js';
-import { toMarkdown, toJSON, download } from './report.js';
+import { toMarkdown, toJSON, download, toHTML } from './report.js';
 import { compile } from './query.js';
 import { compileSigma } from './sigma.js';
 import { makeRedactor, redactDeep, extractIndicators, checkCitations } from './evidence.js';
@@ -501,8 +501,14 @@ $('exportDlg').addEventListener('close', () => {
   const c = caseData(); if (!keepBenign) c.findings = c.findings.filter(f => c.verdicts[f.id] !== 'benign');
   if (fmt === 'md') download(`${slug()}${sfx}.md`, fn(toMarkdown(c)), 'text/markdown');
   else if (fmt === 'json') download(`${slug()}${sfx}.json`, JSON.stringify(redactDeep(JSON.parse(toJSON(c)), fn), null, 2), 'application/json');
+  else if (fmt === 'print') printHTML(toHTML(c, fn(toMarkdown(c))));
   else download(`${slug()}${sfx}-indicators.txt`, fn(iocText(indicators(keepBenign))), 'text/plain');
 });
+function printHTML(html) {
+  const f = document.createElement('iframe'); f.className = 'print-frame'; f.setAttribute('aria-hidden', 'true'); f.srcdoc = html;
+  f.onload = () => { f.contentWindow.focus(); f.contentWindow.print(); setTimeout(() => f.remove(), 60000); };
+  document.body.append(f);
+}
 
 // ---------- saved cases (opt-in, this browser only) ----------
 const CASES_KEY = 'signal.cases.v1';

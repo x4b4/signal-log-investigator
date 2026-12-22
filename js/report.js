@@ -57,3 +57,40 @@ export function download(name, text, type) {
   const a = Object.assign(document.createElement('a'), { href: url, download: name });
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+const escH = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const inline = s => escH(s)
+  .replace(/`([^`]+)`/g, '<code>$1</code>')
+  .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+  .replace(/(^|[\s(])_([^_]+)_(?=[\s).,]|$)/g, '$1<em>$2</em>')
+  .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2">$1</a>');
+
+/** Render the subset of Markdown that toMarkdown produces. Everything is escaped first. */
+export function mdToHtml(md) {
+  const out = []; const L = md.split('\n'); let i = 0;
+  while (i < L.length) {
+    const l = L[i];
+    if (l.startsWith('```')) { const buf = []; i++; while (i < L.length && !L[i].startsWith('```')) buf.push(L[i++]); i++; out.push(`<pre>${escH(buf.join('\n'))}</pre>`); continue; }
+    const h = l.match(/^(#{1,4}) (.*)/); if (h) { out.push(`<h${h[1].length}>${inline(h[2])}</h${h[1].length}>`); i++; continue; }
+    if (l.startsWith('|')) { const rows = []; while (i < L.length && L[i].startsWith('|')) rows.push(L[i++]); const cells = r => r.slice(1, -1).split('|').map(c => c.trim());
+      out.push(`<table>${rows.filter(r => !/^\|[\s|:-]+\|$/.test(r)).map(r => `<tr>${cells(r).map(c => `<td>${inline(c)}</td>`).join('')}</tr>`).join('')}</table>`); continue; }
+    if (/^(\d+\.|-) /.test(l)) { const ordered = /^\d/.test(l); const items = []; while (i < L.length && /^(\d+\.|-) /.test(L[i])) items.push(L[i++].replace(/^(\d+\.|-) /, ''));
+      out.push(`<${ordered ? 'ol' : 'ul'}>${items.map(x => `<li>${inline(x)}</li>`).join('')}</${ordered ? 'ol' : 'ul'}>`); continue; }
+    if (l.startsWith('> ')) { out.push(`<blockquote>${inline(l.slice(2))}</blockquote>`); i++; continue; }
+    if (l.trim()) { const buf = []; while (i < L.length && L[i].trim() && !/^(#|\||```|\d+\. |- |> )/.test(L[i])) buf.push(L[i++]); out.push(`<p>${inline(buf.join(' '))}</p>`); continue; }
+    i++;
+  }
+  return out.join('\n');
+}
+
+export const PRINT_CSS = `body{font:13px/1.55 system-ui,-apple-system,Segoe UI,sans-serif;color:#111;max-width:760px;margin:24px auto;padding:0 20px}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;border-bottom:1px solid #ccc;padding-bottom:4px;margin-top:28px}h3{font-size:14px;margin:20px 0 6px;break-after:avoid}
+table{border-collapse:collapse;width:100%;margin:8px 0}td{border:1px solid #ddd;padding:4px 8px;vertical-align:top}
+pre{background:#f5f5f5;border:1px solid #ddd;padding:8px;white-space:pre-wrap;word-break:break-all;font:11px/1.5 ui-monospace,Menlo,monospace;break-inside:avoid}
+code{font:11.5px ui-monospace,Menlo,monospace;background:#f2f2f2;padding:0 3px}a{color:#0645ad}blockquote{margin:8px 0;padding:4px 12px;border-left:3px solid #ccc;color:#444}
+@page{margin:16mm}`;
+
+/** A complete standalone HTML document for printing or saving as PDF. */
+export function toHTML(c, md = toMarkdown(c)) {
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>${escH(md.match(/^# (.+)/m)?.[1] || 'Signal case')}</title><style>${PRINT_CSS}</style></head><body>${mdToHtml(md)}</body></html>`;
+}

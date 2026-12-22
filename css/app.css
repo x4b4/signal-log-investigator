@@ -322,3 +322,4 @@ pre.rawline { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 var
 .lg-fired { background: #ff9f5a55; border-color: var(--s3); } .lg-on { background: var(--panel2); } .lg-off { border-style: dashed; }
 .ran { margin-top: 14px; } .ran summary { cursor: pointer; }
 .near { margin-top: 22px; } .near summary { cursor: pointer; } .near-row { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; padding: 10px 14px; align-items: start; } .near-row p { margin: 2px 0 0; } .near-row .sev.s0 { background: transparent; color: var(--muted); border: 1px dashed var(--line2); }
+.print-frame { position: fixed; width: 0; height: 0; border: 0; right: 0; bottom: 0; }

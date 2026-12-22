@@ -230,3 +230,14 @@ test('near misses show what one notch lower would catch, and why', () => {
   assert.deepEqual(hit.near, [{ k: 'failThreshold', from: 3, to: 2 }]);
   assert.ok(!near.some(f => found.some(g => g.id === f.id)), 'never repeats a real finding');
 });
+
+import { mdToHtml, toHTML } from '../js/report.js';
+test('printable HTML escapes evidence and renders the report structure', () => {
+  const html = mdToHtml('# T\n\n| a | b |\n|---|---|\n| **x** | `y` |\n\n- one\n- two\n\n```\n<script>alert(1)</script>\n```');
+  assert.match(html, /<h1>T<\/h1>/); assert.match(html, /<td><strong>x<\/strong><\/td><td><code>y<\/code><\/td>/);
+  assert.match(html, /<ul><li>one<\/li><li>two<\/li><\/ul>/);
+  assert.ok(!html.includes('<script>'), 'raw log content is escaped');
+  const r = analyze(SCENARIOS[0].text);
+  const doc = toHTML({ name: 'Case 7', findings: r.findings, storylines: r.storylines, events: r.events, lines: r.lines, unparsed: r.unparsed, verdicts: {}, notes: {}, caseNotes: '', cfg: DEFAULTS });
+  assert.match(doc, /^<!DOCTYPE html>/); assert.match(doc, /<title>Case 7<\/title>/); assert.match(doc, /<h2>Attack storylines<\/h2>/);
+});
