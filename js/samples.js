@@ -21,7 +21,8 @@ export const SCENARIOS = [
    },
    {
     "q": "Which file did the attacker try to destroy?",
-    "a": "/var/log/auth.log.1"
+    "a": "/var/log/auth.log.1",
+    "also": ["auth.log.1"]
    }
   ],
   "baseline": "2026-11-26T08:00:00+00:00 web-01 sshd[900]: Accepted publickey for admin from 192.0.2.18 port 50011 ssh2\n2026-11-26T08:05:00+00:00 web-01 sudo:   admin : TTY=pts/1 ; PWD=/home/admin ; USER=root ; COMMAND=/usr/bin/systemctl restart nginx\n2026-11-26T08:07:00+00:00 web-01 sudo:   admin : TTY=pts/1 ; PWD=/home/admin ; USER=root ; COMMAND=/usr/bin/journalctl -u nginx --since today\n2026-11-26T10:00:00+00:00 web-01 sshd[910]: Accepted publickey for deploy from 192.0.2.30 port 41022 ssh2\n2026-11-26T10:01:00+00:00 web-01 sudo:   deploy : TTY=pts/0 ; PWD=/srv/app ; USER=root ; COMMAND=/usr/bin/systemctl restart app\n2026-11-26T10:02:00+00:00 web-01 sudo:   deploy : TTY=pts/0 ; PWD=/srv/app ; USER=root ; COMMAND=/usr/bin/id\n2026-11-27T08:00:00+00:00 web-01 sshd[900]: Accepted publickey for admin from 192.0.2.18 port 50111 ssh2\n2026-11-27T08:05:00+00:00 web-01 sudo:   admin : TTY=pts/1 ; PWD=/home/admin ; USER=root ; COMMAND=/usr/bin/systemctl restart nginx\n2026-11-27T08:07:00+00:00 web-01 sudo:   admin : TTY=pts/1 ; PWD=/home/admin ; USER=root ; COMMAND=/usr/bin/journalctl -u nginx --since today\n2026-11-27T10:00:00+00:00 web-01 sshd[910]: Accepted publickey for deploy from 192.0.2.30 port 41122 ssh2\n2026-11-27T10:01:00+00:00 web-01 sudo:   deploy : TTY=pts/0 ; PWD=/srv/app ; USER=root ; COMMAND=/usr/bin/systemctl restart app\n2026-11-27T10:02:00+00:00 web-01 sudo:   deploy : TTY=pts/0 ; PWD=/srv/app ; USER=root ; COMMAND=/usr/bin/id\n2026-11-28T08:00:00+00:00 web-01 sshd[900]: Accepted publickey for admin from 192.0.2.18 port 50211 ssh2\n2026-11-28T08:05:00+00:00 web-01 sudo:   admin : TTY=pts/1 ; PWD=/home/admin ; USER=root ; COMMAND=/usr/bin/systemctl restart nginx\n2026-11-28T08:07:00+00:00 web-01 sudo:   admin : TTY=pts/1 ; PWD=/home/admin ; USER=root ; COMMAND=/usr/bin/journalctl -u nginx --since today\n2026-11-28T10:00:00+00:00 web-01 sshd[910]: Accepted publickey for deploy from 192.0.2.30 port 41222 ssh2\n2026-11-28T10:01:00+00:00 web-01 sudo:   deploy : TTY=pts/0 ; PWD=/srv/app ; USER=root ; COMMAND=/usr/bin/systemctl restart app\n2026-11-28T10:02:00+00:00 web-01 sudo:   deploy : TTY=pts/0 ; PWD=/srv/app ; USER=root ; COMMAND=/usr/bin/id"
@@ -90,11 +91,13 @@ export const SCENARIOS = [
    },
    {
     "q": "What did the attacker register to keep access?",
-    "a": "mfa device"
+    "a": "mfa device",
+    "also": ["mfa", "an mfa device", "a new mfa device", "new mfa device"]
    },
    {
     "q": "Which file did they take first?",
-    "a": "/finance/payroll-2026.xlsx"
+    "a": "/finance/payroll-2026.xlsx",
+    "also": ["payroll-2026.xlsx"]
    }
   ]
  },
@@ -132,7 +135,8 @@ export const SCENARIOS = [
   "questions": [
    {
     "q": "Which service account was used first?",
-    "a": "system:serviceaccount:ci:builder"
+    "a": "system:serviceaccount:ci:builder",
+    "also": ["ci:builder", "builder"]
    },
    {
     "q": "Which pod did the attacker exec into first?",
@@ -189,12 +193,16 @@ export const SCENARIOS = [
     "a": "10.0.2.15"
    },
    {
-    "q": "Name the two ways data left (tool and channel).",
-    "a": "curl upload to transfer.example.net and the web export API"
+    "q": "Which outside site was a file uploaded to?",
+    "a": "transfer.example.net",
+    "also": ["https://transfer.example.net", "https://transfer.example.net/u/q.tgz"],
+    "why": "Data left a second way too: the web export pages sent customer records to 10.0.2.15."
    },
    {
-    "q": "Why is it.admin not a finding?",
-    "a": "Only two hosts, below the lateral threshold of 3 (it shows as a near miss)"
+    "q": "How many computers did it.admin log in to?",
+    "a": "2",
+    "also": ["two"],
+    "why": "That's normal for an administrator, and below the limit of 3, so Signal only lists it as a near miss."
    }
   ]
  },
