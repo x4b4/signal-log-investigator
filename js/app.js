@@ -2,6 +2,7 @@ import { parseLogs, PARSERS, ipContext } from './parse.js';
 import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, buildStorylines, fmtSpan, customRule, minOf, maxOf, buildBaseline, nearMisses } from './rules.js';
 import { SCENARIOS } from './samples.js';
 import { toMarkdown, toJSON, download, toHTML } from './report.js';
+import { HUNTS } from './hunts.js';
 import { compile } from './query.js';
 import { compileSigma } from './sigma.js';
 import { makeRedactor, redactDeep, extractIndicators, checkCitations } from './evidence.js';
@@ -109,7 +110,7 @@ function renderAll() {
     [srcs.size, 'sources', `${users.size} accounts`, '']
   ].map(([n, l, sub, cls]) => `<div class="metric ${cls}"><b>${n}</b><span>${l}</span><small>${esc(sub)}</small></div>`).join('');
   $('findingCount').textContent = findings.length; $('eventCount').textContent = events.length.toLocaleString();
-  renderOverview(); renderFindings(); renderEvents(); renderEntities(); renderCoverage(); renderRules(); renderQuiz();
+  renderOverview(); renderFindings(); renderEvents(); renderEntities(); renderHunt(); renderCoverage(); renderRules(); renderQuiz();
 }
 
 // ---------- overview ----------
@@ -406,6 +407,19 @@ function inspectLine(n) {
   state.openFinding = null; showDrawer();
 }
 
+// ---------- hunting ----------
+function renderHunt() {
+  const results = HUNTS.map(h => { let r; try { r = h.run(state.events); } catch { r = { rows: [], note: 'This hunt could not run on these events.' }; } return { h, r }; });
+  $('huntCount').textContent = results.filter(x => x.r.rows.length).length;
+  $('view-hunt').innerHTML = `<p class="muted hunt-intro">Rules catch what someone already wrote down. Hunts ask open questions of the data instead: stack it, look at the long tail, and decide for yourself. A result here is a lead, not a finding.</p>
+    <div class="hunts">${results.map(({ h, r }) => `<details class="hunt panel"${r.rows.length ? '' : ' data-empty'}>
+      <summary><span class="hunt-n ${r.rows.length ? 'has' : ''}">${r.rows.length}</span><span><strong>${esc(h.title)}</strong><small>${esc(h.tactic)}</small></span></summary>
+      <dl class="hunt-why"><dt>Hypothesis</dt><dd>${esc(h.hypothesis)}</dd><dt>Method</dt><dd>${esc(h.method)}</dd><dt>Innocent explanations</dt><dd>${esc(h.innocent)}</dd></dl>
+      ${r.rows.length ? `<table class="ents"><tbody>${r.rows.map(x => `<tr><td class="mono">${esc(x.label)}</td><td class="small">${esc(x.detail)}</td><td><button class="link small" data-filter-q="${esc(x.q)}">Events →</button></td></tr>`).join('')}</tbody></table>`
+        : `<p class="muted small">${esc(r.note || 'Nothing stood out for this question in these logs.')}</p>`}
+    </details>`).join('')}</div>`;
+}
+
 // ---------- coverage ----------
 function renderCoverage() {
   const byParser = state.events.reduce((m, e) => (m[e.parser] = (m[e.parser] || 0) + 1, m), {});
@@ -465,7 +479,7 @@ function showDrawer() { if ($('drawer').getAttribute('aria-hidden') === 'true') 
 function closeDrawer() { $('drawer').setAttribute('aria-hidden', 'true'); $('drawer').inert = true; document.body.classList.remove('drawer-open'); state.openFinding = null; lastFocus?.focus?.(); }
 $('drawerClose').onclick = closeDrawer;
 
-const TABS = ['overview', 'findings', 'events', 'entities', 'coverage', 'rules'];
+const TABS = ['overview', 'findings', 'events', 'entities', 'hunt', 'coverage', 'rules'];
 function selectTab(name) { if (state.triage) state.triage.seen[name] = true; if (name !== 'overview') queueMicrotask(renderTriage); for (const t of TABS) { const on = t === name; $('tab-' + t).setAttribute('aria-selected', on); $('tab-' + t).tabIndex = on ? 0 : -1; $('view-' + t).hidden = !on; } }
 document.querySelector('.tabs').addEventListener('click', e => { const b = e.target.closest('[role=tab]'); if (b) selectTab(b.id.slice(4)); });
 document.querySelector('.tabs').addEventListener('keydown', e => {
@@ -496,7 +510,7 @@ document.addEventListener('keydown', e => {
   if (typing || e.metaKey || e.ctrlKey || e.altKey || $('workspace').hidden) { if (e.key === '?' && !typing) $('help').showModal(); return; }
   if ((e.key === 'Enter' || e.key === ' ') && e.target.closest?.('.node')) { e.preventDefault(); e.target.closest('.node').dispatchEvent(new MouseEvent('click', { bubbles: true })); return; }
   if (e.key === '?') $('help').showModal();
-  else if (/^[1-6]$/.test(e.key)) selectTab(TABS[Number(e.key) - 1]);
+  else if (/^[1-7]$/.test(e.key)) selectTab(TABS[Number(e.key) - 1]);
   else if (e.key === '/') { e.preventDefault(); selectTab('events'); $('query').focus(); }
   else if (e.key === 'j' || e.key === 'k') {
     const i = state.findings.findIndex(f => f.id === state.openFinding); const n = state.findings.length; if (!n) return;

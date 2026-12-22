@@ -335,3 +335,17 @@ pre.rawline { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 var
 .triage small { display: block; color: var(--muted); font-size: 11.5px; }
 .triage .link { font-weight: 600; text-align: left; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+.hunt-intro { max-width: 70ch; margin: 4px 0 16px; }
+.hunts { display: grid; gap: 10px; }
+.hunt summary { display: flex; gap: 14px; align-items: center; cursor: pointer; list-style: none; }
+.hunt summary::-webkit-details-marker { display: none; }
+.hunt summary small { display: block; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+.hunt-n { min-width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; font: 700 13px var(--mono); background: var(--bg2); color: var(--muted); border: 1px solid var(--line); }
+.hunt-n.has { background: #ff9f5a22; color: var(--s3); border-color: var(--s3); }
+.hunt[data-empty] summary strong { color: var(--muted); }
+.hunt-why { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; font-size: 13px; margin: 14px 0; }
+.hunt-why dt { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; padding-top: 2px; }
+.hunt-why dd { margin: 0; }
+.hunt td.mono { overflow-wrap: anywhere; max-width: 360px; }
+@media (max-width: 640px) { .hunt-why { grid-template-columns: 1fr; } }

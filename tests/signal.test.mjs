@@ -281,3 +281,15 @@ test('redaction catches addresses quoted outside the event list (baseline summar
   assert.equal(both.reverse(red), summary, 'reverse mapping restores it');
   assert.equal(onlyMain.reverse(onlyMain('seen 203.0.113.250')), 'seen 203.0.113.250', 'backstop pseudonyms reverse too');
 });
+
+import { HUNTS, runHunt } from '../js/hunts.js';
+test('hunts: beacon timing, long tails, and every pivot query is valid', () => {
+  const shell = parseLogs(SCENARIOS.find(s => s.id === 'webshell').text).events;
+  const b = runHunt('beacons', shell).rows[0];
+  assert.match(b.label, /10\.20\.0\.5 → 203\.0\.113\.200:4444/); assert.match(b.detail, /regularity 1\.00/);
+  assert.equal(shell.filter(compile(b.q)).length, b.n, 'pivot shows exactly the connections counted');
+  const cloud = parseLogs(SCENARIOS.find(s => s.id === 'cloud').text).events;
+  assert.ok(runHunt('rare-api', cloud).rows.some(r => /dev-sam · iam:CreateUser/.test(r.label)));
+  for (const s of SCENARIOS) { const ev = parseLogs(s.text, { syslogYear: 2026 }).events;
+    for (const h of HUNTS) for (const r of h.run(ev).rows) assert.ok(ev.filter(compile(r.q)).length > 0, `${s.id}/${h.id}: "${r.q}" finds its events`); }
+});

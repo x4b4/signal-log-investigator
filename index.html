@@ -7,8 +7,8 @@
 <meta name="description" content="Signal is a browser-based security log investigation workspace. Evidence-first detections mapped to MITRE ATT&CK, attack storylines, and analyst verdicts. Your logs never leave your browser.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90' fill='%23c9ef89'>✳</text></svg>">
 <script>try{const t=localStorage.getItem("signal.theme")||(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");document.documentElement.dataset.theme=t}catch{}</script>
-<link rel="stylesheet" href="css/app.css?v=17">
-<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=17", "./js/evidence.js": "./js/evidence.js?v=17", "./js/parse.js": "./js/parse.js?v=17", "./js/query.js": "./js/query.js?v=17", "./js/report.js": "./js/report.js?v=17", "./js/rules.js": "./js/rules.js?v=17", "./js/samples.js": "./js/samples.js?v=17", "./js/sigma.js": "./js/sigma.js?v=17"}}</script>
+<link rel="stylesheet" href="css/app.css?v=18">
+<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=18", "./js/evidence.js": "./js/evidence.js?v=18", "./js/hunts.js": "./js/hunts.js?v=18", "./js/parse.js": "./js/parse.js?v=18", "./js/query.js": "./js/query.js?v=18", "./js/report.js": "./js/report.js?v=18", "./js/rules.js": "./js/rules.js?v=18", "./js/samples.js": "./js/samples.js?v=18", "./js/sigma.js": "./js/sigma.js?v=18"}}</script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -81,6 +81,7 @@
       <button role="tab" id="tab-findings" aria-controls="view-findings" aria-selected="false">Findings <span class="pill" id="findingCount">0</span></button>
       <button role="tab" id="tab-events" aria-controls="view-events" aria-selected="false">Events <span class="pill" id="eventCount">0</span></button>
       <button role="tab" id="tab-entities" aria-controls="view-entities" aria-selected="false">Entities</button>
+      <button role="tab" id="tab-hunt" aria-controls="view-hunt" aria-selected="false">Hunt <span class="pill" id="huntCount">0</span></button>
       <button role="tab" id="tab-coverage" aria-controls="view-coverage" aria-selected="false">Coverage</button>
       <button role="tab" id="tab-rules" aria-controls="view-rules" aria-selected="false">Rules</button>
     </nav>
@@ -97,6 +98,7 @@
         <div class="table-wrap"><table class="events"><thead><tr><th>Line</th><th>Time (UTC)</th><th>Type</th><th>Source</th><th>User</th><th>Detail</th></tr></thead><tbody id="eventRows"></tbody></table></div>
       </div>
       <div role="tabpanel" id="view-entities" aria-labelledby="tab-entities" hidden></div>
+      <div role="tabpanel" id="view-hunt" aria-labelledby="tab-hunt" hidden></div>
       <div role="tabpanel" id="view-coverage" aria-labelledby="tab-coverage" hidden></div>
       <div role="tabpanel" id="view-rules" aria-labelledby="tab-rules" hidden>
         <div class="grid-2">
@@ -141,7 +143,7 @@
   <h2>Keyboard shortcuts</h2>
   <dl class="keys">
     <dt><kbd>⌘</kbd>/<kbd>Ctrl</kbd> + <kbd>↵</kbd></dt><dd>Investigate</dd>
-    <dt><kbd>1</kbd>–<kbd>6</kbd></dt><dd>Switch view</dd>
+    <dt><kbd>1</kbd>–<kbd>7</kbd></dt><dd>Switch view</dd>
     <dt><kbd>/</kbd></dt><dd>Filter events</dd>
     <dt><kbd>j</kbd> / <kbd>k</kbd></dt><dd>Next / previous finding</dd>
     <dt><kbd>c</kbd> <kbd>b</kbd> <kbd>u</kbd></dt><dd>Mark open finding confirmed / benign / undecided</dd>

@@ -7,7 +7,8 @@ export const FIELDS = {
   src: e => e.src, ip: e => e.src, user: e => e.user, type: e => e.type, cat: e => e.category, category: e => e.category,
   outcome: e => e.outcome, host: e => e.host, parser: e => e.parser, line: e => e.n, status: e => e.fields?.status,
   path: e => e.fields?.path, port: e => e.fields?.dport, cmd: e => e.fields?.command, command: e => e.fields?.command,
-  agent: e => e.fields?.agent, method: e => e.fields?.method, event: e => e.fields?.eventId
+  agent: e => e.fields?.agent, method: e => e.fields?.method, event: e => e.fields?.eventId,
+  dst: e => e.fields?.dst, action: e => e.fields?.action, service: e => e.fields?.service
 };
 
 export function compile(q) {
