@@ -14,14 +14,14 @@ Signal is a security log investigation workspace that runs entirely in your brow
 2. **The analyst decides.** Signal never says "you were hacked". Each finding lists innocent explanations and next steps, and you mark it *confirmed*, *benign*, or *undecided* with your reasoning. The report records your judgment, not the tool's.
 3. **Be honest about blind spots.** The Coverage view shows every line no parser understood and every timestamp that can't be compared, because what a tool can't read is where attacks hide.
 4. **Private by default.** No server, no upload, no tracking. Logs stay in the tab.
-5. **Teach investigation.** Built-in training scenarios include questions to answer, including a "noisy but harmless" set for practicing how to rule out false positives.
+5. **Teach investigation.** Six built-in training scenarios with questions to answer: a Linux server breach, a Windows domain password spray, a web shell on a store, stolen VPN credentials in JSON identity logs, yearless syslog, and a "noisy but harmless" set for practicing how to rule out false positives.
 
 ## Features
 
 | | |
 |---|---|
 | **Parsers** | OpenSSH, sudo, Linux account changes (useradd/usermod/passwd/cron), iptables/UFW firewall, Apache/Nginx Common & Combined, Windows Security events (4624/4625/4672/4688/4720/4728/4732/4740/1102 in key=value form), and JSON lines (ECS-style and flat keys) |
-| **Detections** | Password guessing, password spraying, coordinated multi-source attacks, success-after-failures, web wordlist scanning, web exploit patterns (traversal, SQLi, XSS, Log4Shell, command injection), request bursts, firewall port sweeps, high-risk sudo commands, denied sudo, account creation and privilege grants, audit log clearing, and two behavioral rules: logins from a source an account hasn't used before, and privileged activity outside configurable working hours |
+| **Detections** | Password guessing, password spraying, coordinated multi-source attacks, success-after-failures, web wordlist scanning, web exploit patterns (traversal, SQLi, XSS, Log4Shell, command injection), request bursts, firewall port sweeps, high-risk sudo commands, denied sudo, account creation and privilege grants, audit log clearing, web shells (command-style parameters on uploaded scripts), outbound connections on reverse-shell/C2 ports, new MFA device registration, sensitive file access, and two behavioral rules: logins from a source an account hasn't used before, and privileged activity outside configurable working hours |
 | **Pivots** | Every finding answers the questions an analyst would ask next, straight from the case: *Did this source ever log in? What else did it do? Where else did this account log in from? What did it run as root? Were accounts changed? Do the logs stop right after?* Each answer opens the matching events in one click |
 | **Correlation** | Per-source storylines across ATT&CK tactics. Post-compromise activity on the same host is linked to the login that preceded it, and Signal says why it linked it |
 | **Relationship map** | Sources → accounts → hosts, with edges colored by success or failure and sized by volume. Nodes grow with risk; click one to open it |

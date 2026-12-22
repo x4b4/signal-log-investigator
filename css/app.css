@@ -112,8 +112,8 @@ section > h2.section:first-child { margin-top: 0; }
 .story { margin-bottom: 14px; }
 .story header { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .story h3 { margin: 0; font-size: 16px; }
-.kill-chain { list-style: none; padding: 0; margin: 14px 0; display: flex; gap: 3px; }
-.kill-chain li { flex: 1; font-size: 10px; text-align: center; padding: 6px 2px; background: var(--bg2); color: #5c6d60; border-radius: 4px; line-height: 1.2; }
+.kill-chain { list-style: none; padding: 0; margin: 14px 0; display: flex; flex-wrap: wrap; gap: 3px; }
+.kill-chain li { flex: 1 0 76px; font-size: 10px; text-align: center; padding: 6px 2px; background: var(--bg2); color: #5c6d60; border-radius: 4px; line-height: 1.2; }
 .kill-chain li.on { background: linear-gradient(180deg, #ff9f5a33, #ff5f6d33); color: var(--text); box-shadow: inset 0 -2px 0 var(--s3); }
 .story-steps { list-style: none; margin: 0; padding: 0 0 0 4px; display: flex; flex-direction: column; border-left: 2px solid var(--line2); }
 .story-steps li { display: grid; grid-template-columns: 64px 1fr; gap: 10px; align-items: center; position: relative; padding-left: 14px; }
@@ -300,3 +300,11 @@ fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 0 0 12px; 
 .relmap .node:hover circle, .relmap .node:focus circle { stroke: var(--accent); } .relmap .node:focus { outline: none; }
 pre.rawline { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 var(--mono); background: var(--bg); border: 1px solid var(--line); padding: 10px 12px; border-radius: 8px; }
 .kv th { position: static; width: 34%; background: none; text-transform: none; letter-spacing: 0; font-size: 12px; }
+
+:root { --c-data: #6fe3d0; } :root[data-theme=light] { --c-data: #1f9e8a; } .c-data { fill: var(--c-data); background: var(--c-data); }
+
+.chain { display: grid; grid-template-columns: repeat(11, 1fr); gap: 3px; margin: 14px 0 6px; }
+.chain i { height: 6px; border-radius: 3px; background: var(--bg2); border: 1px solid var(--line); }
+.chain i.on { background: linear-gradient(90deg, var(--s3), var(--s4)); border-color: transparent; }
+.chain-path { margin: 0 0 12px; font-size: 12px; display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
+.chain-path span { color: var(--text); font-weight: 600; } .chain-path b { color: var(--s3); font-weight: 400; }

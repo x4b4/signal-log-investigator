@@ -192,3 +192,18 @@ test('import map versions every module and the stylesheet with one version', () 
   assert.deepEqual(Object.keys(map).sort(), mods.map(m => `./js/${m}`).sort(), 'every module is in the import map');
   assert.equal(versions.size, 1, 'one version string everywhere');
 });
+
+test('web shell scenario: shell, reverse shell, temp-dir execution', () => {
+  const r = analyze(SCENARIOS.find(s => s.id === 'webshell').text);
+  for (const id of ['web-shell', 'c2-port', 'risky-sudo', 'web-scan']) assert.ok(ids(r).includes(id), id);
+  assert.match(r.findings.find(f => f.rule.id === 'web-shell').summary, /thumb\.php/);
+  assert.ok(r.storylines[0].stages.includes('Persistence'));
+});
+
+test('stolen credentials scenario: JSON identity logs build a storyline', () => {
+  const r = analyze(SCENARIOS.find(s => s.id === 'creds').text);
+  for (const id of ['new-source', 'mfa-registered', 'sensitive-data', 'off-hours']) assert.ok(ids(r).includes(id), id);
+  assert.ok(!ids(r).includes('account-change'), 'MFA is not double-counted');
+  const s = r.storylines[0]; assert.equal(s.src, '203.0.113.155'); assert.deepEqual(s.stages, ['Initial Access', 'Persistence', 'Collection']);
+  assert.ok(!r.storylines.some(x => x.src === '10.8.1.34'), 'the user\'s normal source is not part of the storyline');
+});

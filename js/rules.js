@@ -6,12 +6,12 @@ import { compileSigma } from './sigma.js';
 // ATT&CK technique it maps to, and what could make it a false positive.
 
 export const SEVERITY = ['info', 'low', 'medium', 'high', 'critical'];
-export const TACTIC_ORDER = ['Reconnaissance', 'Discovery', 'Credential Access', 'Initial Access', 'Execution', 'Privilege Escalation', 'Persistence', 'Defense Evasion'];
+export const TACTIC_ORDER = ['Reconnaissance', 'Discovery', 'Credential Access', 'Initial Access', 'Execution', 'Privilege Escalation', 'Persistence', 'Defense Evasion', 'Collection', 'Command and Control', 'Exfiltration'];
 
-export const DEFAULTS = { failThreshold: 3, windowMin: 5, sprayUsers: 3, distributedSources: 3, webBurst: 20, scan404: 8, portSweep: 5, chainHours: 24, workStart: 7, workEnd: 19, utcOffset: 0 };
+export const DEFAULTS = { suspiciousPorts: '4444,1337,31337,5555,6666,9001', failThreshold: 3, windowMin: 5, sprayUsers: 3, distributedSources: 3, webBurst: 20, scan404: 8, portSweep: 5, chainHours: 24, workStart: 7, workEnd: 19, utcOffset: 0 };
 
 const SENSITIVE_PATHS = /(\/\.env\b|\/\.git\/|wp-login\.php|xmlrpc\.php|phpmyadmin|\/admin\b|\/\.aws\/|\/server-status|\/actuator|\/cgi-bin\/|\/etc\/passwd|\/\.ssh\/|\/config\.(?:php|json|yml)|\/backup|\.sql\b|\/shell|\/vendor\/phpunit)/i;
-const ATTACK_PATTERNS = /(\.\.\/|\.\.%2f|%2e%2e|union(?:\s|%20|\+)+select|<script|%3cscript|\bor\s*1=1|'\s*or\s*'|\$\{jndi:|;\s*(?:cat|wget|curl)\b|\bexec\(|base64_decode)/i;
+const ATTACK_PATTERNS = /([?&](?:cmd|exec|command)=|\/etc\/passwd|\.\.\/|\.\.%2f|%2e%2e|union(?:\s|%20|\+)+select|<script|%3cscript|\bor\s*1=1|'\s*or\s*'|\$\{jndi:|;\s*(?:cat|wget|curl)\b|\bexec\(|base64_decode)/i;
 const RISKY_COMMANDS = [
   [/\b(?:ba|z|da)?sh\b(?:\s+-i)?\s*$|\/bin\/(?:ba)?sh\b|\bsu\s*(?:-|root)?\s*$/, 'opens a root shell'],
   [/\b(?:wget|curl)\b.*\|\s*(?:ba)?sh|\b(?:wget|curl)\b.*https?:/, 'downloads remote content'],
@@ -21,7 +21,8 @@ const RISKY_COMMANDS = [
   [/\bchmod\b.*(?:777|\+s|u\+s)/, 'sets world-writable or setuid permissions'],
   [/\bbase64\b.*-d|\bpython\d?\s+-c|\bperl\s+-e/, 'runs encoded or inline code'],
   [/\bhistory\s+-c|\/var\/log\/.*(?:rm|>)|\brm\b.*\/var\/log|\bshred\b|unset\s+HISTFILE/, 'erases logs or history'],
-  [/\bcrontab\b(?!\s+-l)|\/etc\/cron|systemctl\s+enable/, 'creates persistence']
+  [/\bcrontab\b(?!\s+-l)|\/etc\/cron|systemctl\s+enable/, 'creates persistence'],
+  [/(?:^|\s|\()\/(?:tmp|dev\/shm|var\/tmp)\/\S+/, 'runs a file from a temporary directory']
 ];
 
 /** Sliding window over time-sorted events; returns the first cluster that satisfies test(). */
@@ -167,6 +168,59 @@ export const RULES = [
     }
   },
   {
+    id: 'web-shell', name: 'Web shell activity', severity: 4, entity: 'src',
+    attack: { id: 'T1505.003', name: 'Server Software Component: Web Shell', tactic: 'Persistence' },
+    logic: () => 'a script under an uploads or writable web directory is requested with command-style parameters, or a newly uploaded script is executed right after an upload',
+    benign: ['A legitimate plugin that takes a "cmd" parameter (rare; check the file)', 'An authorized penetration test'],
+    next: ['Find the file on disk and preserve a copy before removing it', 'Check which commands ran (decode the query strings) and what they downloaded', 'Look for cron jobs, new users, or outbound connections created afterward'],
+    run(evs) {
+      const web = evs.filter(e => e.category === 'web' && e.fields?.path);
+      const shellish = web.filter(e => { const p = decodeSafe(e.fields.path); return /\.(php\d?|phtml|jsp|aspx?|cgi)(\?|$)/i.test(p) && (/[?&](cmd|exec|command|c|run|shell|q)=[^&]*(?:\b(id|whoami|uname|cat|ls|wget|curl|bash|sh|nc|python|perl|powershell)\b|\/etc\/)/i.test(p) || /\/(uploads?|files|images|tmp|cache)\/[^?]*\.(php\d?|phtml|jsp|aspx?)(\?|$)/i.test(p) && /\?./.test(p)); });
+      return Object.entries(group(shellish, e => e.src)).map(([src, items]) => {
+        const uploads = web.filter(e => e.src === src && e.fields.method === 'POST' && e.n < items[0].n);
+        const cmds = items.map(e => decodeSafe(e.fields.path).match(/[?&](?:cmd|exec|command|c|run|shell|q)=([^&]*)/i)?.[1]).filter(Boolean);
+        return { key: src, title: `Web shell commands from ${src}`, evidence: [...uploads, ...items], confidence: cmds.length ? 'high' : 'medium',
+          summary: `${items.length} request(s) to ${uniq(items.map(e => e.fields.path.split('?')[0])).join(', ')}${uploads.length ? ` after ${uploads.length} upload POST(s)` : ''}. Commands: ${cmds.slice(0, 5).map(c => `"${c}"`).join(', ')}${cmds.length > 5 ? '…' : ''}.` };
+      });
+    }
+  },
+  {
+    id: 'c2-port', name: 'Outbound connection on a suspicious port', severity: 3, entity: 'src',
+    attack: { id: 'T1571', name: 'Non-Standard Port', tactic: 'Command and Control' },
+    logic: c => `the firewall allowed a connection to a port commonly used by reverse shells and C2 (${c.suspiciousPorts})`,
+    benign: ['A developer tool or game server that uses one of these ports', 'Internal test listeners'],
+    next: ['Identify the process on the source host that opened the connection', 'Block the destination and check for other hosts talking to it'],
+    run(evs, c) {
+      const ports = new Set(String(c.suspiciousPorts).split(/[\s,]+/).map(Number).filter(Boolean));
+      return Object.entries(group(evs.filter(e => e.type === 'Firewall allow' && ports.has(e.fields?.dport)), e => e.src)).map(([src, items]) => ({
+        key: src, title: `${src} connected out on port ${uniq(items.map(e => e.fields.dport)).join(', ')}`, evidence: items, srcs: [src],
+        summary: `${items.length} allowed connection(s) to ${uniq(items.map(e => e.fields.dst)).join(', ')} on port ${uniq(items.map(e => e.fields.dport)).join(', ')}.`, confidence: items.length > 2 ? 'high' : 'medium' }));
+    }
+  },
+  {
+    id: 'mfa-registered', name: 'New MFA device registered', severity: 3, entity: 'user',
+    attack: { id: 'T1098.005', name: 'Account Manipulation: Device Registration', tactic: 'Persistence' },
+    logic: () => 'an account registered a new MFA or authenticator device',
+    benign: ['The user got a new phone', 'IT re-enrolled the account'],
+    next: ['Confirm with the user out of band (not by email)', 'If unexpected, remove the device and reset the password'],
+    run(evs) {
+      return Object.entries(group(evs.filter(e => e.type === 'MFA device registered'), e => e.user)).map(([user, items]) => ({ key: user, title: `MFA device registered for ${user}`, evidence: items, srcs: uniq(items.map(e => e.src)),
+        summary: `${items.length} registration(s) from ${uniq(items.map(e => e.src)).join(', ') || 'an unknown source'}.`, confidence: 'medium' }));
+    }
+  },
+  {
+    id: 'sensitive-data', name: 'Sensitive data accessed', severity: 2, entity: 'user',
+    attack: { id: 'T1213', name: 'Data from Information Repositories', tactic: 'Collection' },
+    logic: () => 'files with names suggesting payroll, finance, HR, credentials, customer data, or backups were downloaded or exported',
+    benign: ['Normal work for people in finance or HR', 'Scheduled backups or reports'],
+    next: ['Check whether this account normally touches these files', 'Combine with the login that preceded it: was it from a usual place?'],
+    run(evs) {
+      const re = /payroll|salar|finance|invoice|vendor|\bhr\b|employee|passw|secret|credential|customer|\.kdbx|\.sql\b|backup|dump/i;
+      return Object.entries(group(evs.filter(e => e.category === 'data' && re.test(e.fields?.path || e.raw)), e => e.user)).map(([user, items]) => ({ key: user, title: `Sensitive files accessed by ${user}`, evidence: items, srcs: uniq(items.map(e => e.src)),
+        summary: `${items.length} file(s): ${uniq(items.map(e => e.fields?.path)).slice(0, 4).join(', ')}.`, confidence: 'low', severityBoost: items.some(e => ipContext(e.src) === 'public' || ipContext(e.src) === 'documentation') ? 1 : 0 }));
+    }
+  },
+  {
     id: 'web-burst', name: 'High request rate', severity: 1, entity: 'src',
     attack: { id: 'T1595', name: 'Active Scanning', tactic: 'Reconnaissance' },
     logic: c => `≥ ${c.webBurst} web requests from one source within ${c.windowMin} min`,
@@ -231,7 +285,7 @@ export const RULES = [
     benign: ['Onboarding of a new employee or service', 'Planned administrative change'],
     next: ['Check for a matching change ticket', 'Disable the account if nobody can explain it'],
     run(evs) {
-      return Object.entries(group(evs.filter(e => e.category === 'account'), e => e.user)).map(([user, items]) => ({ key: user, title: `Account changes for "${user}"`, evidence: items,
+      return Object.entries(group(evs.filter(e => e.category === 'account' && e.type !== 'MFA device registered'), e => e.user)).map(([user, items]) => ({ key: user, title: `Account changes for "${user}"`, evidence: items,
         summary: uniq(items.map(e => e.type + (e.fields?.group ? ` (${e.fields.group})` : ''))).join(', ') + '.', confidence: 'medium',
         severityBoost: items.some(e => /sudo|wheel|admin|root/i.test(e.fields?.group || '')) ? 1 : 0 }));
     }
@@ -249,7 +303,7 @@ export const RULES = [
         const prior = seen[e.user] ??= new Map();
         if (prior.size && !prior.has(e.src)) {
           const shift = ![...prior.keys()].some(k => ipContext(k) === ipContext(e.src));
-          out.push({ key: `${e.user}@${e.src}`, title: `"${e.user}" logged in from new source ${e.src}`, evidence: [...prior.values(), e],
+          out.push({ key: `${e.user}@${e.src}`, srcs: [e.src], focus: [e], title: `"${e.user}" logged in from new source ${e.src}`, evidence: [...prior.values(), e],
             summary: `Earlier logins came from ${[...prior.keys()].join(', ')} (${ipContext([...prior.keys()][0])}); this one came from a ${ipContext(e.src)} address${shift ? ', a different kind of network' : ''}.`, confidence: shift ? 'medium' : 'low' });
         }
         if (!prior.has(e.src)) prior.set(e.src, e);
@@ -290,7 +344,7 @@ function decodeSafe(s) { try { return decodeURIComponent(s); } catch { return s;
 export function buildStorylines(findings, events, cfg) {
   const bySrc = {};
   for (const f of findings) {
-    const srcs = f.rule.entity === 'src' ? [f.key] : uniq(f.evidence.map(e => e.src));
+    const srcs = f.srcs || (f.rule.entity === 'src' ? [f.key] : uniq(f.evidence.map(e => e.src)));
     for (const s of srcs) (bySrc[s] ??= []).push(f);
   }
   // After a likely compromise (success-after-fail), user-level findings on the same host within
@@ -313,7 +367,7 @@ export function buildStorylines(findings, events, cfg) {
   }).filter(s => s.stages.length >= 2).sort((a, b) => b.score - a.score);
 }
 
-export const TACTICS = ['Reconnaissance', 'Discovery', 'Credential Access', 'Initial Access', 'Execution', 'Privilege Escalation', 'Persistence', 'Defense Evasion', 'Lateral Movement', 'Collection', 'Exfiltration', 'Impact'];
+export const TACTICS = ['Reconnaissance', 'Discovery', 'Credential Access', 'Initial Access', 'Execution', 'Privilege Escalation', 'Persistence', 'Defense Evasion', 'Lateral Movement', 'Collection', 'Command and Control', 'Exfiltration', 'Impact'];
 
 /** Turn an analyst-written definition into a rule: "count events matching <query>, grouped by <field>, ≥ N within W minutes". */
 export function customRule(def) {
@@ -359,12 +413,12 @@ export function runRules(events, cfg, enabled = null, custom = []) {
     for (const hit of rule.run(events, cfg)) {
       const sev = Math.min(4, rule.severity + (hit.severityBoost || 0));
       const ev = [...new Map(hit.evidence.map(e => [e.n, e])).values()].sort((a, b) => a.n - b.n);
-      const times = ev.filter(e => e.time).map(e => e.time.time);
+      const times = (hit.focus || ev).filter(e => e.time).map(e => e.time.time);
       let confidence = hit.confidence, context = null;
       if (rule.entity === 'src' && ['private', 'loopback', 'link-local'].includes(ipContext(hit.key))) {
         confidence = { high: 'medium', medium: 'low', low: 'low' }[confidence]; context = `Source is a ${ipContext(hit.key)} address: often an internal system, so confidence was lowered.`;
       }
-      findings.push({ id: `${rule.id}:${hit.key}`, rule, key: hit.key, title: hit.title, summary: hit.summary, evidence: ev, confidence, context,
+      findings.push({ id: `${rule.id}:${hit.key}`, rule, key: hit.key, srcs: hit.srcs, title: hit.title, summary: hit.summary, evidence: ev, confidence, context,
         severity: sev, score: [1, 4, 10, 25, 50][sev] * ({ low: .6, medium: 1, high: 1.3 }[confidence] || 1), first: minOf(times), last: maxOf(times) });
     }
   }

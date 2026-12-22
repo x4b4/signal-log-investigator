@@ -73,6 +73,8 @@ const parsers = [
       else if (/deny|drop|block|firewall/.test(action)) { category = 'network'; type = 'Firewall deny'; }
       else if (/sudo|privilege|elevat/.test(action)) { category = 'priv'; type = 'Privileged command'; }
       else if (/user.?creat|account.?creat|useradd/.test(action)) { category = 'account'; type = 'Account created'; }
+      else if (/mfa|2fa|authenticator|device.?regist|security.?key/.test(action)) { category = 'account'; type = 'MFA device registered'; }
+      else if (/download|export|file.?read|object.?get|exfil/.test(action)) { category = 'data'; type = 'File accessed'; }
       return { time, type, category, outcome, src: src && String(src), user: user && String(user), fields: { action, path: pick(flat, 'url.path', 'path', 'uri', 'url'), status: Number(pick(flat, 'http.response.status_code', 'status_code', 'status')) || undefined, method: pick(flat, 'http.request.method', 'method'), dport: Number(pick(flat, 'destination.port', 'dst_port', 'dpt', 'dport')) || undefined } };
     }
   },
