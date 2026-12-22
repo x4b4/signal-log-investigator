@@ -19,8 +19,8 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90' fill='%23c9ef89'>✳</text></svg>">
 <script>try{const t=localStorage.getItem("signal.theme")||(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");document.documentElement.dataset.theme=t}catch{}</script>
-<link rel="stylesheet" href="css/app.css?v=33">
-<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=33", "./js/collect.js": "./js/collect.js?v=33", "./js/desktop.js": "./js/desktop.js?v=33", "./js/evidence.js": "./js/evidence.js?v=33", "./js/hunts.js": "./js/hunts.js?v=33", "./js/lab.js": "./js/lab.js?v=33", "./js/narrative.js": "./js/narrative.js?v=33", "./js/parse.js": "./js/parse.js?v=33", "./js/plain.js": "./js/plain.js?v=33", "./js/query.js": "./js/query.js?v=33", "./js/report.js": "./js/report.js?v=33", "./js/rules.js": "./js/rules.js?v=33", "./js/samples.js": "./js/samples.js?v=33", "./js/sigma.js": "./js/sigma.js?v=33"}}</script>
+<link rel="stylesheet" href="css/app.css?v=34">
+<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=34", "./js/collect.js": "./js/collect.js?v=34", "./js/desktop.js": "./js/desktop.js?v=34", "./js/evidence.js": "./js/evidence.js?v=34", "./js/hunts.js": "./js/hunts.js?v=34", "./js/lab.js": "./js/lab.js?v=34", "./js/narrative.js": "./js/narrative.js?v=34", "./js/parse.js": "./js/parse.js?v=34", "./js/plain.js": "./js/plain.js?v=34", "./js/query.js": "./js/query.js?v=34", "./js/report.js": "./js/report.js?v=34", "./js/route.js": "./js/route.js?v=34", "./js/rules.js": "./js/rules.js?v=34", "./js/samples.js": "./js/samples.js?v=34", "./js/sigma.js": "./js/sigma.js?v=34"}}</script>
 </head>
 <body class="simple">
 <a class="skip" href="#main">Skip to content</a>
@@ -111,6 +111,7 @@
       <div class="case-title"><input id="caseName" value="Untitled case" aria-label="Case name"><span id="caseMeta" class="muted small"></span></div>
       <div class="case-actions">
         <div class="view-toggle" role="group" aria-label="How much detail to show"><button data-view="simple" aria-pressed="true">Simple</button><button data-view="expert" aria-pressed="false">Expert</button></div>
+        <button class="ghost" id="copyLink" title="Copy a link that opens this example" hidden>Copy link</button>
         <button class="ghost" id="saveCase">Save case</button>
         <button class="secondary" id="exportBtn" aria-haspopup="dialog">Export</button>
       </div>

@@ -72,6 +72,7 @@ Signal opens in the **Simple** view. It shows the answer, what happened in order
 | **Detection lab** | Every rule (built-in, custom, Sigma) runs against all training scenarios, shown as a matrix with the harmless scenario as the false-positive column and a verdict per rule. Drafts preview their training-data hits as you type |
 | **Indicators** | Addresses, URLs, dropped files, accounts of interest, and user agents pulled from findings you haven't marked benign. Copy them or export them as a list |
 | **Exports** | Markdown case report, JSON case file (re-open it later by dropping it back in), and an indicator list. Optional **redaction** replaces every IP, account, and host with a stable pseudonym (`ip-1`, `user-2`) so a report can be shared safely. A CSV event timeline has one row per event with the findings and verdicts it supports, and defuses spreadsheet formulas, because log text is attacker-controlled. A printable report opens the print dialog, so you can save it as a PDF. Redaction applies to every format |
+| **Links to examples** | Each example has its own address, like [`#example=breach`](https://x4b4.github.io/signal-log-investigator/#example=breach), and a Copy link button. The browser's Back and Forward buttons move between the start page and the open case. Only an example's name goes in the address, never anything from your own logs |
 | **Saved cases** | Opt-in. Save a case with its verdicts and notes to this browser and resume it from the start screen |
 | **Timeline** | Click any bar in the activity histogram to filter the event table to that time slice |
 | **Tuning** | Every threshold is adjustable, rules can be switched off, and yearless syslog can be anchored to a year/UTC so it correlates with other sources. Settings persist locally |
@@ -145,6 +146,7 @@ js/sigma.js       Sigma rule compiler (YAML subset, modifiers, conditions)
 js/query.js       query language (shared by the event filter and custom rules)
 js/evidence.js    redaction and indicator extraction
 js/report.js      Markdown / JSON export
+js/route.js       links to examples and the Back button
 js/plain.js       short answer, plain-English explanations, glossary
 js/samples.js     training scenarios (synthetic; documentation and private IP ranges only)
 js/app.js         workspace UI

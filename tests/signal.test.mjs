@@ -538,3 +538,56 @@ test('scan summary says what was and was not read', () => {
   assert.equal(scanSummary([{ name: 'A', lines: 1, status: 'ok' }, { name: 'Firewall', lines: 0, status: 'denied' }]), "Read 1 line from 1 log. It couldn't read firewall.");
   assert.match(scanSummary([{ name: 'A', lines: 0, status: 'empty' }]), /nothing to read/);
 });
+
+import { exampleIn, addressFor, startRoutes } from '../js/route.js';
+/** A tiny stand-in for the browser's history. */
+function fakeWindow(hash = '') {
+  const list = [{ state: null, url: '/app/' + hash }]; let at = 0, onpop;
+  const go = n => { at += n; onpop(); };
+  return {
+    urls: () => list.map(x => x.url), go, addEventListener: (_, f) => { onpop = f; },
+    location: { pathname: '/app/', search: '', get hash() { return list[at].url.match(/#.*/)?.[0] ?? ''; } },
+    history: {
+      get state() { return list[at].state; }, back: () => go(-1),
+      pushState(state, _, url) { list.splice(++at, Infinity, { state, url }); }, replaceState(state, _, url) { list[at] = { state, url }; }
+    }
+  };
+}
+function fakePage(win) {
+  const page = { on: 'start', loaded: null, missed: false };
+  const routes = startRoutes({
+    win, ids: ['breach', 'noise'], missing: () => { page.missed = true; }, showStart: () => { page.on = 'start'; },
+    showCase: id => id === page.id && Boolean(page.on = page.loaded), openExample: id => page.open(id, id)
+  });
+  page.open = (name, example) => { page.id = routes.opened(example, page.on === 'start'); page.on = page.loaded = name; };
+  return Object.assign(page, { routes });
+}
+test('example links: only known examples open, and nothing else is in the address', () => {
+  const ids = SCENARIOS.map(s => s.id);
+  assert.equal(exampleIn('#example=breach', ids), 'breach');
+  assert.equal(exampleIn('#example=<img src=x>', ids), '');
+  for (const h of ['', '#main', '#desktop=abc']) assert.equal(exampleIn(h, ids), null);
+  assert.ok(ids.every(id => /^[a-z0-9-]+$/.test(id)), 'every id is safe in a link');
+  assert.equal(addressFor('/app/', null), '/app/');
+});
+test('Back leaves a case for the start page, and Forward brings the same case back', () => {
+  const win = fakeWindow(), page = fakePage(win); page.routes.start();
+  page.open('breach', 'breach'); assert.deepEqual(win.urls(), ['/app/', '/app/#example=breach']);
+  page.routes.back(); assert.equal(page.on, 'start');
+  win.go(1); assert.equal(page.on, 'breach');
+  page.routes.back(); page.open('my own logs', null);
+  assert.deepEqual(win.urls(), ['/app/', '/app/'], 'your own logs never change the address');
+});
+test('a shared link opens its example with the start page behind it; reloading adds nothing', () => {
+  const win = fakeWindow('#example=noise'), page = fakePage(win); page.routes.start();
+  assert.equal(page.on, 'noise'); assert.deepEqual(win.urls(), ['/app/', '/app/#example=noise']);
+  const again = fakePage(win); again.routes.start(); assert.equal(again.on, 'noise'); assert.equal(win.urls().length, 2);
+  win.history.back(); assert.equal(again.on, 'start');
+});
+test('a wrong link says so, and "Skip to content" does not close a case', () => {
+  const bad = fakeWindow('#example=nope'), page = fakePage(bad); page.routes.start();
+  assert.ok(page.missed); assert.equal(page.on, 'start'); assert.deepEqual(bad.urls(), ['/app/']);
+  const win = fakeWindow(), open = fakePage(win); open.routes.start(); open.open('breach', 'breach');
+  win.history.pushState(null, '', '/app/#main'); win.go(0); assert.equal(open.on, 'breach');
+  open.routes.back(); assert.equal(open.on, 'start');
+});
