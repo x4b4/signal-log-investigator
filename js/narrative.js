@@ -44,6 +44,8 @@ const SENTENCE = {
   'web-shell': f => `A web shell was used to run commands through the web server (${list(clip(uniq(f.evidence.map(e => String(e.fields?.path || '').split('?')[0])), 2))}).`,
   'risky-sudo': f => `${f.key} ran high-risk commands as an administrator, including ${list(clip(cmds(f), 2))}.`,
   'account-change': f => `The account ${f.key} was created or given more rights${users(f).filter(u => u !== f.key).length ? ` by ${list(users(f).filter(u => u !== f.key))}` : ''}, a way back in later.`,
+  'ssh-key-added': f => `${users(f).length ? list(users(f)) : 'Someone'} added an SSH key to ${f.key}. Whoever holds it can log in without a password.`,
+  'ssh-key-used': f => `Someone used a newly added key to log in to ${f.key} from ${list(clip(f.srcs))}.`,
   'mfa-registered': f => `A new MFA device was registered for ${f.key}, which lets whoever added it pass future sign-in checks.`,
   'sensitive-data': f => `${f.key} opened or downloaded sensitive data.`,
   lateral: f => `Using ${f.key}, the attacker moved across the network: ${f.summary.replace(/\.$/, '')}.`,
@@ -83,7 +85,7 @@ export function narrate(story) {
     const s = SENTENCE[f.rule.id]?.(f) ?? `${f.title}. ${f.summary}`;
     out.push({ text: `${when(stepTime(f), multiDay)}: ${s}`, ids: [f.id] });
   }
-  for (const h of story.handoffs || []) out.push({ text: `Signal followed the attacker from ${story.src} to ${h.to} because both used the account ${h.via}.`, ids: [] });
+  for (const h of story.handoffs || []) out.push({ text: `Signal followed the attacker from ${story.src} to ${h.to} ${h.kind === 'key' ? `because the key added to ${h.via} was used from there` : `because both used the account ${h.via}`}.`, ids: [] });
   const seen = stagesSeen(story);
   const missing = ['Persistence', 'Defense Evasion', 'Command and Control', 'Exfiltration'].filter(t => !seen.has(t) && TACTIC_ORDER.indexOf(t) > TACTIC_ORDER.indexOf(story.stages[0]));
   if (missing.length) out.push({ text: `No sign of ${list(missing, 'or')} was found in these logs. That is not proof there was none: check sources these logs don't cover.`, ids: [], caveat: true });
@@ -106,9 +108,10 @@ export function responsePlan(story) {
     const ids = fs.filter(f => f.key === src || f.evidence.some(e => e.src === src)).map(f => f.id);
     add('contain', isPrivate(src) ? `Find and isolate the internal machine at ${src}: the attacker worked from it.` : fs.filter(f => ids.includes(f.id)).every(f => f.evidence.every(e => e.fields?.service === 'microsoft365')) ? `Block ${src} in Microsoft Entra Conditional Access.` : fs.filter(f => ids.includes(f.id)).every(f => f.evidence.every(e => e.fields?.service === 'okta')) ? `Block ${src} with an Okta network zone.` : `Block ${src} at the firewall or web application firewall.`, ids, isPrivate(src) ? null : ['block', src]);
   }
+  for (const f of by('ssh-key-added')) add(by('ssh-key-used').some(u => u.key === f.key) ? 'contain' : 'eradicate', `Remove the SSH key added to ${f.key}. Changing the password doesn't stop it.`, [f.id], ['keys', f.key]);
   for (const f of by('credential-dump')) add('contain', f.evidence.some(dumpsDomain) ? 'Treat every company password as stolen. Plan to reset them all, and the krbtgt account twice.' : `Reset the password of everyone who has signed in to ${hosts(f).length ? list(hosts(f)) : 'this computer'}.`, [f.id]);
   for (const f of by('kerberoast')) add('contain', `Give ${list(clip(services(f), 6))} long, random new passwords.`, [f.id]);
-  const accounts = uniq([...by('success-after-fail').map(f => f.evidence.at(-1).user), ...by('mfa-prompts').map(f => f.key), ...by('lateral').map(f => f.key), ...by('cloud-enum').map(f => f.key), ...by('k8s-exec').map(f => f.key), ...by('mfa-registered').map(f => f.key), ...by('kerberoast').map(f => f.key), ...by('credential-dump').map(f => f.key), ...by('mail-forward').map(f => f.key), ...by('mail-hide').map(f => f.key), ...story.handoffs?.map(h => h.via) || []]);
+  const accounts = uniq([...by('success-after-fail').map(f => f.evidence.at(-1).user), ...by('mfa-prompts').map(f => f.key), ...by('lateral').map(f => f.key), ...by('cloud-enum').map(f => f.key), ...by('k8s-exec').map(f => f.key), ...by('mfa-registered').map(f => f.key), ...by('kerberoast').map(f => f.key), ...by('credential-dump').map(f => f.key), ...by('mail-forward').map(f => f.key), ...by('mail-hide').map(f => f.key), ...story.handoffs?.filter(h => h.kind !== 'key').map(h => h.via) || []]);
   for (const u of accounts) add('contain', `Reset the password and sessions for ${u}, and anywhere else that password is used.`, fs.filter(f => f.key === u || users(f).includes(u)).map(f => f.id), ['reset', u]);
   for (const f of by('account-change')) add('eradicate', `Disable or remove the account ${f.key} unless it was a planned change.`, [f.id], ['disable', f.key]);
   for (const f of by('mfa-registered')) add('eradicate', `Remove the MFA device added for ${f.key} and confirm with the owner which devices are theirs.`, [f.id]);

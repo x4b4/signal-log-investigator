@@ -47,6 +47,7 @@ const COMMANDS = {
   },
   mailrules: { 'Microsoft 365': user => `Get-InboxRule -Mailbox ${user} | Format-List Name,Enabled,ForwardTo,RedirectTo,MoveToFolder,DeleteMessage\nSet-Mailbox ${user} -ForwardingAddress $null -ForwardingSmtpAddress $null` },
   cron: { Linux: user => `sudo crontab -l -u ${user}` },
+  keys: { Linux: user => `sudo cat ~${user}/.ssh/authorized_keys` },
   audit: { Linux: () => 'sudo auditctl -e 1' },
   task: { Windows: name => `Unregister-ScheduledTask -TaskName ${name}` },
   defender: { Windows: () => 'Set-MpPreference -DisableRealtimeMonitoring $false\nStart-MpScan -ScanType FullScan' }

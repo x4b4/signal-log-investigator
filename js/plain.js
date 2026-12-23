@@ -31,6 +31,8 @@ export const MEANING = {
   'risky-sudo': ['Someone ran commands with full admin rights that attackers also like to use.', 'Admin rights can change anything on the computer, so check that the owner of the account meant to do this.'],
   'priv-denied': ['An account tried to use admin rights it doesn\'t have, and was refused.', 'It\'s often a mistake. It\'s more worrying if the account belongs to a program, not a person.'],
   'account-change': ['An account was created, or an account was given more power.', 'Attackers add accounts so they can come back even after the first password is changed.'],
+  'ssh-key-added': ['A new key was added to this account, and it opens the account without a password.', 'It\'s normal for a new computer. Attackers add their own so they can come back after the password is changed.'],
+  'ssh-key-used': ['Someone logged in with a key soon after it was added, from an address that was new to this account.', 'If nobody knows this address, an attacker is using the key to come back.'],
   'new-source': ['This account logged in from somewhere it hadn\'t used before in these logs.', 'It could be travel or a new network. It could also be someone else with the password.'],
   'off-hours': ['Admin work happened outside normal working hours.', 'This alone isn\'t proof of anything, but attackers like working when nobody is watching.'],
   'baseline-login': ['This login doesn\'t match anything in your known-good logs.', 'It\'s new for this account, so it\'s worth asking the owner about.'],
