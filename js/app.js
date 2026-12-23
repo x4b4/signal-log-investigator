@@ -4,7 +4,7 @@ import { SCENARIOS } from './samples.js';
 import { toMarkdown, toJSON, download, toHTML, toCSV, findingEvidenceText } from './report.js';
 import { HUNTS } from './hunts.js';
 import { labData, labRow, labVerdict } from './lab.js';
-import { compile, pageEvents, pageForLine, filterBlindSpots, filterFindings, stepFinding } from './query.js';
+import { compile, pageEvents, pageForLine, filterBlindSpots, filterFindings, stepFinding, filterEvidenceEvents } from './query.js';
 import { narrate, responsePlan, PHASES, attackSteps } from './narrative.js';
 import { compileSigma, toSigma } from './sigma.js';
 import { STAGES, URGENCY, GLOSSARY, QUICK_FILTERS, meaning, describeEvent, shortAnswer } from './plain.js';
@@ -23,7 +23,7 @@ const SETTINGS_KEY = 'signal.settings.v1';
 const state = {
   cfg: { ...DEFAULTS }, enabled: {}, anchorYear: null,
   events: [], unparsed: [], lines: [], findings: [], storylines: [],
-  verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, eventPage: 0, blindPage: 0, blindQuery: '', findingFilter: 'all', custom: [], caseId: null
+  verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, evidenceFinding: null, eventPage: 0, blindPage: 0, blindQuery: '', findingFilter: 'all', custom: [], caseId: null
 };
 
 // ---------- simple / expert view ----------
@@ -164,7 +164,7 @@ function analyze({ keepView = false, stay = false, link = false } = {}) {
   state.storylines = buildStorylines(state.findings, events, state.cfg);
   state.near = nearMisses(events, { ...state.cfg, baseline: null }, enabledNow(), state.findings);
   state.ms = performance.now() - t0;
-  if (!keepView) { state.triage = { seen: {}, saved: false, near: false }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); state.query = ''; state.timeRange = null; state.eventPage = 0; state.blindPage = 0; state.blindQuery = ''; state.findingFilter = 'all'; $('query').value = ''; }
+  if (!keepView) { state.triage = { seen: {}, saved: false, near: false }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); state.query = ''; state.timeRange = null; state.evidenceFinding = null; state.eventPage = 0; state.blindPage = 0; state.blindQuery = ''; state.findingFilter = 'all'; $('query').value = ''; }
   if (!keepView || !$('intake').hidden) {
     if (!$('intake').hidden) startScroll = scrollY;
     state.linked = link ? state.scenario.id : null; state.routeId = routes.opened(state.linked, !$('intake').hidden);
@@ -411,8 +411,8 @@ function openFinding(id) {
       <p><a href="https://attack.mitre.org/techniques/${f.rule.attack.id.replace('.', '/')}/" target="_blank" rel="noopener">${esc(f.rule.attack.id)} · ${esc(f.rule.attack.name)}</a> <span class="muted">(${esc(f.rule.attack.tactic)})</span></p>
     </div>${simple ? '</details>' : ''}
     <h3>Evidence <span class="muted small">${f.evidence.length} line${f.evidence.length === 1 ? '' : 's'}${f.first !== Infinity && f.last > f.first ? ' over ' + fmtSpan(f.last - f.first) : ''}</span></h3>
-    ${f.evidence.length ? '<div class="row"><button class="secondary small" id="downloadFindingEvidence" aria-describedby="findingEvidenceHint">Save raw evidence (.txt)</button><span class="muted small" id="findingEvidenceHint">Original log lines may contain private details.</span></div>' : ''}
-    <div class="evidence">${f.evidence.slice(0, 40).map(e => `<div class="ev"><button class="link ln" data-line="${e.n}">L${e.n}</button><code>${highlight(e.raw, f)}</code></div>`).join('')}${f.evidence.length > 40 ? `<p class="muted small">+${f.evidence.length - 40} more lines; save raw evidence to see them all.</p>` : ''}</div>
+    ${f.evidence.length ? '<div class="row"><button class="secondary small" id="showFindingEvidence">View evidence in Events</button><button class="secondary small" id="downloadFindingEvidence" aria-describedby="findingEvidenceHint">Save raw evidence (.txt)</button><span class="muted small" id="findingEvidenceHint">Original log lines may contain private details.</span></div>' : ''}
+    <div class="evidence">${f.evidence.slice(0, 40).map(e => `<div class="ev"><button class="link ln" data-line="${e.n}">L${e.n}</button><code>${highlight(e.raw, f)}</code></div>`).join('')}${f.evidence.length > 40 ? `<p class="muted small">+${f.evidence.length - 40} more lines; view in Events or save the file.</p>` : ''}</div>
     <div class="grid-2 tight">
       <div><h3>${simple ? 'It could be harmless if…' : 'Could be benign if…'}</h3><ul>${f.rule.benign.map(b => `<li>${esc(b)}</li>`).join('')}</ul></div>
       <div><h3>${simple ? 'What to check' : 'Next steps'}</h3><ul>${f.rule.next.map(b => `<li>${esc(b)}</li>`).join('')}</ul></div>
@@ -427,6 +427,8 @@ function openFinding(id) {
     <label class="small" for="fnote">Reasoning</label>
     <textarea id="fnote" class="notes" placeholder="What did you check? Why do you think so?">${esc(state.notes[id] || '')}</textarea>`;
   $('fnote').oninput = e => { state.notes[id] = e.target.value; };
+  const viewEvidence = $('showFindingEvidence');
+  if (viewEvidence) viewEvidence.onclick = () => showFindingEvents(id);
   const saveEvidence = $('downloadFindingEvidence');
   if (saveEvidence) saveEvidence.onclick = () => download(`signal-finding-${state.findings.indexOf(f) + 1}-evidence.txt`, findingEvidenceText(f), 'text/plain;charset=utf-8');
   showDrawer();
@@ -484,20 +486,25 @@ function pivots(f) {
 // ---------- events ----------
 function renderEvents() {
   const q = compile(state.query); const tr = state.timeRange;
+  const finding = state.findings.find(f => f.id === state.evidenceFinding);
+  if (!finding) state.evidenceFinding = null;
+  const scoped = finding ? filterEvidenceEvents(state.events, finding) : state.events;
   const match = e => q(e) && (!tr || (e.time && e.time.clock === tr.clock && e.time.time >= tr.from && e.time.time < tr.to));
   $('queryHint').innerHTML = (q.unknownFields.length ? `Unknown field${q.unknownFields.length > 1 ? 's' : ''}: ${esc(q.unknownFields.join(', '))} (matched as text). ` : '')
-    + (tr ? `<span class="chip">Time ${new Date(tr.from).toISOString().slice(11, 19)}–${new Date(tr.to).toISOString().slice(11, 19)} <button class="link" id="clearTime" aria-label="Clear time filter">✕</button></span>` : '');
+    + (tr ? `<span class="chip">Time ${new Date(tr.from).toISOString().slice(11, 19)}–${new Date(tr.to).toISOString().slice(11, 19)} <button class="link" id="clearTime" aria-label="Clear time filter">✕</button></span>` : '')
+    + (finding ? `<span class="chip" title="${esc(finding.title)}">Finding evidence · ${scoped.length.toLocaleString()} lines <button class="link" id="clearFindingEvidence" aria-label="Clear finding evidence filter">✕</button></span>` : '');
+  if (finding) $('clearFindingEvidence').onclick = () => { state.evidenceFinding = null; state.eventPage = 0; renderEvents(); resetTableScroll(); $('tab-events').focus({ preventScroll: true }); };
   if (tr) $('clearTime').onclick = () => { state.timeRange = null; state.eventPage = 0; renderEvents(); $('query').focus(); };
   const flagged = new Map(); for (const f of state.findings) for (const e of f.evidence) if (!flagged.has(e.n) || flagged.get(e.n).severity < f.severity) flagged.set(e.n, f);
-  const rows = state.events.filter(match);
+  const rows = scoped.filter(match);
   const page = pageEvents(rows, state.eventPage);
   state.eventPage = page.index;
   $('eventPager').hidden = page.count < 2;
   $('eventPrev').disabled = page.index === 0;
   $('eventNext').disabled = page.index + 1 >= page.count;
   $('eventPageStatus').textContent = rows.length ? `Showing ${(page.start + 1).toLocaleString()}–${page.end.toLocaleString()} of ${rows.length.toLocaleString()} matches · Page ${page.index + 1} of ${page.count}` : 'No matches';
-  $('quickFilters').innerHTML = [['Everything', ''], ...QUICK_FILTERS].map(([label, fq]) => [label, fq, fq ? state.events.filter(compile(fq)).length : state.events.length]).filter(x => x[2]).map(([label, fq, c]) => `<button class="chip quick" data-filter-q="${esc(fq)}" aria-pressed="${state.query === fq && !tr}">${label} <b>${c.toLocaleString()}</b></button>`).join('');
-  $('queryCount').textContent = `${rows.length.toLocaleString()} of ${state.events.length.toLocaleString()}`;
+  $('quickFilters').innerHTML = [[finding ? 'All evidence' : 'Everything', ''], ...QUICK_FILTERS].map(([label, fq]) => [label, fq, fq ? scoped.filter(compile(fq)).length : scoped.length]).filter(x => x[2]).map(([label, fq, c]) => `<button class="chip quick" data-filter-q="${esc(fq)}" aria-pressed="${state.query === fq && !tr}">${label} <b>${c.toLocaleString()}</b></button>`).join('');
+  $('queryCount').textContent = `${rows.length.toLocaleString()} of ${scoped.length.toLocaleString()}`;
   const detail = e => e.fields?.path ? `${e.fields.method || ''} ${e.fields.path} → ${e.fields.status}` : e.fields?.command ? e.fields.command : e.fields?.dport ? `port ${e.fields.dport}/${e.fields.proto || ''}` : e.fields?.group ? `group ${e.fields.group}` : e.fields?.eventId ? `event ${e.fields.eventId}` : '';
   $('eventRows').innerHTML = page.rows.map(e => { const f = flagged.get(e.n); return `<tr id="row-${e.n}" class="${f ? 'flag sev-row-' + f.severity : ''}">
     <td><button class="link" data-inspect="${e.n}" title="How Signal read this line">${e.n}</button></td><td class="mono">${fmtTime(e)}</td><td>${f ? `<button class="link" data-finding="${esc(f.id)}" title="${esc(f.title)}">●</button> ` : ''}${esc(e.type)}</td>
@@ -512,13 +519,18 @@ function moveEventPage(delta) {
 $('eventPrev').onclick = () => moveEventPage(-1);
 $('eventNext').onclick = () => moveEventPage(1);
 let qTimer; $('query').addEventListener('input', e => { clearTimeout(qTimer); qTimer = setTimeout(() => { state.query = e.target.value; state.eventPage = 0; renderEvents(); resetTableScroll(); }, 120); });
-function filterEvents(q) { clearTimeout(qTimer); state.query = q; state.eventPage = 0; $('query').value = q; selectTab('events'); renderEvents(); resetTableScroll(); }
+function filterEvents(q, keepEvidence = false) { clearTimeout(qTimer); if (!keepEvidence) state.evidenceFinding = null; state.query = q; state.eventPage = 0; $('query').value = q; selectTab('events'); renderEvents(); resetTableScroll(); }
+function showFindingEvents(id) {
+  closeDrawer(); clearTimeout(qTimer); state.evidenceFinding = id;
+  state.query = ''; state.timeRange = null; state.eventPage = 0; $('query').value = '';
+  selectTab('events'); renderEvents(); resetTableScroll(); $('tab-events').focus({ preventScroll: true });
+}
 function jumpToLine(n) {
   // Evidence is a physical log line, not its filtered-table index. Bring it
   // into view even if it was past the first page or outside a time slice.
   const page = pageForLine(state.events, n);
   if (page === null) { if (state.lines.some(l => l.n === n)) inspectLine(n); return; }
-  clearTimeout(qTimer); state.query = ''; state.timeRange = null; state.eventPage = page; $('query').value = '';
+  clearTimeout(qTimer); state.query = ''; state.timeRange = null; state.evidenceFinding = null; state.eventPage = page; $('query').value = '';
   selectTab('events'); renderEvents(); resetTableScroll();
   requestAnimationFrame(() => {
     const r = $('row-' + n); if (!r) return;
@@ -745,7 +757,7 @@ document.addEventListener('click', e => {
   const vb = e.target.closest('[data-view]'); if (vb) { setView(vb.dataset.view); return; }
   if (e.target.id === 'copyIoc') { navigator.clipboard?.writeText(iocText(indicators())).then(() => flash(e.target, 'Copied ✓'), () => alert('Clipboard unavailable. Use Export → Indicator list.')); return; }
   const bin = e.target.closest('[data-bin]');
-  if (bin && state.hist) { const i = Number(bin.dataset.bin); state.timeRange = { from: state.hist.min + i * state.hist.step, to: state.hist.min + (i + 1) * state.hist.step + 1, clock: state.hist.clock }; clearTimeout(qTimer); state.query = ''; state.eventPage = 0; $('query').value = ''; selectTab('events'); renderEvents(); resetTableScroll(); return; }
+  if (bin && state.hist) { const i = Number(bin.dataset.bin); state.timeRange = { from: state.hist.min + i * state.hist.step, to: state.hist.min + (i + 1) * state.hist.step + 1, clock: state.hist.clock }; clearTimeout(qTimer); state.query = ''; state.evidenceFinding = null; state.eventPage = 0; $('query').value = ''; selectTab('events'); renderEvents(); resetTableScroll(); return; }
   const t = e.target.closest('[data-to-sigma],[data-finding],[data-entity],[data-line],[data-raw],[data-verdict],[data-filter],[data-filter-q],[data-inspect],[data-relax],[data-tab]'); if (!t) return;
   if (t.dataset.toSigma) { showSigma(state.custom.find(d => d.id === t.dataset.toSigma)); return; }
   if (t.dataset.tab) { selectTab(t.dataset.tab); $('tab-' + t.dataset.tab).focus(); if (t.dataset.tab === 'findings') document.querySelector('details.near')?.scrollIntoView({ block: 'start' }); return; }
@@ -755,7 +767,7 @@ document.addEventListener('click', e => {
   else if (t.dataset.entity) openEntity(t.dataset.entity);
   else if (t.dataset.line || t.dataset.raw) { closeDrawer(); jumpToLine(Number(t.dataset.line || t.dataset.raw)); }
   else if (t.dataset.verdict !== undefined) setVerdict(t.dataset.verdict);
-  else if (t.dataset.filterQ !== undefined) { closeDrawer(); filterEvents(t.dataset.filterQ); }
+  else if (t.dataset.filterQ !== undefined) { closeDrawer(); filterEvents(t.dataset.filterQ, Boolean(t.closest('#quickFilters'))); }
   else if (t.dataset.filter) { closeDrawer(); filterEvents(t.dataset.filter.replace(/^(\w+):(.*)$/, (_, k, v) => `${k}:"${v}"`)); }
 });
 

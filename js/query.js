@@ -46,6 +46,13 @@ export function pageForLine(rows, n) {
   return i < 0 ? null : Math.floor(i / EVENTS_PER_PAGE);
 }
 
+// A finding is an exact set of physical log line numbers, never a substring
+// query. Keep original event order, and never pull unrelated rows into proof.
+export function filterEvidenceEvents(events, finding) {
+  const lines = new Set(finding.evidence.map(e => e.n));
+  return events.filter(e => lines.has(e.n));
+}
+
 // Unparsed lines have no normalized fields. Only literal raw text or an exact
 // physical line number is searched, not the parsed event query language.
 export function filterBlindSpots(lines, query = '') {
