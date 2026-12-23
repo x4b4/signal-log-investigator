@@ -570,7 +570,7 @@ test('scan summary says what was and was not read', () => {
   assert.match(scanSummary([{ name: 'A', lines: 0, status: 'empty' }]), /nothing to read/);
 });
 
-import { exampleIn, addressFor, startRoutes } from '../js/route.js';
+import { exampleIn, replayIn, addressFor, startRoutes } from '../js/route.js';
 /** A tiny stand-in for the browser's history. */
 function fakeWindow(hash = '') {
   const list = [{ state: null, url: '/app/' + hash }]; let at = 0, onpop;
@@ -588,7 +588,7 @@ function fakePage(win) {
   const page = { on: 'start', loaded: null, missed: false };
   const routes = startRoutes({
     win, ids: ['breach', 'noise'], missing: () => { page.missed = true; }, showStart: () => { page.on = 'start'; },
-    showCase: id => id === page.id && Boolean(page.on = page.loaded), openExample: id => page.open(id, id)
+    showCase: id => id === page.id && Boolean(page.on = page.loaded), openExample: (id, step) => { page.open(id, id); page.step = step; }
   });
   page.open = (name, example) => { page.id = routes.opened(example, page.on === 'start'); page.on = page.loaded = name; };
   return Object.assign(page, { routes });
@@ -600,6 +600,26 @@ test('example links: only known examples open, and nothing else is in the addres
   for (const h of ['', '#main', '#desktop=abc']) assert.equal(exampleIn(h, ids), null);
   assert.ok(ids.every(id => /^[a-z0-9-]+$/.test(id)), 'every id is safe in a link');
   assert.equal(addressFor('/app/', null), '/app/');
+});
+test('replay links: every step of every example has a link that leads back to it', () => {
+  const all = SCENARIOS.map(s => s.id); let steps = 0;
+  for (const s of SCENARIOS) for (const story of analyze(s.text).storylines) for (const f of replayFrames(story)) {
+    const link = addressFor('/app/', s.id, f.id).slice('/app/'.length); steps++;
+    assert.equal(exampleIn(link, all), s.id); assert.equal(replayIn(link), f.id);
+    assert.match(link, /^#example=[a-z0-9]+&replay=[\w.:%-]+$/, 'nothing that breaks when pasted in a message');
+  }
+  assert.ok(steps > 30);
+  assert.equal(replayIn('#example=breach&replay'), '', 'plays it all'); assert.equal(replayIn('#example=breach&replay='), '');
+  for (const h of ['', '#example=breach', '#example=breach&replays', '#replay', '#example=breach&replay=%E0%A4']) assert.equal(replayIn(h), null, h);
+  assert.equal(exampleIn('#example=nope&replay', all), '');
+  assert.equal(addressFor('/app/', null, 'spray:1.2.3.4'), '/app/', 'your own logs never get a link');
+});
+test('a replay link opens its step once: Back leaves, and reloading does not replay it', () => {
+  const win = fakeWindow('#example=breach&replay=spray:203.0.113.42'), page = fakePage(win); page.routes.start();
+  assert.equal(page.on, 'breach'); assert.equal(page.step, 'spray:203.0.113.42');
+  assert.deepEqual(win.urls(), ['/app/', '/app/#example=breach']);
+  const again = fakePage(win); again.routes.start(); assert.equal(again.on, 'breach'); assert.equal(again.step, null);
+  win.history.back(); assert.equal(again.on, 'start');
 });
 test('Back leaves a case for the start page, and Forward brings the same case back', () => {
   const win = fakeWindow(), page = fakePage(win); page.routes.start();

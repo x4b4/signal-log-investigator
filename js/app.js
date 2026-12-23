@@ -140,8 +140,10 @@ renderPractice();
 $('scenarioList').addEventListener('click', e => {
   const b = e.target.closest('[data-scenario]'); if (b) openExample(b.dataset.scenario);
 });
-function openExample(id) {
+function openExample(id, step = null) {
+  replay.close();
   const s = SCENARIOS.find(x => x.id === id); logs.value = s.text; $('baselineLogs').value = s.baseline || ''; updateBaselineCount(); updateCount(); state.scenario = s; state.own = state.desk = false; intakeNote(''); $('caseName').value = s.title; analyze({ link: true });
+  if (step !== null) openReplay(step);
 }
 
 // ---------- analysis ----------
@@ -180,7 +182,7 @@ const routes = startRoutes({
   ids: SCENARIOS.map(s => s.id), openExample,
   showStart() {
     if ($('workspace').hidden) return;
-    closeDrawer(); renderPractice(); $('workspace').hidden = true; $('intake').hidden = false; window.scrollTo({ top: startScroll, behavior: 'instant' });
+    replay.close(); closeDrawer(); renderPractice(); $('workspace').hidden = true; $('intake').hidden = false; window.scrollTo({ top: startScroll, behavior: 'instant' });
     (document.querySelector(`[data-scenario="${state.linked}"]`) ?? logs).focus({ preventScroll: true });
   },
   showCase(id) {
@@ -191,10 +193,11 @@ const routes = startRoutes({
   missing() { intakeNote('That link is for an example that doesn\'t exist. Pick one from the list below.'); }
 });
 $('backBtn').onclick = () => routes.back();
-$('copyLink').onclick = async e => {
-  const link = location.origin + addressFor(location.pathname, state.linked);
-  try { await navigator.clipboard.writeText(link); flash(e.target, 'Copied ✓'); } catch { prompt('Copy this link:', link); }
-};
+async function copyLink(button, step) {
+  const link = location.origin + addressFor(location.pathname, state.linked, step);
+  try { await navigator.clipboard.writeText(link); flash(button, 'Copied ✓'); } catch { prompt('Copy this link:', link); }
+}
+$('copyLink').onclick = e => copyLink(e.target);
 
 function renderAll() {
   const { events, findings, lines, unparsed } = state;
@@ -240,8 +243,15 @@ const replayBtn = (s, si) => attackSteps(s).length > 1 ? `<button class="seconda
 let replayed = 0;
 const replay = startReplay({
   dialog: $('replay'), esc, code, line: (e, id) => highlight(e.raw, state.findings.find(f => f.id === id)), onProof: openFinding,
-  onPlan: () => { const p = $('plan-' + replayed); if (!p) return; if (p.tagName === 'DETAILS') p.open = true; p.scrollIntoView({ block: 'start' }); (p.querySelector('summary') || p).focus({ preventScroll: true }); }
+  onPlan: () => { const p = $('plan-' + replayed); if (!p) return; if (p.tagName === 'DETAILS') p.open = true; p.scrollIntoView({ block: 'start' }); (p.querySelector('summary') || p).focus({ preventScroll: true }); },
+  canShare: id => Boolean(state.linked) && !deskKey && !id.startsWith('custom-'), // your own rules aren't in anyone else's copy
+  onShare: (id, button) => copyLink(button, id)
 });
+/** For links: the whole replay, or the step for one finding. A step that isn't there just leaves the case open. */
+function openReplay(id) {
+  const i = id ? state.storylines.findIndex(s => attackSteps(s).some(f => f.id === id)) : 0;
+  if (state.storylines[i]) { replayed = i; replay.open(state.storylines[i], id); }
+}
 function renderSimpleOverview() {
   const { findings, storylines } = state;
   const proof = ids => ids.length ? `<button class="link proof" data-finding="${esc(ids[0])}">See the proof</button>` : '';

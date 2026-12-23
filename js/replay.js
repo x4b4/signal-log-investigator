@@ -29,8 +29,9 @@ export function replayFrames(story) {
 /** Long enough to read the sentence and glance at the lines. */
 export const holdFor = frame => Math.min(11000, 4500 + frame.text.length * 35);
 
-/** Runs the replay window. `line(event, id)` draws a log line, `onProof(id)` and `onPlan()` leave the replay. */
-export function startReplay({ dialog, esc, code, line, onProof, onPlan }) {
+/** Runs the replay window. `line(event, id)` draws a log line, `onProof(id)` and `onPlan()` leave the replay.
+ *  `canShare(id)` says if a step has a link, and `onShare(id, button)` copies it. */
+export function startReplay({ dialog, esc, code, line, onProof, onPlan, canShare, onShare }) {
   const el = name => dialog.querySelector(`[data-r=${name}]`);
   let frames = [], at = 0, playing = false, timer = 0;
   const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -46,6 +47,7 @@ export function startReplay({ dialog, esc, code, line, onProof, onPlan }) {
       <p class="replay-text">${code(f.text)}</p>
       <h3>${f.count === 1 ? 'The log line behind this' : `The ${f.count} log lines behind this`}</h3>
       <div class="evidence">${lines(f.head)}${f.hidden ? `<p class="muted small replay-more">${f.hidden} more line${f.hidden === 1 ? '' : 's'} in between</p>` : ''}${lines(f.tail)}</div></div>`;
+    el('share').hidden = !canShare(f.id);
     el('back').disabled = at === 0;
     el('next').hidden = last; el('plan').hidden = !last;
     el('play').textContent = playing ? 'Pause' : last ? 'Play again' : 'Play';
@@ -66,6 +68,7 @@ export function startReplay({ dialog, esc, code, line, onProof, onPlan }) {
     else if (b.dataset.r === 'back') go(at - 1);
     else if (b.dataset.r === 'next') go(at + 1);
     else if (b.dataset.r === 'close') dialog.close();
+    else if (b.dataset.r === 'share') { go(at); onShare(frames[at].id, b); el('body').focus(); } // stop here, so the link matches the screen; the button switches off for a moment, so move the keyboard
     else if (b.dataset.r === 'proof') { const id = frames[at].id; dialog.close(); onProof(id); }
     else if (b.dataset.r === 'plan') { dialog.close(); onPlan(); }
   });
@@ -76,5 +79,12 @@ export function startReplay({ dialog, esc, code, line, onProof, onPlan }) {
     else if (e.key === ' ' && !e.target.closest('button')) { e.preventDefault(); toggle(); }
   });
   dialog.addEventListener('close', () => { playing = false; clearTimeout(timer); });
-  return { open(story) { frames = replayFrames(story); if (!frames.length) return; at = 0; playing = !calm() && frames.length > 1; draw(); dialog.showModal(); el('play').focus(); schedule(); } };
+  return {
+    /** Plays from the start, or waits on the step for finding `id`. */
+    open(story, id) {
+      const list = replayFrames(story), start = id ? list.findIndex(f => f.id === id) : 0; if (!list[start]) return;
+      frames = list; at = start; playing = !id && !calm() && frames.length > 1; draw(); if (!dialog.open) dialog.showModal(); el('play').focus(); schedule();
+    },
+    close() { if (dialog.open) dialog.close(); }
+  };
 }
