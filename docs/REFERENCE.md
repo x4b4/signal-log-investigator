@@ -17,19 +17,19 @@ Everything Signal reads, detects and exports. New here? Start with the [README](
 
 ### Files
 
-Drop in several files at once, including compressed ones such as `auth.log.2.gz`, which are unpacked in your browser. AWS CloudTrail files work as downloaded (`{"Records":[…]}`, compressed or not), and so do Microsoft 365 audit CSVs and lists of JSON events. A file that's too big once unpacked, damaged, or really several files in one is skipped, and Signal names it
+Drop in several files at once, including compressed ones such as `auth.log.2.gz`, which are unpacked in your browser. AWS CloudTrail files work as downloaded (`{"Records":[…]}`, compressed or not), and so do Microsoft 365 audit CSVs and lists of JSON events. A file that's too big once unpacked, damaged, or really several files in one is skipped, and Signal names it.
 
 ### Baselines
 
-Paste logs from a period you trust. Three rules then flag logins (account + source), privileged programs, and outbound destinations that never appear in them. Coverage says what the baseline contains. Two scenarios ship with one
+Paste logs from a period you trust. Three rules then flag logins (account + source), privileged programs, and outbound destinations that never appear in them. Coverage says what the baseline contains. Two scenarios ship with one.
 
 ### Blind spots
 
-Search all unread lines by literal text or exact physical line number (`line:123`), page through them, and click any line to confirm why it was not evaluated. No unread lines are treated as findings automatically
+Search all unread lines by literal text or exact physical line number (`line:123`), page through them, and click any line to confirm why it was not evaluated. No unread lines are treated as findings automatically.
 
 ### Context
 
-Private, loopback, CGNAT, and documentation ranges are recognized, and confidence is lowered automatically for internal sources
+Private, loopback, CGNAT, and documentation ranges are recognized, and confidence is lowered automatically for internal sources.
 
 ## Finding attacks
 
@@ -50,69 +50,69 @@ Every ATT&CK tactic in the matrix has at least one rule.
 
 ### Correlation
 
-Per-source storylines across ATT&CK tactics. Post-compromise activity on the same host is linked to the login that preceded it, and Signal says why it linked it
+Per-source storylines across ATT&CK tactics. Post-compromise activity on the same host is linked to the login that preceded it, and Signal says why it linked it.
 
 ### Identity hand-off
 
-When an account created from one source is later used from another, both sources join one storyline, with a note saying which account carried it across
+When an account created from one source is later used from another, both sources join one storyline, with a note saying which account carried it across.
 
 ### Web foothold
 
-After an exploit request that succeeded, findings for a web service account (`www-data`, `jenkins`, `tomcat`…) shortly afterwards join the exploiting source's storyline, with a note saying why
+After an exploit request that succeeded, findings for a web service account (`www-data`, `jenkins`, `tomcat`…) shortly afterwards join the exploiting source's storyline, with a note saying why.
 
 ### Account pivot
 
-When an account whose password was guessed from outside is then used from an internal address, both sources become one storyline. Findings on the hosts it hopped to join as well
+When an account whose password was guessed from outside is then used from an internal address, both sources become one storyline. Findings on the hosts it hopped to join as well.
 
 ### Near misses
 
-Signal reruns the threshold rules one notch lower and lists what would have fired, naming the exact threshold responsible. One click lowers it. In the stolen-credentials scenario this is how you notice the attacker's two failed logins before success
+Signal reruns the threshold rules one notch lower and lists what would have fired, naming the exact threshold responsible. One click lowers it. In the stolen-credentials scenario this is how you notice the attacker's two failed logins before success.
 
 ### Hunt
 
-Eight guided hunts for when no rule fired: rare user agents, accounts used from many places, sources touching many accounts, rare privileged programs, downloads from a shell, beaconing (timer-like outbound connections, scored by how regular the gaps are), rare cloud API calls, and hosts that went quiet. Each states its hypothesis, method, and innocent explanations, and every result links to its events
+Eight guided hunts for when no rule fired: rare user agents, accounts used from many places, sources touching many accounts, rare privileged programs, downloads from a shell, beaconing (timer-like outbound connections, scored by how regular the gaps are), rare cloud API calls, and hosts that went quiet. Each states its hypothesis, method, and innocent explanations, and every result links to its events.
 
 ### ATT&CK coverage
 
-A matrix of every technique the active rules (built-in, custom, Sigma) can detect, grouped by tactic. Techniques that fired are highlighted, and tactics with no rule are named as gaps
+A matrix of every technique the active rules (built-in, custom, Sigma) can detect, grouped by tactic. Techniques that fired are highlighted, and tactics with no rule are named as gaps.
 
 ### Tuning
 
-Every threshold is adjustable, rules can be switched off, and yearless syslog can be anchored to a year/UTC so it correlates with other sources. Settings persist locally
+Every threshold is adjustable, rules can be switched off, and yearless syslog can be anchored to a year/UTC so it correlates with other sources. Settings persist locally.
 
 ## Investigating
 
 ### Workspace
 
-Overview (storylines, activity histogram, top findings, case notes), Findings by severity and review status, Events table with a query language, Sources, accounts and hosts ranked by risk, with linked entities and exact event filters (timelines keep UTC, unzoned, yearless and untimed logs separate), Coverage
+Overview (storylines, activity histogram, top findings, case notes), Findings by severity and review status, Events table with a query language, Sources, accounts and hosts ranked by risk, with linked entities and exact event filters (timelines keep UTC, unzoned, yearless and untimed logs separate), Coverage.
 
 ### Pivots
 
-Every finding answers the questions an analyst would ask next, straight from the case: *Did this source ever log in? What else did it do? Where else did this account log in from? What did it run as root? Were accounts changed? Do the logs stop right after?* Each answer opens the matching events in one click
+Every finding answers the questions an analyst would ask next, straight from the case: *Did this source ever log in? What else did it do? Where else did this account log in from? What did it run as root? Were accounts changed? Do the logs stop right after?* Each answer opens the matching events in one click.
 
 ### What happened, and what to do
 
-Each storyline gets a plain-English account of the attack, oldest step first, with every sentence linked to the finding behind it and a line naming the stages that were *not* seen. Below it, a draft response plan in four phases (preserve evidence, contain, remove what the attacker left, recover) built from the evidence: which addresses to block or isolate, which accounts to reset, which hosts to rebuild, where logging needs restoring. Steps for Linux, Windows, AWS and Kubernetes have a **Show command** you can copy. Signal never runs anything, and shows no command when a name in the log looks unusual. Checkboxes are saved with the case and exported to the Markdown report
+Each storyline gets a plain-English account of the attack, oldest step first, with every sentence linked to the finding behind it and a line naming the stages that were *not* seen. Below it, a draft response plan in four phases (preserve evidence, contain, remove what the attacker left, recover) built from the evidence: which addresses to block or isolate, which accounts to reset, which hosts to rebuild, where logging needs restoring. Steps for Linux, Windows, AWS and Kubernetes have a **Show command** you can copy. Signal never runs anything, and shows no command when a name in the log looks unusual. Checkboxes are saved with the case and exported to the Markdown report.
 
 ### Replay
 
-Press **Replay it** on a storyline to watch the attack one step at a time: when it happened, how long after the last step, what it means, and the log lines behind it. Pause it, step with the arrow keys, or jump to any step. It ends at the response plan. If your device asks for less motion, it waits for you to press Next
+Press **Replay it** on a storyline to watch the attack one step at a time: when it happened, how long after the last step, what it means, and the log lines behind it. Pause it, step with the arrow keys, or jump to any step. It ends at the response plan. If your device asks for less motion, it waits for you to press Next.
 
 ### Relationship map
 
-Sources → accounts → hosts, with edges colored by success or failure and sized by volume. Nodes grow with risk; click one to open it
+Sources → accounts → hosts, with edges colored by success or failure and sized by volume. Nodes grow with risk; click one to open it.
 
 ### Event inspector
 
-Click any line number to see exactly how Signal parsed it (type, fields, timestamp clock, parser) and which findings use it. Unparsed lines say so plainly. Previous and Next line show nearby nonblank input, even when Signal could not read it. Select a source, account or host in the parsed fields to filter all events for that exact value. **View evidence in Events** opens only that finding's supporting log lines, across every page; **Evidence only** in Events shows the combined evidence from every finding without duplicate rows; clear the evidence filter to see the rest. **Save raw evidence (.txt)** saves all of its numbered original log lines, not the whole case. Review the file before sharing
+Click any line number to see exactly how Signal parsed it (type, fields, timestamp clock, parser) and which findings use it. Unparsed lines say so plainly. Previous and Next line show nearby nonblank input, even when Signal could not read it. Select a source, account or host in the parsed fields to filter all events for that exact value. **View evidence in Events** opens only that finding's supporting log lines, across every page; **Evidence only** in Events shows the combined evidence from every finding without duplicate rows; clear the evidence filter to see the rest. **Save raw evidence (.txt)** saves all of its numbered original log lines, not the whole case. Review the file before sharing.
 
 ### Timeline
 
-Click any bar in the activity histogram to filter the event table to that time slice. Page through all matching events, 250 at a time. Evidence links jump directly to the right page and clear filters so the selected line and nearby events can be seen
+Click any bar in the activity histogram to filter the event table to that time slice. Page through all matching events, 250 at a time. Evidence links jump directly to the right page and clear filters so the selected line and nearby events can be seen.
 
 ### Triage checklist
 
-Six steps on the Overview that check themselves off as you work: read the blind spots, decide every critical and high finding, look at near misses, pivot through raw events, write down what happened, save or export. Each open step links to where you do it
+Six steps on the Overview that check themselves off as you work: read the blind spots, decide every critical and high finding, look at near misses, pivot through raw events, write down what happened, save or export. Each open step links to where you do it.
 
 ### Query language
 
@@ -120,51 +120,51 @@ Six steps on the Overview that check themselves off as you work: read the blind 
 
 ### Keyboard
 
-`⌘/Ctrl+Enter` investigate · `1–6` views · `/` filter · `j`/`k` step through findings · `c`/`b`/`u` set verdict · `Esc` close
+`⌘/Ctrl+Enter` investigate · `1–6` views · `/` filter · `j`/`k` step through findings · `c`/`b`/`u` set verdict · `Esc` close.
 
 ## Your own rules
 
 ### Custom rules
 
-Write your own detection in the Rules view: *count events matching a query, grouped by source/account/host, ≥ N within W minutes*, with a severity, tactic, and ATT&CK ID. Matches preview live as you type
+Write your own detection in the Rules view: *count events matching a query, grouped by source/account/host, ≥ N within W minutes*, with a severity, tactic, and ATT&CK ID. Matches preview live as you type.
 
 ### Sigma import
 
-Paste a [Sigma](https://sigmahq.io) rule and Signal compiles it: field modifiers (`contains`, `startswith`, `endswith`, `re`, `all`), keyword lists, and `and`/`or`/`not`/`1 of`/`all of` conditions. Severity, ATT&CK technique, tactic, and false positives come from the rule's `level`, `tags`, and `falsepositives`. Signal shows how each Sigma field was mapped onto its events and previews matches before you import. Aggregation conditions are rejected with an explanation instead of being silently ignored. Numeric modifiers (`gt`, `gte`, `lt`, `lte`) are supported, and an unsupported modifier is an error rather than a silent mismatch
+Paste a [Sigma](https://sigmahq.io) rule and Signal compiles it: field modifiers (`contains`, `startswith`, `endswith`, `re`, `all`), keyword lists, and `and`/`or`/`not`/`1 of`/`all of` conditions. Severity, ATT&CK technique, tactic, and false positives come from the rule's `level`, `tags`, and `falsepositives`. Signal shows how each Sigma field was mapped onto its events and previews matches before you import. Aggregation conditions are rejected with an explanation instead of being silently ignored. Numeric modifiers (`gt`, `gte`, `lt`, `lte`) are supported, and an unsupported modifier is an error rather than a silent mismatch.
 
 ### Sigma export
 
-Any query-based custom rule exports to Sigma YAML (copy or download), with field mapping, a filter block for negated terms, and a separate `event_count` correlation rule when the rule has a threshold or window. Whatever Sigma can't express is listed. Exported rules re-import and select the same events; a test checks this on every scenario
+Any query-based custom rule exports to Sigma YAML (copy or download), with field mapping, a filter block for negated terms, and a separate `event_count` correlation rule when the rule has a threshold or window. Whatever Sigma can't express is listed. Exported rules re-import and select the same events; a test checks this on every scenario.
 
 ### Detection lab
 
-Every rule (built-in, custom, Sigma) runs against all training scenarios, shown as a matrix with the harmless scenario as the false-positive column and a verdict per rule. Drafts preview their training-data hits as you type
+Every rule (built-in, custom, Sigma) runs against all training scenarios, shown as a matrix with the harmless scenario as the false-positive column and a verdict per rule. Drafts preview their training-data hits as you type.
 
 ## Saving and sharing
 
 ### Exports
 
-Markdown case report, JSON case file (re-open it later by dropping it back in), and an indicator list. Optional **redaction** replaces every IP, account, and host with a stable pseudonym (`ip-1`, `user-2`) so a report can be shared safely. A CSV event timeline has one row per event with the findings and verdicts it supports. From filtered Events, Export also offers a CSV of just the matches across all pages. Real UTC times and unzoned or yearless local times have separate columns and clock groups, each sorted independently; unknown times come last. It defuses spreadsheet formulas, because log text is attacker-controlled. A printable report opens the print dialog, so you can save it as a PDF. Redaction applies to every format
+Markdown case report, JSON case file (re-open it later by dropping it back in), and an indicator list. Optional **redaction** replaces every IP, account, and host with a stable pseudonym (`ip-1`, `user-2`) so a report can be shared safely. A CSV event timeline has one row per event with the findings and verdicts it supports. From filtered Events, Export also offers a CSV of just the matches across all pages. Real UTC times and unzoned or yearless local times have separate columns and clock groups, each sorted independently; unknown times come last. It defuses spreadsheet formulas, because log text is attacker-controlled. A printable report opens the print dialog, so you can save it as a PDF. Redaction applies to every format.
 
 ### Indicators
 
-Addresses, URLs, dropped files, accounts of interest, and user agents pulled from findings you haven't marked benign. Copy them or export them as a list
+Addresses, URLs, dropped files, accounts of interest, and user agents pulled from findings you haven't marked benign. Copy them or export them as a list.
 
 ### ATT&CK Navigator
 
-Export a case as a layer for [MITRE's ATT&CK Navigator](https://mitre-attack.github.io/attack-navigator/), a free map of attack techniques. Each technique Signal found is colored by severity, with the log lines and your verdicts in its comment. **Download this map** in Coverage adds what Signal checked without finding and what it didn't check. Layers use ATT&CK 18 names
+Export a case as a layer for [MITRE's ATT&CK Navigator](https://mitre-attack.github.io/attack-navigator/), a free map of attack techniques. Each technique Signal found is colored by severity, with the log lines and your verdicts in its comment. **Download this map** in Coverage adds what Signal checked without finding and what it didn't check. Layers use ATT&CK 18 names.
 
 ### Links to examples
 
-Each example has its own address, like [`#example=breach`](https://x4b4.github.io/signal-log-investigator/#example=breach), and a Copy link button. Add `&replay` to [play the attack](https://x4b4.github.io/signal-log-investigator/#example=breach&replay) as soon as it opens, or press **Copy step link** in a replay to share one exact moment. The browser's Back and Forward buttons move between the start page and the open case. Links only name an example and a step in it, never anything from your own logs
+Each example has its own address, like [`#example=breach`](https://x4b4.github.io/signal-log-investigator/#example=breach), and a Copy link button. Add `&replay` to [play the attack](https://x4b4.github.io/signal-log-investigator/#example=breach&replay) as soon as it opens, or press **Copy step link** in a replay to share one exact moment. The browser's Back and Forward buttons move between the start page and the open case. Links only name an example and a step in it, never anything from your own logs.
 
 ### Saved cases
 
-Opt-in. Save a case with its verdicts and notes to this browser and resume it from the start screen. Starting a new investigation saves separately; reopening a saved case lets you update it
+Opt-in. Save a case with its verdicts and notes to this browser and resume it from the start screen. Starting a new investigation saves separately; reopening a saved case lets you update it.
 
 ### Themes
 
-Dark and light, following your system setting by default
+Dark and light, following your system setting by default.
 
 ## Timestamps, honestly
 
