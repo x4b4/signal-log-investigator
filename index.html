@@ -19,8 +19,8 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90' fill='%23c9ef89'>✳</text></svg>">
 <script>try{const t=localStorage.getItem("signal.theme")||(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");document.documentElement.dataset.theme=t}catch{}</script>
-<link rel="stylesheet" href="css/app.css?v=39">
-<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=39", "./js/collect.js": "./js/collect.js?v=39", "./js/desktop.js": "./js/desktop.js?v=39", "./js/evidence.js": "./js/evidence.js?v=39", "./js/hunts.js": "./js/hunts.js?v=39", "./js/lab.js": "./js/lab.js?v=39", "./js/narrative.js": "./js/narrative.js?v=39", "./js/parse.js": "./js/parse.js?v=39", "./js/plain.js": "./js/plain.js?v=39", "./js/practice.js": "./js/practice.js?v=39", "./js/query.js": "./js/query.js?v=39", "./js/replay.js": "./js/replay.js?v=39", "./js/report.js": "./js/report.js?v=39", "./js/route.js": "./js/route.js?v=39", "./js/rules.js": "./js/rules.js?v=39", "./js/samples.js": "./js/samples.js?v=39", "./js/sigma.js": "./js/sigma.js?v=39"}}</script>
+<link rel="stylesheet" href="css/app.css?v=40">
+<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=40", "./js/collect.js": "./js/collect.js?v=40", "./js/desktop.js": "./js/desktop.js?v=40", "./js/evidence.js": "./js/evidence.js?v=40", "./js/hunts.js": "./js/hunts.js?v=40", "./js/lab.js": "./js/lab.js?v=40", "./js/narrative.js": "./js/narrative.js?v=40", "./js/parse.js": "./js/parse.js?v=40", "./js/plain.js": "./js/plain.js?v=40", "./js/practice.js": "./js/practice.js?v=40", "./js/query.js": "./js/query.js?v=40", "./js/replay.js": "./js/replay.js?v=40", "./js/report.js": "./js/report.js?v=40", "./js/route.js": "./js/route.js?v=40", "./js/rules.js": "./js/rules.js?v=40", "./js/samples.js": "./js/samples.js?v=40", "./js/sigma.js": "./js/sigma.js?v=40"}}</script>
 </head>
 <body class="simple">
 <a class="skip" href="#main">Skip to content</a>
@@ -140,6 +140,11 @@
           <span id="queryCount" class="muted small"></span>
         </div>
         <p id="queryHint" class="muted small query-hint"></p>
+        <div class="event-pager row" id="eventPager" role="group" aria-label="Event pages" hidden>
+          <button class="secondary small" id="eventPrev" type="button">← Previous</button>
+          <span id="eventPageStatus" class="muted small" role="status" aria-live="polite"></span>
+          <button class="secondary small" id="eventNext" type="button">Next →</button>
+        </div>
         <div class="table-wrap"><table class="events"><thead><tr><th>Line</th><th>Time (UTC)</th><th>Type</th><th>Source</th><th>User</th><th id="detailHead">Detail</th></tr></thead><tbody id="eventRows"></tbody></table></div>
       </div>
       <div role="tabpanel" id="view-entities" aria-labelledby="tab-entities" hidden></div>
