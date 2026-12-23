@@ -1053,6 +1053,37 @@ test('hijacked email case: one story, safe commands and nothing private left aft
   assert.ok(extractIndicators(c.findings, {}).accounts.includes('accounts.maplecourt@mailbox.example'));
 });
 
+const okta = (at, eventType, extra = {}) => JSON.stringify({ published: `2026-12-21T09:${at}Z`, eventType, displayMessage: 'x', actor: { type: 'User', alternateId: 'pat@corp.example', displayName: 'Pat Doe' }, client: { ipAddress: '203.0.113.9' }, outcome: { result: 'SUCCESS' }, ...extra });
+const deny = (at, extra) => okta(at, 'user.mfa.okta_verify.deny_push', { outcome: { result: 'FAILURE' }, ...extra });
+const mfaIds = (...rows) => ids(analyze(rows.join('\n'))).filter(id => /^mfa-(prompts|worn)/.test(id)).sort();
+test('Okta records: sign-ins, prompts and the person behind a change', () => {
+  assert.equal(one(okta('00:00', 'user.session.start')).type, 'Successful login');
+  assert.equal(one(okta('00:00', 'user.session.start', { outcome: { result: 'FAILURE' } })).type, 'Failed login');
+  assert.deepEqual([one(deny('00:00')).type, one(deny('00:00')).outcome], ['Sign-in prompt refused', null], 'not a wrong password');
+  const robot = { actor: { type: 'SystemPrincipal', alternateId: 'system@okta.com' }, target: [{ type: 'User', alternateId: 'kim@corp.example', displayName: 'Kim' }] };
+  assert.equal(one(okta('00:00', 'system.push.send_factor_verify_push', robot)).user, 'kim@corp.example');
+  assert.equal(one(okta('00:00', 'user.lifecycle.create', robot)).type, 'Okta activity', 'a directory sync is not a person adding accounts');
+  assert.equal(one(okta('00:00', 'user.account.privilege.grant', { outcome: { result: 'FAILURE' } })).type, 'Okta activity', 'a refused change is not a change');
+  for (const odd of [{ target: 'x' }, { target: [null, 3] }, { actor: { type: 'User' } }, { published: 'never' }, { client: null }, { outcome: null }]) assert.ok(describeEvent(one(okta('00:00', 'user.account.privilege.grant', odd))).length > 15);
+});
+test('sign-in prompts: bombing fires, an approval after it is worse, everyday taps do not fire', () => {
+  const three = [deny('00:00'), deny('01:00'), deny('02:00')], login = at => okta(at, 'user.session.start');
+  assert.deepEqual(mfaIds(...three), ['mfa-prompts']);
+  assert.deepEqual(mfaIds(...three, login('03:00')), ['mfa-prompts', 'mfa-worn-down']);
+  assert.deepEqual(mfaIds(...three, login('02:30'), deny('04:00')), ['mfa-prompts', 'mfa-worn-down'], 'a refusal after the approval hides nothing');
+  assert.deepEqual(mfaIds(...three, okta('03:00', 'user.session.start', { client: { ipAddress: '192.0.2.1' } })), ['mfa-prompts'], 'the owner signing in elsewhere is not the attacker getting in');
+  assert.deepEqual(mfaIds(deny('00:00'), login('00:30')), []);
+  assert.deepEqual(mfaIds(deny('00:00'), deny('20:00'), deny('40:00'), login('41:00')), [], 'spread over an hour');
+});
+test('sign-in prompts case: one story across both addresses, and no names left after redaction', () => {
+  const c = caseOf('prompts'), s = c.storylines[0];
+  assert.equal(c.unparsed.length, 0); assert.equal(c.storylines.length, 1); assert.deepEqual([s.src, ...s.also], ['203.0.113.77', '198.51.100.61']);
+  assert.match(shortAnswer(c).title, /break-in/); assert.match(shortAnswer(c).next[0], /Okta network zone/);
+  assert.ok(!c.findings.some(f => /kim|ruth/.test(f.key)), 'one wrong tap is left alone');
+  const hidden = makeRedactor(c.events, c.lines);
+  assert.doesNotMatch(c.lines.map(l => hidden(l.raw)).join('\n'), /okoro|duarte|lind|helpdesk/i);
+});
+
 import { upsertSavedCase } from '../js/cases.js';
 test('new cases never replace an existing saved investigation, even with the same time', () => {
   const first = upsertSavedCase([], null, { name: 'First', raw: 'synthetic one', verdicts: { a: 'confirmed' } }, 1000);

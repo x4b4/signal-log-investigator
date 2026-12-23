@@ -18,6 +18,8 @@ export const MEANING = {
   spray: ['One address tried a few passwords on lots of different accounts.', 'Trying each account only a few times avoids lockouts. It only takes one weak password to work.'],
   distributed: ['Several addresses all tried to get into the same account.', 'Spreading the guesses out makes each address look harmless, but together they point at one target.'],
   'success-after-fail': ['After a run of wrong passwords, a login worked.', 'This is what it looks like when a guessed password turns out to be right. Find out if it was the real owner.'],
+  'mfa-prompts': ['Someone kept asking this person to approve a sign-in, and they kept refusing.', 'Prompts like this usually mean the password is already known. The attacker hopes the owner gives in.'],
+  'mfa-worn-down': ['After refusing several sign-in prompts, this person approved one.', 'People give in to make the prompts stop, or tap the wrong button. That one tap lets the attacker in.'],
   'web-scan': ['One address asked the website for lots of pages that don\'t exist.', 'Scanners do this to find forgotten files, admin pages and backups they can use.'],
   'web-exploit': ['Someone sent the website a request built to break it.', 'If the site has the weakness they were aiming for, they could read files or run commands on it.'],
   'web-shell': ['A page on the website is being used to run commands on the server.', 'A web shell gives an attacker a remote control for the server through a normal web browser.'],
@@ -92,6 +94,10 @@ export function describeEvent(e) {
     case 'Scheduled task ran': return `A scheduled task ran${on} as ${who}: ${f.command || 'not recorded'}`;
     case 'Process created': return `${who} started a program${on}: ${f.command || f.exe || 'not recorded'}`;
     case 'Service ticket requested': return `${who} asked${e.host ? ` ${e.host}` : ''} for a ticket to use ${f.service ? `"${f.service}"` : 'a service'}${from}.`;
+    case 'Sign-in prompt sent': return `${who} was asked to approve a sign-in${from}.`;
+    case 'Sign-in prompt refused': return `${who} refused to approve a sign-in${from}.`;
+    case 'Sign-in prompt approved': return `${who} approved a sign-in${from}.`;
+    case 'Okta activity': return f.app ? `${who} opened ${f.app}${from}.` : `Okta recorded "${f.message || f.action}" for ${who}${from}.`;
     case 'MFA device registered': return `A new sign-in approval device was added for ${who}${from}.`;
     case 'File accessed': return `${who} opened or downloaded ${f.path || 'a file'}${from}.`;
     case 'Cloud logging disabled': return `${who} turned off cloud activity logging${from}.`;
@@ -112,7 +118,7 @@ export function describeEvent(e) {
 }
 
 // Findings that mean someone was already inside, not only trying.
-const INSIDE = new Set(['success-after-fail', 'web-shell', 'c2-port', 'mfa-registered', 'risky-sudo', 'account-change', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared', 'recovery-off', 'defender-off', 'hidden-powershell', 'credential-dump', 'kerberoast', 'mail-forward', 'mail-hide']);
+const INSIDE = new Set(['success-after-fail', 'mfa-worn-down', 'web-shell', 'c2-port', 'mfa-registered', 'risky-sudo', 'account-change', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared', 'recovery-off', 'defender-off', 'hidden-powershell', 'credential-dump', 'kerberoast', 'mail-forward', 'mail-hide']);
 const n = (c, one, many = one + 's') => `${c.toLocaleString('en-US')} ${c === 1 ? one : many}`;
 
 /**
@@ -164,6 +170,7 @@ export const GLOSSARY = [
   ['SSH', 'A way to log in to a computer remotely by typing commands. Very common on Linux servers.'],
   ['sudo / root', 'Root is the Linux account that can do anything. Sudo runs one command with that power.'],
   ['MFA', 'A second check when you sign in, like approving it on your phone.'],
+  ['MFA fatigue', 'Sending sign-in prompts over and over until the owner approves one.'],
   ['Ransomware', 'A program that locks your files and asks for money to unlock them.'],
   ['Domain controller', 'The Windows server that checks everyone\'s password on a company network.'],
   ['MITRE ATT&CK', 'A public list of the methods attackers use. Codes like T1110 link to the page for that method.'],

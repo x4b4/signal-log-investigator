@@ -132,6 +132,33 @@ function microsoft365(o, f, cfg) {
   return { ...base, category: 'cloud', type: 'Microsoft 365 activity', fields: { ...fields, target } };
 }
 
+/** Okta System Log event (one JSON object per line, or the list its API returns). */
+const OKTA = {
+  'user.mfa.okta_verify.deny_push': ['auth', 'Sign-in prompt refused'], 'system.push.send_factor_verify_push': ['auth', 'Sign-in prompt sent'],
+  'user.session.end': ['auth', 'Session closed'], 'user.mfa.factor.activate': ['account', 'MFA device registered'], 'user.lifecycle.create': ['account', 'Cloud user created'],
+  'user.account.privilege.grant': ['account', 'Policy attached'], 'system.api_token.create': ['account', 'Access key created'],
+  'system.log_stream.lifecycle.deactivate': ['defense', 'Cloud logging disabled'], 'system.log_stream.lifecycle.delete': ['defense', 'Cloud logging disabled']
+};
+function okta(o, f, time) {
+  const action = String(o.eventType), person = x => x && /^user$/i.test(String(x.type)) && x.alternateId && x.alternateId !== 'unknown' ? String(x.alternateId) : undefined;
+  const targets = Array.isArray(o.target) ? o.target.filter(t => t && typeof t === 'object') : [], targetUser = targets.map(person).find(Boolean);
+  const failed = /^(failure|deny)$/i.test(String(f['outcome.result'] ?? '')), src = f['client.ipaddress'] && String(f['client.ipaddress']);
+  // Okta itself is the actor in some records. The person is then the target.
+  const user = person(o.actor) || targetUser || (f['actor.alternateid'] && String(f['actor.alternateid']));
+  const fields = { action, service: 'okta', message: o.displayMessage ? String(o.displayMessage) : undefined, reason: f['outcome.reason'] ? String(f['outcome.reason']) : undefined, factor: f['debugcontext.debugdata.factor'], agent: f['client.useragent.rawuseragent'],
+    app: targets.find(t => t.type === 'AppInstance')?.displayName, people: [o.actor, ...targets].filter(person).flatMap(x => [x.alternateId, x.displayName]).filter(Boolean).map(String) };
+  const base = { time, src, user, outcome: failed ? 'failure' : 'success', fields };
+  if (action === 'user.session.start') return { ...base, category: 'auth', type: failed ? 'Failed login' : 'Successful login' };
+  if (action === 'user.account.lock') return { ...base, category: 'auth', outcome: 'failure', type: 'Account locked out' };
+  if (action === 'user.authentication.auth_via_mfa' && !failed && /push/i.test(fields.factor || '')) return { ...base, category: 'auth', type: 'Sign-in prompt approved' };
+  const [category, type] = (!failed || action.endsWith('deny_push')) && OKTA[action] || [];
+  if (category === 'auth') return { ...base, category, type, outcome: null }; // a refused prompt isn't a wrong password
+  if (type === 'MFA device registered') return { ...base, category, type, user: targetUser || user };
+  if (category === 'account' && !person(o.actor)) return { ...base, category: 'cloud', type: 'Okta activity' }; // set up by a sync, not by a person
+  if (category) return { ...base, category, type, fields: { ...fields, target: targetUser || (category === 'account' ? user : undefined), group: type === 'Policy attached' ? String(f['debugcontext.debugdata.privilegegranted'] || 'administrator') : undefined } };
+  return { ...base, category: 'cloud', type: 'Okta activity' };
+}
+
 /** Linux audit (auditd) records. Raw or enriched format; EXECVE args may be hex-encoded. */
 const hexArg = v => /^(?:[0-9A-F]{2})+$/.test(v) && !/^\d+$/.test(v) ? v.match(/../g).map(h => String.fromCharCode(parseInt(h, 16))).join('') : v;
 function auditd(line, ctx) {
@@ -168,7 +195,7 @@ function auditd(line, ctx) {
 const parsers = [
   { id: 'auditd', name: 'Linux auditd', parse: (line, ts, cfg, ctx) => auditd(line, ctx) },
   {
-    id: 'json', name: 'JSON lines (incl. CloudTrail, Microsoft 365, Kubernetes audit)',
+    id: 'json', name: 'JSON lines (incl. CloudTrail, Microsoft 365, Okta, Kubernetes audit)',
     parse(line, ts, cfg) {
       const t = line.trim(); if (!t.startsWith('{')) return null;
       let o; try { o = JSON.parse(t); } catch { return null; }
@@ -183,6 +210,7 @@ const parsers = [
       const src = pick(flat, 'source.ip', 'src_ip', 'srcip', 'src', 'client_ip', 'clientip', 'ip', 'remote_addr', 'sourceipaddress');
       const user = pick(flat, 'user.name', 'user', 'username', 'usr', 'account', 'useridentity.username');
       if (o.Workload && o.Operation && o.CreationTime) return microsoft365(o, flat, cfg);
+      if (o.eventType && o.published && o.actor) return okta(o, flat, parseTimestamp(String(o.published), cfg));
       if (flat.eventsource && flat.eventname) return cloudTrail(flat, time);
       if (String(flat.apiversion || '').startsWith('audit.k8s.io')) return k8sAudit(o, flat, time ?? parseTimestamp(String(flat.requestreceivedtimestamp || flat.stagetimestamp || ''), cfg));
       let type = 'Other', category = 'system';
