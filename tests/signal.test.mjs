@@ -1,6 +1,7 @@
 import { scanSummary } from '../js/desktop.js';
 // Run with: node --test tests/
-import { prepare, decodeFile, SYSTEMS, guessSystem } from '../js/collect.js';
+import { prepare, decodeFile, unpack, SYSTEMS, guessSystem } from '../js/collect.js';
+import { gzipSync } from 'node:zlib';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext } from '../js/parse.js';
@@ -628,4 +629,35 @@ test('the next case is the next unsolved one, easiest first', () => {
   const p = startPractice(SCENARIOS, memory()), all = inOrder(SCENARIOS), solve = s => s.questions.forEach((_, i) => p.record(s, i));
   assert.equal(all[0].level, 'Beginner'); solve(all[1]);
   assert.equal(p.next(all[0]).id, all[2].id); assert.equal(p.next(all.at(-1)).id, all[0].id);
+});
+
+const bytes = x => { const b = Buffer.from(x); return b.buffer.slice(b.byteOffset, b.byteOffset + b.length); };
+test('compressed logs unpack to exactly the original bytes, whatever the name', async () => {
+  const text = 'Nov 30 08:15:03 web-01 sshd[1]: Failed password for root from 203.0.113.9 port 1 ssh2\nhéllo\n'.repeat(5000);
+  const r = await unpack(bytes(gzipSync(text)), 'auth.log.2');
+  assert.equal(r.problem, undefined); assert.equal(decodeFile(r.buffer).text, text);
+  const plain = bytes('hello'); assert.equal((await unpack(plain, 'not-really.gz')).buffer, plain, 'a file that is not compressed passes through');
+  assert.equal(decodeFile((await unpack(bytes(gzipSync('')), 'empty.gz')).buffer).text, '');
+});
+test('a compressed file that cannot be trusted adds nothing and says why', async () => {
+  const packed = gzipSync('x'.repeat(200_000) + Math.random());
+  const cut = await unpack(bytes(packed.subarray(0, packed.length - 12)), 'cut.gz');
+  assert.match(cut.problem, /^cut\.gz is damaged or incomplete/); assert.equal(cut.buffer, undefined);
+  assert.match((await unpack(bytes(gzipSync(Buffer.alloc(3_000_000))), 'bomb.gz', 1_000_000)).problem, /larger than 1 MB once unpacked/);
+  const tar = Buffer.alloc(1024); tar.write('auth.log', 0); tar.write('ustar', 257);
+  assert.match((await unpack(bytes(gzipSync(tar)), 'logs.tar.gz')).problem, /several files/);
+  assert.match((await unpack(bytes(Buffer.from([0x50, 0x4b, 3, 4, 0])), 'logs.zip')).problem, /Unzip it first/);
+});
+test('a CloudTrail file as AWS saves it gives the same findings as one record per line', () => {
+  const cloud = SCENARIOS.find(s => /"eventSource"/.test(s.text)), records = cloud.text.split('\n').filter(l => l.includes('"eventSource"'));
+  const list = records.map(l => JSON.parse(l)), expected = analyze(records.join('\n'));
+  assert.ok(expected.findings.length > 0);
+  for (const file of [JSON.stringify({ Records: list }), JSON.stringify({ Records: list }, null, 2), JSON.stringify(list)]) {
+    const p = prepare(file); assert.equal(p.converted, records.length); assert.match(p.note, new RegExp(`${records.length} records`));
+    assert.deepEqual(ids(analyze(p.text)), ids(expected));
+    assert.equal(prepare(p.text).text, p.text, 'preparing twice changes nothing');
+  }
+});
+test('other JSON is left exactly as it was', () => {
+  for (const t of ['{"Records":[]}', '{"Records":["a"]}', '[1,2]', '[{"a":1}', '{"tool":"Signal","log":"x"}', '{"a":1}\n{"a":2}', '[{"a":1}]\nNov 30 08:15:03 h sshd[1]: x']) assert.equal(prepare(t).text, t, t);
 });
