@@ -1268,3 +1268,37 @@ test('finding navigation follows filters and never presents the same finding as 
   assert.deepEqual(findingNavigation(findings, verdicts, 'all', 'b', 'bob'), { count: 1, position: 1, previous: null, next: null });
   assert.deepEqual(findingNavigation(findings, verdicts, 'confirmed', 'a', 'bob'), { count: 0, position: 0, previous: null, next: null });
 });
+
+const sudoLine = (cmd, { user = 'kim', at = '10:00:00' } = {}) => `2026-12-21T${at}+00:00 srv-1 sudo:   ${user} : TTY=pts/0 ; PWD=/home/${user} ; USER=root ; COMMAND=${cmd}`;
+const keyLogin = (user, ip, at, method = 'publickey') => `2026-12-21T${at}+00:00 srv-1 sshd[7]: Accepted ${method} for ${user} from ${ip} port 50000 ssh2`;
+test('ssh keys: writing to a key list fires for its owner; reading or copying it away does not', () => {
+  const hits = c => analyze(sudoLine(c)).findings.filter(f => f.rule.id === 'ssh-key-added').map(f => f.key);
+  for (const [c, owner] of [['/usr/bin/tee -a /root/.ssh/authorized_keys', 'root'], ['/bin/bash -c "echo ssh-ed25519 AAAA x >> /home/deploy/.ssh/authorized_keys"', 'deploy'], ['/bin/sh -c "cat k >> ~/.ssh/authorized_keys"', 'root'], ['/bin/sh -c "cat k >>~git/.ssh/authorized_keys"', 'git'],
+    ['/usr/bin/cp /tmp/k /home/deploy/.ssh/authorized_keys', 'deploy'], ['/usr/bin/curl -so /var/lib/jenkins/.ssh/authorized_keys http://203.0.113.9/k', 'jenkins']]) assert.deepEqual(hits(c), [owner], c);
+  for (const c of ['/usr/bin/cat /root/.ssh/authorized_keys', '/usr/bin/chmod 600 /root/.ssh/authorized_keys', '/usr/bin/cp /root/.ssh/authorized_keys /root/keys.bak', '/usr/bin/grep kim /root/.ssh/authorized_keys', '/usr/bin/ls /root/.ssh', '/bin/sh -c "cat /root/.ssh/authorized_keys > /tmp/x"', '/usr/bin/tee /etc/motd']) assert.deepEqual(hits(c), [], c);
+  assert.deepEqual(analyze('2026-12-21T10:00:00+00:00 srv-1 sudo:   kim : user NOT in sudoers ; TTY=pts/0 ; PWD=/ ; USER=root ; COMMAND=/usr/bin/tee -a /root/.ssh/authorized_keys').findings.filter(f => f.rule.id === 'ssh-key-added'), [], 'refused');
+});
+test('ssh keys: only a key login from a new address after the key was added counts as using it', () => {
+  const add = sudoLine('/usr/bin/tee -a /home/deploy/.ssh/authorized_keys'), used = (...lines) => analyze(lines.join('\n')).findings.filter(f => f.rule.id === 'ssh-key-used');
+  const [f] = used(add, keyLogin('deploy', '203.0.113.9', '11:00:00')); assert.equal(f.key, 'deploy'); assert.deepEqual(f.srcs, ['203.0.113.9']);
+  assert.equal(used(keyLogin('deploy', '192.0.2.5', '09:00:00'), add, keyLogin('deploy', '192.0.2.5', '11:00:00')).length, 0, 'known address');
+  assert.equal(used(keyLogin('deploy', '203.0.113.9', '09:00:00'), add).length, 0, 'login came first');
+  assert.equal(used(add, keyLogin('deploy', '203.0.113.9', '11:00:00', 'password')).length, 0, 'password login');
+  assert.equal(used(add, keyLogin('kim', '203.0.113.9', '11:00:00')).length, 0, 'another account');
+  assert.equal(used(add, keyLogin('deploy', '203.0.113.9', '11:00:00').replace('srv-1', 'srv-2')).length, 0, 'another computer');
+  assert.equal(used(add, keyLogin('deploy', '203.0.113.9', '11:00:00').replace('2026-12-21T11:00:00+00:00', 'Dec 21 11:00:00')).length, 0, 'clocks that cannot be compared');
+});
+test('planted key case: coming back from another address stays one story', () => {
+  const c = caseOf('key'), [s] = c.storylines;
+  assert.equal(c.unparsed.length, 0); assert.equal(c.storylines.length, 1); assert.deepEqual([s.src, ...s.also], ['203.0.113.61', '198.51.100.140']);
+  assert.match(s.findings.find(f => f.id === 'risky-sudo:root').linkedVia, /root login from 198\.51\.100\.140/);
+  assert.ok(!c.findings.some(f => f.key === 'priya' || f.key === '192.0.2.40'), 'normal work is harmless');
+  assert.ok(shortAnswer(c).next.some(t => /SSH key/.test(t.text ?? t)));
+  const remove = responsePlan(s).find(p => /Remove the SSH key added to root/.test(p.text)); assert.equal(remove.commands[0].text, 'sudo cat ~root/.ssh/authorized_keys');
+  assert.ok(!responsePlan(s).some(p => /Reset the password and sessions for root/.test(p.text)));
+  assert.match(narrate(s).map(p => p.text).join(' '), /because the key added to root was used from there/);
+  const stop = attackPath(s).at(-1).items[0]; assert.equal(stop.name, '198.51.100.140'); assert.equal(stop.did[0].text, 'Used the new key');
+  // Someone else guessing at that account is not the same attacker.
+  const other = [sudoLine('/usr/bin/tee -a /root/.ssh/authorized_keys'), ...[1, 2, 3, 4].map(i => `2026-12-21T12:00:0${i}+00:00 srv-1 sshd[9]: Failed password for root from 203.0.113.200 port 1 ssh2`)];
+  assert.ok(analyze(other.join('\n')).storylines.every(x => !x.also.length));
+});

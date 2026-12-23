@@ -43,6 +43,15 @@ const DUMP = /\bprocdump(?:64)?(?:\.exe)?\b.*\blsass\b|\bcomsvcs(?:\.dll)?\b.*(?
 export const dumpsDomain = e => /\bntdsutil(?:\.exe)?\b.*\bifm\b|\bntds\.dit\b|\blsadump::dcsync\b/i.test(winCommand(e));
 // A ticket in the old RC4 format for an account a person set up. Computers' own accounts end in $ and have long random passwords.
 const weakTicket = e => e.type === 'Service ticket requested' && /^0x1[78]$/i.test(e.fields.encryption || '') && /^(?:0x0)?$/i.test(e.fields.status || '') && e.fields.service && !/\$$|^krbtgt$/i.test(e.fields.service) && !/\$$/.test(e.user || '');
+// Commands that put a key on an account's list of SSH keys. Reading the list, or copying it elsewhere, doesn't count.
+const KEY_ADDED = />>?\s*["']?[^\s"'|;&]*authorized_keys2?\b|\btee\b[^|;&]*\bauthorized_keys2?\b|\b(?:cp|mv|install|rsync)\b[^|;&]*\s["']?[^\s"'|;&]*authorized_keys2?["']?\s*(?:$|[|;&])|\b(?:curl|wget)\b[^|;&]*\s(?:-[a-zA-Z]*[oO]|--output(?:-document)?)[\s=]*["']?[^\s"'|;&]*authorized_keys/;
+const addsKey = e => e.outcome !== 'failure' && KEY_ADDED.test(e.fields?.command || '');
+/** Whose keys they are: /home/deploy/.ssh is deploy's. "~" is whoever ran the command. */
+function keyOwner(e) {
+  const name = e.fields.command.match(/~?([^\s\/"'=>]+)\/\.ssh\/authorized_keys/)?.[1];
+  return !name || name === '~' || name.startsWith('$') ? e.fields.runAs || e.user || e.host || 'unknown' : name;
+}
+
 /** What an encoded PowerShell command really says, or null. The result is attacker-written text. */
 export function decodePowerShell(command) {
   const m = String(command || '').match(ENCODED); if (!m) return null;
@@ -371,6 +380,36 @@ export const RULES = [
       return Object.entries(group(evs.filter(e => e.category === 'account' && e.type !== 'MFA device registered'), e => e.fields?.target || e.user)).map(([user, items]) => ({ key: user, title: `Account changes for "${user}"`, evidence: items,
         summary: uniq(items.map(e => e.type + (e.fields?.group ? ` (${e.fields.group})` : ''))).join(', ') + '.' + (items.some(e => e.fields?.target && e.fields.target !== e.user) ? ` Made by ${uniq(items.filter(e => e.fields?.target).map(e => e.user)).join(', ')}.` : ''), confidence: 'medium',
         severityBoost: items.some(e => /sudo|wheel|admin|root/i.test(e.fields?.group || '')) ? 1 : 0 }));
+    }
+  },
+  {
+    id: 'ssh-key-added', name: 'SSH key added', severity: 3, entity: 'user',
+    attack: { id: 'T1098.004', name: 'Account Manipulation: SSH Authorized Keys', tactic: 'Persistence' },
+    logic: () => 'a command writes to an authorized_keys file, the list of keys that can log in to an account (echo >>, tee, cp, mv, curl -o)',
+    benign: ['Someone setting up a new computer or colleague', 'Setup software such as Ansible adding keys'],
+    next: ['Ask who ran it and whose key it is', 'Look for later logins to this account with a key'],
+    run(evs) {
+      return Object.entries(group(evs.filter(addsKey), keyOwner)).map(([owner, items]) => ({ key: owner, title: `SSH key added to ${owner}`, evidence: items,
+        summary: `Added by ${uniq(items.map(e => e.user)).join(', ') || 'an unknown account'}: ${quoteCmds(items)}`, confidence: 'medium' }));
+    }
+  },
+  {
+    id: 'ssh-key-used', name: 'Login with a newly added SSH key', severity: 4, entity: 'user',
+    attack: { id: 'T1078.003', name: 'Valid Accounts: Local Accounts', tactic: 'Persistence' },
+    logic: () => 'after an SSH key was added to an account, someone logs in to it with a key from an address that had never logged in to it before',
+    benign: ['The new key belongs to someone who was meant to get access'],
+    next: ['Ask who added the key and who logged in', 'Compare the keys on the account with the ones you know'],
+    run(evs) {
+      const out = [], logins = evs.filter(e => e.type === 'Successful login' && e.src && e.time);
+      for (const [owner, items] of Object.entries(group(evs.filter(e => e.time && addsKey(e)), keyOwner))) {
+        const hits = logins.filter(l => l.user === owner && l.fields?.method === 'publickey' && items.some(k => {
+          const later = (a, b) => a.time.clock === b.time.clock && a.time.time >= b.time.time, here = e => !e.host || !k.host || e.host === k.host;
+          return here(l) && later(l, k) && !logins.some(o => o.user === owner && o.src === l.src && here(o) && later(k, o));
+        }));
+        if (hits.length) out.push({ key: owner, title: `Login to ${owner} with a newly added key`, evidence: hits, srcs: uniq(hits.map(e => e.src)),
+          summary: `Logged in from ${uniq(hits.map(e => e.src)).slice(0, 5).join(', ')} after a key was added.`, confidence: 'medium' });
+      }
+      return out;
     }
   },
   {
@@ -753,6 +792,12 @@ export function buildStorylines(findings, events, cfg) {
       if (f.evidence.some(e => e.time && e.time.clock === clock && e.time.time >= roast.first && e.time.time - roast.first <= cfg.chainHours * 3600000)) { (bySrc[src] ??= []).push(f); f.linkedVia ||= `used ${f.key} after ${roast.key} collected its ticket`; }
     }
   }
+  // Planted key: what an account did after someone logged in to it with a newly added key joins that address.
+  for (const used of findings.filter(f => f.rule.id === 'ssh-key-used')) for (const login of used.evidence) for (const f of findings) {
+    if (f.rule.entity !== 'user' || f.key !== used.key || bySrc[login.src]?.includes(f) || f.evidence.some(e => e.src)) continue;
+    const after = e => e.time && e.time.clock === login.time.clock && e.time.time >= login.time.time && e.time.time - login.time.time <= cfg.chainHours * 3600000 && (!e.host || !login.host || e.host === login.host);
+    if (f.evidence.every(after)) { (bySrc[login.src] ??= []).push(f); f.linkedVia = `followed the ${used.key} login from ${login.src}`; }
+  }
   // Identity hand-off: an account created or changed by one source, then used from another, continues the same storyline.
   const groups = Object.entries(bySrc).map(([src, fs]) => ({ src, also: [], fs: [...fs] }));
   for (let changed = true; changed;) {
@@ -770,6 +815,12 @@ export function buildStorylines(findings, events, cfg) {
       }
       const made = a.fs.filter(f => f.rule.id === 'account-change' && f.evidence.some(e => e.fields?.target && e.fields.target !== e.user && e.src === a.src)).map(f => f.key);
       const via = made.find(k => b.fs.some(f => f.key === k || f.evidence.some(e => e.user === k && e.src === b.src)));
+      // A key one address planted, then used from another.
+      const key = !via && b.fs.find(f => f.rule.id === 'ssh-key-used' && f.srcs.includes(b.src) && a.fs.some(k => k.rule.id === 'ssh-key-added' && k.key === f.key && k.first <= f.first));
+      if (key) {
+        for (const f of b.fs) if (!a.fs.includes(f)) { a.fs.push(f); f.linkedVia ||= `used the key added to "${key.key}" after the login from ${a.src}`; }
+        a.also.push(b.src, ...b.also); a.handoffs = [...(a.handoffs || []), { to: b.src, via: key.key, kind: 'key' }, ...(b.handoffs || [])]; b.fs = []; changed = true; continue;
+      }
       if (!via) continue;
       const startB = minOf(b.fs.map(f => f.first)), madeAt = minOf(a.fs.filter(f => f.key === via).map(f => f.first));
       if (startB < madeAt) continue;
