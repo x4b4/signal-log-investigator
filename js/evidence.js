@@ -56,3 +56,10 @@ export function checkCitations(text, sentLines, identifiers = [], pattern = null
     return { para, refs, unknown, missing, status: unknown.length ? 'unknown-lines' : missing.length ? 'partial' : 'supported' };
   });
 }
+
+// Copy the original inspected text, not rendered HTML, normalized fields or a
+// finding's summary. Never use a network fallback if clipboard access fails.
+export async function copyRawLine(raw, clipboard) {
+  if (typeof raw !== 'string' || typeof clipboard?.writeText !== 'function') return false;
+  try { await clipboard.writeText(raw); return true; } catch { return false; }
+}

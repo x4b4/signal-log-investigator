@@ -15,7 +15,7 @@ import { startRoutes, addressFor } from './route.js';
 import { startPractice, inOrder, isRight } from './practice.js';
 import { startReplay } from './replay.js';
 import { toNavigator, NAVIGATOR_URL } from './navigator.js';
-import { makeRedactor, redactDeep, extractIndicators, checkCitations } from './evidence.js';
+import { makeRedactor, redactDeep, extractIndicators, checkCitations, copyRawLine } from './evidence.js';
 import { upsertSavedCase } from './cases.js';
 
 const $ = id => document.getElementById(id);
@@ -681,10 +681,22 @@ function inspectLine(n, direction = null) {
   $('drawerBody').innerHTML = `<p class="eyebrow" id="inspectedLine">Line ${n}</p><h2>${simple ? 'What this line says' : 'How Signal read this line'}</h2>
     ${neighborNav}
     ${e ? `<div class="plain-box panel"><h3>In plain English</h3><p>${esc(describeEvent(e))}</p></div>` : ''}
-    <pre class="rawline">${esc(raw)}</pre>
+    ${typeof raw === 'string' ? '<div class="row rawline-actions"><button type="button" class="secondary small" id="copyRawLine">Copy line</button><span class="muted small" id="copyRawStatus" role="status"></span></div>' : ''}
+    <pre class="rawline" id="inspectedRaw">${esc(raw)}</pre>
     ${e ? `<table class="ents kv"><tbody>${fields.map(([k, v]) => `<tr><th scope="row">${esc(k)}</th><td class="mono">${fieldCell(k, v)}</td></tr>`).join('')}</tbody></table>` : '<p class="note">No parser recognized this line, so no rule evaluated it. It appears under Coverage → Blind spots.</p>'}
     <h3>Used as evidence by</h3><div class="list">${used.map(findingRow).join('') || '<p class="muted">No finding uses this line.</p>'}</div>
     ${e ? `<button class="secondary" data-line="${n}">Show in event table</button>` : ''}`;
+  const copy = $('copyRawLine');
+  if (copy) copy.onclick = async () => {
+    const status = $('copyRawStatus'), source = $('inspectedRaw');
+    const copied = await copyRawLine(raw, navigator.clipboard);
+    if (!source.isConnected || $('drawer').getAttribute('aria-hidden') === 'true') return;
+    if (copied) status.textContent = 'Copied';
+    else {
+      getSelection()?.selectAllChildren(source);
+      status.textContent = 'Copy the selected text manually';
+    }
+  };
   state.openFinding = null; showDrawer();
   if (direction) {
     const target = $('drawerBody').querySelector(`[data-log-neighbor="${direction}"]:not(:disabled)`) ||
