@@ -12,13 +12,13 @@ export const FIELDS = {
 };
 
 export function compile(q) {
-  const terms = [...String(q || '').matchAll(/(-?)(?:(\w+):(=|>=|<=|>|<)?)?("([^"]*)"|\S+)/g)].map(m => ({
-    neg: !!m[1], field: m[2]?.toLowerCase(), op: m[3] || ':', value: (m[5] ?? m[4]).toLowerCase()
+  const terms = [...String(q || '').matchAll(/(-?)(?:(\w+):(=|>=|<=|>|<)?)?("((?:\\.|[^"\\])*)"|\S+)/g)].map(m => ({
+    neg: !!m[1], field: m[2]?.toLowerCase(), op: m[3] || ':', value: (m[5] === undefined ? m[4] : m[5].replace(/\\(["\\])/g, '$1')).toLowerCase()
   }));
-  const bad = terms.filter(t => t.field && !FIELDS[t.field]).map(t => t.field);
+  const bad = terms.filter(t => t.field && !Object.hasOwn(FIELDS, t.field)).map(t => t.field);
   const test = e => terms.every(t => {
     let hit;
-    if (!t.field || !FIELDS[t.field]) hit = e.raw.toLowerCase().includes(t.field && !FIELDS[t.field] ? `${t.field}:${t.value}` : t.value);
+    if (!t.field || !Object.hasOwn(FIELDS, t.field)) hit = e.raw.toLowerCase().includes(t.field && !Object.hasOwn(FIELDS, t.field) ? `${t.field}:${t.value}` : t.value);
     else {
       const v = FIELDS[t.field](e);
       if (['>', '>=', '<', '<='].includes(t.op)) { const a = Number(v), b = Number(t.value); hit = Number.isFinite(a) && ({ '>': a > b, '>=': a >= b, '<': a < b, '<=': a <= b })[t.op]; }
@@ -29,6 +29,31 @@ export function compile(q) {
   });
   test.terms = terms; test.unknownFields = bad;
   return test;
+}
+
+// Exact filter from an entity value, including spaces, quotes and backslashes.
+export function exactEntityQuery(field, value) {
+  return field + ':="' + String(value).replaceAll('\\', '\\\\').replaceAll('"', '\\"') + '"';
+}
+
+// Separate uncertain clocks; never claim a single first/last across them.
+// Cap the preview while showing every available clock group.
+export function entityTimeline(events, limit = 200) {
+  const groups = [[], [], [], []];
+  for (const e of events) {
+    const t = e.time;
+    const group = !t || !Number.isFinite(new Date(t.time).getTime()) ? 3 :
+      t.clock === 'abs' ? 0 : t.label?.includes('no year') ? 2 : 1;
+    groups[group].push(e);
+  }
+  const labels = ['UTC', 'Local · no zone', 'Local · no year or zone', 'No timestamp'];
+  const cap = Math.max(1, Math.floor(limit / (groups.filter(g => g.length).length || 1)));
+  return groups.flatMap((rows, i) => {
+    if (!rows.length) return [];
+    rows.sort((a, b) => i === 3 ? a.n - b.n : a.time.time - b.time.time || a.n - b.n);
+    return [{ label: labels[i], count: rows.length, rows: rows.slice(0, cap),
+      first: i === 3 ? null : rows[0], last: i === 3 ? null : rows.at(-1) }];
+  });
 }
 
 // Keep the DOM small without hiding matching evidence in big cases. Pages are

@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, customRule, DEFAULTS } from '../js/rules.js';
-import { compile, pageEvents, pageForLine, filterEvidenceEvents, selectEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding } from '../js/query.js';
+import { compile, pageEvents, pageForLine, filterEvidenceEvents, selectEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding, entityTimeline, exactEntityQuery } from '../js/query.js';
 import { makeRedactor, extractIndicators } from '../js/evidence.js';
 import { toMarkdown, toJSON, findingEvidenceText } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
@@ -95,6 +95,37 @@ test('query language', () => {
   assert.ok(evs.filter(compile('-cat:web')).every(e => e.category !== 'web'));
   assert.ok(evs.filter(compile('"zgrab"')).length > 5);
   assert.deepEqual(compile('bogus:1').unknownFields, ['bogus']);
+});
+
+test('entity timeline separates UTC, unzoned, yearless and untimed rows', () => {
+  const evs = [
+    { n: 1, time: { time: 1000, clock: 'abs', label: 'ISO 8601' } },
+    { n: 2, time: null },
+    { n: 3, time: { time: 500, clock: 'local', label: 'syslog (no year/zone)' } },
+    { n: 4, time: { time: 5, clock: 'abs', label: 'ISO 8601' } },
+    { n: 5, time: { time: 100, clock: 'local', label: 'ISO 8601 (no zone)' } },
+    { n: 6, time: { time: 1, clock: 'local', label: 'syslog (no year/zone)' } },
+  ];
+  const groups = entityTimeline(evs);
+  assert.deepEqual(groups.map(g => [g.label, g.rows.map(e => e.n)]), [
+    ['UTC', [4, 1]], ['Local · no zone', [5]], ['Local · no year or zone', [6, 3]], ['No timestamp', [2]],
+  ]);
+  assert.deepEqual(groups.map(g => g.count), [2, 1, 2, 1]);
+  const bounded = entityTimeline(evs, 4);
+  assert.deepEqual(bounded.map(g => g.rows.map(e => e.n)), [[4], [5], [6], [2]]);
+  assert.equal(bounded[0].last.n, 1);
+  assert.equal(bounded[2].last.n, 3);
+  assert.deepEqual(entityTimeline([]), []);
+  assert.deepEqual(evs.map(e => e.n), [1,2,3,4,5,6], 'original order unchanged');
+});
+
+test('entity filters use an exact literal with protected special characters', () => {
+  const value = 'Svc "Ops" ' + String.fromCharCode(92) + 'team';
+  const evs = [value, value + '2', 'Svc Ops team'].map(user => ({ user, raw: user }));
+  assert.deepEqual(evs.filter(compile(exactEntityQuery('user', value))), [evs[0]]);
+  assert.deepEqual(compile('constructor:x toString:x').unknownFields, ['constructor', 'tostring']);
+  assert.doesNotThrow(() => compile('constructor:x')(evs[0]));
+  assert.equal(compile(exactEntityQuery('src', '2001:db8::1'))({src:'2001:db8::10', raw:''}), false);
 });
 
 test('custom rules', () => {

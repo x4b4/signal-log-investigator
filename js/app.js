@@ -4,7 +4,7 @@ import { SCENARIOS } from './samples.js';
 import { toMarkdown, toJSON, download, toHTML, toCSV, findingEvidenceText } from './report.js';
 import { HUNTS } from './hunts.js';
 import { labData, labRow, labVerdict } from './lab.js';
-import { compile, pageEvents, pageForLine, filterBlindSpots, filterFindings, stepFinding, selectEvents } from './query.js';
+import { compile, pageEvents, pageForLine, filterBlindSpots, filterFindings, stepFinding, selectEvents, entityTimeline, exactEntityQuery } from './query.js';
 import { narrate, responsePlan, PHASES, attackSteps, stagesSeen } from './narrative.js';
 import { compileSigma, toSigma } from './sigma.js';
 import { STAGES, URGENCY, GLOSSARY, QUICK_FILTERS, meaning, describeEvent, shortAnswer } from './plain.js';
@@ -566,17 +566,21 @@ function openEntity(ref) {
   const [kind, ...rest] = ref.split(':'); const key = rest.join(':');
   const x = entityStats().find(e => e.kind === kind && e.key === key); if (!x) return;
   state.openFinding = null;
-  const evs = x.events.slice().sort((a, b) => (a.time && b.time && a.time.clock === b.time.clock) ? a.time.time - b.time.time : a.n - b.n);
+  const evs = x.events;
+  const timeline = entityTimeline(evs);
+  const displayTime = e => e?.time ? new Date(e.time.time).toISOString().replace('T', ' ').slice(e.time.label?.includes('no year') ? 5 : 0, 19) : '—';
   const types = Object.entries(evs.reduce((m, e) => (m[e.type] = (m[e.type] || 0) + 1, m), {})).sort((a, b) => b[1] - a[1]);
   const related = [...new Set(evs.map(e => kind === 'src' ? e.user : e.src).filter(Boolean))];
   $('drawerBody').innerHTML = `
     <p class="eyebrow">${kind === 'src' ? `Source · ${ipContext(key)} address` : 'Account'}</p><h2 class="mono">${esc(key)}</h2>
-    <p>${evs.length} events · risk ${x.risk} · first ${fmtTime(evs[0])} · last ${fmtTime(evs[evs.length - 1])}</p>
+    <p>${evs.length} events · risk ${x.risk}</p>
     <div class="chips">${types.map(([t, n]) => `<span class="chip">${esc(t)} <b>${n}</b></span>`).join('')}</div>
     ${related.length ? `<h3>${kind === 'src' ? 'Accounts used' : 'Seen from'}</h3><div class="chips">${related.slice(0, 30).map(r => `<button class="chip link" data-entity="${kind === 'src' ? 'user' : 'src'}:${esc(r)}">${esc(r)}</button>`).join('')}</div>` : ''}
     <h3>Findings</h3><div class="list">${[...x.findings].map(findingRow).join('') || '<p class="muted">No findings involve this entity.</p>'}</div>
-    <h3>Timeline</h3><div class="timeline">${evs.slice(0, 200).map(e => `<div class="tl"><span class="mono small">${fmtTime(e)}</span><strong>${esc(e.type)}</strong><button class="link ln" data-line="${e.n}">L${e.n}</button><code>${esc(e.raw)}</code></div>`).join('')}</div>
-    <button class="secondary" data-filter="${kind}:${esc(key)}">Show in event table</button>`;
+    <h3>Timeline</h3><button class="secondary" data-filter="${kind}:${esc(key)}">Show in event table</button>
+    ${timeline.map(g => `<section class="entity-clock"><h3>${g.label} <span class="muted small">${g.rows.length < g.count ? g.rows.length + ' of ' : ''}${g.count.toLocaleString()} events</span></h3>
+      ${g.first && g.rows.length < g.count ? `<p class="muted small">Last: ${displayTime(g.last)}</p>` : ''}
+      <div class="timeline">${g.rows.map(e => `<div class="tl"><span class="mono small">${g.first ? displayTime(e) : '—'}</span><strong>${esc(e.type)}</strong><button class="link ln" data-line="${e.n}">L${e.n}</button><code>${esc(e.raw)}</code></div>`).join('')}</div></section>`).join('')}`;
   showDrawer();
 }
 
@@ -769,7 +773,7 @@ document.addEventListener('click', e => {
   else if (t.dataset.line || t.dataset.raw) { closeDrawer(); jumpToLine(Number(t.dataset.line || t.dataset.raw)); }
   else if (t.dataset.verdict !== undefined) setVerdict(t.dataset.verdict);
   else if (t.dataset.filterQ !== undefined) { closeDrawer(); filterEvents(t.dataset.filterQ, Boolean(t.closest('#quickFilters'))); }
-  else if (t.dataset.filter) { closeDrawer(); filterEvents(t.dataset.filter.replace(/^(\w+):(.*)$/, (_, k, v) => `${k}:"${v}"`)); }
+  else if (t.dataset.filter) { closeDrawer(); state.timeRange = null; const [k, ...v] = t.dataset.filter.split(':'); filterEvents(exactEntityQuery(k, v.join(':'))); $('tab-events').focus({ preventScroll: true }); }
 });
 
 document.addEventListener('keydown', e => {
