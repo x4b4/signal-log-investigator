@@ -37,6 +37,12 @@ const CRADLE = /\b(?:powershell|pwsh)(?:\.exe)?\b(?=.*(?:\bIEX\b|Invoke-Expressi
 const RECOVERY = /\bvssadmin(?:\.exe)?\s+delete\s+shadows|\bwmic(?:\.exe)?\s+shadowcopy\s.*\bdelete|\bwbadmin(?:\.exe)?\s+delete\s|\bbcdedit(?:\.exe)?\s.*\brecoveryenabled\s+(?:no|off|0)\b|Win32_ShadowCopy\b.*(?:\.Delete\(|Remove-)/i;
 const DEFENDER = /\b(?:Set|Add)-MpPreference\s.*-(?:Disable\w+\s+(?:\$?true|1)\b|Exclusion\w+\s)|\b(?:sc|net)(?:\.exe)?\s+(?:stop|delete)\s+"?WinDefend\b|\bsc(?:\.exe)?\s+config\s+"?WinDefend\b.*\bdisabled|\bDisableAntiSpyware\b.*\s1\b/i;
 const NEW_TASK = /\bschtasks(?:\.exe)?\s.*\/create\b|\b(?:Register|New)-ScheduledTask\s/i;
+// Copies of Windows' stored passwords: memory of the sign-in process, the local SAM, or the whole company's (ntds.dit).
+const DUMP = /\bprocdump(?:64)?(?:\.exe)?\b.*\blsass\b|\bcomsvcs(?:\.dll)?\b.*(?:\bMiniDump\b|#\+?0*24\b)|\breg(?:\.exe)?["']?\s+(?:save|export)\s+["']?(?:HKLM|HKEY_LOCAL_MACHINE)\\(?:SAM|SECURITY)\b|\bntdsutil(?:\.exe)?\b.*\bifm\b|HarddiskVolumeShadowCopy\d+\\.*(?:\bntds\.dit\b|\\config\\(?:SAM|SECURITY)\b)|\b(?:sekurlsa|lsadump)::/i;
+/** True when a command copies the password database of the whole company, not one computer. */
+export const dumpsDomain = e => /\bntdsutil(?:\.exe)?\b.*\bifm\b|\bntds\.dit\b|\blsadump::dcsync\b/i.test(winCommand(e));
+// A ticket in the old RC4 format for an account a person set up. Computers' own accounts end in $ and have long random passwords.
+const weakTicket = e => e.type === 'Service ticket requested' && /^0x1[78]$/i.test(e.fields.encryption || '') && /^(?:0x0)?$/i.test(e.fields.status || '') && e.fields.service && !/\$$|^krbtgt$/i.test(e.fields.service) && !/\$$/.test(e.user || '');
 /** What an encoded PowerShell command really says, or null. The result is attacker-written text. */
 export function decodePowerShell(command) {
   const m = String(command || '').match(ENCODED); if (!m) return null;
@@ -610,6 +616,29 @@ export const RULES = [
     run(evs) { return byWho(evs, NEW_TASK).map(([u, items]) => ({ key: u, title: `Scheduled task created by ${u}`, evidence: items, summary: quoteCmds(items), confidence: 'medium' })); }
   },
   {
+    id: 'credential-dump', name: 'Stored passwords copied', severity: 4, entity: 'user',
+    attack: { id: 'T1003', name: 'OS Credential Dumping', tactic: 'Credential Access' },
+    logic: () => 'a command copies the memory of the Windows sign-in process (LSASS), the SAM or SECURITY registry files, or the company password database (ntds.dit)',
+    benign: ['An administrator building a new domain controller with ntdsutil', 'A security test someone agreed to'],
+    next: ['Ask who ran it, by phone', 'Find the copied file and check if it left the computer'],
+    run(evs) { return byWho(evs, DUMP).map(([u, items]) => ({ key: u, title: `Stored passwords copied by ${u}`, evidence: items, summary: quoteCmds(items), confidence: 'high' })); }
+  },
+  {
+    id: 'kerberoast', name: 'Service account tickets collected', severity: 3, entity: 'user',
+    attack: { id: 'T1558.003', name: 'Steal or Forge Kerberos Tickets: Kerberoasting', tactic: 'Credential Access' },
+    logic: c => `one account asks for old-style (RC4) tickets to ≥ 3 different service accounts within ${c.windowMin} min (Windows event 4769)`,
+    benign: ['An older program that only supports RC4', 'A security scanner checking for weak service accounts'],
+    next: ['Check if those service accounts signed in from somewhere new afterwards', 'Give them long random passwords and turn off RC4'],
+    run(evs, c) {
+      return Object.entries(group(evs.filter(weakTicket), e => e.user)).flatMap(([u, items]) => {
+        const cl = slide(items, c.windowMin * 60000, 3, e => e.fields.service.toLowerCase()); if (!cl) return [];
+        const names = uniq(cl.map(e => e.fields.service));
+        return [{ key: u, title: `${names.length} service account tickets collected by ${u}`, evidence: cl, srcs: uniq(cl.map(e => e.src)),
+          summary: `Tickets for ${names.slice(0, 5).join(', ')}${names.length > 5 ? ` and ${names.length - 5} more` : ''} in ${fmtSpan(span(cl))}.`, confidence: names.length >= 5 ? 'high' : 'medium' }];
+      });
+    }
+  },
+  {
     id: 'mail-forward', name: 'Email sent on to an outside address', severity: 3, entity: 'user',
     attack: { id: 'T1114.003', name: 'Email Collection: Email Forwarding Rule', tactic: 'Collection' },
     logic: () => 'a Microsoft 365 inbox rule or mailbox setting forwards or redirects mail to a different domain than the account\'s own',
@@ -678,6 +707,14 @@ export function buildStorylines(findings, events, cfg) {
       if (f === lat || f.rule.entity !== 'user' || bySrc[src]?.includes(f) || f.evidence.some(e => e.src && e.src !== src)) continue;
       if (f.key.toLowerCase() !== u && !f.evidence.some(e => e.user?.toLowerCase() === u)) continue;
       if (f.evidence.some(e => e.host && hosts.has(e.host.toLowerCase()) && e.time && e.time.time >= lat.first)) { (bySrc[src] ??= []).push(f); f.linkedVia ||= `${lat.key} reached ${f.evidence.find(e => e.host)?.host} from ${src} just before this`; }
+    }
+  }
+  // Cracked service account: what a service account did after someone collected its ticket joins their storyline.
+  for (const roast of findings.filter(f => f.rule.id === 'kerberoast' && f.srcs?.length)) {
+    const taken = new Set(roast.evidence.map(e => e.fields.service.toLowerCase())), clock = roast.evidence.find(e => e.time)?.time.clock, src = roast.srcs[0];
+    for (const f of findings) {
+      if (f.rule.entity !== 'user' || !taken.has(f.key.toLowerCase()) || bySrc[src]?.includes(f) || f.evidence.some(e => e.src && e.src !== src)) continue;
+      if (f.evidence.some(e => e.time && e.time.clock === clock && e.time.time >= roast.first && e.time.time - roast.first <= cfg.chainHours * 3600000)) { (bySrc[src] ??= []).push(f); f.linkedVia ||= `used ${f.key} after ${roast.key} collected its ticket`; }
     }
   }
   // Identity hand-off: an account created or changed by one source, then used from another, continues the same storyline.

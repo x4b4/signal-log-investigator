@@ -8,7 +8,7 @@ const entity = s => s.replace(/&(lt|gt|quot|apos|amp|#\d+|#x[0-9a-f]+);/gi, (m, 
 });
 // Log text can be written by an attacker, so a value can never close its own quotes and add a field.
 const clean = s => entity(s).replace(/"/g, "'").replace(/\s+/g, ' ').trim();
-const KEEP = ['TargetUserName', 'SubjectUserName', 'IpAddress', 'LogonType', 'NewProcessName', 'CommandLine', 'WorkstationName', 'Status', 'SubStatus'];
+const KEEP = ['TargetUserName', 'SubjectUserName', 'IpAddress', 'LogonType', 'NewProcessName', 'CommandLine', 'WorkstationName', 'Status', 'SubStatus', 'ServiceName', 'TicketEncryptionType'];
 
 /** One Windows <Event> block as one line, or null when it has no ID or time. */
 function eventLine(xml) {

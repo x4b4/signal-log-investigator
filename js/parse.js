@@ -211,21 +211,24 @@ const parsers = [
       if (!/\bEvent(?:ID|Code)\s*[=:]\s*\d{4}\b/i.test(line)) return null;
       const f = kv(line.replace(/\bEvent(?:ID|Code)\s*:\s*/i, 'EventID='));
       const id = Number(pick(f, 'eventid', 'eventcode'));
-      const user = pick(f, 'targetusername', 'account_name', 'accountname', 'user', 'subjectusername');
-      const src = pick(f, 'ipaddress', 'source_network_address', 'sourcenetworkaddress', 'src');
+      let user = pick(f, 'targetusername', 'account_name', 'accountname', 'user', 'subjectusername');
+      let domain; if (id === 4769) [user, domain] = (user || '').split('@'); // written as name@DOMAIN, unlike other events
+      const src = pick(f, 'ipaddress', 'source_network_address', 'sourcenetworkaddress', 'src')?.replace(/^::ffff:(?=\d+\.)/i, '');
       const map = {
         4624: ['Successful login', 'auth', 'success'], 4625: ['Failed login', 'auth', 'failure'],
         4672: ['Special privileges assigned', 'priv', null], 4720: ['Account created', 'account', null],
         4728: ['Added to privileged group', 'account', null], 4732: ['Added to privileged group', 'account', null],
         4634: ['Session closed', 'auth', null], 4647: ['Session closed', 'auth', null],
-        4740: ['Account locked out', 'auth', 'failure'], 1102: ['Audit log cleared', 'defense', null], 4688: ['Process created', 'process', null]
+        4740: ['Account locked out', 'auth', 'failure'], 1102: ['Audit log cleared', 'defense', null], 4688: ['Process created', 'process', null],
+        4769: ['Service ticket requested', 'auth', null]
       }[id];
       const other = { user, fields: { eventId: id } };
       if (!map) return { ...other, type: 'Other Windows event', category: 'system', outcome: null };
       // Windows logs itself in all day long. Those aren't people, so they don't count as logins.
       if ((id === 4624 || id === 4672 || id === 4634) && (/^(SYSTEM|LOCAL SERVICE|NETWORK SERVICE|(DWM|UMFD)-\d+)$/i.test(user || '') || /\$$/.test(user || '') || /^[05]$/.test(pick(f, 'logontype') || '')))
         return { ...other, type: 'Windows background activity', category: 'system', outcome: null, fields: { eventId: id, logonType: pick(f, 'logontype') } };
-      return { type: map[0], category: map[1], outcome: map[2], src: src && !/^(::1|127\.0\.0\.1|-)$/.test(src) ? src : undefined, user, fields: { eventId: id, logonType: pick(f, 'logontype'), process: pick(f, 'newprocessname', 'processname'), command: pick(f, 'commandline'), group: pick(f, 'groupname', 'targetgroup') } };
+      return { type: map[0], category: map[1], outcome: map[2], src: src && !/^(::1|127\.0\.0\.1|-)$/.test(src) ? src : undefined, user, fields: { eventId: id, logonType: pick(f, 'logontype'), process: pick(f, 'newprocessname', 'processname'), command: pick(f, 'commandline'), group: pick(f, 'groupname', 'targetgroup'),
+        ...(id === 4769 && { service: pick(f, 'servicename'), domain, encryption: pick(f, 'ticketencryptiontype'), status: pick(f, 'status') }) } };
     }
   },
   {
