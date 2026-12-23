@@ -1,6 +1,7 @@
 // Plain-English account of a storyline, and a response plan built from its evidence.
 // Both are drafts for the analyst: every sentence and step names the findings it rests on.
 import { TACTIC_ORDER, isPrivate, fmtSpan } from './rules.js';
+import { commandsFor } from './commands.js';
 
 const uniq = a => [...new Set(a.filter(Boolean))];
 const list = (a, w = 'and') => a.length <= 1 ? (a[0] || '') : a.length === 2 ? `${a[0]} ${w} ${a[1]}` : `${a.slice(0, -1).join(', ')} ${w} ${a.at(-1)}`;
@@ -74,24 +75,30 @@ export function narrate(story) {
 
 /** Ordered response steps: preserve → contain → eradicate → recover. */
 export function responsePlan(story) {
-  const steps = [], add = (phase, text, ids) => { if (!steps.some(s => s.text === text)) steps.push({ phase, text, ids: uniq(ids) }); };
-  const fs = story.findings, by = id => fs.filter(f => f.rule.id === id);
+  const steps = [], fs = story.findings;
+  /** `run` is [action, target]: what a command for this step would do, and to which address or account. */
+  const add = (phase, text, ids, run) => {
+    if (steps.some(s => s.text === text)) return;
+    const commands = run ? commandsFor(...run, fs.filter(f => ids.includes(f.id)).flatMap(f => f.evidence)) : [];
+    steps.push({ phase, text, ids: uniq(ids), commands });
+  };
+  const by = id => fs.filter(f => f.rule.id === id);
   add('preserve', 'Export this case (JSON) and keep copies of the original logs before changing any system.', []);
   for (const src of [story.src, ...story.also]) {
     const ids = fs.filter(f => f.key === src || f.evidence.some(e => e.src === src)).map(f => f.id);
-    add('contain', isPrivate(src) ? `Find and isolate the internal machine at ${src}: the attacker worked from it.` : `Block ${src} at the firewall or web application firewall.`, ids);
+    add('contain', isPrivate(src) ? `Find and isolate the internal machine at ${src}: the attacker worked from it.` : `Block ${src} at the firewall or web application firewall.`, ids, isPrivate(src) ? null : ['block', src]);
   }
   const accounts = uniq([...by('success-after-fail').map(f => f.evidence.at(-1).user), ...by('lateral').map(f => f.key), ...by('cloud-enum').map(f => f.key), ...by('k8s-exec').map(f => f.key), ...by('mfa-registered').map(f => f.key), ...story.handoffs?.map(h => h.via) || []]);
-  for (const u of accounts) add('contain', `Reset the password and sessions for ${u}, and check where else it is used (service accounts often share one secret).`, fs.filter(f => f.key === u || users(f).includes(u)).map(f => f.id));
-  for (const f of by('account-change')) add('eradicate', `Disable or remove the account ${f.key} unless it was a planned change.`, [f.id]);
+  for (const u of accounts) add('contain', `Reset the password and sessions for ${u}, and check where else it is used (service accounts often share one secret).`, fs.filter(f => f.key === u || users(f).includes(u)).map(f => f.id), ['reset', u]);
+  for (const f of by('account-change')) add('eradicate', `Disable or remove the account ${f.key} unless it was a planned change.`, [f.id], ['disable', f.key]);
   for (const f of by('mfa-registered')) add('eradicate', `Remove the MFA device added for ${f.key} and confirm with the owner which devices are theirs.`, [f.id]);
   for (const f of by('web-shell')) add('eradicate', `Delete the web shell (${list(uniq(f.evidence.map(e => String(e.fields?.path || '').split('?')[0])).slice(0, 2))}) and find how it was uploaded.`, [f.id]);
-  for (const f of [...by('cryptominer'), ...by('risky-sudo')].filter(f => cmds(f).some(c => /cron|systemd|@reboot|authorized_keys/.test(c)))) add('eradicate', `Remove the persistence set up by ${f.key} (cron, systemd or SSH key entries in the commands).`, [f.id]);
+  for (const f of [...by('cryptominer'), ...by('risky-sudo')].filter(f => cmds(f).some(c => /cron|systemd|@reboot|authorized_keys/.test(c)))) add('eradicate', `Remove the persistence set up by ${f.key} (cron, systemd or SSH key entries in the commands).`, [f.id], ['cron', f.key]);
   for (const f of by('cryptominer')) add('eradicate', `Kill the miner run by ${f.key} and delete its binary.`, [f.id]);
   for (const f of by('k8s-priv-pod')) add('eradicate', `Delete the privileged pod started by ${f.key} and treat its node as compromised.`, [f.id]);
   const touched = uniq(fs.filter(f => ['Execution', 'Privilege Escalation', 'Persistence', 'Defense Evasion', 'Impact', 'Collection'].includes(f.rule.attack.tactic)).flatMap(hosts));
   if (touched.length) add('eradicate', `Image, then rebuild or clean ${list(clip(touched, 6))}: commands ran there with elevated rights.`, fs.filter(f => hosts(f).some(h => touched.includes(h))).map(f => f.id));
-  for (const f of [...by('log-cleared'), ...by('audit-disabled'), ...by('cloud-logging-off')]) add('recover', `Turn logging back on${hosts(f).length ? ` for ${list(hosts(f))}` : ''} and pull logs from another source (SIEM, EDR, cloud) for the gap.`, [f.id]);
+  for (const f of [...by('log-cleared'), ...by('audit-disabled'), ...by('cloud-logging-off')]) add('recover', `Turn logging back on${hosts(f).length ? ` for ${list(hosts(f))}` : ''} and pull logs from another source (SIEM, EDR, cloud) for the gap.`, [f.id], f.rule.id === 'audit-disabled' ? ['audit', null] : null);
   const exfil = fs.filter(f => f.rule.attack.tactic === 'Exfiltration' || f.rule.id === 'sensitive-data' || f.rule.id === 'archive-staging');
   if (exfil.length) add('recover', 'Work out what data left and who it belongs to; data protection laws may require you to notify people within a deadline.', exfil.map(f => f.id));
   add('recover', 'Watch for the same sources, accounts and commands for at least two weeks (save the queries from this case as custom rules).', []);
