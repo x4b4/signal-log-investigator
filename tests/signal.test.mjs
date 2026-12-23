@@ -1175,7 +1175,7 @@ test('redaction hides service account names from ticket events', () => {
   assert.doesNotMatch(out, /svc-(sql|backup|print|web|scan)|FILE-01|EXAMPLE\.LOCAL/);
 });
 
-test('event inspector pivots only from exact normalized entity fields', () => {
+test('event inspector pivots from exact normalized fields', () => {
   const event = { src: '2001:db8::1', user: 'Domain\\A "B" <x>', host: 'host:1' };
   assert.equal(eventFieldFilter(event, 'source', event.src), 'src:' + event.src);
   assert.equal(eventFieldFilter(event, 'account', event.user), 'user:' + event.user);
@@ -1189,6 +1189,30 @@ test('event inspector pivots only from exact normalized entity fields', () => {
   const query = compile(exactEntityQuery(field, value.join(':')));
   assert.equal(query(event), true);
   assert.equal(query({ ...event, user: event.user + '2' }), false);
+});
+
+test('event inspector pivots cover parsed web and system fields without broadening the search', () => {
+  const fields = { path: '/a:"b"', status: 403, method: 'GET', command: 'a \\ "b"', dport: 443,
+    eventId: 4625, dst: '2001:db8::2', action: 'deny', service: 'https', agent: 'example browser' };
+  const event = { type: 'web_request', category: 'web', outcome: 'failure', fields };
+  for (const [prop, queryField] of Object.entries({ path: 'path', status: 'status', method: 'method',
+    command: 'cmd', dport: 'port', eventId: 'event', dst: 'dst', action: 'action', service: 'service', agent: 'agent' })) {
+    const value = fields[prop], ref = eventFieldFilter(event, prop, value);
+    assert.equal(ref, queryField + ':' + value);
+    const [field, ...rest] = ref.split(':');
+    const match = compile(exactEntityQuery(field, rest.join(':')));
+    assert.equal(match(event), true);
+    assert.equal(match({ ...event, fields: { ...fields, [prop]: String(value) + 'x' } }), false);
+  }
+  for (const [prop, field] of [['type', 'type'], ['category', 'cat'], ['outcome', 'outcome']]) {
+    assert.equal(eventFieldFilter(event, prop, event[prop]), field + ':' + event[prop]);
+  }
+  assert.equal(eventFieldFilter(event, 'time', 'none found'), null);
+  assert.equal(eventFieldFilter(event, 'path', { path: fields.path }), null);
+  assert.equal(eventFieldFilter(event, 'status', '403'), null);
+  assert.equal(eventFieldFilter(event, 'status', 404), null);
+  assert.equal(eventFieldFilter(event, 'eventId', Infinity), null);
+  assert.equal(eventFieldFilter(event, 'constructor', 'x'), null);
 });
 
 test('combined finding evidence filters exact physical lines without duplicates', () => {

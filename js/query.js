@@ -36,10 +36,14 @@ export function exactEntityQuery(field, value) {
   return field + ':="' + String(value).replaceAll('\\', '\\\\').replaceAll('"', '\\"') + '"';
 }
 
-// Only normalized source, account and host values are investigation pivots.
+// Offer exact pivots only for inspector fields backed by the query language.
 export function eventFieldFilter(event, field, value) {
-  const kind = field === 'source' ? 'src' : field === 'account' ? 'user' : field === 'host' ? 'host' : null;
-  return kind && typeof value === 'string' && value && event[kind] === value ? kind + ':' + value : null;
+  const kinds = { source: 'src', account: 'user', host: 'host', type: 'type', category: 'cat',
+    outcome: 'outcome', path: 'path', status: 'status', method: 'method', command: 'cmd',
+    dport: 'port', eventId: 'event', dst: 'dst', action: 'action', service: 'service', agent: 'agent' };
+  const kind = Object.hasOwn(kinds, field) ? kinds[field] : null;
+  const scalar = typeof value === 'string' && value.length > 0 || typeof value === 'number' && Number.isFinite(value);
+  return kind && scalar && FIELDS[kind](event) === value ? kind + ':' + value : null;
 }
 
 // Rank sources, accounts and hosts from observed events and finding evidence.
