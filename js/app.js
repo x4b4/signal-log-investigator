@@ -4,7 +4,7 @@ import { SCENARIOS } from './samples.js';
 import { toMarkdown, toJSON, download, toHTML, toCSV } from './report.js';
 import { HUNTS } from './hunts.js';
 import { labData, labRow, labVerdict } from './lab.js';
-import { compile, pageEvents, pageForLine, filterBlindSpots } from './query.js';
+import { compile, pageEvents, pageForLine, filterBlindSpots, filterFindings, stepFinding } from './query.js';
 import { narrate, responsePlan, PHASES, attackSteps } from './narrative.js';
 import { compileSigma, toSigma } from './sigma.js';
 import { STAGES, URGENCY, GLOSSARY, QUICK_FILTERS, meaning, describeEvent, shortAnswer } from './plain.js';
@@ -23,7 +23,7 @@ const SETTINGS_KEY = 'signal.settings.v1';
 const state = {
   cfg: { ...DEFAULTS }, enabled: {}, anchorYear: null,
   events: [], unparsed: [], lines: [], findings: [], storylines: [],
-  verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, eventPage: 0, blindPage: 0, blindQuery: '', custom: [], caseId: null
+  verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, eventPage: 0, blindPage: 0, blindQuery: '', findingFilter: 'all', custom: [], caseId: null
 };
 
 // ---------- simple / expert view ----------
@@ -164,7 +164,7 @@ function analyze({ keepView = false, stay = false, link = false } = {}) {
   state.storylines = buildStorylines(state.findings, events, state.cfg);
   state.near = nearMisses(events, { ...state.cfg, baseline: null }, enabledNow(), state.findings);
   state.ms = performance.now() - t0;
-  if (!keepView) { state.triage = { seen: {}, saved: false, near: false }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); state.query = ''; state.timeRange = null; state.eventPage = 0; state.blindPage = 0; state.blindQuery = ''; $('query').value = ''; }
+  if (!keepView) { state.triage = { seen: {}, saved: false, near: false }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); state.query = ''; state.timeRange = null; state.eventPage = 0; state.blindPage = 0; state.blindQuery = ''; state.findingFilter = 'all'; $('query').value = ''; }
   if (!keepView || !$('intake').hidden) {
     if (!$('intake').hidden) startScroll = scrollY;
     state.linked = link ? state.scenario.id : null; state.routeId = routes.opened(state.linked, !$('intake').hidden);
@@ -376,12 +376,20 @@ async function askAI() {
 // ---------- findings ----------
 const LABEL = { failThreshold: 'failed-login threshold', sprayUsers: 'spray account count', distributedSources: 'distributed source count', scan404: 'scan threshold', webBurst: 'request burst size', portSweep: 'port sweep size', lateralHosts: 'lateral host count', exfilMB: 'large-transfer size (MB)' };
 function renderFindings() {
-  const groups = [4, 3, 2, 1, 0].map(s => [s, state.findings.filter(f => f.severity === s)]).filter(([, l]) => l.length);
-  $('view-findings').innerHTML = groups.length ? groups.map(([s, list]) => `<h2 class="section">${sevBadge(s)} ${list.length}</h2><div class="panel list">${list.map(findingRow).join('')}</div>`).join('')
-    : '<div class="panel quiet"><h3>No findings</h3><p class="muted">These rules did not match. Review Coverage for lines Signal could not read, and remember that absence of a finding is not absence of an attack.</p></div>';
+  const nearOpen = document.querySelector('details.near')?.open;
+  const visible = filterFindings(state.findings, state.verdicts, state.findingFilter);
+  const groups = [4, 3, 2, 1, 0].map(s => [s, visible.filter(f => f.severity === s)]).filter(([, l]) => l.length);
+  const filters = [['all', 'All'], ['pending', 'Unreviewed'], ['confirmed', simple ? 'Real problem' : 'Confirmed'], ['benign', simple ? 'Harmless' : 'Benign']];
+  const chips = state.findings.length ? `<div class="chips finding-filters" role="group" aria-label="Filter findings by review status">${filters.map(([id, label]) => `<button class="chip quick" data-find-filter="${id}" aria-pressed="${state.findingFilter === id}">${label} <b>${filterFindings(state.findings, state.verdicts, id).length}</b></button>`).join('')}</div>` : '';
+  $('view-findings').innerHTML = chips + (groups.length ? groups.map(([s, list]) => `<h2 class="section">${sevBadge(s)} ${list.length}</h2><div class="panel list">${list.map(findingRow).join('')}</div>`).join('')
+    : state.findings.length ? '<p class="muted" role="status">No findings match this filter.</p>' : '<div class="panel quiet"><h3>No findings</h3><p class="muted">These rules did not match. Review Coverage for lines Signal could not read, and remember that absence of a finding is not absence of an attack.</p></div>');
+  $('view-findings').querySelectorAll('[data-find-filter]').forEach(b => { b.onclick = () => {
+    state.findingFilter = b.dataset.findFilter; renderFindings();
+    $('view-findings').querySelector('[data-find-filter][aria-pressed="true"]')?.focus({ preventScroll: true });
+  }; });
   const near = state.near ??= nearMisses(state.events, { ...state.cfg, baseline: null }, enabledNow(), state.findings);
   if (near.length) queueMicrotask(() => document.querySelector('details.near')?.addEventListener('toggle', () => { state.triage.near = true; renderTriage(); }, { once: true }));
-  if (near.length) $('view-findings').insertAdjacentHTML('beforeend', `<details class="near"><summary><h2 class="section" style="display:inline">Near misses <span class="pill">${near.length}</span></h2> <span class="muted small">would fire with thresholds one notch lower</span></summary>
+  if (near.length) $('view-findings').insertAdjacentHTML('beforeend', `<details class="near"${nearOpen ? " open" : ""}><summary><h2 class="section" style="display:inline">Near misses <span class="pill">${near.length}</span></h2> <span class="muted small">would fire with thresholds one notch lower</span></summary>
     <p class="muted small">Not findings. Thresholds trade missed attacks for noise; these show what sits just below yours. Lower a threshold in Detection settings if any of these matter.</p>
     <div class="panel list">${near.map(f => `<div class="row near-row"><span class="sev s0">near</span><div><strong>${esc(f.title)}</strong><p class="muted small">${esc(f.summary)}${f.near.length ? ` <em>Fires at ${f.near.map(x => `${LABEL[x.k] || x.k} = ${x.to} (yours: ${x.from})`).join(' or ')}.</em>` : ''}</p></div>${f.near.length ? `<button class="secondary small" data-relax="${f.near[0].k}:${f.near[0].to}">Lower to ${f.near[0].to}</button>` : ''}</div>`).join('')}</div></details>`);
 }
@@ -715,7 +723,7 @@ $('quiz').addEventListener('click', e => { const b = e.target.closest('[data-nex
 // ---------- drawer, tabs, delegation ----------
 let lastFocus = null;
 function showDrawer() { if ($('drawer').getAttribute('aria-hidden') === 'true') lastFocus = document.activeElement; $('drawer').setAttribute('aria-hidden', 'false'); $('drawer').inert = false; document.body.classList.add('drawer-open'); $('drawer').scrollTop = 0; $('drawer').focus({ preventScroll: true }); }
-function closeDrawer() { $('drawer').setAttribute('aria-hidden', 'true'); $('drawer').inert = true; document.body.classList.remove('drawer-open'); state.openFinding = null; lastFocus?.focus?.(); }
+function closeDrawer() { $('drawer').setAttribute('aria-hidden', 'true'); $('drawer').inert = true; document.body.classList.remove('drawer-open'); state.openFinding = null; if (lastFocus?.isConnected) lastFocus.focus(); else if (!$('view-findings').hidden) $('view-findings').querySelector('[data-find-filter][aria-pressed="true"]')?.focus(); }
 $('drawerClose').onclick = closeDrawer;
 
 const TABS = ['overview', 'findings', 'events', 'entities', 'hunt', 'coverage', 'rules'];
@@ -758,8 +766,9 @@ document.addEventListener('keydown', e => {
   else if (/^[1-7]$/.test(e.key)) selectTab(TABS[Number(e.key) - 1]);
   else if (e.key === '/') { e.preventDefault(); selectTab('events'); $('query').focus(); }
   else if (e.key === 'j' || e.key === 'k') {
-    const i = state.findings.findIndex(f => f.id === state.openFinding); const n = state.findings.length; if (!n) return;
-    openFinding(state.findings[(i < 0 ? 0 : (i + (e.key === 'j' ? 1 : n - 1)) % n)].id);
+    const filter = $('view-findings').hidden ? 'all' : state.findingFilter;
+    const next = stepFinding(state.findings, state.verdicts, filter, state.openFinding, e.key === 'j' ? 1 : -1);
+    if (next) openFinding(next.id);
   }
   else if (state.openFinding && 'cbu'.includes(e.key)) setVerdict({ c: 'confirmed', b: 'benign', u: '' }[e.key]);
 });

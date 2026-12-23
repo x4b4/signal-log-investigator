@@ -53,3 +53,17 @@ export function filterBlindSpots(lines, query = '') {
   const line = /^line:(\d+)$/.exec(term);
   return !term ? lines : line ? lines.filter(l => l.n === Number(line[1])) : lines.filter(l => l.raw.toLowerCase().includes(term));
 }
+
+// Review status changes never modify the findings or their evidence.
+export function filterFindings(findings, verdicts, filter = 'all') {
+  return filter === 'all' ? findings : findings.filter(f => filter === 'pending' ? !verdicts[f.id] : verdicts[f.id] === filter);
+}
+export function stepFinding(findings, verdicts, filter, currentId, direction) {
+  const visible = filterFindings(findings, verdicts, filter);
+  if (!visible.length) return null;
+  const i = findings.findIndex(f => f.id === currentId);
+  if (i < 0) return direction > 0 ? visible[0] : visible.at(-1);
+  const candidates = direction > 0 ? findings.slice(i + 1).concat(findings.slice(0, i + 1)) : findings.slice(0, i).reverse().concat(findings.slice(i).reverse());
+  const ids = new Set(visible.map(f => f.id));
+  return candidates.find(f => ids.has(f.id)) ?? null;
+}
