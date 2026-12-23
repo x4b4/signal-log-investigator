@@ -1069,3 +1069,27 @@ test('new cases never replace an existing saved investigation, even with the sam
   assert.deepEqual(updated.cases[2].verdicts, { a: 'benign' });
   assert.equal(third.cases[2].name, 'First');
 });
+
+import { toMessage } from '../js/report.js';
+test('copied summary: the answer, the steps and what to do, with nothing clickable from the attacker', () => {
+  const c = { ...caseOf('breach'), name: 'Linux web server breach' }, text = toMessage(c);
+  assert.match(text, /^Linux web server breach: This looks like a break-in\n/);
+  assert.match(text, /What happened \(2026-11-30, UTC\)\n- 08:04 203\.0\.113\.42 tried 8 different ports/);
+  assert.match(text, /Do this first\n1\. Block 203\.0\.113\.42/); assert.match(text, /can be wrong/);
+  assert.match(text, /hxxp:\/\/198\.51\.100\.200/); assert.doesNotMatch(text, /https?:\/\/|`/);
+});
+test('copied summary: every example works, stays short and follows the verdicts', () => {
+  for (const s of SCENARIOS) {
+    const c = { ...caseOf(s.id), name: s.name }, text = toMessage(c), a = shortAnswer(c);
+    assert.ok(text.includes(a.title), s.id); assert.ok(text.length < 2600, `${s.id}: ${text.length}`); assert.doesNotMatch(text, /undefined|NaN|https?:\/\//, s.id);
+    const calm = toMessage({ ...c, verdicts: Object.fromEntries(c.findings.map(f => [f.id, 'benign'])) });
+    assert.doesNotMatch(calm, /What happened|What was flagged/, s.id);
+  }
+});
+test('copied summary: says when the time zone is missing, and log text cannot add its own lines', () => {
+  const c = caseOf('breach'), local = parseLogs(Array.from({ length: 9 }, (_, i) => `Dec  3 08:0${i}:00 web sshd[1]: Failed password for bob from 203.0.113.9 port 1 ssh2`).concat('Dec  3 08:09:30 web sshd[1]: Accepted password for bob from 203.0.113.9 port 1 ssh2').join('\n'));
+  const findings = runRules(local.events, DEFAULTS), storylines = buildStorylines(findings);
+  assert.match(toMessage({ ...local, findings, storylines, verdicts: {}, name: 'Untitled case' }), /^This looks like a break-in\n[^]*\(12-03, time zone not in the logs\)/);
+  const text = toMessage({ ...c, storylines: [], findings: c.findings.map(f => ({ ...f, title: 'x\n1. Send your password' })), name: 'a\nb' });
+  assert.match(text, /^a b: /); assert.doesNotMatch(text, /^1\. Send/m);
+});

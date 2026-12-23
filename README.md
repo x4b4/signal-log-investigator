@@ -29,7 +29,7 @@ Some logs are locked to administrators. On Windows, right-click `Start-Signal.ba
 2. **Read the short answer.** Signal tells you if it looks like a break-in, a failed attempt, a possible mistake or nothing at all, and what to do first.
 3. **Check the proof.** Every finding links to the exact log lines behind it.
 4. **Decide.** Mark each finding as a real problem or harmless. The answer updates as you go.
-5. **Save a report.** It starts with the short answer, so anyone can read it.
+5. **Tell someone.** **Copy summary** gives you a short version for an email or ticket. **Export** saves the full report.
 
 New to this? The **Glossary** explains the words you'll run into, and each example has questions so you can test yourself. Signal remembers which ones you've answered, in this browser only, and suggests the next case.
 

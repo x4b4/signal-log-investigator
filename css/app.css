@@ -406,7 +406,7 @@ code { font-family: var(--mono); font-size: .92em; }
 .answer h2 { font-size: clamp(24px, 3vw, 34px); letter-spacing: -.8px; line-height: 1.15; margin: 6px 0 8px; }
 .answer-text { font-size: 17px; max-width: 760px; margin: 0; }
 .answer h3 { font-size: 14px; margin: 18px 0 6px; } .answer ol { margin: 0 0 18px; padding-left: 20px; display: grid; gap: 4px; }
-.answer .primary { margin-top: 2px; } .answer.lv-clear ol { margin-bottom: 0; }
+.answer.lv-clear ol { margin-bottom: 0; }
 .lv-high { border-left-color: var(--s4); } .lv-medium { border-left-color: var(--s3); } .lv-low, .lv-unread { border-left-color: var(--s2); } .lv-clear { border-left-color: var(--accent); }
 
 /* simple view */
