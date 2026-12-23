@@ -932,3 +932,50 @@ test('ransomware case: one storyline, the first step is to disconnect, and task 
   assert.equal(b.level, 'high'); assert.match(b.title, /could be ransomware/); assert.match(b.next[0], /disconnect PC-1/);
   assert.notEqual(shortAnswer({ ...alone, verdicts: { 'recovery-off:pat': 'benign' } }).level, 'high');
 });
+
+const m365 = (Operation, extra = {}) => JSON.stringify({ CreationTime: '2026-12-16T13:55:41', Operation, Workload: 'Exchange', UserId: 'pat@corp.example', ClientIP: '203.0.113.9:51234', ResultStatus: 'True', ...extra });
+const rule = (params, extra) => m365('New-InboxRule', { Parameters: Object.entries(params).map(([Name, Value]) => ({ Name, Value })), ...extra });
+test('Microsoft 365 records: UTC times, addresses with ports, sign-ins and changes', () => {
+  let e = one(m365('UserLoggedIn', { ResultStatus: 'Success' }));
+  assert.deepEqual([e.type, e.user, e.src, e.time.clock, e.time.time], ['Successful login', 'pat@corp.example', '203.0.113.9', 'abs', Date.UTC(2026, 11, 16, 13, 55, 41)]);
+  for (const [ClientIP, src] of [['[2001:db8::1]:443', '2001:db8::1'], ['::ffff:203.0.113.9', '203.0.113.9'], ['2001:db8::1', '2001:db8::1'], [null, undefined]]) assert.equal(one(m365('UserLoggedIn', { ClientIP })).src, src);
+  assert.equal(one(m365('UserLoginFailed', { LogonError: 'InvalidUserNameOrPassword' })).outcome, 'failure');
+  assert.equal(one(m365('UserLoginFailed', { LogonError: 'UserStrongAuthClientAuthNRequiredInterrupt' })).outcome, null, 'an MFA prompt is not a wrong password');
+  e = one(m365('FileDownloaded', { SourceRelativeUrl: 'Shared Documents', SourceFileName: 'a.xlsx' }));
+  assert.deepEqual([e.type, e.fields.path], ['File accessed', 'Shared Documents/a.xlsx']);
+  assert.equal(one(m365('User registered security info.')).type, 'MFA device registered');
+  assert.equal(one(m365('Set-Mailbox', { Parameters: [{ Name: 'Languages', Value: 'en-US' }] })).type, 'Microsoft 365 activity');
+  for (const odd of [{ Parameters: 'x' }, { Parameters: [null, 3] }, { CreationTime: 'never' }, { UserId: null }]) assert.ok(describeEvent(one(m365('New-InboxRule', odd))).length > 15);
+});
+test('mail rules: outside forwarding and hiding fire, everyday rules do not', () => {
+  const hits = (params, extra) => ids(analyze(rule(params, extra))).filter(id => id.startsWith('mail-'));
+  assert.deepEqual(hits({ ForwardTo: 'x@evil.example' }), ['mail-forward']);
+  assert.deepEqual(hits({ RedirectTo: '"X" [SMTP:x@evil.example]' }), ['mail-forward']);
+  assert.deepEqual(hits({ MoveToFolder: ':\\RSS Feeds' }), ['mail-hide']);
+  assert.deepEqual(hits({ DeleteMessage: 'True', SubjectContainsWords: 'invoice' }), ['mail-hide']);
+  assert.deepEqual(ids(analyze(m365('Set-Mailbox', { Parameters: [{ Name: 'ForwardingSmtpAddress', Value: 'smtp:x@evil.example' }] }))).filter(i => i.startsWith('mail-')), ['mail-forward']);
+  for (const harmless of [{ ForwardTo: 'boss@CORP.example' }, { MoveToFolder: 'Security', From: 'alerts@corp.example' }, { DeleteMessage: 'True', SubjectContainsWords: 'newsletter' }, { MoveToFolder: 'Archive' }, { DeleteMessage: 'False', SubjectContainsWords: 'invoice' }]) assert.deepEqual(hits(harmless), [], JSON.stringify(harmless));
+  assert.deepEqual(hits({ ForwardTo: 'x@evil.example' }, { ResultStatus: 'False' }), [], 'a refused change is not a change');
+});
+test('Microsoft 365 audit CSV: records are unpacked and odd rows are kept', () => {
+  const json = rule({ Name: 'a "quoted", rule', ForwardTo: 'x@evil.example' }), cell = `"${json.replaceAll('"', '""')}"`;
+  for (const [head, row] of [['CreationDate,UserIds,Operations,AuditData', `12/16/2026,pat,New-InboxRule,${cell}`], ['"RecordId","AuditData","AssociatedAdminUnits"', `"1",${cell},""`]]) {
+    const out = prepare(`${head}\r\n${row}\r\nbroken row\r\n`);
+    assert.deepEqual(out.text.split('\n'), [json, 'broken row']); assert.match(out.note, /2 records/);
+  }
+  const plain = 'time,AuditDataset\n1,2'; assert.equal(prepare(plain).text, plain);
+});
+test('hijacked email case: one story, safe commands and nothing private left after redaction', () => {
+  const c = caseOf('email'), a = shortAnswer(c), s = c.storylines[0], who = 'maria.lopez@maplecourt.example';
+  assert.equal(c.storylines.length, 1); assert.equal(s.src, '203.0.113.88');
+  for (const id of ['mfa-registered', 'mail-hide', 'mail-forward', 'sensitive-data']) assert.ok(s.findings.some(f => f.rule.id === id), id);
+  assert.ok(!c.findings.some(f => /^mail-/.test(f.rule.id) && f.key !== who), 'the two everyday rules are left alone');
+  assert.match(a.next[0], /Block 203\.0\.113\.88 in Microsoft Entra/);
+  const commands = responsePlan(s).flatMap(p => p.commands.map(x => x.text)).join('\n');
+  assert.match(commands, new RegExp(`Revoke-MgUserSignInSession -UserId ${who}`)); assert.match(commands, /Get-InboxRule/);
+  assert.deepEqual(commandsFor('mailrules', 'a@b.example;reboot', [{ parser: 'json', fields: { service: 'microsoft365' } }]), []);
+  assert.ok(!narrate(s).some(p => p.caveat && /Exfiltration/.test(p.text)), 'forwarded email did leave');
+  const hidden = makeRedactor(c.events, c.lines), text = c.lines.map(l => hidden(l.raw)).join('\n');
+  assert.ok(!/accounts\.maplecourt@|maria\.lopez@/.test(text));
+  assert.ok(extractIndicators(c.findings, {}).accounts.includes('accounts.maplecourt@mailbox.example'));
+});

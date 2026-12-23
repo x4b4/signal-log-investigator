@@ -2,6 +2,7 @@
 // Names and addresses come from logs, which an attacker can write to. Anything that isn't a plain
 // name or address gets no command at all, rather than an escaped one.
 const NAME = /^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/;
+const EMAIL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}@[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/;
 const K8S_NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 const IPV4 = /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?!$)|$)){4}$/;
 const IPV6 = /^(?=.*:)[0-9A-Fa-f:]{3,39}$/;
@@ -14,6 +15,7 @@ function systemsOf(events) {
     if (LINUX.has(e.parser)) out.add('Linux');
     else if (e.parser === 'windows') out.add('Windows');
     else if (e.parser === 'json' && e.fields?.service === 'kubernetes') out.add('Kubernetes');
+    else if (e.parser === 'json' && e.fields?.service === 'microsoft365') out.add('Microsoft 365');
     else if (e.parser === 'json' && e.fields?.arn) out.add('AWS');
   }
   return out;
@@ -27,6 +29,7 @@ const COMMANDS = {
   reset: {
     Linux: user => `sudo passwd ${user}\nsudo loginctl terminate-user ${user}`,
     Windows: user => `net user ${user} *`,
+    'Microsoft 365': user => `Revoke-MgUserSignInSession -UserId ${user}`,
     AWS: (user, events) => {
       const keys = [...new Set(events.filter(e => e.user === user).map(e => e.fields?.keyId).filter(k => /^AKIA[A-Z0-9]{16}$/.test(k)))];
       return keys.length ? keys.map(k => `aws iam update-access-key --user-name ${user} --access-key-id ${k} --status Inactive`).join('\n') : `aws iam list-access-keys --user-name ${user}`;
@@ -42,18 +45,19 @@ const COMMANDS = {
       return K8S_NAME.test(ns || '') && K8S_NAME.test(name || '') ? `kubectl delete serviceaccount ${name} -n ${ns}` : null;
     }
   },
+  mailrules: { 'Microsoft 365': user => `Get-InboxRule -Mailbox ${user} | Format-List Name,Enabled,ForwardTo,RedirectTo,MoveToFolder,DeleteMessage\nSet-Mailbox ${user} -ForwardingAddress $null -ForwardingSmtpAddress $null` },
   cron: { Linux: user => `sudo crontab -l -u ${user}` },
   audit: { Linux: () => 'sudo auditctl -e 1' },
   task: { Windows: name => `Unregister-ScheduledTask -TaskName ${name}` },
   defender: { Windows: () => 'Set-MpPreference -DisableRealtimeMonitoring $false\nStart-MpScan -ScanType FullScan' }
 };
-const LABEL = { Linux: { block: 'Linux with ufw' }, Windows: { block: 'Windows PowerShell', task: 'Windows PowerShell', defender: 'Windows PowerShell' } };
+const LABEL = { Linux: { block: 'Linux with ufw' }, Windows: { block: 'Windows PowerShell', task: 'Windows PowerShell', defender: 'Windows PowerShell' }, 'Microsoft 365': { reset: 'Microsoft Graph PowerShell', mailrules: 'Exchange Online PowerShell' } };
 
 /** [{ system, text }] for one step. `target` is the address or account it acts on. */
 export function commandsFor(action, target, events) {
   return [...systemsOf(events)].flatMap(system => {
     const make = COMMANDS[action][system]; if (!make) return [];
-    const safe = action === 'audit' || action === 'defender' || (typeof target === 'string' && (action === 'block' ? IPV4.test(target) || IPV6.test(target) : system === 'Kubernetes' || NAME.test(target)));
+    const safe = action === 'audit' || action === 'defender' || (typeof target === 'string' && (action === 'block' ? IPV4.test(target) || IPV6.test(target) : system === 'Kubernetes' || (system === 'Microsoft 365' ? EMAIL : NAME).test(target)));
     const text = safe && make(target, events);
     return text ? [{ system: LABEL[system]?.[action] || system, text }] : [];
   });

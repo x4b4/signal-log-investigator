@@ -49,6 +49,8 @@ export const MEANING = {
   'defender-off': ['Someone turned off part of the antivirus, or told it to skip something.', 'Attackers do this so their programs aren\'t caught.'],
   'hidden-powershell': ['PowerShell, a built-in Windows tool, ran a command that was disguised or came straight from the internet.', 'Attackers disguise commands so people don\'t notice them. Some management software does it too.'],
   'new-task': ['A program was scheduled to run by itself on a Windows computer.', 'It\'s normal for updaters. Attackers use it so their program comes back after a restart.'],
+  'mail-forward': ['Email from this account is being sent on to an address outside the company.', 'Attackers do this to keep reading someone\'s email, even after the password is changed.'],
+  'mail-hide': ['A rule is hiding some of this person\'s email from them.', 'Attackers do this so the owner misses replies and warnings while they pretend to be them.'],
   'log-cleared': ['A log was wiped.', 'There\'s rarely a good reason to do this, and it hides what happened before it.']
 };
 /** [what it means, why it matters]; custom and Sigma rules fall back to the finding's own words. */
@@ -93,6 +95,10 @@ export function describeEvent(e) {
     case 'Cloud user created': return `${who} created a new cloud user${from}.`;
     case 'Policy attached': return `${who} gave an account more cloud permissions${from}.`;
     case 'Access key created': return `${who} made a new cloud access key${from}.`;
+    case 'Inbox rule set': { const does = [f.forwardTo && `sends mail on to ${f.forwardTo.join(', ')}`, f.deletes && 'deletes mail', f.moveTo && `moves mail to "${f.moveTo}"`].filter(Boolean).join(' and '); return `${who} ${e.outcome === 'failure' ? 'tried to set up' : 'set up'} an email rule${from}${does ? ` that ${does}` : ''}${f.words ? ` if it mentions ${f.words}` : ''}.`; }
+    case 'Mail forwarding set': return `${who} ${e.outcome === 'failure' ? 'tried to set' : 'set'} a mailbox${from} to send its email on to ${f.forwardTo.join(', ')}.`;
+    case 'Authentication': if (f.service === 'microsoft365') return `${who} signed in${from} and was asked for a second check.`; break;
+    case 'Microsoft 365 activity': return f.action === 'MailItemsAccessed' ? `${who} opened email${from}.` : `${who} did "${f.action}" in ${f.workload}${from}.`;
     case 'Container exec': return `${who} ran a command inside a container${from}: ${f.command || 'not recorded'}`;
     case 'Privileged pod created': return `${who} started a container that can control its host machine${from}.`;
     case 'Role binding created': return `${who} gave an account more cluster permissions${from}.`;
@@ -103,7 +109,7 @@ export function describeEvent(e) {
 }
 
 // Findings that mean someone was already inside, not only trying.
-const INSIDE = new Set(['success-after-fail', 'web-shell', 'c2-port', 'mfa-registered', 'risky-sudo', 'account-change', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared', 'recovery-off', 'defender-off', 'hidden-powershell']);
+const INSIDE = new Set(['success-after-fail', 'web-shell', 'c2-port', 'mfa-registered', 'risky-sudo', 'account-change', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared', 'recovery-off', 'defender-off', 'hidden-powershell', 'mail-forward', 'mail-hide']);
 const n = (c, one, many = one + 's') => `${c.toLocaleString('en-US')} ${c === 1 ? one : many}`;
 
 /**

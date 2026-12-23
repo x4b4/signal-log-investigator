@@ -5,7 +5,7 @@ import { toMarkdown, toJSON, download, toHTML, toCSV, findingEvidenceText } from
 import { HUNTS } from './hunts.js';
 import { labData, labRow, labVerdict } from './lab.js';
 import { compile, pageEvents, pageForLine, filterBlindSpots, filterFindings, stepFinding, selectEvents } from './query.js';
-import { narrate, responsePlan, PHASES, attackSteps } from './narrative.js';
+import { narrate, responsePlan, PHASES, attackSteps, stagesSeen } from './narrative.js';
 import { compileSigma, toSigma } from './sigma.js';
 import { STAGES, URGENCY, GLOSSARY, QUICK_FILTERS, meaning, describeEvent, shortAnswer } from './plain.js';
 import { prepare, decodeFile, unpack, MAX_BYTES, SYSTEMS, guessSystem } from './collect.js';
@@ -259,7 +259,7 @@ function renderSimpleOverview() {
   const proof = ids => ids.length ? `<button class="link proof" data-finding="${esc(ids[0])}">See the proof</button>` : '';
   const stories = storylines.slice(0, 3).map((s, si) => {
     const steps = narrate(s).slice(1), plan = responsePlan(s), done = plan.filter((p, i) => state.plan[`${s.src}:${i}`]).length;
-    const missing = ['Persistence', 'Exfiltration'].filter(t => !s.stages.includes(t)).map(t => ({ Persistence: 'leaving a way back in', Exfiltration: 'sending data out' })[t]);
+    const missing = ['Persistence', 'Exfiltration'].filter(t => !stagesSeen(s).has(t)).map(t => ({ Persistence: 'leaving a way back in', Exfiltration: 'sending data out' })[t]);
     return `<div class="grid-2 plain-story"><section><h2 class="section">What happened</h2><div class="panel">
         <div class="who-row"><p class="who">All of this traces back to <button class="link mono" data-entity="src:${esc(s.src)}">${esc(s.src)}</button>${s.also.length ? `, then ${s.also.map(x => `<button class="link mono" data-entity="src:${esc(x)}">${esc(x)}</button>`).join(', ')}` : ''}.</p>${replayBtn(s, si)}</div>
         <p class="stages">${s.stages.map(t => `<span title="${esc(t)}">${esc(STAGES[t] || t)}</span>`).join('')}</p>
