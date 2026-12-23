@@ -4,7 +4,7 @@ import { SCENARIOS } from './samples.js';
 import { toMarkdown, toMessage, toJSON, download, toHTML, toCSV, findingEvidenceText } from './report.js';
 import { HUNTS } from './hunts.js';
 import { labData, labRow, labVerdict } from './lab.js';
-import { compile, pageEvents, pageForLine, filterBlindSpots, filterFindings, stepFinding, selectEvents, entityTimeline, exactEntityQuery, entityStats } from './query.js';
+import { compile, pageEvents, pageForLine, filterBlindSpots, filterFindings, stepFinding, selectEvents, entityTimeline, exactEntityQuery, entityStats, adjacentLogLines } from './query.js';
 import { narrate, responsePlan, PHASES, attackSteps, stagesSeen } from './narrative.js';
 import { compileSigma, toSigma } from './sigma.js';
 import { STAGES, URGENCY, GLOSSARY, QUICK_FILTERS, meaning, describeEvent, shortAnswer } from './plain.js';
@@ -611,17 +611,27 @@ function relationMap(all) {
 }
 
 // ---------- event inspector ----------
-function inspectLine(n) {
+function inspectLine(n, direction = null) {
   const e = state.events.find(x => x.n === n), raw = state.lines.find(l => l.n === n)?.raw;
   const used = state.findings.filter(f => f.evidence.some(x => x.n === n));
   const fields = e ? Object.entries({ type: e.type, category: e.category, outcome: e.outcome, source: e.src, account: e.user, host: e.host, time: e.time ? `${new Date(e.time.time).toISOString()} (${e.time.label}${e.time.clock === 'local' ? ', not comparable with zoned clocks' : ''})` : 'none found', parser: PARSERS.find(p => p.id === e.parser)?.name, ...Object.fromEntries(Object.entries(e.fields || {}).filter(([, v]) => v !== undefined && v !== '' && v !== false)) }).filter(([, v]) => v !== undefined && v !== null) : [];
-  $('drawerBody').innerHTML = `<p class="eyebrow">Line ${n}</p><h2>${simple ? 'What this line says' : 'How Signal read this line'}</h2>
+  const neighbors = adjacentLogLines(state.lines, n);
+  const neighborButton = (key, label) => `<button type="button" class="secondary small" aria-describedby="inspectedLine" data-log-neighbor="${key}" ${neighbors[key] === null ? 'disabled' : `data-inspect="${neighbors[key]}" aria-label="${label}, line ${neighbors[key]}"`}>${label}</button>`;
+  const neighborNav = neighbors.previous !== null || neighbors.next !== null
+    ? `<nav class="row log-neighbors" aria-label="Nearby lines in log order">${neighborButton('previous', '← Previous line')}${neighborButton('next', 'Next line →')}</nav>` : '';
+  $('drawerBody').innerHTML = `<p class="eyebrow" id="inspectedLine">Line ${n}</p><h2>${simple ? 'What this line says' : 'How Signal read this line'}</h2>
+    ${neighborNav}
     ${e ? `<div class="plain-box panel"><h3>In plain English</h3><p>${esc(describeEvent(e))}</p></div>` : ''}
     <pre class="rawline">${esc(raw)}</pre>
     ${e ? `<table class="ents kv"><tbody>${fields.map(([k, v]) => `<tr><th scope="row">${esc(k)}</th><td class="mono">${esc(typeof v === 'object' ? JSON.stringify(v) : v)}</td></tr>`).join('')}</tbody></table>` : '<p class="note">No parser recognized this line, so no rule evaluated it. It appears under Coverage → Blind spots.</p>'}
     <h3>Used as evidence by</h3><div class="list">${used.map(findingRow).join('') || '<p class="muted">No finding uses this line.</p>'}</div>
     ${e ? `<button class="secondary" data-line="${n}">Show in event table</button>` : ''}`;
   state.openFinding = null; showDrawer();
+  if (direction) {
+    const target = $('drawerBody').querySelector(`[data-log-neighbor="${direction}"]:not(:disabled)`) ||
+      $('drawerBody').querySelector('[data-log-neighbor]:not(:disabled)');
+    target?.focus({ preventScroll: true });
+  }
 }
 
 // ---------- hunting ----------
@@ -766,7 +776,7 @@ document.addEventListener('click', e => {
   if (t.dataset.toSigma) { showSigma(state.custom.find(d => d.id === t.dataset.toSigma)); return; }
   if (t.dataset.tab) { selectTab(t.dataset.tab); $('tab-' + t.dataset.tab).focus(); if (t.dataset.tab === 'findings') document.querySelector('details.near')?.scrollIntoView({ block: 'start' }); return; }
   if (t.dataset.relax) { const [k, v] = t.dataset.relax.split(':'); state.cfg[k] = Number(v); saveSettings(); const inp = document.querySelector(`[data-cfg="${k}"]`); if (inp) inp.value = v; analyze({ keepView: true }); return; }
-  if (t.dataset.inspect) inspectLine(Number(t.dataset.inspect));
+  if (t.dataset.inspect) inspectLine(Number(t.dataset.inspect), t.dataset.logNeighbor);
   else if (t.dataset.finding) openFinding(t.dataset.finding);
   else if (t.dataset.entity) openEntity(t.dataset.entity);
   else if (t.dataset.line || t.dataset.raw) { closeDrawer(); jumpToLine(Number(t.dataset.line || t.dataset.raw)); }

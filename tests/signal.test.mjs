@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, customRule, DEFAULTS } from '../js/rules.js';
-import { compile, pageEvents, pageForLine, filterEvidenceEvents, selectEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding, entityTimeline, exactEntityQuery, entityStats } from '../js/query.js';
+import { compile, pageEvents, pageForLine, filterEvidenceEvents, selectEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding, entityTimeline, exactEntityQuery, entityStats, adjacentLogLines } from '../js/query.js';
 import { makeRedactor, extractIndicators } from '../js/evidence.js';
 import { toMarkdown, toJSON, findingEvidenceText } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
@@ -1092,4 +1092,22 @@ test('copied summary: says when the time zone is missing, and log text cannot ad
   assert.match(toMessage({ ...local, findings, storylines, verdicts: {}, name: 'Untitled case' }), /^This looks like a break-in\n[^]*\(12-03, time zone not in the logs\)/);
   const text = toMessage({ ...c, storylines: [], findings: c.findings.map(f => ({ ...f, title: 'x\n1. Send your password' })), name: 'a\nb' });
   assert.match(text, /^a b: /); assert.doesNotMatch(text, /^1\. Send/m);
+});
+
+test('nearby log lines follow input order, including unread lines and gaps', () => {
+  const parsed = parseLogs([
+    '2026-11-30T08:00:00Z h sshd[1]: Failed password for root from 203.0.113.4 port 22 ssh2',
+    '',
+    'unread <script> line',
+    '2026-11-29T08:00:00Z h sshd[1]: Accepted password for root from 203.0.113.4 port 22 ssh2',
+    '  '
+  ].join('\n'));
+  assert.deepEqual(parsed.events.map(e => e.n), [1, 4]);
+  assert.deepEqual(parsed.unparsed.map(l => l.n), [3]);
+  assert.deepEqual(adjacentLogLines(parsed.lines, 1), { previous: null, next: 3 });
+  assert.deepEqual(adjacentLogLines(parsed.lines, 3), { previous: 1, next: 4 });
+  assert.deepEqual(adjacentLogLines(parsed.lines, 4), { previous: 3, next: null });
+  assert.deepEqual(adjacentLogLines(parsed.lines, 2), { previous: null, next: null });
+  assert.deepEqual(adjacentLogLines(parsed.lines.slice(0, 1), 1), { previous: null, next: null });
+  assert.deepEqual(adjacentLogLines([], 1), { previous: null, next: null });
 });
