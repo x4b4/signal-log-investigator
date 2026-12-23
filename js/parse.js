@@ -327,6 +327,8 @@ const parsers = [
       if (m) return { type: 'Password changed', category: 'account', user: m[1], fields: {} };
       m = line.match(/\bCRON(?:\[\d+\])?:\s*\((\S+)\) CMD \((.*)\)/);
       if (m) return { type: 'Scheduled task ran', category: 'process', user: m[1], fields: { command: m[2] } };
+      m = line.match(/\bcrontab(?:\[\d+\])?:\s*\((\S+)\) (REPLACE|DELETE|LIST|BEGIN EDIT|END EDIT) \(([^)\s]+)\)/);
+      if (m) return { type: /^(REPLACE|DELETE)$/.test(m[2]) ? 'Timed jobs changed' : 'Routine message', category: 'system', user: m[3], fields: { program: 'crontab', by: m[1], message: m[2] } };
       return null;
     }
   }

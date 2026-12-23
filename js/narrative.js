@@ -1,6 +1,6 @@
 // Plain-English account of a storyline, and a response plan built from its evidence.
 // Both are drafts for the analyst: every sentence and step names the findings it rests on.
-import { TACTIC_ORDER, isPrivate, fmtSpan, decodePowerShell, outsideMail, dumpsDomain } from './rules.js';
+import { TACTIC_ORDER, jobEvery, isPrivate, fmtSpan, decodePowerShell, outsideMail, dumpsDomain } from './rules.js';
 import { commandsFor } from './commands.js';
 
 const uniq = a => [...new Set(a.filter(Boolean))];
@@ -46,6 +46,7 @@ const SENTENCE = {
   'account-change': f => `The account ${f.key} was created or given more rights${users(f).filter(u => u !== f.key).length ? ` by ${list(users(f).filter(u => u !== f.key))}` : ''}, a way back in later.`,
   'ssh-key-added': f => `${users(f).length ? list(users(f)) : 'Someone'} added an SSH key to ${f.key}. Whoever holds it can log in without a password.`,
   'ssh-key-used': f => `Someone used a newly added key to log in to ${f.key} from ${list(clip(f.srcs))}.`,
+  'cron-job': f => { const runs = f.evidence.filter(e => e.type === 'Scheduled task ran'), c = runs[0].fields.command, often = jobEvery(runs.filter(e => e.fields.command === c)); return `A timed job ${runs.length < f.evidence.length ? 'was set up for' : 'started running as'} ${f.key}${often ? `, ${often}` : ''}: \`${c.length > 90 ? c.slice(0, 87) + '…' : c}\`.`; },
   'mfa-registered': f => `A new MFA device was registered for ${f.key}, which lets whoever added it pass future sign-in checks.`,
   'sensitive-data': f => `${f.key} opened or downloaded sensitive data.`,
   lateral: f => `Using ${f.key}, the attacker moved across the network: ${f.summary.replace(/\.$/, '')}.`,
@@ -120,9 +121,10 @@ export function responsePlan(story) {
   for (const f of [...by('cryptominer'), ...by('risky-sudo')].filter(f => cmds(f).some(c => /cron|systemd|@reboot|authorized_keys/.test(c)))) add('eradicate', `Remove the persistence set up by ${f.key} (cron, systemd or SSH key entries in the commands).`, [f.id], ['cron', f.key]);
   for (const f of by('cryptominer')) add('eradicate', `Kill the miner run by ${f.key} and delete its binary.`, [f.id]);
   for (const f of by('new-task')) for (const t of taskNames(f)) add('eradicate', `Delete the scheduled task ${t} unless someone can explain it.`, [f.id], ['task', t]);
+  for (const f of by('cron-job')) add('contain', `Remove the timed job from ${f.key}'s crontab or /etc/cron.d, then the file it runs.`, [f.id], ['cron', f.key]);
   for (const f of by('k8s-priv-pod')) add('eradicate', `Delete the privileged pod started by ${f.key} and treat its node as compromised.`, [f.id]);
   const touched = uniq(fs.filter(f => ['Execution', 'Privilege Escalation', 'Persistence', 'Defense Evasion', 'Impact', 'Collection'].includes(f.rule.attack.tactic) || f.rule.id === 'credential-dump').flatMap(hosts));
-  if (touched.length) add('eradicate', `Image, then rebuild or clean ${list(clip(touched, 6))}: commands ran there with elevated rights.`, fs.filter(f => hosts(f).some(h => touched.includes(h))).map(f => f.id));
+  if (touched.length) add('eradicate', `Image, then rebuild or clean ${list(clip(touched, 6))}: suspicious commands ran there.`, fs.filter(f => hosts(f).some(h => touched.includes(h))).map(f => f.id));
   for (const f of [...by('log-cleared'), ...by('audit-disabled'), ...by('cloud-logging-off')]) add('recover', `Turn logging back on${hosts(f).length ? ` for ${list(hosts(f))}` : ''} and pull logs from another source (SIEM, EDR, cloud) for the gap.`, [f.id], f.rule.id === 'audit-disabled' ? ['audit', null] : null);
   for (const f of by('defender-off')) add('recover', `Turn Microsoft Defender on again${hosts(f).length ? ` for ${list(hosts(f))}` : ''} and run a full scan.`, [f.id], ['defender', null]);
   for (const f of by('recovery-off')) add('recover', 'Restore from a backup that wasn\'t connected to this computer. Check it opens before you wipe anything.', [f.id]);

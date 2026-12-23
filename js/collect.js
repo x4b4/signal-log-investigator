@@ -112,7 +112,7 @@ export const SYSTEMS = [
     ['Open a terminal', 'On a server, that\'s the window you already log in with.'],
     ['Paste this and press Enter', 'It copies the last 7 days of logins, admin commands and account changes into a file. It asks for your password because these logs are protected. It only reads.'],
     ['Add the file here', 'Look for signal-logs.txt in your home folder.']],
-    command: `sudo journalctl --since "7 days ago" -o short-iso -t sshd -t sshd-session -t sudo -t useradd -t usermod -t passwd -t CRON > ~/signal-logs.txt`,
+    command: `sudo journalctl --since "7 days ago" -o short-iso -t sshd -t sshd-session -t sudo -t useradd -t usermod -t passwd -t CRON -t crontab > ~/signal-logs.txt`,
     note: 'If your system doesn\'t have journalctl, use /var/log/auth.log or /var/log/secure instead.' }
 ];
 export const guessSystem = agent => /windows/i.test(agent) ? 'windows' : /mac|iphone|ipad/i.test(agent) ? 'mac' : /linux|cros/i.test(agent) ? 'linux' : 'windows';
