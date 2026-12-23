@@ -4,7 +4,7 @@ import { SCENARIOS } from './samples.js';
 import { toMarkdown, toJSON, download, toHTML, toCSV, findingEvidenceText } from './report.js';
 import { HUNTS } from './hunts.js';
 import { labData, labRow, labVerdict } from './lab.js';
-import { compile, pageEvents, pageForLine, filterBlindSpots, filterFindings, stepFinding, selectEvents, entityTimeline, exactEntityQuery } from './query.js';
+import { compile, pageEvents, pageForLine, filterBlindSpots, filterFindings, stepFinding, selectEvents, entityTimeline, exactEntityQuery, entityStats } from './query.js';
 import { narrate, responsePlan, PHASES, attackSteps, stagesSeen } from './narrative.js';
 import { compileSigma, toSigma } from './sigma.js';
 import { STAGES, URGENCY, GLOSSARY, QUICK_FILTERS, meaning, describeEvent, shortAnswer } from './plain.js';
@@ -545,40 +545,36 @@ function jumpToLine(n) {
 }
 
 // ---------- entities ----------
-function entityStats() {
-  const ents = {};
-  const add = (kind, k, e) => { if (!k) return; const x = ents[`${kind}:${k}`] ??= { kind, key: k, events: [], findings: new Set() }; x.events.push(e); };
-  for (const e of state.events) { add('src', e.src, e); add('user', e.user, e); }
-  for (const f of state.findings) { const ks = new Set([`${f.rule.entity}:${f.key}`, ...f.evidence.map(e => e.src && `src:${e.src}`), ...f.evidence.map(e => e.user && `user:${e.user}`)]); for (const k of ks) if (ents[k]) ents[k].findings.add(f); }
-  for (const x of Object.values(ents)) x.risk = Math.round([...x.findings].reduce((s, f) => s + f.score, 0));
-  return Object.values(ents).sort((a, b) => b.risk - a.risk || b.events.length - a.events.length);
-}
 function renderEntities() {
-  const all = entityStats(); const maxRisk = Math.max(1, maxOf(all.map(x => x.risk)));
-  const table = kind => { const list = all.filter(x => x.kind === kind); return list.length ? `<table class="ents"><thead><tr><th>${kind === 'src' ? 'Source' : 'Account'}</th><th>Risk</th><th>Events</th><th>Findings</th>${kind === 'src' ? '<th>Range</th>' : ''}</tr></thead><tbody>${list.slice(0, 200).map(x => `
-    <tr><td><button class="link" data-entity="${kind}:${esc(x.key)}">${esc(x.key)}</button></td><td><span class="riskbar"><i style="width:${(x.risk / maxRisk * 100).toFixed(0)}%"></i></span> ${x.risk}</td><td>${x.events.length}</td><td>${x.findings.size}</td>${kind === 'src' ? `<td class="muted">${ipContext(x.key)}</td>` : ''}</tr>`).join('')}</tbody></table>` : '<p class="muted">None found.</p>'; };
+  const all = entityStats(state.events, state.findings); const maxRisk = Math.max(1, maxOf(all.map(x => x.risk)));
+  const table = kind => { const list = all.filter(x => x.kind === kind); return list.length ? `<table class="ents"><thead><tr><th>${{ src: 'Source', user: 'Account', host: 'Host' }[kind]}</th><th>Risk</th><th>Events</th><th>Findings</th>${kind === 'src' ? '<th>Range</th>' : ''}</tr></thead><tbody>${list.slice(0, 200).map(x => `
+    <tr><td><button class="link" data-entity="${kind}:${esc(x.key)}">${esc(x.key)}</button></td><td><span class="riskbar"><i style="width:${(x.risk / maxRisk * 100).toFixed(0)}%"></i></span> ${x.risk}</td><td>${x.events.length}</td><td>${x.findings.size}</td>${kind === 'src' ? `<td class="muted">${ipContext(x.key)}</td>` : ''}</tr>`).join('')}</tbody></table>${list.length > 200 ? '<p class="muted small">Top 200 of ' + list.length.toLocaleString() + '</p>' : ''}` : '<p class="muted">None found.</p>'; };
   const ioc = indicators(); const labels = { addresses: 'External addresses', urls: 'URLs', files: 'Files', accounts: 'Accounts of interest', agents: 'User agents' };
   const iocHtml = Object.entries(ioc).filter(([, v]) => v.length).map(([k, v]) => `<div class="ioc"><h3>${labels[k]} <span class="pill">${v.length}</span></h3><ul>${v.slice(0, 50).map(x => `<li class="mono">${esc(x)}</li>`).join('')}</ul></div>`).join('');
   $('view-entities').innerHTML = `<h2 class="section">Indicators <span class="muted small" style="text-transform:none;letter-spacing:0">from findings not marked benign</span> ${iocHtml ? '<button class="ghost small" id="copyIoc">Copy all</button>' : ''}</h2>
     <div class="panel ioc-grid">${iocHtml || '<p class="muted">No indicators: every finding is benign or there are no findings.</p>'}</div>
     <h2 class="section">Relationship map <span class="muted small" style="text-transform:none;letter-spacing:0">who touched what · click a node</span></h2>
     <div class="panel">${relationMap(all)}</div>
-    <div class="grid-2"><section><h2 class="section">Sources</h2><div class="panel">${table('src')}</div></section><section><h2 class="section">Accounts</h2><div class="panel">${table('user')}</div></section></div>`;
+    <div class="grid-2"><section><h2 class="section">Sources</h2><div class="panel">${table('src')}</div></section><section><h2 class="section">Accounts</h2><div class="panel">${table('user')}</div></section></div>
+    <section><h2 class="section">Hosts</h2><div class="panel">${table('host')}</div></section>`;
 }
 function openEntity(ref) {
   const [kind, ...rest] = ref.split(':'); const key = rest.join(':');
-  const x = entityStats().find(e => e.kind === kind && e.key === key); if (!x) return;
+  const x = entityStats(state.events, state.findings).find(e => e.kind === kind && e.key === key); if (!x) return;
   state.openFinding = null;
   const evs = x.events;
   const timeline = entityTimeline(evs);
   const displayTime = e => e?.time ? new Date(e.time.time).toISOString().replace('T', ' ').slice(e.time.label?.includes('no year') ? 5 : 0, 19) : '—';
   const types = Object.entries(evs.reduce((m, e) => (m[e.type] = (m[e.type] || 0) + 1, m), {})).sort((a, b) => b[1] - a[1]);
-  const related = [...new Set(evs.map(e => kind === 'src' ? e.user : e.src).filter(Boolean))];
+  const related = ['src', 'user', 'host'].filter(k => k !== kind).map(k => ({
+    kind: k, values: [...new Set(evs.map(e => e[k]).filter(Boolean))]
+  })).filter(g => g.values.length);
+  const labels = { src: 'Sources', user: 'Accounts', host: 'Hosts' };
   $('drawerBody').innerHTML = `
-    <p class="eyebrow">${kind === 'src' ? `Source · ${ipContext(key)} address` : 'Account'}</p><h2 class="mono">${esc(key)}</h2>
+    <p class="eyebrow">${kind === 'src' ? `Source · ${ipContext(key)} address` : kind === 'host' ? 'Host' : 'Account'}</p><h2 class="mono">${esc(key)}</h2>
     <p>${evs.length} events · risk ${x.risk}</p>
     <div class="chips">${types.map(([t, n]) => `<span class="chip">${esc(t)} <b>${n}</b></span>`).join('')}</div>
-    ${related.length ? `<h3>${kind === 'src' ? 'Accounts used' : 'Seen from'}</h3><div class="chips">${related.slice(0, 30).map(r => `<button class="chip link" data-entity="${kind === 'src' ? 'user' : 'src'}:${esc(r)}">${esc(r)}</button>`).join('')}</div>` : ''}
+    ${related.map(g => `<h3>${labels[g.kind]}</h3><div class="chips">${g.values.slice(0, 30).map(r => `<button class="chip link" data-entity="${g.kind}:${esc(r)}">${esc(r)}</button>`).join('')}${g.values.length > 30 ? `<span class="muted small">+${g.values.length - 30} more in Events</span>` : ''}</div>`).join('')}
     <h3>Findings</h3><div class="list">${[...x.findings].map(findingRow).join('') || '<p class="muted">No findings involve this entity.</p>'}</div>
     <h3>Timeline</h3><button class="secondary" data-filter="${kind}:${esc(key)}">Show in event table</button>
     ${timeline.map(g => `<section class="entity-clock"><h3>${g.label} <span class="muted small">${g.rows.length < g.count ? g.rows.length + ' of ' : ''}${g.count.toLocaleString()} events</span></h3>
@@ -590,9 +586,8 @@ function openEntity(ref) {
 function relationMap(all) {
   const top = (kind, n) => all.filter(x => x.kind === kind).slice(0, n);
   const srcs = top('src', 10), users = top('user', 10);
-  const hostCount = {}; for (const e of state.events) if (e.host) hostCount[e.host] = (hostCount[e.host] || 0) + 1;
-  const hosts = Object.entries(hostCount).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([key, n]) => ({ kind: 'host', key, risk: 0, n }));
-  if (!srcs.length && !users.length) return '<p class="muted">No sources or accounts to map.</p>';
+  const hosts = top('host', 6);
+  if (!srcs.length && !users.length && !hosts.length) return '<p class="muted">No sources, accounts or hosts to map.</p>';
   const W = 760, rows = Math.max(srcs.length, users.length, hosts.length, 1), H = Math.max(140, rows * 38 + 30);
   const cols = { src: 130, user: 390, host: 640 };
   const place = (list, kind) => list.map((x, i) => ({ ...x, x: cols[kind], y: 30 + (i + .5) * ((H - 40) / list.length) }));
@@ -607,7 +602,7 @@ function relationMap(all) {
   const path = ({ a, b }) => { const mx = (a.x + b.x) / 2; return `M${a.x + 10},${a.y} C${mx},${a.y} ${mx},${b.y} ${b.x - 10},${b.y}`; };
   const edgeSvg = Object.values(edges).map(x => { const n = x.ok + x.bad; const cls = x.ok && x.bad ? 'mixed' : x.ok ? 'ok' : 'bad';
     return `<path d="${path(x)}" class="edge e-${cls}" stroke-width="${(1 + Math.log2(n) * 1.2).toFixed(1)}"><title>${esc(x.a.key)} → ${esc(x.b.key)}: ${x.ok} success, ${x.bad} failure</title></path>`; }).join('');
-  const node = (x, anchor) => { const r = 6 + (x.risk / maxR) * 8; const attr = x.kind === 'host' ? `data-filter-q="host:=${esc(x.key)}"` : `data-entity="${x.kind}:${esc(x.key)}"`;
+  const node = (x, anchor) => { const r = 6 + (x.risk / maxR) * 8; const attr = `data-entity="${x.kind}:${esc(x.key)}"`;
     return `<g class="node ${x.risk ? 'risky' : ''}" ${attr} tabindex="0" role="button" aria-label="${x.kind} ${esc(x.key)}"><circle cx="${x.x}" cy="${x.y}" r="${r.toFixed(1)}"></circle><text x="${x.x + (anchor === 'end' ? -r - 6 : r + 6)}" y="${x.y + 4}" text-anchor="${anchor}">${esc(x.key.length > 22 ? x.key.slice(0, 21) + '…' : x.key)}</text></g>`; };
   return `<svg viewBox="0 0 ${W} ${H}" class="relmap" role="img" aria-label="Map of sources, accounts and hosts">
     <text x="${cols.src}" y="14" class="colhead" text-anchor="middle">SOURCES</text><text x="${cols.user}" y="14" class="colhead" text-anchor="middle">ACCOUNTS</text><text x="${cols.host}" y="14" class="colhead" text-anchor="middle">HOSTS</text>
