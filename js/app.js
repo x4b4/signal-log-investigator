@@ -12,7 +12,7 @@ import { STAGES, URGENCY, GLOSSARY, QUICK_FILTERS, meaning, describeEvent, short
 import { prepare, decodeFile, unpack, MAX_BYTES, SYSTEMS, guessSystem } from './collect.js';
 import { desktopKey, startDesktop } from './desktop.js';
 import { startRoutes, addressFor } from './route.js';
-import { startPractice, inOrder, isRight } from './practice.js';
+import { startPractice, LEVELS, isRight } from './practice.js';
 import { startReplay } from './replay.js';
 import { toNavigator, NAVIGATOR_URL } from './navigator.js';
 import { makeRedactor, redactDeep, extractIndicators, checkCitations, copyRawLine } from './evidence.js';
@@ -83,7 +83,7 @@ logs.addEventListener('input', () => { state.scenario = null; state.own = state.
 const updateBaselineCount = () => { const n = $('baselineLogs').value.split(/\r?\n/).filter(l => l.trim()).length; $('baselineCount').textContent = n ? `· ${n.toLocaleString()} lines` : ''; };
 $('baselineLogs').addEventListener('input', updateBaselineCount);
 $('clear').onclick = () => { logs.value = ''; $('baselineLogs').value = ''; updateBaselineCount(); state.scenario = null; state.own = state.desk = false; intakeNote(''); updateCount(); logs.focus(); };
-$('example').onclick = () => document.querySelector('[data-scenario="breach"]').click();
+$('example').onclick = () => openExample('breach');
 $('glossaryList').innerHTML = GLOSSARY.map(([t, d]) => `<dt>${esc(t)}</dt><dd>${esc(d)}</dd>`).join('');
 $('glossaryBtn').onclick = () => $('glossary').showModal();
 const intakeNote = text => { $('intakeNote').textContent = text; $('intakeNote').hidden = !text; };
@@ -128,18 +128,24 @@ const drop = $('drop');
 drop.addEventListener('drop', e => addFiles([...e.dataTransfer.files]));
 
 const practice = startPractice(SCENARIOS), typed = {}; // typed: unfinished answers, kept until you leave the page
+let level = practice.level();
 function renderPractice() {
   const n = practice.total();
   $('practiceNote').textContent = n === SCENARIOS.length ? 'You solved them all. Nice work.' : n ? `You've solved ${n} of ${SCENARIOS.length}.` : '';
   $('practiceReset').hidden = !practice.started();
-  $('scenarioList').innerHTML = inOrder(SCENARIOS).map(s => {
+  $('levels').innerHTML = LEVELS.map(l => { const all = SCENARIOS.filter(s => s.level === l), got = all.filter(practice.solved).length; return `<button data-level="${l}" aria-pressed="${l === level}">${l} <span class="muted">${got === all.length ? '✓' : got ? `${got}/${all.length}` : all.length}</span></button>`; }).join('');
+  $('scenarioList').innerHTML = SCENARIOS.filter(s => s.level === level).map(s => {
     const total = s.questions.length, got = practice.count(s);
     return `<button class="scenario${practice.solved(s) ? ' solved' : ''}" data-scenario="${s.id}">
-  <span class="level">${esc(s.level)}</span><strong>${esc(s.title)}</strong><span>${esc(s.blurb)}</span><span class="muted small">${s.text.split('\n').length} lines · ${practice.solved(s) ? '<b class="solved-mark">✓ Solved</b>' : got ? `${got} of ${total} answered` : `${total} question${total === 1 ? '' : 's'}`}${s.baseline ? ' · includes a baseline' : ''}</span></button>`;
+  <span class="level">${esc(s.system)}</span><strong>${esc(s.title)}</strong><span>${esc(s.blurb)}</span><span class="muted small">${s.text.split('\n').length} lines · ${practice.solved(s) ? '<b class="solved-mark">✓ Solved</b>' : got ? `${got} of ${total} answered` : `${total} question${total === 1 ? '' : 's'}`}${s.baseline ? ' · includes a baseline' : ''}</span></button>`;
   }).join('');
 }
 $('practiceReset').onclick = () => { if (!confirm('Clear your progress on the examples?')) return; practice.reset(); for (const k in typed) delete typed[k]; renderPractice(); $('practiceNote').textContent = 'Progress cleared.'; };
 renderPractice();
+$('levels').addEventListener('click', e => {
+  const b = e.target.closest('[data-level]'); if (!b) return;
+  level = b.dataset.level; renderPractice(); $('levels').querySelector('[aria-pressed=true]').focus();
+});
 $('scenarioList').addEventListener('click', e => {
   const b = e.target.closest('[data-scenario]'); if (b) openExample(b.dataset.scenario);
 });
@@ -187,7 +193,7 @@ const routes = startRoutes({
   ids: SCENARIOS.map(s => s.id), openExample,
   showStart() {
     if ($('workspace').hidden) return;
-    replay.close(); closeDrawer(); renderPractice(); $('workspace').hidden = true; $('intake').hidden = false; window.scrollTo({ top: startScroll, behavior: 'instant' });
+    replay.close(); closeDrawer(); level = SCENARIOS.find(s => s.id === state.linked)?.level ?? level; renderPractice(); $('workspace').hidden = true; $('intake').hidden = false; window.scrollTo({ top: startScroll, behavior: 'instant' });
     (document.querySelector(`[data-scenario="${state.linked}"]`) ?? logs).focus({ preventScroll: true });
   },
   showCase(id) {
