@@ -74,9 +74,9 @@ export function toJSON(c) {
   }, null, 2);
 }
 
-/** Every exact evidence line for one finding, as plain text: no truncation or case-wide data. */
-export function numberedLogText(lines) {
-  return lines.map(e => `L${e.n}\t${e.raw}\n`).join('');
+/** Number selected log lines without truncating or changing text unless redaction is requested. */
+export function numberedLogText(lines, redact = s => s) {
+  return lines.map(e => `L${e.n}\t${redact(e.raw)}\n`).join('');
 }
 export function findingEvidenceText(f) {
   return numberedLogText(f.evidence);

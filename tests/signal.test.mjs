@@ -447,6 +447,23 @@ test('Filtered CSV selects every matching evidence line across pages, not the wh
   assert.deepEqual(selectEvents(events, 'user:=none').rows, []);
 });
 
+test('Raw matches export numbered original text from all matched pages and redacts only text', () => {
+  const events = Array.from({ length: 304 }, (_, i) => ({
+    n: i * 2 + 1, src: '203.0.113.42', user: i === 302 ? 'other' : 'deploy',
+    raw: i === 303 ? 'unrelated' : '  deploy from 203.0.113.42 <tag> "é"  ',
+    time: { clock: i === 301 ? 'local' : 'abs', time: i }
+  }));
+  const { rows } = selectEvents(events, 'user:=deploy "<tag>"', { clock: 'abs', from: 1, to: 304 });
+  assert.equal(rows.length, 300);
+  assert.equal(pageEvents(rows).rows.length, 250);
+  assert.equal(numberedLogText(rows), rows.map(e => `L${e.n}\t${e.raw}\n`).join(''));
+  const redacted = numberedLogText(rows, makeRedactor(events, []));
+  assert.equal(redacted.split('\n').length, 301);
+  assert.equal(redacted.split('\n')[0], 'L3\t  user-1 from ip-1 <tag> "é"  ');
+  assert.doesNotMatch(redacted, /203\.0\.113\.42|\bdeploy\b|unrelated/);
+  assert.equal(numberedLogText(selectEvents(events, 'user:=none').rows), '');
+});
+
 test('CSV keeps UTC, unzoned, yearless and unknown times in separate clock groups', () => {
   const log = [
     'Nov 30 08:15:03 h sshd[1]: Failed password for a from 203.0.113.1 port 1 ssh2',

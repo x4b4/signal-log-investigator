@@ -19,8 +19,8 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90' fill='%23c9ef89'>✳</text></svg>">
 <script>try{const t=localStorage.getItem("signal.theme")||(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");document.documentElement.dataset.theme=t}catch{}</script>
-<link rel="stylesheet" href="css/app.css?v=75">
-<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=75", "./js/cases.js": "./js/cases.js?v=75", "./js/collect.js": "./js/collect.js?v=75", "./js/commands.js": "./js/commands.js?v=75", "./js/desktop.js": "./js/desktop.js?v=75", "./js/evidence.js": "./js/evidence.js?v=75", "./js/hunts.js": "./js/hunts.js?v=75", "./js/lab.js": "./js/lab.js?v=75", "./js/narrative.js": "./js/narrative.js?v=75", "./js/navigator.js": "./js/navigator.js?v=75", "./js/parse.js": "./js/parse.js?v=75", "./js/path.js": "./js/path.js?v=75", "./js/plain.js": "./js/plain.js?v=75", "./js/practice.js": "./js/practice.js?v=75", "./js/query.js": "./js/query.js?v=75", "./js/replay.js": "./js/replay.js?v=75", "./js/report.js": "./js/report.js?v=75", "./js/route.js": "./js/route.js?v=75", "./js/rules.js": "./js/rules.js?v=75", "./js/samples.js": "./js/samples.js?v=75", "./js/sigma.js": "./js/sigma.js?v=75"}}</script>
+<link rel="stylesheet" href="css/app.css?v=76">
+<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=76", "./js/cases.js": "./js/cases.js?v=76", "./js/collect.js": "./js/collect.js?v=76", "./js/commands.js": "./js/commands.js?v=76", "./js/desktop.js": "./js/desktop.js?v=76", "./js/evidence.js": "./js/evidence.js?v=76", "./js/hunts.js": "./js/hunts.js?v=76", "./js/lab.js": "./js/lab.js?v=76", "./js/narrative.js": "./js/narrative.js?v=76", "./js/navigator.js": "./js/navigator.js?v=76", "./js/parse.js": "./js/parse.js?v=76", "./js/path.js": "./js/path.js?v=76", "./js/plain.js": "./js/plain.js?v=76", "./js/practice.js": "./js/practice.js?v=76", "./js/query.js": "./js/query.js?v=76", "./js/replay.js": "./js/replay.js?v=76", "./js/report.js": "./js/report.js?v=76", "./js/route.js": "./js/route.js?v=76", "./js/rules.js": "./js/rules.js?v=76", "./js/samples.js": "./js/samples.js?v=76", "./js/sigma.js": "./js/sigma.js?v=76"}}</script>
 </head>
 <body class="simple">
 <a class="skip" href="#main">Skip to content</a>
@@ -244,6 +244,7 @@
       <label class="check" id="exportMatchesOption" hidden><input type="radio" name="fmt" value="matches" id="exportMatches" disabled> <span>Only these <span id="exportMatchesCount"></span> lines <small>Your filtered events, as .csv</small></span></label>
       <label class="check"><input type="radio" name="fmt" value="json"> <span>Case file <small>Open it in Signal again, as .json</small></span></label>
       <details id="exportMore"><summary>More formats</summary>
+      <label class="check" id="exportRawMatchesOption" hidden><input type="radio" name="fmt" value="raw-matches" id="exportRawMatches" disabled> <span>Matching log lines <small>Original text (.txt); review before sharing</small></span></label>
       <label class="check"><input type="radio" name="fmt" value="ioc"> <span>Indicator list <small>Addresses, URLs, files and accounts</small></span></label>
       <label class="check"><input type="radio" name="fmt" value="nav"> <span>ATT&amp;CK map <small>For MITRE's ATT&amp;CK Navigator</small></span></label>
       </details>
