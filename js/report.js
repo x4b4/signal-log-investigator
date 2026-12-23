@@ -59,6 +59,11 @@ export function toJSON(c) {
   }, null, 2);
 }
 
+/** Every exact evidence line for one finding, as plain text: no truncation or case-wide data. */
+export function findingEvidenceText(f) {
+  return f.evidence.map(e => `L${e.n}\t${e.raw}\n`).join('');
+}
+
 export function download(name, text, type) {
   const url = URL.createObjectURL(new Blob([text], { type }));
   const a = Object.assign(document.createElement('a'), { href: url, download: name });

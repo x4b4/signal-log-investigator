@@ -8,7 +8,7 @@ import { parseLogs, parseTimestamp, ipContext } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, customRule, DEFAULTS } from '../js/rules.js';
 import { compile, pageEvents, pageForLine, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding } from '../js/query.js';
 import { makeRedactor, extractIndicators } from '../js/evidence.js';
-import { toMarkdown, toJSON } from '../js/report.js';
+import { toMarkdown, toJSON, findingEvidenceText } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
 import { attackSteps, stepTime } from '../js/narrative.js';
 import { replayFrames, pickLines, holdFor } from '../js/replay.js';
@@ -118,6 +118,17 @@ test('indicators skip findings marked benign', () => {
   assert.ok(all.urls.includes('http://198.51.100.200/x.sh')); assert.ok(all.files.includes('/tmp/.x')); assert.ok(all.accounts.includes('sysupdate'));
   const verdicts = Object.fromEntries(r.findings.map(f => [f.id, 'benign']));
   assert.equal(extractIndicators(r.findings, verdicts).addresses.length, 0);
+});
+
+test('single finding evidence export includes every numbered original line and only its evidence', () => {
+  const evidence = Array.from({ length: 75 }, (_, i) => ({ n: i * 2 + 3, raw: `log ${i} \t <tag> naïve "text"` }));
+  const f = { evidence, title: 'unrelated title', notes: 'private note' };
+  const rows = findingEvidenceText(f).split('\n');
+  assert.equal(rows.length, 76, 'no 40/50-line preview cap');
+  assert.deepEqual(rows.slice(0, -1), evidence.map(e => `L${e.n}\t${e.raw}`));
+  assert.equal(rows.at(-1), '');
+  assert.doesNotMatch(findingEvidenceText(f), /unrelated title|private note/);
+  assert.equal(findingEvidenceText({ evidence: [] }), '');
 });
 
 test('reports render and JSON round-trips the log', () => {
