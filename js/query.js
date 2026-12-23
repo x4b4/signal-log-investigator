@@ -30,3 +30,18 @@ export function compile(q) {
   test.terms = terms; test.unknownFields = bad;
   return test;
 }
+
+// Keep the DOM small without hiding matching evidence in big cases. Pages are
+// indexed by the rows in log order, never by the physical line number itself.
+export const EVENTS_PER_PAGE = 250;
+export function pageEvents(rows, requested = 0) {
+  const count = Math.max(1, Math.ceil(rows.length / EVENTS_PER_PAGE));
+  const index = Math.max(0, Math.min(count - 1, Number.isInteger(requested) ? requested : 0));
+  const start = index * EVENTS_PER_PAGE;
+  const end = Math.min(rows.length, start + EVENTS_PER_PAGE);
+  return { count, index, start, end, rows: rows.slice(start, end) };
+}
+export function pageForLine(rows, n) {
+  const i = rows.findIndex(e => e.n === n);
+  return i < 0 ? null : Math.floor(i / EVENTS_PER_PAGE);
+}

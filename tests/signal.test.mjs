@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, customRule, DEFAULTS } from '../js/rules.js';
-import { compile } from '../js/query.js';
+import { compile, pageEvents, pageForLine, EVENTS_PER_PAGE } from '../js/query.js';
 import { makeRedactor, extractIndicators } from '../js/evidence.js';
 import { toMarkdown, toJSON } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
@@ -743,4 +743,20 @@ test('replay: the login that worked stays visible, and clocks are not compared',
   const apart = replayFrames({ ...storylines[0], findings: mixed }); assert.equal(apart.find(f => f.id === mixed[1].id).gap, '', 'no gap across different clocks');
   mixed[1].first = Infinity; const unknown = replayFrames({ ...storylines[0], findings: mixed }).at(-1);
   assert.equal(unknown.id, mixed[1].id); assert.equal(unknown.time, ''); assert.equal(unknown.gap, '');
+});
+
+test('event pages expose every match and jump to physical evidence line numbers', () => {
+  // Unparsed or blank lines can leave gaps in physical numbering.
+  const rows = Array.from({ length: 1103 }, (_, i) => ({ n: 2 * i + 1 }));
+  const first = pageEvents(rows, 0), last = pageEvents(rows, 99);
+  assert.equal(first.count, 5);
+  assert.equal(first.rows.length, EVENTS_PER_PAGE);
+  assert.equal(last.index, 4);
+  assert.equal(last.rows.length, 103);
+  assert.deepEqual(Array.from({ length: first.count }, (_, i) => pageEvents(rows, i).rows).flat(), rows);
+  assert.equal(pageForLine(rows, 501), 1);
+  assert.equal(pageForLine(rows, 2101), 4);
+  assert.equal(pageForLine(rows, 500), null);
+  assert.equal(pageEvents(rows.slice(0, 20), last.index).index, 0);
+  assert.deepEqual(pageEvents([], 9), { count: 1, index: 0, start: 0, end: 0, rows: [] });
 });
