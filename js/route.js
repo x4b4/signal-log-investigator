@@ -1,14 +1,20 @@
-// Links to examples, and the browser's Back button. Only an example's id ever goes
-// in the address. Anything about your own logs stays out of it.
+// Links to examples and their replays, and the browser's Back button. Only an example's id,
+// and the id of a step in it, ever go in a link. Anything about your own logs stays out of it.
 
 /** 'breach' for #example=breach, '' for an example that doesn't exist, null when the link isn't about one. */
 export function exampleIn(hash, ids) {
-  const m = /^#example=(.*)$/.exec(hash || ''); if (!m) return null;
+  const m = /^#example=([^&]*)/.exec(hash || ''); if (!m) return null;
   return ids.includes(m[1]) ? m[1] : '';
 }
 
-/** The address for what's on screen. */
-export const addressFor = (path, exampleId) => exampleId ? `${path}#example=${exampleId}` : path;
+/** What a link says to replay: '' plays it all, a finding's id stops at that step, null means no replay. */
+export function replayIn(hash) {
+  const m = /^#example=[^&]*&replay(?:=([^&]*))?(?:&|$)/.exec(hash || ''); if (!m) return null;
+  try { return decodeURIComponent(m[1] || ''); } catch { return null; } // a link that was cut in the middle of a character
+}
+
+/** The address for what's on screen. `step` is a finding's id: steps are named, not numbered, so a link can't drift to another one. */
+export const addressFor = (path, exampleId, step) => !exampleId ? path : `${path}#example=${exampleId}${step ? `&replay=${encodeURIComponent(step).replace(/%3A/g, ':')}` : ''}`;
 
 /**
  * Keeps one history entry for the start page and one for the open case.
@@ -23,7 +29,7 @@ export function startRoutes({ ids, showStart, showCase, openExample, missing, wi
   function follow() { // the address already says which example to open
     const id = exampleIn(location.hash, ids);
     if (id === null) return false;
-    if (id) openExample(id); else { history.replaceState(null, '', path); showStart(); missing(); }
+    if (id) openExample(id, replayIn(location.hash)); else { history.replaceState(null, '', path); showStart(); missing(); }
     return true;
   }
   win.addEventListener('popstate', () => {
