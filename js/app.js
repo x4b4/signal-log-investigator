@@ -4,7 +4,7 @@ import { SCENARIOS } from './samples.js';
 import { toMarkdown, toMessage, toJSON, download, toHTML, toCSV, findingEvidenceText } from './report.js';
 import { HUNTS } from './hunts.js';
 import { labData, labRow, labVerdict } from './lab.js';
-import { compile, pageEvents, pageForLine, filterBlindSpots, filterFindings, stepFinding, selectEvents, entityTimeline, exactEntityQuery, entityStats, adjacentLogLines, eventFieldFilter, allFindingEvidence } from './query.js';
+import { compile, pageEvents, pageForLine, filterBlindSpots, filterFindings, stepFinding, findingNavigation, selectEvents, entityTimeline, exactEntityQuery, entityStats, adjacentLogLines, eventFieldFilter, allFindingEvidence } from './query.js';
 import { narrate, responsePlan, PHASES, attackSteps, stagesSeen } from './narrative.js';
 import { compileSigma, toSigma } from './sigma.js';
 import { attackPath, shortName } from './path.js';
@@ -423,14 +423,24 @@ function renderFindings() {
     <div class="panel list">${near.map(f => `<div class="row near-row"><span class="sev s0">near</span><div><strong>${esc(f.title)}</strong><p class="muted small">${esc(f.summary)}${f.near.length ? ` <em>Fires at ${f.near.map(x => `${LABEL[x.k] || x.k} = ${x.to} (yours: ${x.from})`).join(' or ')}.</em>` : ''}</p></div>${f.near.length ? `<button class="secondary small" data-relax="${f.near[0].k}:${f.near[0].to}">Lower to ${f.near[0].to}</button>` : ''}</div>`).join('')}</div></details>`);
 }
 
-function openFinding(id) {
+function findingScope() {
+  return $('view-findings').hidden ? { filter: 'all', search: '' } : { filter: state.findingFilter, search: state.findingSearch };
+}
+function openFinding(id, focusDirection = null) {
   const f = state.findings.find(x => x.id === id); if (!f) return;
   state.openFinding = id;
   const v = state.verdicts[id] || '';
+  const { filter, search } = findingScope();
+  const nav = findingNavigation(state.findings, state.verdicts, filter, id, search);
   const others = state.findings.filter(x => x !== f && x.evidence.some(e => f.evidence.some(g => g.n === e.n)));
   $('drawerBody').innerHTML = `
     <p class="eyebrow">${sevBadge(f.severity)} <span>confidence: ${f.confidence}</span></p>
     <h2>${esc(f.title)}</h2>
+    ${nav.previous || nav.next ? `<div class="row finding-nav" role="group" aria-label="Browse findings">
+      <button type="button" class="secondary small" id="prevFinding" aria-label="Previous finding">← Previous</button>
+      <span class="muted small">${nav.position ? `${nav.position} of ${nav.count}` : `${nav.count} matching`}</span>
+      <button type="button" class="secondary small" id="nextFinding" aria-label="Next finding">Next →</button>
+    </div>` : ''}
     <div class="plain-box panel"><h3>In plain English</h3><p>${esc(meaning(f)[0])}</p><p><strong>Why it matters:</strong> ${esc(meaning(f)[1])}</p></div>
     <p>${esc(f.summary)}</p>
     ${f.context ? `<p class="note">ℹ ${esc(f.context)}</p>` : ''}${f.linkedVia ? `<p class="note">⛓ Linked into a storyline because it ${esc(f.linkedVia)}.</p>` : ''}
@@ -456,11 +466,16 @@ function openFinding(id) {
     <label class="small" for="fnote">Reasoning</label>
     <textarea id="fnote" class="notes" placeholder="What did you check? Why do you think so?">${esc(state.notes[id] || '')}</textarea>`;
   $('fnote').oninput = e => { state.notes[id] = e.target.value; };
+  for (const [buttonId, target] of [['prevFinding', nav.previous], ['nextFinding', nav.next]]) {
+    const button = $(buttonId);
+    if (button) { button.disabled = !target; button.onclick = () => openFinding(target, buttonId); }
+  }
   const viewEvidence = $('showFindingEvidence');
   if (viewEvidence) viewEvidence.onclick = () => showFindingEvents(id);
   const saveEvidence = $('downloadFindingEvidence');
   if (saveEvidence) saveEvidence.onclick = () => download(`signal-finding-${state.findings.indexOf(f) + 1}-evidence.txt`, findingEvidenceText(f), 'text/plain;charset=utf-8');
   showDrawer();
+  if (focusDirection) $(focusDirection)?.focus({ preventScroll: true });
 }
 function highlight(raw, f) {
   let h = esc(raw);
@@ -839,8 +854,8 @@ document.addEventListener('keydown', e => {
   else if (/^[1-7]$/.test(e.key)) selectTab(TABS[Number(e.key) - 1]);
   else if (e.key === '/') { e.preventDefault(); selectTab('events'); $('query').focus(); }
   else if (e.key === 'j' || e.key === 'k') {
-    const filter = $('view-findings').hidden ? 'all' : state.findingFilter;
-    const next = stepFinding(state.findings, state.verdicts, filter, state.openFinding, e.key === 'j' ? 1 : -1, $('view-findings').hidden ? '' : state.findingSearch);
+    const { filter, search } = findingScope();
+    const next = stepFinding(state.findings, state.verdicts, filter, state.openFinding, e.key === 'j' ? 1 : -1, search);
     if (next) openFinding(next.id);
   }
   else if (state.openFinding && 'cbu'.includes(e.key)) setVerdict({ c: 'confirmed', b: 'benign', u: '' }[e.key]);

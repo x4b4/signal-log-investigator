@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, customRule, DEFAULTS } from '../js/rules.js';
-import { compile, pageEvents, pageForLine, filterEvidenceEvents, selectEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding, entityTimeline, exactEntityQuery, entityStats, adjacentLogLines, eventFieldFilter, allFindingEvidence } from '../js/query.js';
+import { compile, pageEvents, pageForLine, filterEvidenceEvents, selectEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, entityStats, adjacentLogLines, eventFieldFilter, allFindingEvidence } from '../js/query.js';
 import { makeRedactor, extractIndicators } from '../js/evidence.js';
 import { toMarkdown, toJSON, findingEvidenceText } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
@@ -1254,4 +1254,17 @@ test('the path leaves out failed attempts, and is not drawn when nothing got in 
   assert.ok(attackPath({ ...story, findings: mixed }).length > 1);
   mixed.at(-1).evidence.forEach(e => { e.time.clock = 'local'; });
   assert.deepEqual(attackPath({ ...story, findings: mixed }), []);
+});
+
+test('finding navigation follows filters and never presents the same finding as a next step', () => {
+  const finding = (id, title) => ({ id, title, key: title, evidence: [], rule: { attack: { id: 'T1000' } } });
+  const findings = [finding('a', 'Alice'), finding('b', 'Bob'), finding('c', 'Alice'), finding('d', 'Alice')];
+  const verdicts = { c: 'confirmed' };
+  assert.deepEqual(findingNavigation(findings, verdicts, 'pending', 'a', 'alice'), { count: 2, position: 1, previous: 'd', next: 'd' });
+  assert.deepEqual(findingNavigation(findings, verdicts, 'pending', 'd', 'alice'), { count: 2, position: 2, previous: 'a', next: 'a' });
+  assert.deepEqual(findingNavigation(findings, verdicts, 'all', 'c', 'alice'), { count: 3, position: 2, previous: 'a', next: 'd' });
+  assert.deepEqual(findingNavigation(findings, verdicts, 'pending', 'c', 'alice'), { count: 2, position: 0, previous: 'a', next: 'd' });
+  assert.deepEqual(findingNavigation(findings, { a: 'benign', c: 'confirmed' }, 'pending', 'a', 'alice'), { count: 1, position: 0, previous: 'd', next: 'd' });
+  assert.deepEqual(findingNavigation(findings, verdicts, 'all', 'b', 'bob'), { count: 1, position: 1, previous: null, next: null });
+  assert.deepEqual(findingNavigation(findings, verdicts, 'confirmed', 'a', 'bob'), { count: 0, position: 0, previous: null, next: null });
 });
