@@ -313,6 +313,8 @@ fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 0 0 12px; 
 .relmap .node.risky circle { fill: #ff9f5a33; stroke: var(--s3); }
 .relmap .node text { fill: var(--text); font: 11px var(--mono); }
 .relmap .node:hover circle, .relmap .node:focus circle { stroke: var(--accent); } .relmap .node:focus { outline: none; }
+.rawline-actions { justify-content: flex-end; margin: 8px 0 4px; }
+.rawline-actions button { min-height: 40px; }
 pre.rawline { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 var(--mono); background: var(--bg); border: 1px solid var(--line); padding: 10px 12px; border-radius: 8px; }
 .kv th { position: static; width: 34%; background: none; text-transform: none; letter-spacing: 0; font-size: 12px; }
 

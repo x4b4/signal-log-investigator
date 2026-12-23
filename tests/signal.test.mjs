@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, customRule, DEFAULTS } from '../js/rules.js';
 import { compile, pageEvents, pageForLine, filterEvidenceEvents, selectEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, entityStats, adjacentLogLines, eventFieldFilter, allFindingEvidence } from '../js/query.js';
-import { makeRedactor, extractIndicators } from '../js/evidence.js';
+import { makeRedactor, extractIndicators, copyRawLine } from '../js/evidence.js';
 import { toMarkdown, toJSON, findingEvidenceText } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
 import { attackSteps, stepTime } from '../js/narrative.js';
@@ -1301,4 +1301,16 @@ test('planted key case: coming back from another address stays one story', () =>
   // Someone else guessing at that account is not the same attacker.
   const other = [sudoLine('/usr/bin/tee -a /root/.ssh/authorized_keys'), ...[1, 2, 3, 4].map(i => `2026-12-21T12:00:0${i}+00:00 srv-1 sshd[9]: Failed password for root from 203.0.113.200 port 1 ssh2`)];
   assert.ok(analyze(other.join('\n')).storylines.every(x => !x.also.length));
+});
+
+test('copy inspected lines sends exact text to clipboard only and handles blocked access', async () => {
+  const raw = '  2026-12-23 <tag>&"\' log ⛔  ';
+  const received = [];
+  assert.equal(await copyRawLine(raw, { writeText: async text => received.push(text) }), true);
+  assert.deepEqual(received, [raw]);
+  assert.equal(await copyRawLine(raw, undefined), false);
+  assert.equal(await copyRawLine(raw, { writeText: async () => { throw new Error('denied'); } }), false);
+  assert.equal(await copyRawLine(raw, { writeText: () => { throw new Error('denied'); } }), false);
+  assert.equal(await copyRawLine(null, { writeText: async text => received.push(text) }), false);
+  assert.deepEqual(received, [raw]);
 });
