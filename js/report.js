@@ -83,13 +83,19 @@ export function mdToHtml(md) {
   while (i < L.length) {
     const l = L[i];
     if (l.startsWith('```')) { const buf = []; i++; while (i < L.length && !L[i].startsWith('```')) buf.push(L[i++]); i++; out.push(`<pre>${escH(buf.join('\n'))}</pre>`); continue; }
-    const h = l.match(/^(#{1,4}) (.*)/); if (h) { out.push(`<h${h[1].length}>${inline(h[2])}</h${h[1].length}>`); i++; continue; }
+    const h = l.match(/^(#{1,6}) (.*)/); if (h) { out.push(`<h${h[1].length}>${inline(h[2])}</h${h[1].length}>`); i++; continue; }
     if (l.startsWith('|')) { const rows = []; while (i < L.length && L[i].startsWith('|')) rows.push(L[i++]); const cells = r => r.slice(1, -1).split('|').map(c => c.trim());
       out.push(`<table>${rows.filter(r => !/^\|[\s|:-]+\|$/.test(r)).map(r => `<tr>${cells(r).map(c => `<td>${inline(c)}</td>`).join('')}</tr>`).join('')}</table>`); continue; }
     if (/^(\d+\.|-) /.test(l)) { const ordered = /^\d/.test(l); const items = []; while (i < L.length && /^(\d+\.|-) /.test(L[i])) items.push(L[i++].replace(/^(\d+\.|-) /, ''));
       out.push(`<${ordered ? 'ol' : 'ul'}>${items.map(x => `<li>${inline(x)}</li>`).join('')}</${ordered ? 'ol' : 'ul'}>`); continue; }
     if (l.startsWith('> ')) { out.push(`<blockquote>${inline(l.slice(2))}</blockquote>`); i++; continue; }
-    if (l.trim()) { const buf = []; while (i < L.length && L[i].trim() && !/^(#|\||```|\d+\. |- |> )/.test(L[i])) buf.push(L[i++]); out.push(`<p>${inline(buf.join(' '))}</p>`); continue; }
+    if (l.trim()) {
+      // Unsupported Markdown (e.g. #incident tags or seven hashes) is
+      // ordinary text. Consume this line before looking for the next block.
+      const buf = [L[i++]];
+      while (i < L.length && L[i].trim() && !/^(#{1,6} |\||```|\d+\. |- |> )/.test(L[i])) buf.push(L[i++]);
+      out.push(`<p>${inline(buf.join(' '))}</p>`); continue;
+    }
     i++;
   }
   return out.join('\n');

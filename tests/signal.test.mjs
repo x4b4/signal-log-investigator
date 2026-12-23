@@ -2,6 +2,7 @@ import { scanSummary } from '../js/desktop.js';
 // Run with: node --test tests/
 import { prepare, decodeFile, unpack, SYSTEMS, guessSystem } from '../js/collect.js';
 import { gzipSync } from 'node:zlib';
+import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext } from '../js/parse.js';
@@ -300,6 +301,28 @@ test('printable HTML escapes evidence and renders the report structure', () => {
   const r = analyze(SCENARIOS[0].text);
   const doc = toHTML({ name: 'Case 7', findings: r.findings, storylines: r.storylines, events: r.events, lines: r.lines, unparsed: r.unparsed, verdicts: {}, notes: {}, caseNotes: '', cfg: DEFAULTS });
   assert.match(doc, /^<!DOCTYPE html>/); assert.match(doc, /<title>Case 7<\/title>/); assert.match(doc, /<h2>Attack storylines<\/h2>/);
+});
+
+test('printable reports finish and escape hash-prefixed analyst notes', () => {
+  const notes = '#incident <img src=x onerror=alert(1)>\n#another-tag\n\n####### extra hashes\n\n##### Longer heading\n###### Small heading\n\n- Bullet\n> Quote\n\nFinal note';
+  // Run this synchronous renderer in a bounded child: the original bug looped
+  // forever, which an ordinary node:test timeout cannot interrupt.
+  const moduleUrl = new URL('../js/report.js', import.meta.url).href;
+  const html = execFileSync(process.execPath, ['--input-type=module', '-e',
+    `import { mdToHtml } from ${JSON.stringify(moduleUrl)}; import { readFileSync } from 'node:fs'; process.stdout.write(mdToHtml(readFileSync(0, 'utf8')));`
+  ], { input: notes, encoding: 'utf8', timeout: 10000 });
+  assert.match(html, /<p>#incident &lt;img src=x onerror=alert\(1\)&gt; #another-tag<\/p>/);
+  assert.match(html, /<p>####### extra hashes<\/p>/);
+  assert.match(html, /<h5>Longer heading<\/h5>/);
+  assert.match(html, /<h6>Small heading<\/h6>/);
+  assert.match(html, /<ul><li>Bullet<\/li><\/ul>/);
+  assert.match(html, /<blockquote>Quote<\/blockquote>/);
+  assert.match(html, /<p>Final note<\/p>/);
+  assert.ok(!html.includes('<img'));
+  const r = analyze(SCENARIOS[0].text);
+  const doc = toHTML({ name: 'Case 8', findings: r.findings, storylines: r.storylines, events: r.events, lines: r.lines, unparsed: r.unparsed, verdicts: {}, notes: {}, caseNotes: notes, cfg: DEFAULTS });
+  assert.ok(doc.includes(html));
+  assert.match(doc, /<h2>Coverage<\/h2>/);
 });
 
 test('100k dense lines analyze in well under a second', () => {
