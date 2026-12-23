@@ -12,6 +12,7 @@ import { toMarkdown, toJSON } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
 import { attackSteps, stepTime } from '../js/narrative.js';
 import { replayFrames, pickLines, holdFor } from '../js/replay.js';
+import { toNavigator } from '../js/navigator.js';
 import { startPractice, inOrder, isRight } from '../js/practice.js';
 
 const one = line => parseLogs(line).events[0];
@@ -759,4 +760,38 @@ test('event pages expose every match and jump to physical evidence line numbers'
   assert.equal(pageForLine(rows, 500), null);
   assert.equal(pageEvents(rows.slice(0, 20), last.index).index, 0);
   assert.deepEqual(pageEvents([], 9), { count: 1, index: 0, start: 0, end: 0, rows: [] });
+});
+
+test('ATT&CK Navigator layers show what was found, checked and not checked', () => {
+  const s = SCENARIOS.find(x => x.id === 'breach'), r = analyze(s.text);
+  const c = { name: 'Case on web-01', findings: r.findings, verdicts: { [r.findings[0].id]: 'confirmed' } };
+  const layer = toNavigator(c);
+  assert.equal(layer.domain, 'enterprise-attack'); assert.equal(layer.versions.layer, '4.5'); assert.equal(layer.versions.attack, '18');
+  assert.deepEqual(layer.techniques.map(t => t.techniqueID).sort(), [...new Set(r.findings.map(f => f.rule.attack.id))].sort());
+  for (const f of r.findings) {
+    const t = layer.techniques.find(t => t.techniqueID === f.rule.attack.id);
+    assert.ok(t.comment.includes(f.title) && t.comment.includes(String(Math.min(...f.evidence.map(e => e.n)))), f.title);
+    assert.equal(t.score, Math.max(...r.findings.filter(x => x.rule.attack.id === f.rule.attack.id).map(x => x.severity)));
+  }
+  assert.match(layer.techniques.find(t => t.techniqueID === r.findings[0].rule.attack.id).comment, /confirmed/);
+
+  const rules = RULES.map(rule => ({ rule, on: rule.id !== RULES.find(x => x.attack.id === 'T1496').id }));
+  const all = toNavigator({ ...c, rules });
+  assert.deepEqual(all.techniques.map(t => t.techniqueID).sort(), [...new Set(RULES.map(x => x.attack.id))].sort());
+  assert.equal(new Set(all.techniques.map(t => t.techniqueID)).size, all.techniques.length, 'one entry per technique');
+  const miner = all.techniques.find(t => t.techniqueID === 'T1496');
+  assert.match(miner.comment, /^Not checked/); assert.equal(miner.score, undefined);
+  assert.match(all.techniques.find(t => t.techniqueID === 'T1611').comment, /^Not found in these logs/);
+  assert.match(all.description, /may still have happened/);
+});
+
+test('ATT&CK Navigator layers count findings with no technique, and redact without touching IDs', () => {
+  const r = analyze(SCENARIOS.find(x => x.id === 'breach').text);
+  const own = { id: 'x', title: 'My rule', severity: 2, evidence: [{ n: 1 }], rule: { attack: { id: 'custom' } } };
+  const layer = toNavigator({ name: 'web-01', findings: [...r.findings, own] }, makeRedactor([...r.events, { host: 'enterprise-attack' }], r.lines));
+  assert.match(layer.description, /1 finding is not on the map/);
+  assert.equal(layer.domain, 'enterprise-attack');
+  assert.ok(layer.techniques.every(t => /^T\d{4}(\.\d{3})?$/.test(t.techniqueID)));
+  assert.doesNotMatch(JSON.stringify(layer), /203\.0\.113\.42|\bdeploy\b|web-01/);
+  assert.deepEqual(toNavigator({ name: 'Quiet', findings: [] }).techniques, []);
 });

@@ -19,8 +19,8 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90' fill='%23c9ef89'>✳</text></svg>">
 <script>try{const t=localStorage.getItem("signal.theme")||(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");document.documentElement.dataset.theme=t}catch{}</script>
-<link rel="stylesheet" href="css/app.css?v=40">
-<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=40", "./js/collect.js": "./js/collect.js?v=40", "./js/desktop.js": "./js/desktop.js?v=40", "./js/evidence.js": "./js/evidence.js?v=40", "./js/hunts.js": "./js/hunts.js?v=40", "./js/lab.js": "./js/lab.js?v=40", "./js/narrative.js": "./js/narrative.js?v=40", "./js/parse.js": "./js/parse.js?v=40", "./js/plain.js": "./js/plain.js?v=40", "./js/practice.js": "./js/practice.js?v=40", "./js/query.js": "./js/query.js?v=40", "./js/replay.js": "./js/replay.js?v=40", "./js/report.js": "./js/report.js?v=40", "./js/route.js": "./js/route.js?v=40", "./js/rules.js": "./js/rules.js?v=40", "./js/samples.js": "./js/samples.js?v=40", "./js/sigma.js": "./js/sigma.js?v=40"}}</script>
+<link rel="stylesheet" href="css/app.css?v=41">
+<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=41", "./js/collect.js": "./js/collect.js?v=41", "./js/desktop.js": "./js/desktop.js?v=41", "./js/evidence.js": "./js/evidence.js?v=41", "./js/hunts.js": "./js/hunts.js?v=41", "./js/lab.js": "./js/lab.js?v=41", "./js/narrative.js": "./js/narrative.js?v=41", "./js/navigator.js": "./js/navigator.js?v=41", "./js/parse.js": "./js/parse.js?v=41", "./js/plain.js": "./js/plain.js?v=41", "./js/practice.js": "./js/practice.js?v=41", "./js/query.js": "./js/query.js?v=41", "./js/replay.js": "./js/replay.js?v=41", "./js/report.js": "./js/report.js?v=41", "./js/route.js": "./js/route.js?v=41", "./js/rules.js": "./js/rules.js?v=41", "./js/samples.js": "./js/samples.js?v=41", "./js/sigma.js": "./js/sigma.js?v=41"}}</script>
 </head>
 <body class="simple">
 <a class="skip" href="#main">Skip to content</a>
@@ -232,9 +232,10 @@
       <label class="check"><input type="radio" name="fmt" value="print"> Printable report: opens your browser's print dialog, where you can save a PDF</label>
       <label class="check"><input type="radio" name="fmt" value="json"> JSON case file: re-open later in Signal or feed other tools</label>
       <label class="check"><input type="radio" name="fmt" value="csv"> Event timeline (.csv): every event, the findings it supports, and your verdicts, for Excel or a SIEM</label>
+      <label class="check"><input type="radio" name="fmt" value="nav"> ATT&amp;CK Navigator layer (.json): your findings on MITRE's free map of attack techniques</label>
       <label class="check"><input type="radio" name="fmt" value="ioc"> Indicator list (.txt): addresses, URLs, files, accounts</label>
     </fieldset>
-    <label class="check"><input type="checkbox" name="redact"> Redact identifiers (IP addresses, accounts, and hosts become stable pseudonyms like <code>ip-1</code>). Matching is text-based, so a path such as <code>/admin</code> is also replaced when an account has that name: it over-redacts rather than leaks.</label>
+    <label class="check"><input type="checkbox" name="redact"> <span>Redact identifiers (IP addresses, accounts, and hosts become stable pseudonyms like <code>ip-1</code>). Matching is text-based, so a path such as <code>/admin</code> is also replaced when an account has that name: it over-redacts rather than leaks.</span></label>
     <label class="check"><input type="checkbox" name="benign"> Include findings marked benign</label>
     <p class="muted small" id="exportNote"></p>
     <div class="row"><button class="primary" value="go">Download</button><button class="ghost" value="cancel">Cancel</button></div>
