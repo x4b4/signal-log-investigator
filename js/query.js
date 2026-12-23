@@ -71,6 +71,12 @@ export function entityStats(events, findings) {
   return [...entities.values()].sort((a, b) => b.risk - a.risk || b.events.length - a.events.length);
 }
 
+// Search the full ranked entity list before the UI caps each group.
+export function filterEntities(entities, search = '') {
+  const term = String(search).trim().toLowerCase();
+  return term ? entities.filter(entity => String(entity.key).toLowerCase().includes(term)) : entities;
+}
+
 // Separate uncertain clocks; never claim a single first/last across them.
 // Cap the preview while showing every available clock group.
 export function entityTimeline(events, limit = 200) {

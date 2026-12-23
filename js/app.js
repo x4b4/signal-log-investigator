@@ -4,7 +4,7 @@ import { SCENARIOS } from './samples.js';
 import { toMarkdown, toMessage, toJSON, download, toHTML, toCSV, findingEvidenceText, numberedLogText } from './report.js';
 import { HUNTS } from './hunts.js';
 import { labData, labRow, labVerdict } from './lab.js';
-import { compile, pageEvents, pageForLine, filterBlindSpots, filterFindings, stepFinding, findingNavigation, selectEvents, entityTimeline, exactEntityQuery, entityStats, adjacentLogLines, eventFieldFilter, allFindingEvidence } from './query.js';
+import { compile, pageEvents, pageForLine, filterBlindSpots, filterFindings, stepFinding, findingNavigation, selectEvents, entityTimeline, exactEntityQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence } from './query.js';
 import { narrate, responsePlan, PHASES, attackSteps, stagesSeen } from './narrative.js';
 import { compileSigma, toSigma } from './sigma.js';
 import { attackPath, shortName } from './path.js';
@@ -25,7 +25,7 @@ const SETTINGS_KEY = 'signal.settings.v1';
 const state = {
   cfg: { ...DEFAULTS }, enabled: {}, anchorYear: null,
   events: [], unparsed: [], lines: [], findings: [], storylines: [],
-  verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, evidenceFinding: null, eventPage: 0, blindPage: 0, blindQuery: '', findingFilter: 'all', findingSearch: '', custom: [], caseId: null
+  verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, evidenceFinding: null, eventPage: 0, blindPage: 0, blindQuery: '', findingFilter: 'all', findingSearch: '', entitySearch: '', custom: [], caseId: null
 };
 
 // ---------- simple / expert view ----------
@@ -166,7 +166,7 @@ function analyze({ keepView = false, stay = false, link = false } = {}) {
   state.storylines = buildStorylines(state.findings, events, state.cfg);
   state.near = nearMisses(events, { ...state.cfg, baseline: null }, enabledNow(), state.findings);
   state.ms = performance.now() - t0;
-  if (!keepView) { state.caseId = null; state.triage = { seen: {}, saved: false, near: false }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); state.query = ''; state.timeRange = null; state.evidenceFinding = null; state.eventPage = 0; state.blindPage = 0; state.blindQuery = ''; state.findingFilter = 'all'; state.findingSearch = ''; $('query').value = ''; }
+  if (!keepView) { state.caseId = null; state.triage = { seen: {}, saved: false, near: false }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); state.query = ''; state.timeRange = null; state.evidenceFinding = null; state.eventPage = 0; state.blindPage = 0; state.blindQuery = ''; state.findingFilter = 'all'; state.findingSearch = ''; state.entitySearch = ''; $('query').value = ''; }
   if (!keepView || !$('intake').hidden) {
     if (!$('intake').hidden) startScroll = scrollY;
     state.linked = link ? state.scenario.id : null; state.routeId = routes.opened(state.linked, !$('intake').hidden);
@@ -601,7 +601,7 @@ function jumpToLine(n) {
 // ---------- entities ----------
 function renderEntities() {
   const all = entityStats(state.events, state.findings); const maxRisk = Math.max(1, maxOf(all.map(x => x.risk)));
-  const table = kind => { const list = all.filter(x => x.kind === kind); return list.length ? `<table class="ents"><thead><tr><th>${{ src: 'Source', user: 'Account', host: 'Host' }[kind]}</th><th>Risk</th><th>Events</th><th>Findings</th>${kind === 'src' ? '<th>Range</th>' : ''}</tr></thead><tbody>${list.slice(0, 200).map(x => `
+  const table = (kind, matches) => { const list = matches.filter(x => x.kind === kind); return list.length ? `<table class="ents"><thead><tr><th>${{ src: 'Source', user: 'Account', host: 'Host' }[kind]}</th><th>Risk</th><th>Events</th><th>Findings</th>${kind === 'src' ? '<th>Range</th>' : ''}</tr></thead><tbody>${list.slice(0, 200).map(x => `
     <tr><td><button class="link" data-entity="${kind}:${esc(x.key)}">${esc(x.key)}</button></td><td><span class="riskbar"><i style="width:${(x.risk / maxRisk * 100).toFixed(0)}%"></i></span> ${x.risk}</td><td>${x.events.length}</td><td>${x.findings.size}</td>${kind === 'src' ? `<td class="muted">${ipContext(x.key)}</td>` : ''}</tr>`).join('')}</tbody></table>${list.length > 200 ? '<p class="muted small">Top 200 of ' + list.length.toLocaleString() + '</p>' : ''}` : '<p class="muted">None found.</p>'; };
   const ioc = indicators(); const labels = { addresses: 'External addresses', urls: 'URLs', files: 'Files', accounts: 'Accounts of interest', agents: 'User agents' };
   const iocHtml = Object.entries(ioc).filter(([, v]) => v.length).map(([k, v]) => `<div class="ioc"><h3>${labels[k]} <span class="pill">${v.length}</span></h3><ul>${v.slice(0, 50).map(x => `<li class="mono">${esc(x)}</li>`).join('')}</ul></div>`).join('');
@@ -609,8 +609,18 @@ function renderEntities() {
     <div class="panel ioc-grid">${iocHtml || '<p class="muted">No indicators: every finding is benign or there are no findings.</p>'}</div>
     <h2 class="section">Relationship map <span class="muted small" style="text-transform:none;letter-spacing:0">who touched what · click a node</span></h2>
     <div class="panel">${relationMap(all)}</div>
-    <div class="grid-2"><section><h2 class="section">Sources</h2><div class="panel">${table('src')}</div></section><section><h2 class="section">Accounts</h2><div class="panel">${table('user')}</div></section></div>
-    <section><h2 class="section">Hosts</h2><div class="panel">${table('host')}</div></section>`;
+    ${all.length ? `<div class="query-row finding-search"><label class="sr-only" for="entitySearch">Search sources, accounts and hosts</label><input type="search" id="entitySearch" placeholder="Find a source, account or host" value="${esc(state.entitySearch)}"><span id="entitySearchCount" class="muted small" role="status"></span></div>` : ''}
+    <div id="entityResults"></div>`;
+  const renderResults = () => {
+    const matches = filterEntities(all, state.entitySearch);
+    const count = $('entitySearchCount');
+    if (count) count.textContent = `${matches.length.toLocaleString()} of ${all.length.toLocaleString()}`;
+    $('entityResults').innerHTML = `<div class="grid-2"><section><h2 class="section">Sources</h2><div class="panel">${table('src', matches)}</div></section><section><h2 class="section">Accounts</h2><div class="panel">${table('user', matches)}</div></section></div>
+      <section><h2 class="section">Hosts</h2><div class="panel">${table('host', matches)}</div></section>`;
+  };
+  const search = $('entitySearch');
+  if (search) search.oninput = () => { state.entitySearch = search.value; renderResults(); };
+  renderResults();
 }
 function openEntity(ref) {
   const [kind, ...rest] = ref.split(':'); const key = rest.join(':');
