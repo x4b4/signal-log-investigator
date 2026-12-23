@@ -1357,3 +1357,20 @@ test('unread export includes all filtered physical lines, not only the current p
   assert.equal(numberedLogText(filterBlindSpots(lines, 'line:502')), 'L502\t  marker <tag> & "quote" 500  \n');
   assert.equal(numberedLogText(filterBlindSpots(lines, 'nonexistent')), '');
 });
+
+test('every export format on the page has a handler, and one is picked by default', () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const app = readFileSync(new URL('../js/app.js', import.meta.url), 'utf8');
+  const formats = [...html.matchAll(/name="fmt" value="(\w+)"( checked)?/g)];
+  assert.deepEqual(formats.map(m => m[1]).sort(), ['csv', 'ioc', 'json', 'matches', 'md', 'nav', 'print']);
+  assert.equal(formats.filter(m => m[2]).length, 1);
+  for (const [, f] of formats) if (f !== 'ioc') assert.ok(app.includes(`fmt === '${f}'`), f);
+});
+
+test('links to the README land on a real heading', () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const slugs = [...readme.matchAll(/^#+ (.+)$/gm)].map(m => m[1].toLowerCase().replace(/[^\w\s-]/g, '').replace(/\s/g, '-'));
+  const links = [...html.matchAll(/signal-log-investigator#([\w-]+)"/g)].map(m => m[1]);
+  assert.ok(links.length); for (const l of links) assert.ok(slugs.includes(l), l);
+});
