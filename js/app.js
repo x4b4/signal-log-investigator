@@ -4,7 +4,7 @@ import { SCENARIOS } from './samples.js';
 import { toMarkdown, toMessage, toJSON, download, toHTML, toCSV, findingEvidenceText } from './report.js';
 import { HUNTS } from './hunts.js';
 import { labData, labRow, labVerdict } from './lab.js';
-import { compile, pageEvents, pageForLine, filterBlindSpots, filterFindings, stepFinding, selectEvents, entityTimeline, exactEntityQuery, entityStats, adjacentLogLines } from './query.js';
+import { compile, pageEvents, pageForLine, filterBlindSpots, filterFindings, stepFinding, selectEvents, entityTimeline, exactEntityQuery, entityStats, adjacentLogLines, eventFieldFilter } from './query.js';
 import { narrate, responsePlan, PHASES, attackSteps, stagesSeen } from './narrative.js';
 import { compileSigma, toSigma } from './sigma.js';
 import { STAGES, URGENCY, GLOSSARY, QUICK_FILTERS, meaning, describeEvent, shortAnswer } from './plain.js';
@@ -615,6 +615,11 @@ function inspectLine(n, direction = null) {
   const e = state.events.find(x => x.n === n), raw = state.lines.find(l => l.n === n)?.raw;
   const used = state.findings.filter(f => f.evidence.some(x => x.n === n));
   const fields = e ? Object.entries({ type: e.type, category: e.category, outcome: e.outcome, source: e.src, account: e.user, host: e.host, time: e.time ? `${new Date(e.time.time).toISOString()} (${e.time.label}${e.time.clock === 'local' ? ', not comparable with zoned clocks' : ''})` : 'none found', parser: PARSERS.find(p => p.id === e.parser)?.name, ...Object.fromEntries(Object.entries(e.fields || {}).filter(([, v]) => v !== undefined && v !== '' && v !== false)) }).filter(([, v]) => v !== undefined && v !== null) : [];
+  const fieldCell = (k, v) => {
+    const value = esc(typeof v === 'object' ? JSON.stringify(v) : v);
+    const filter = eventFieldFilter(e, k, v);
+    return filter ? `<button class="link" data-filter="${esc(filter)}" aria-label="Filter events by ${k}: ${value}" title="Show all events for this ${k}">${value}</button>` : value;
+  };
   const neighbors = adjacentLogLines(state.lines, n);
   const neighborButton = (key, label) => `<button type="button" class="secondary small" aria-describedby="inspectedLine" data-log-neighbor="${key}" ${neighbors[key] === null ? 'disabled' : `data-inspect="${neighbors[key]}" aria-label="${label}, line ${neighbors[key]}"`}>${label}</button>`;
   const neighborNav = neighbors.previous !== null || neighbors.next !== null
@@ -623,7 +628,7 @@ function inspectLine(n, direction = null) {
     ${neighborNav}
     ${e ? `<div class="plain-box panel"><h3>In plain English</h3><p>${esc(describeEvent(e))}</p></div>` : ''}
     <pre class="rawline">${esc(raw)}</pre>
-    ${e ? `<table class="ents kv"><tbody>${fields.map(([k, v]) => `<tr><th scope="row">${esc(k)}</th><td class="mono">${esc(typeof v === 'object' ? JSON.stringify(v) : v)}</td></tr>`).join('')}</tbody></table>` : '<p class="note">No parser recognized this line, so no rule evaluated it. It appears under Coverage → Blind spots.</p>'}
+    ${e ? `<table class="ents kv"><tbody>${fields.map(([k, v]) => `<tr><th scope="row">${esc(k)}</th><td class="mono">${fieldCell(k, v)}</td></tr>`).join('')}</tbody></table>` : '<p class="note">No parser recognized this line, so no rule evaluated it. It appears under Coverage → Blind spots.</p>'}
     <h3>Used as evidence by</h3><div class="list">${used.map(findingRow).join('') || '<p class="muted">No finding uses this line.</p>'}</div>
     ${e ? `<button class="secondary" data-line="${n}">Show in event table</button>` : ''}`;
   state.openFinding = null; showDrawer();
