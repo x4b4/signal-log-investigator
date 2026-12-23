@@ -15,7 +15,7 @@ import { attackSteps, stepTime } from '../js/narrative.js';
 import { replayFrames, pickLines, holdFor } from '../js/replay.js';
 import { attackPath, shortName } from '../js/path.js';
 import { toNavigator } from '../js/navigator.js';
-import { startPractice, inOrder, isRight } from '../js/practice.js';
+import { startPractice, inOrder, isRight, LEVELS } from '../js/practice.js';
 
 const one = line => parseLogs(line).events[0];
 const analyze = text => { const p = parseLogs(text); const findings = runRules(p.events, DEFAULTS); return { ...p, findings, storylines: buildStorylines(findings, p.events, DEFAULTS) }; };
@@ -787,6 +787,12 @@ test('practice progress survives a reload, holds only question numbers, and can 
   assert.deepEqual(Object.values(store.m), [JSON.stringify({ [first.id]: [0] })]);
   const again = startPractice(SCENARIOS, store); assert.equal(again.count(first), 1); assert.ok(again.answered(first, 0) && !again.solved(first));
   again.reset(); assert.deepEqual(store.m, {}); assert.equal(again.started(), false);
+});
+test('practice opens on the easiest level with a case left', () => {
+  const p = startPractice(SCENARIOS, memory()), solve = l => SCENARIOS.filter(s => s.level === l).forEach(s => s.questions.forEach((_, i) => p.record(s, i)));
+  for (const l of LEVELS) { assert.equal(p.level(), l); solve(l); }
+  assert.equal(p.level(), LEVELS[0]);
+  for (const s of SCENARIOS) assert.ok(LEVELS.includes(s.level) && s.system, `${s.id} has a level and a system`);
 });
 test('damaged or missing storage never breaks practice', () => {
   const s = SCENARIOS[0];

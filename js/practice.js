@@ -1,6 +1,7 @@
 // Practice progress for the example cases. It remembers which questions you've answered,
 // in this browser only. It never holds log text, and your own logs have no questions.
-const KEY = 'signal.practice.v1', LEVELS = ['Beginner', 'Intermediate', 'Advanced'];
+const KEY = 'signal.practice.v1';
+export const LEVELS = ['Beginner', 'Intermediate', 'Advanced'];
 
 /** Easiest first, the order the start page lists them in. */
 export const inOrder = scenarios => scenarios.slice().sort((a, b) => LEVELS.indexOf(a.level) - LEVELS.indexOf(b.level));
@@ -23,6 +24,8 @@ export function startPractice(scenarios, storage = browserStorage()) {
   const count = s => done[s.id]?.length || 0, solved = s => count(s) === s.questions.length;
   return {
     count, solved,
+    /** The level to show first: the easiest one with a case left to solve. */
+    level: () => (inOrder(scenarios).find(s => !solved(s)) || inOrder(scenarios)[0]).level,
     answered: (s, i) => Boolean(done[s.id]?.includes(i)),
     total: () => scenarios.filter(solved).length,
     started: () => scenarios.some(count),
