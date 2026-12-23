@@ -4,7 +4,7 @@ import { SCENARIOS } from './samples.js';
 import { toMarkdown, toMessage, toJSON, download, toHTML, toCSV, findingEvidenceText } from './report.js';
 import { HUNTS } from './hunts.js';
 import { labData, labRow, labVerdict } from './lab.js';
-import { compile, pageEvents, pageForLine, filterBlindSpots, filterFindings, stepFinding, selectEvents, entityTimeline, exactEntityQuery, entityStats, adjacentLogLines, eventFieldFilter } from './query.js';
+import { compile, pageEvents, pageForLine, filterBlindSpots, filterFindings, stepFinding, selectEvents, entityTimeline, exactEntityQuery, entityStats, adjacentLogLines, eventFieldFilter, allFindingEvidence } from './query.js';
 import { narrate, responsePlan, PHASES, attackSteps, stagesSeen } from './narrative.js';
 import { compileSigma, toSigma } from './sigma.js';
 import { STAGES, URGENCY, GLOSSARY, QUICK_FILTERS, meaning, describeEvent, shortAnswer } from './plain.js';
@@ -487,17 +487,19 @@ function pivots(f) {
 }
 
 // ---------- events ----------
+const ALL_EVIDENCE = Symbol('all finding evidence');
 function eventSelection() {
   const tr = state.timeRange;
-  const finding = state.findings.find(f => f.id === state.evidenceFinding);
+  const finding = state.evidenceFinding === ALL_EVIDENCE ? allFindingEvidence(state.findings) : state.findings.find(f => f.id === state.evidenceFinding);
   if (!finding) state.evidenceFinding = null;
   return { tr, finding, ...selectEvents(state.events, state.query, tr, finding) };
 }
 function renderEvents() {
   const { q, tr, finding, scoped, rows } = eventSelection();
+  const allEvidence = state.evidenceFinding === ALL_EVIDENCE;
   $('queryHint').innerHTML = (q.unknownFields.length ? `Unknown field${q.unknownFields.length > 1 ? 's' : ''}: ${esc(q.unknownFields.join(', '))} (matched as text). ` : '')
     + (tr ? `<span class="chip">Time ${new Date(tr.from).toISOString().slice(11, 19)}–${new Date(tr.to).toISOString().slice(11, 19)} <button class="link" id="clearTime" aria-label="Clear time filter">✕</button></span>` : '')
-    + (finding ? `<span class="chip" title="${esc(finding.title)}">Finding evidence · ${scoped.length.toLocaleString()} lines <button class="link" id="clearFindingEvidence" aria-label="Clear finding evidence filter">✕</button></span>` : '');
+    + (finding ? `<span class="chip" title="${esc(finding.title)}">${allEvidence ? 'All finding evidence' : 'Finding evidence'} · ${scoped.length.toLocaleString()} lines <button class="link" id="clearFindingEvidence" aria-label="Clear finding evidence filter">✕</button></span>` : '');
   if (finding) $('clearFindingEvidence').onclick = () => { state.evidenceFinding = null; state.eventPage = 0; renderEvents(); resetTableScroll(); $('tab-events').focus({ preventScroll: true }); };
   if (tr) $('clearTime').onclick = () => { state.timeRange = null; state.eventPage = 0; renderEvents(); $('query').focus(); };
   const flagged = new Map(); for (const f of state.findings) for (const e of f.evidence) if (!flagged.has(e.n) || flagged.get(e.n).severity < f.severity) flagged.set(e.n, f);
@@ -507,7 +509,18 @@ function renderEvents() {
   $('eventPrev').disabled = page.index === 0;
   $('eventNext').disabled = page.index + 1 >= page.count;
   $('eventPageStatus').textContent = rows.length ? `Showing ${(page.start + 1).toLocaleString()}–${page.end.toLocaleString()} of ${rows.length.toLocaleString()} matches · Page ${page.index + 1} of ${page.count}` : 'No matches';
-  $('quickFilters').innerHTML = [[finding ? 'All evidence' : 'Everything', ''], ...QUICK_FILTERS].map(([label, fq]) => [label, fq, fq ? scoped.filter(compile(fq)).length : scoped.length]).filter(x => x[2]).map(([label, fq, c]) => `<button class="chip quick" data-filter-q="${esc(fq)}" aria-pressed="${state.query === fq && !tr}">${label} <b>${c.toLocaleString()}</b></button>`).join('');
+  // Evidence is a scope, not a finding verdict or a text query.
+  const evidenceCount = allEvidence ? scoped.length : state.events.filter(e => flagged.has(e.n)).length;
+  const evidenceToggle = (!finding || allEvidence) && (evidenceCount || allEvidence)
+    ? `<button class="chip quick" id="allEvidenceToggle" aria-pressed="${allEvidence}">Evidence only <b>${evidenceCount.toLocaleString()}</b></button>` : '';
+  $('quickFilters').innerHTML = evidenceToggle + [[finding ? 'All evidence' : 'Everything', ''], ...QUICK_FILTERS].map(([label, fq]) => [label, fq, fq ? scoped.filter(compile(fq)).length : scoped.length]).filter(x => x[2]).map(([label, fq, c]) => `<button class="chip quick" data-filter-q="${esc(fq)}" aria-pressed="${state.query === fq && !tr}">${label} <b>${c.toLocaleString()}</b></button>`).join('');
+  const toggle = $('allEvidenceToggle');
+  if (toggle) toggle.onclick = () => {
+    clearTimeout(qTimer); state.query = $('query').value; state.eventPage = 0;
+    state.evidenceFinding = allEvidence ? null : ALL_EVIDENCE;
+    renderEvents(); resetTableScroll();
+    ($('allEvidenceToggle') || $('query')).focus({ preventScroll: true });
+  };
   $('queryCount').textContent = `${rows.length.toLocaleString()} of ${scoped.length.toLocaleString()}`;
   const detail = e => e.fields?.path ? `${e.fields.method || ''} ${e.fields.path} → ${e.fields.status}` : e.fields?.command ? e.fields.command : e.fields?.dport ? `port ${e.fields.dport}/${e.fields.proto || ''}` : e.fields?.group ? `group ${e.fields.group}` : e.fields?.eventId ? `event ${e.fields.eventId}` : '';
   $('eventRows').innerHTML = page.rows.map(e => { const f = flagged.get(e.n); return `<tr role="row" id="row-${e.n}" class="${f ? 'flag sev-row-' + f.severity : ''}">
