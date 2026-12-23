@@ -36,6 +36,31 @@ export function exactEntityQuery(field, value) {
   return field + ':="' + String(value).replaceAll('\\', '\\\\').replaceAll('"', '\\"') + '"';
 }
 
+// Rank sources, accounts and hosts from observed events and finding evidence.
+export function entityStats(events, findings) {
+  const entities = new Map();
+  const kinds = ['src', 'user', 'host'];
+  const ref = (kind, key) => kind + ':' + key;
+  for (const e of events) for (const kind of kinds) {
+    const key = e[kind];
+    if (!key) continue;
+    const id = ref(kind, key);
+    if (!entities.has(id)) entities.set(id, { kind, key, events: [], findings: new Set() });
+    entities.get(id).events.push(e);
+  }
+  for (const finding of findings) {
+    const keys = new Set([ref(finding.rule.entity, finding.key)]);
+    for (const e of finding.evidence) for (const kind of kinds) {
+      if (e[kind]) keys.add(ref(kind, e[kind]));
+    }
+    for (const key of keys) entities.get(key)?.findings.add(finding);
+  }
+  for (const entity of entities.values()) {
+    entity.risk = Math.round([...entity.findings].reduce((sum, f) => sum + f.score, 0));
+  }
+  return [...entities.values()].sort((a, b) => b.risk - a.risk || b.events.length - a.events.length);
+}
+
 // Separate uncertain clocks; never claim a single first/last across them.
 // Cap the preview while showing every available clock group.
 export function entityTimeline(events, limit = 200) {

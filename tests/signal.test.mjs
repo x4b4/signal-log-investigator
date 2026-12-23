@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, customRule, DEFAULTS } from '../js/rules.js';
-import { compile, pageEvents, pageForLine, filterEvidenceEvents, selectEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding, entityTimeline, exactEntityQuery } from '../js/query.js';
+import { compile, pageEvents, pageForLine, filterEvidenceEvents, selectEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding, entityTimeline, exactEntityQuery, entityStats } from '../js/query.js';
 import { makeRedactor, extractIndicators } from '../js/evidence.js';
 import { toMarkdown, toJSON, findingEvidenceText } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
@@ -127,6 +127,25 @@ test('entity filters use an exact literal with protected special characters', ()
   assert.deepEqual(compile('constructor:x toString:x').unknownFields, ['constructor', 'tostring']);
   assert.doesNotThrow(() => compile('constructor:x')(evs[0]));
   assert.equal(compile(exactEntityQuery('src', '2001:db8::1'))({src:'2001:db8::10', raw:''}), false);
+});
+
+test('host investigation ranks observed evidence once and keeps unrelated hosts separate', () => {
+  const events = [
+    { n: 1, host: 'web: east', src: '192.0.2.1', user: 'ops', raw: 'first' },
+    { n: 2, host: 'web: east', src: '192.0.2.2', user: 'ops', raw: 'second' },
+    { n: 3, host: 'web: east2', src: '192.0.2.1', raw: 'unrelated host' },
+    { n: 4, host: '__proto__', raw: 'host only' },
+    { n: 5, raw: 'unattributed' },
+  ];
+  const finding = { rule: { entity: 'host' }, key: events[0].host, score: 8.6, evidence: events.slice(0, 2) };
+  const ranked = entityStats(events, [finding]);
+  const hosts = ranked.filter(e => e.kind === 'host');
+  assert.deepEqual(hosts.map(h => [h.key, h.risk, h.events.map(e => e.n), h.findings.size]), [
+    ['web: east', 9, [1, 2], 1], ['web: east2', 0, [3], 0], ['__proto__', 0, [4], 0]
+  ]);
+  assert.deepEqual(events.filter(compile(exactEntityQuery('host', hosts[0].key))), hosts[0].events);
+  assert.equal(ranked.find(e => e.kind === 'user' && e.key === 'ops').risk, 9);
+  assert.equal(ranked.find(e => e.kind === 'src' && e.key === '192.0.2.1').events.length, 2);
 });
 
 test('custom rules', () => {

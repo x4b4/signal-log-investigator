@@ -482,3 +482,11 @@ code { font-family: var(--mono); font-size: .92em; }
   .events tbody tr.flag { box-shadow: inset 3px 0 0 var(--s2); } .events tbody tr.sev-row-3 { box-shadow: inset 3px 0 0 var(--s3); } .events tbody tr.sev-row-4 { box-shadow: inset 3px 0 0 var(--s4); }
   .events tbody tr.flag td:first-child { box-shadow: none; }
 }
+
+/* Entity tables must not widen the page (or move the drawer off a phone). */
+#view-entities .panel:has(> .ents) { overflow-x: auto; }
+#view-entities .ents td:first-child { overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  #view-entities .ents th, #view-entities .ents td { padding: 6px 4px; }
+  #view-entities .ents .riskbar { display: none; }
+}
