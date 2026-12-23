@@ -75,8 +75,11 @@ export function toJSON(c) {
 }
 
 /** Every exact evidence line for one finding, as plain text: no truncation or case-wide data. */
+export function numberedLogText(lines) {
+  return lines.map(e => `L${e.n}\t${e.raw}\n`).join('');
+}
 export function findingEvidenceText(f) {
-  return f.evidence.map(e => `L${e.n}\t${e.raw}\n`).join('');
+  return numberedLogText(f.evidence);
 }
 
 export function download(name, text, type) {
