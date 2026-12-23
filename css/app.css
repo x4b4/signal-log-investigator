@@ -139,6 +139,14 @@ section > h2.section:first-child { margin-top: 0; }
 /* events */
 .query-row { display: flex; gap: 12px; align-items: center; margin-bottom: 12px; }
 .query-row input { flex: 1; font: 13px var(--mono); padding: 10px 12px; }
+.event-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; }
+.event-tools .query-row { flex: 1 1 24rem; min-width: 0; margin-bottom: 0; }
+.event-tools .query-row input { min-width: 0; }
+.line-jump { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; }
+.line-jump input { width: 7rem; min-width: 0; font: 13px var(--mono); padding: 10px 12px; }
+.line-jump button { min-height: 40px; }
+@media (max-width: 600px) { .line-jump input { font-size: 16px; } }
+@media print { .event-tools { display: none !important; } }
 .event-pager { margin: 0 0 12px; }
 .event-pager button { flex-shrink: 0; }
 .table-wrap { overflow: auto; max-height: 70vh; border: 1px solid var(--line); border-radius: var(--r); }

@@ -4,7 +4,7 @@ import { SCENARIOS } from './samples.js';
 import { toMarkdown, toMessage, toJSON, download, toHTML, toCSV, findingEvidenceText, numberedLogText } from './report.js';
 import { HUNTS } from './hunts.js';
 import { labData, labRow, labVerdict } from './lab.js';
-import { compile, pageEvents, pageForLine, filterBlindSpots, filterFindings, stepFinding, findingNavigation, selectEvents, entityTimeline, exactEntityQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence } from './query.js';
+import { compile, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, stepFinding, findingNavigation, selectEvents, entityTimeline, exactEntityQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence } from './query.js';
 import { narrate, responsePlan, PHASES, attackSteps, stagesSeen } from './narrative.js';
 import { compileSigma, toSigma } from './sigma.js';
 import { attackPath, shortName } from './path.js';
@@ -159,6 +159,7 @@ function analyze({ keepView = false, stay = false, link = false } = {}) {
   const { events, unparsed, lines } = parseLogs(logs.value, { syslogYear: state.anchorYear ?? undefined });
   if (lines.length > 100000) { alert('Signal handles up to 100,000 lines per case in the browser.'); return false; }
   Object.assign(state, { events, unparsed, lines });
+  $('lineJump').reset(); clearLineJumpStatus();
   const baseRaw = prepare($('baselineLogs').value).text.trim();
   state.baselineParsed = baseRaw ? parseLogs(baseRaw, { syslogYear: state.anchorYear ?? undefined }) : null;
   state.baseline = state.baselineParsed ? buildBaseline(state.baselineParsed.events) : null;
@@ -576,6 +577,20 @@ function moveEventPage(delta) {
 }
 $('eventPrev').onclick = () => moveEventPage(-1);
 $('eventNext').onclick = () => moveEventPage(1);
+function clearLineJumpStatus() {
+  $('lineJumpStatus').textContent = ''; $('lineJumpInput').removeAttribute('aria-invalid');
+}
+$('lineJump').onsubmit = e => {
+  e.preventDefault();
+  const input = $('lineJumpInput');
+  const n = resolveLogLine(state.lines, input.value);
+  if (n === null) {
+    $('lineJumpStatus').textContent = 'Line not in this log';
+    input.setAttribute('aria-invalid', 'true'); input.focus(); return;
+  }
+  clearLineJumpStatus(); input.value = ''; jumpToLine(n);
+};
+$('lineJumpInput').oninput = clearLineJumpStatus;
 let qTimer; $('query').addEventListener('input', e => { clearTimeout(qTimer); qTimer = setTimeout(() => { state.query = e.target.value; state.eventPage = 0; renderEvents(); resetTableScroll(); }, 120); });
 function filterEvents(q, keepEvidence = false) { clearTimeout(qTimer); if (!keepEvidence) state.evidenceFinding = null; state.query = q; state.eventPage = 0; $('query').value = q; selectTab('events'); renderEvents(); resetTableScroll(); }
 function showFindingEvents(id) {
