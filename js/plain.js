@@ -115,6 +115,7 @@ const n = (c, one, many = one + 's') => `${c.toLocaleString('en-US')} ${c === 1 
 /**
  * The answer a beginner is looking for: did something happen, how sure is that, what now?
  * Findings marked harmless are left out, so the answer follows the person's own decisions.
+ * `story` is the attack the answer is about, when there is one.
  */
 export function shortAnswer({ findings, storylines, events, lines, unparsed, verdicts = {} }) {
   const open = findings.filter(f => verdicts[f.id] !== 'benign'), ids = new Set(open.map(f => f.id));
@@ -128,11 +129,11 @@ export function shortAnswer({ findings, storylines, events, lines, unparsed, ver
   if (backups && (!story?.findings.includes(backups) || (isPrivate(story.src) && !story.also?.length))) return { level: 'high', title: 'This could be ransomware getting ready', text: `Backups or recovery were switched off${where ? ` on ${where}` : ''}. Ransomware does that just before it locks files. Backup software sometimes does it too.${unread}`,
     next: [`If nobody can explain it right now, disconnect ${where || 'the computer'} from the network, but leave it on.`, 'Check that you have a backup kept somewhere else.'], focus: backups.id };
   // Guessing from inside the network is often a program with an old saved password, so say so before "break-in".
-  if (inside.length && isPrivate(story.src) && !story.also?.length) return { level: 'medium', title: 'This could be a break-in, or a simple mistake', text: `The activity came from ${story.src}, a computer inside your own network. A program with an old password saved can look just like this.${unread}`,
+  if (inside.length && isPrivate(story.src) && !story.also?.length) return { story, level: 'medium', title: 'This could be a break-in, or a simple mistake', text: `The activity came from ${story.src}, a computer inside your own network. A program with an old password saved can look just like this.${unread}`,
     next: [`Find out what ${story.src} is and who looks after it.`, 'Ask if a password was changed recently.', 'If nobody can explain it, treat it as a real break-in.'], focus: inside.sort((a, b) => b.severity - a.severity || a.first - b.first)[0].id };
-  if (inside.length) return { level: 'high', title: 'This looks like a break-in', text: `${story.src} left a trail of ${n(attackSteps(story).length, 'suspicious step')}, and some of them happened after getting in.${unread}`,
+  if (inside.length) return { story, level: 'high', title: 'This looks like a break-in', text: `${story.src} left a trail of ${n(attackSteps(story).length, 'suspicious step')}, and some of them happened after getting in.${unread}`,
     next: responsePlan(story).filter(p => p.phase === 'contain').map(p => p.text).slice(0, 3), focus: inside.sort((a, b) => b.severity - a.severity || a.first - b.first)[0].id };
-  if (story) return { level: 'medium', title: 'Someone tried to get in', text: `${story.src} did ${n(attackSteps(story).length, 'suspicious thing')}, but Signal found no sign that it worked.${unread}`,
+  if (story) return { story, level: 'medium', title: 'Someone tried to get in', text: `${story.src} did ${n(attackSteps(story).length, 'suspicious thing')}, but Signal found no sign that it worked.${unread}`,
     next: [`Block ${story.src} if you don't recognize it.`, 'Open each finding below and decide if it\'s a real problem.'], focus: story.findings.sort((a, b) => b.severity - a.severity)[0].id };
   if (open.length) return { level: urgent.length ? 'medium' : 'low', title: urgent.length ? 'Something here needs a closer look' : 'Probably fine, but worth a quick look',
     text: `Signal flagged ${n(open.length, 'thing')}, but they don't add up to one clear attack. ${open.length === 1 ? 'It' : 'They'} could have a normal explanation.${unread}`,

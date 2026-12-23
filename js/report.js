@@ -1,9 +1,24 @@
 import { SEVERITY } from './rules.js';
-import { narrate, responsePlan, PHASES } from './narrative.js';
+import { narrate, responsePlan, attackSteps, stepTime, PHASES } from './narrative.js';
 import { shortAnswer, meaning } from './plain.js';
 
 const iso = t => (t === Infinity || t === -Infinity || t == null) ? 'n/a' : new Date(t).toISOString().replace('.000', '');
 const fence = s => s.replace(/`/g, 'ˋ');
+
+const MESSAGE_STEPS = 10;
+/** The short answer as plain text, to paste into an email, chat or ticket. Web addresses are broken on purpose
+ *  (hxxp), so nobody opens an attacker's link by accident. Log text can't add lines of its own. */
+export function toMessage(c) {
+  const a = shortAnswer(c), safe = s => String(s).replace(/\s+/g, ' ').replace(/`/g, '').replace(/\bhttp(s?):\/\//gi, 'hxxp$1://').trim();
+  const open = c.findings.filter(f => c.verdicts[f.id] !== 'benign'), steps = a.story ? narrate(a.story).filter(p => p.ids.length).map(p => p.text.replace(/^At (?:(an unknown time)|((?:\d\d-\d\d )?\d\d:\d\d)): /, (_, no, time) => no ? '' : `${time} `)) : open.map(f => f.title);
+  const time = a.story && attackSteps(a.story).flatMap(f => f.evidence.map(e => e.time).filter(t => t && t.time === stepTime(f))).sort((x, y) => x.time - y.time)[0];
+  const dated = steps.some(s => /^\d\d-\d\d /.test(s)); // over several days, each step has its own date
+  const day = time ? ` (${dated ? '' : `${new Date(time.time).toISOString().slice(time.label?.includes('no year') ? 5 : 0, 10)}, `}${time.clock === 'abs' ? 'UTC' : 'time zone not in the logs'})` : '';
+  return [`${c.name && c.name !== 'Untitled case' ? `${safe(c.name)}: ` : ''}${a.title}`, safe(a.text),
+    ...(steps.length ? ['', `${a.story ? 'What happened' : 'What was flagged'}${day}`, ...steps.slice(0, MESSAGE_STEPS).map(s => `- ${safe(s)}`), ...(steps.length > MESSAGE_STEPS ? [`- and ${steps.length - MESSAGE_STEPS} more`] : [])] : []),
+    ...(a.next.length ? ['', 'Do this first', ...a.next.map((x, i) => `${i + 1}. ${safe(x)}`)] : []),
+    '', 'From Signal, which can be wrong. Check the log lines before you act.'].join('\n');
+}
 
 export function toMarkdown(c) {
   const v = c.verdicts, counts = { confirmed: 0, benign: 0, open: 0 };

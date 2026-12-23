@@ -1,7 +1,7 @@
 import { parseLogs, PARSERS, ipContext } from './parse.js';
 import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, buildStorylines, fmtSpan, customRule, minOf, maxOf, buildBaseline, nearMisses } from './rules.js';
 import { SCENARIOS } from './samples.js';
-import { toMarkdown, toJSON, download, toHTML, toCSV, findingEvidenceText } from './report.js';
+import { toMarkdown, toMessage, toJSON, download, toHTML, toCSV, findingEvidenceText } from './report.js';
 import { HUNTS } from './hunts.js';
 import { labData, labRow, labVerdict } from './lab.js';
 import { compile, pageEvents, pageForLine, filterBlindSpots, filterFindings, stepFinding, selectEvents, entityTimeline, exactEntityQuery, entityStats } from './query.js';
@@ -241,7 +241,7 @@ function answerHtml() {
   const a = answer();
   return `<section class="answer panel lv-${a.level}" aria-label="The short answer"><p class="eyebrow">The short answer</p><h2>${esc(a.title)}</h2><p class="answer-text">${esc(a.text)}</p>
     ${a.next.length ? `<h3>Do this first</h3><ol>${a.next.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}
-    ${a.focus ? `<button class="primary" data-finding="${esc(a.focus)}">Show me the proof</button>` : ''}</section>`;
+    <div class="row">${a.focus ? `<button class="primary" data-finding="${esc(a.focus)}">Show me the proof</button>` : ''}<button class="secondary" id="copySummary" title="Copy a short version to send to someone">Copy summary</button></div></section>`;
 }
 const replayBtn = (s, si) => attackSteps(s).length > 1 ? `<button class="secondary small" data-replay="${si}" aria-haspopup="dialog"><span aria-hidden="true">▶</span> Replay it</button>` : '';
 let replayed = 0;
@@ -758,6 +758,7 @@ document.addEventListener('click', e => {
   const cc = e.target.closest('[data-copy-command]');
   if (cc) { const pre = cc.previousElementSibling; navigator.clipboard?.writeText(pre.textContent).then(() => flash(cc, 'Copied ✓'), () => getSelection().selectAllChildren(pre)); return; }
   const vb = e.target.closest('[data-view]'); if (vb) { setView(vb.dataset.view); return; }
+  if (e.target.id === 'copySummary') { const button = e.target; (navigator.clipboard?.writeText(toMessage(caseData())) ?? Promise.reject()).then(() => flash(button, 'Copied ✓'), () => alert('Couldn\'t copy. Use Export instead.')); return; }
   if (e.target.id === 'copyIoc') { navigator.clipboard?.writeText(iocText(indicators())).then(() => flash(e.target, 'Copied ✓'), () => alert('Clipboard unavailable. Use Export → Indicator list.')); return; }
   const bin = e.target.closest('[data-bin]');
   if (bin && state.hist) { const i = Number(bin.dataset.bin); state.timeRange = { from: state.hist.min + i * state.hist.step, to: state.hist.min + (i + 1) * state.hist.step + 1, clock: state.hist.clock }; clearTimeout(qTimer); state.query = ''; state.evidenceFinding = null; state.eventPage = 0; $('query').value = ''; selectTab('events'); renderEvents(); resetTableScroll(); return; }
@@ -867,7 +868,7 @@ function saveCase() {
   catch { alert('This case is too large for browser storage. Export it as JSON instead.'); }
   renderSaved();
 }
-function flash(btn, text) { const o = btn.textContent; btn.textContent = text; btn.disabled = true; setTimeout(() => { btn.textContent = o; btn.disabled = false; }, 1400); }
+function flash(btn, text) { const o = btn.textContent, had = document.activeElement === btn; btn.textContent = text; btn.disabled = true; setTimeout(() => { btn.textContent = o; btn.disabled = false; if (had && document.activeElement === document.body) btn.focus({ preventScroll: true }); }, 1400); }
 function openCase(c) {
   if (!c) return;
   state.desk = false; state.own = c.own === true;
