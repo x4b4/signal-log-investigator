@@ -1,0 +1,56 @@
+// The attack path: which addresses, accounts and computers the attacker used, in order, and what they did at each.
+// Built only from log lines behind the findings where something worked. Failed attempts reached nothing.
+import { attackSteps } from './narrative.js';
+
+/** What a step did, in two or three words. A rule without words here still adds its places to the path. */
+const DID = {
+  'success-after-fail': 'Login worked', 'mfa-worn-down': 'Approved a prompt', 'mfa-registered': 'New sign-in device', 'root-login': 'Owner signed in',
+  'web-exploit': 'Exploit got through', 'web-shell': 'Web shell used', 'account-change': 'Created or changed', kerberoast: 'Tickets collected',
+  'credential-dump': 'Passwords copied', 'risky-sudo': 'Admin commands', 'hidden-powershell': 'Hidden command', 'new-task': 'Task scheduled',
+  'defender-off': 'Antivirus weakened', 'recovery-off': 'Backups deleted', 'log-cleared': 'Logs cleared', 'audit-disabled': 'Audit switched off',
+  'cloud-logging-off': 'Logging switched off', cryptominer: 'Miner started', 'archive-staging': 'Files packed', 'exfil-tool': 'Files sent out',
+  'exfil-web': 'Large download', 'sensitive-data': 'Sensitive data opened', 'mail-forward': 'Email sent on', 'mail-hide': 'Email hidden',
+  'k8s-exec': 'Commands run', 'k8s-priv-pod': 'Risky pod started', 'c2-port': 'Called out'
+};
+/** What happened to the account itself, even when the log names a computer. */
+const TO_ACCOUNT = new Set(['success-after-fail', 'account-change', 'kerberoast']);
+/** Attempts. What worked, if anything, has a finding of its own. */
+const TRIES = new Set(['brute-force', 'spray', 'distributed', 'port-sweep', 'web-scan', 'web-burst', 'mfa-prompts', 'priv-denied', 'cloud-enum']);
+const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+
+/**
+ * Stops in order, each { kind: 'src' | 'user' | 'host' | 'web', items: [{ name, did: [{ text, id }] }] }.
+ * Computers reached one after another by the same account share a stop. Empty when there is nothing to draw:
+ * nothing got in, or the times come from clocks that can't be compared.
+ */
+export function attackPath(story) {
+  const seen = [];
+  for (const f of attackSteps(story)) {
+    if (TRIES.has(f.rule.id)) continue;
+    const lines = f.rule.id === 'success-after-fail' ? f.evidence.slice(-1) : f.evidence;
+    for (const e of lines) if (e.time && e.outcome !== 'failure') seen.push({ e, f });
+  }
+  if (new Set(seen.map(x => x.e.time.clock)).size !== 1) return [];
+  seen.sort((a, b) => a.e.time.time - b.e.time.time);
+
+  const stops = [{ kind: 'src', items: [{ name: story.src, did: [] }] }];
+  const visit = (kind, name) => {
+    for (const s of stops) if (s.kind === kind) { const known = s.items.find(i => same(i.name, name)); if (known) return known; }
+    const item = { name, did: [] }, last = stops.at(-1);
+    if (kind === 'host' && last.kind === 'host') last.items.push(item); else stops.push({ kind, items: [item] });
+    return item;
+  };
+  for (const { e, f } of seen) {
+    if (e.src && story.also.includes(e.src)) visit('src', e.src);
+    const web = e.category === 'web' && !e.user ? visit('web', 'Website') : null;
+    const user = e.user ? visit('user', e.user) : null, host = e.host ? visit('host', e.host) : null;
+    const subject = f.rule.entity === 'user' && f.key && !same(f.key, e.user) ? visit('user', f.key) : user;
+    const at = web || (TO_ACCOUNT.has(f.rule.id) ? subject || host : host || subject), text = DID[f.rule.id];
+    if (at && text && !at.did.some(d => d.text === text)) at.did.push({ text, id: f.id, severity: f.severity });
+  }
+  for (const s of stops) for (const i of s.items) i.did.sort((a, b) => b.severity - a.severity);
+  return stops.length > 1 ? stops : [];
+}
+
+/** Long service names lose the part they all share. */
+export const shortName = name => String(name).replace(/^system:serviceaccount:/, '');

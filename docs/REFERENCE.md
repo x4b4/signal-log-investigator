@@ -94,6 +94,10 @@ Every finding answers the questions an analyst would ask next, straight from the
 
 Each storyline gets a plain-English account of the attack, oldest step first, with every sentence linked to the finding behind it and a line naming the stages that were *not* seen. Below it, a draft response plan in four phases (preserve evidence, contain, remove what the attacker left, recover) built from the evidence: which addresses to block or isolate, which accounts to reset, which hosts to rebuild, where logging needs restoring. Steps for Linux, Windows, AWS and Kubernetes have a **Show command** you can copy. Signal never runs anything, and shows no command when a name in the log looks unusual. Checkboxes are saved with the case and exported to the Markdown report.
 
+### The path
+
+The Simple view draws each storyline as a path: the addresses, accounts and computers used, in order, and what was done at each. Click a place to see its history, or a step to see its proof. Failed attempts are left out. If the times come from clocks that can't be compared, no path is drawn.
+
 ### Replay
 
 Press **Replay it** on a storyline to watch the attack one step at a time: when it happened, how long after the last step, what it means, and the log lines behind it. Pause it, step with the arrow keys, or jump to any step. It ends at the response plan. If your device asks for less motion, it waits for you to press Next.
@@ -237,6 +241,7 @@ js/cases.js       local case saving
 js/navigator.js   ATT&CK Navigator layer export
 js/route.js       links to examples and the Back button
 js/practice.js    questions answered in the examples (kept in this browser)
+js/path.js        the path an attack took
 js/replay.js      step-by-step replay of a storyline
 js/plain.js       short answer, plain-English explanations, glossary
 js/samples.js     training scenarios (synthetic; documentation and private IP ranges only)
