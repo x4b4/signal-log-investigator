@@ -8,7 +8,7 @@ import { compile } from './query.js';
 import { narrate, responsePlan, PHASES, attackSteps } from './narrative.js';
 import { compileSigma, toSigma } from './sigma.js';
 import { STAGES, URGENCY, GLOSSARY, QUICK_FILTERS, meaning, describeEvent, shortAnswer } from './plain.js';
-import { prepare, decodeFile, SYSTEMS, guessSystem } from './collect.js';
+import { prepare, decodeFile, unpack, MAX_BYTES, SYSTEMS, guessSystem } from './collect.js';
 import { desktopKey, startDesktop } from './desktop.js';
 import { startRoutes, addressFor } from './route.js';
 import { startPractice, inOrder, isRight } from './practice.js';
@@ -102,12 +102,15 @@ $('ownFile').onchange = async e => {
 };
 
 async function addFiles(files) {
-  const parts = [];
+  const parts = [], notes = [];
+  // Every skipped file is named, so a problem with one never hides behind the next.
+  const say = text => { if (!notes.includes(text)) notes.push(text); intakeNote(notes.join(' ')); };
   for (const f of files) {
-    if (f.size > 40_000_000) { intakeNote(`${f.name} is larger than 40 MB, so Signal skipped it. Try fewer days.`); continue; }
-    const { text: raw, problem } = decodeFile(await f.arrayBuffer());
-    if (problem) { intakeNote(problem); continue; }
-    const { text, note } = prepare(raw); if (note) intakeNote(note);
+    if (f.size > MAX_BYTES) { say(`${f.name} is larger than 40 MB, so Signal skipped it. Try fewer days.`); continue; }
+    const unpacked = await unpack(await f.arrayBuffer(), f.name);
+    const { text: raw, problem } = unpacked.problem ? unpacked : decodeFile(unpacked.buffer);
+    if (problem) { say(problem); continue; }
+    const { text, note } = prepare(raw); if (note) say(files.length > 1 ? `${f.name}: ${note}` : note);
     if (/\.json$/i.test(f.name)) { try { const c = JSON.parse(text); if (c.tool === 'Signal' && typeof c.log === 'string') { openCase({ name: c.case, raw: c.log, verdicts: Object.fromEntries(c.findings.filter(x => x.verdict).map(x => [x.id, x.verdict])), notes: Object.fromEntries(c.findings.filter(x => x.reasoning).map(x => [x.id, x.reasoning])), caseNotes: c.notes || '' }); return false; } } catch {} }
     parts.push(text.trimEnd());
   }
@@ -150,7 +153,7 @@ function analyze({ keepView = false, stay = false, link = false } = {}) {
   const { events, unparsed, lines } = parseLogs(logs.value, { syslogYear: state.anchorYear ?? undefined });
   if (lines.length > 100000) { alert('Signal handles up to 100,000 lines per case in the browser.'); return; }
   Object.assign(state, { events, unparsed, lines });
-  const baseRaw = $('baselineLogs').value.trim();
+  const baseRaw = prepare($('baselineLogs').value).text.trim();
   state.baselineParsed = baseRaw ? parseLogs(baseRaw, { syslogYear: state.anchorYear ?? undefined }) : null;
   state.baseline = state.baselineParsed ? buildBaseline(state.baselineParsed.events) : null;
   state.findings = runRules(events, { ...state.cfg, baseline: state.baseline }, enabledNow(), state.custom.filter(r => state.enabled['custom-' + r.id] !== false));

@@ -1,6 +1,6 @@
 // Signal: getting logs off a real computer. Instructions for each system, and
-// turning what people actually end up with (Event Viewer XML, UTF-16 files)
-// into the one-event-per-line text the parsers read.
+// turning what people actually end up with (Event Viewer XML, UTF-16 files,
+// compressed logs, AWS exports) into the one-event-per-line text the parsers read.
 
 const entity = s => s.replace(/&(lt|gt|quot|apos|amp|#\d+|#x[0-9a-f]+);/gi, (m, e) => {
   const named = { lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' }[e.toLowerCase()]; if (named) return named;
@@ -25,9 +25,23 @@ function eventLine(xml) {
   return `${time} ${/^[A-Za-z]/.test(host) ? host : 'pc-' + host} EventID=${id}${channel ? ` Channel="${channel}"` : ''}` + [...KEEP, 'GroupName'].filter(k => f[k] && f[k] !== '-').map(k => ` ${k}="${f[k]}"`).join('');
 }
 
-/** Replace Windows event XML with one line per event. Everything else is left exactly as it was. */
+/**
+ * A whole-file JSON export, one record per line, or null when it isn't one. AWS saves CloudTrail as
+ * {"Records":[...]}; other tools save a plain list. Read as it is, the file would count as one event.
+ */
+function jsonRecords(text) {
+  if (!/^\s*(?:\{\s*"Records"\s*:\s*\[|\[\s*\{)/.test(text)) return null;
+  let data; try { data = JSON.parse(text); } catch { return null; }
+  const list = Array.isArray(data) ? data : data.Records;
+  if (!Array.isArray(list) || !list.length || !list.every(r => r && typeof r === 'object' && !Array.isArray(r))) return null;
+  return list.map(r => JSON.stringify(r));
+}
+
+/** Replace Windows event XML with one line per event, and split JSON exports. Everything else is left exactly as it was. */
 export function prepare(text) {
   let converted = 0, note = '';
+  const records = jsonRecords(text);
+  if (records) return { text: records.join('\n'), converted: records.length, note: `Split the file into ${records.length.toLocaleString('en-US')} record${records.length === 1 ? '' : 's'}, one per line.` };
   if (/<Event\b/.test(text)) {
     text = text.replace(/<Event\b[^>]*>[\s\S]*?<\/Event>/g, m => { const l = eventLine(m); if (!l) return m; converted++; return `\n${l}\n`; });
     if (converted) text = text.replace(/<\?xml[^>]*\?>|<\/?Events\b[^>]*>/g, '\n');
@@ -37,6 +51,33 @@ export function prepare(text) {
   if (converted) { text = text.split(/\r?\n/).filter(l => l.trim()).join('\n'); note = `Turned ${converted.toLocaleString('en-US')} Windows event${converted === 1 ? '' : 's'} into one line each.`; }
   else if (/^\uFEFF?"?(?:Level|Keywords)"?,"?Date and Time"?,"?Source"?,"?Event ID/im.test(text)) note = 'This looks like a CSV from Event Viewer. Save it again and choose XML as the type, because the CSV leaves out details Signal needs.';
   return { text, converted, note };
+}
+
+export const MAX_BYTES = 40_000_000;
+/**
+ * Unpack a gzip file, such as auth.log.2.gz. Goes by the first bytes, not the name, and stops at
+ * `limit`, because a tiny file can unpack to something enormous.
+ */
+export async function unpack(buffer, name = 'That file', limit = MAX_BYTES) {
+  const b = new Uint8Array(buffer);
+  if (b[0] === 0x50 && b[1] === 0x4b && b[2] === 3 && b[3] === 4) return { problem: `${name} is a .zip file. Unzip it first, then add the files inside.` };
+  if (b[0] !== 0x1f || b[1] !== 0x8b) return { buffer };
+  if (typeof DecompressionStream === 'undefined') return { problem: `This browser can't open compressed files. Unpack ${name} first, then add it.` };
+  const parts = []; let size = 0;
+  const reader = new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip')).getReader();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read(); if (done) break;
+      size += value.length;
+      if (size > limit) { reader.cancel().catch(() => {}); return { problem: `${name} is larger than ${Math.round(limit / 1e6)} MB once unpacked, so Signal skipped it. Try fewer days.` }; }
+      parts.push(value);
+    }
+  } catch { return { problem: `${name} is damaged or incomplete, so Signal couldn't unpack it. None of it was added.` }; }
+  const out = new Uint8Array(size); let at = 0;
+  for (const p of parts) { out.set(p, at); at += p.length; }
+  // A .tar.gz holds several files, which would run together with their headers.
+  if (size > 262 && new TextDecoder().decode(out.subarray(257, 262)) === 'ustar') return { problem: `${name} holds several files. Unpack it first, then add the logs inside.` };
+  return { buffer: out.buffer };
 }
 
 /** Read a file's bytes as text. PowerShell often writes UTF-16, and .evtx files aren't text at all. */
