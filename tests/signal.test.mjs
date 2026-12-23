@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, customRule, DEFAULTS } from '../js/rules.js';
-import { compile, pageEvents, pageForLine, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding } from '../js/query.js';
+import { compile, pageEvents, pageForLine, filterEvidenceEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding } from '../js/query.js';
 import { makeRedactor, extractIndicators } from '../js/evidence.js';
 import { toMarkdown, toJSON, findingEvidenceText } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
@@ -118,6 +118,17 @@ test('indicators skip findings marked benign', () => {
   assert.ok(all.urls.includes('http://198.51.100.200/x.sh')); assert.ok(all.files.includes('/tmp/.x')); assert.ok(all.accounts.includes('sysupdate'));
   const verdicts = Object.fromEntries(r.findings.map(f => [f.id, 'benign']));
   assert.equal(extractIndicators(r.findings, verdicts).addresses.length, 0);
+});
+
+test('finding evidence limits Events to exact physical line numbers across pages', () => {
+  const events = Array.from({ length: 600 }, (_, i) => ({ n: i + 1, raw: i % 2 ? 'failed' : 'accepted' }));
+  const finding = { evidence: [...events.filter(e => e.n % 2 === 0).reverse(), { n: 2 }, { n: 999 }] };
+  const scoped = filterEvidenceEvents(events, finding);
+  assert.deepEqual(scoped.map(e => e.n), Array.from({ length: 300 }, (_, i) => (i + 1) * 2));
+  assert.equal(pageEvents(scoped, 0).rows.length, 250);
+  assert.equal(pageEvents(scoped, 1).rows[0].n, 502);
+  assert.equal(scoped.filter(compile('accepted')).length, 0);
+  assert.deepEqual(filterEvidenceEvents(events, { evidence: [] }), []);
 });
 
 test('single finding evidence export includes every numbered original line and only its evidence', () => {
