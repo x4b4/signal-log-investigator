@@ -1,5 +1,5 @@
 import { parseLogs, PARSERS, ipContext } from './parse.js';
-import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, buildStorylines, fmtSpan, customRule, minOf, maxOf, buildBaseline, nearMisses } from './rules.js';
+import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, buildStorylines, fmtSpan, isPrivate, customRule, minOf, maxOf, buildBaseline, nearMisses } from './rules.js';
 import { SCENARIOS } from './samples.js';
 import { toMarkdown, toMessage, toJSON, download, toHTML, toCSV, findingEvidenceText } from './report.js';
 import { HUNTS } from './hunts.js';
@@ -7,6 +7,7 @@ import { labData, labRow, labVerdict } from './lab.js';
 import { compile, pageEvents, pageForLine, filterBlindSpots, filterFindings, stepFinding, selectEvents, entityTimeline, exactEntityQuery, entityStats, adjacentLogLines, eventFieldFilter, allFindingEvidence } from './query.js';
 import { narrate, responsePlan, PHASES, attackSteps, stagesSeen } from './narrative.js';
 import { compileSigma, toSigma } from './sigma.js';
+import { attackPath, shortName } from './path.js';
 import { STAGES, URGENCY, GLOSSARY, QUICK_FILTERS, meaning, describeEvent, shortAnswer } from './plain.js';
 import { prepare, decodeFile, unpack, MAX_BYTES, SYSTEMS, guessSystem } from './collect.js';
 import { desktopKey, startDesktop } from './desktop.js';
@@ -243,6 +244,17 @@ function answerHtml() {
     ${a.next.length ? `<h3>Do this first</h3><ol>${a.next.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}
     <div class="row">${a.focus ? `<button class="primary" data-finding="${esc(a.focus)}">Show me the proof</button>` : ''}<button class="secondary" id="copySummary" title="Copy a short version to send to someone">Copy summary</button></div></section>`;
 }
+const STOP = { user: ['Account', '<circle cx="8" cy="5" r="3"/><path d="M2.5 14c.6-3 2.8-4.5 5.5-4.5s4.9 1.5 5.5 4.5"/>'], host: ['Computer', '<rect x="1.5" y="2.5" width="13" height="8.5" rx="1.5"/><path d="M5 14h6M8 11v3"/>'], web: ['Website', '<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M1.5 6h13"/>'], src: ['Address', '<circle cx="8" cy="8" r="6.5"/><path d="M1.5 8h13M8 1.5c4 4 4 9 0 13M8 1.5c-4 4-4 9 0 13"/>'] };
+const pathStop = (kind, { name, did }) => {
+  const [label, icon] = STOP[kind], where = kind === 'src' ? (isPrivate(name) ? 'Inside' : 'Outside') : '', text = esc(shortName(name));
+  return `<div class="stop"><svg viewBox="0 0 16 16" role="img" aria-label="${label}">${icon}</svg><div>${kind === 'web' ? `<b>${text}</b>` : `<button class="link mono" data-entity="${kind}:${esc(name)}" title="${esc(name)}">${text}</button>`}
+    ${where ? `<span class="did muted">${where}</span>` : ''}${did.map(d => `<button class="did${d.severity > 2 ? ' hot' : ''}" data-finding="${esc(d.id)}">${esc(d.text)}</button>`).join('')}</div></div>`;
+};
+/** Too many computers to draw one by one: the ones where the most happened, then a count. */
+const pathHtml = (stops, button) => `<section class="path"><div class="path-head"><h2 class="section">The path</h2>${button}</div><ol class="panel">${stops.map(({ kind, items }) => {
+  const shown = items.length > 5 ? items.slice().sort((a, b) => b.did.length - a.did.length).slice(0, 4) : items;
+  return `<li>${shown.map(i => pathStop(kind, i)).join('')}${shown.length < items.length ? `<p class="muted small">and ${items.length - shown.length} more</p>` : ''}</li>`;
+}).join('')}</ol></section>`;
 const replayBtn = (s, si) => attackSteps(s).length > 1 ? `<button class="secondary small" data-replay="${si}" aria-haspopup="dialog"><span aria-hidden="true">▶</span> Replay it</button>` : '';
 let replayed = 0;
 const replay = startReplay({
@@ -261,10 +273,11 @@ function renderSimpleOverview() {
   const proof = ids => ids.length ? `<button class="link proof" data-finding="${esc(ids[0])}">See the proof</button>` : '';
   const stories = storylines.slice(0, 3).map((s, si) => {
     const steps = narrate(s).slice(1), plan = responsePlan(s), done = plan.filter((p, i) => state.plan[`${s.src}:${i}`]).length;
+    const path = attackPath(s);
     const missing = ['Persistence', 'Exfiltration'].filter(t => !stagesSeen(s).has(t)).map(t => ({ Persistence: 'leaving a way back in', Exfiltration: 'sending data out' })[t]);
-    return `<div class="grid-2 plain-story"><section><h2 class="section">What happened</h2><div class="panel">
-        <div class="who-row"><p class="who">All of this traces back to <button class="link mono" data-entity="src:${esc(s.src)}">${esc(s.src)}</button>${s.also.length ? `, then ${s.also.map(x => `<button class="link mono" data-entity="src:${esc(x)}">${esc(x)}</button>`).join(', ')}` : ''}.</p>${replayBtn(s, si)}</div>
-        <p class="stages">${s.stages.map(t => `<span title="${esc(t)}">${esc(STAGES[t] || t)}</span>`).join('')}</p>
+    return `${path.length ? pathHtml(path, replayBtn(s, si)) : ''}<div class="grid-2 plain-story"><section><h2 class="section">What happened</h2><div class="panel">
+        ${path.length ? '' : `<div class="who-row"><p class="who">All of this traces back to <button class="link mono" data-entity="src:${esc(s.src)}">${esc(s.src)}</button>${s.also.length ? `, then ${s.also.map(x => `<button class="link mono" data-entity="src:${esc(x)}">${esc(x)}</button>`).join(', ')}` : ''}.</p>${replayBtn(s, si)}</div>
+        <p class="stages">${s.stages.map(t => `<span title="${esc(t)}">${esc(STAGES[t] || t)}</span>`).join('')}</p>`}
         <ol class="plain-steps">${steps.filter(p => !p.caveat).map(p => { const m = p.text.match(/^At ((?:\d\d-\d\d )?\d\d:\d\d): (.*)$/s); return `<li><span class="mono small muted">${m ? esc(m[1]) : ''}</span><span>${code(m ? m[2] : p.text)} ${proof(p.ids)}</span></li>`; }).join('')}</ol>
         ${missing.length ? `<p class="muted small">Signal saw no sign of ${missing.join(' or ')} in these logs. It can only see what the logs recorded.</p>` : ''}
       </div></section>

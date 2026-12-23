@@ -4,7 +4,7 @@
 
 **[Try it here](https://x4b4.github.io/signal-log-investigator/)** and press **Show me an example**.
 
-![Signal's short answer for an example case: this looks like a break-in, what to do first, and what happened in order](docs/screenshot.jpg)
+![Signal's short answer for an example case: this looks like a break-in, what to do first, and the path the attacker took](docs/screenshot.jpg)
 
 Computers write down what happens on them in logs. Signal reads those logs and answers three questions: did something bad happen, what exactly happened, and what should you do now?
 

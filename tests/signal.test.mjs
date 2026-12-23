@@ -13,6 +13,7 @@ import { toMarkdown, toJSON, findingEvidenceText } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
 import { attackSteps, stepTime } from '../js/narrative.js';
 import { replayFrames, pickLines, holdFor } from '../js/replay.js';
+import { attackPath, shortName } from '../js/path.js';
 import { toNavigator } from '../js/navigator.js';
 import { startPractice, inOrder, isRight } from '../js/practice.js';
 
@@ -1226,4 +1227,31 @@ test('finding metadata search combines with verdict filters and keyboard steppin
   assert.equal(stepFinding(findings, verdicts, 'pending', 'b', -1, 'alice').id, 'd');
   assert.equal(stepFinding(findings, verdicts, 'confirmed', 'b', 1, 'alice'), null);
   assert.equal(JSON.stringify(findings), original);
+});
+
+const pathOf = text => attackPath(analyze(text).storylines[0]).map(s => s.items.map(i => i.name));
+const example = id => SCENARIOS.find(s => s.id === id).text;
+test('the path lists places in the order they were used, and groups computers reached together', () => {
+  assert.deepEqual(pathOf(example('lateral')), [['203.0.113.88'], ['svc_backup'], ['JUMP01'], ['10.0.2.15'], ['FS01', 'DB01', 'HR01', 'fs02'], ['Website']]);
+  assert.deepEqual(pathOf(example('tickets')), [['198.51.100.23'], ['m.reyes'], ['REMOTE-01'], ['10.0.6.30'], ['DC-01'], ['svc-backup']]);
+  assert.deepEqual(pathOf(example('breach')), [['203.0.113.42'], ['deploy'], ['web-01'], ['sysupdate']]);
+  assert.equal(shortName('system:serviceaccount:ci:builder'), 'ci:builder');
+});
+test('every step on the path links to a finding whose lines name that place', () => {
+  for (const s of SCENARIOS) {
+    const r = analyze(s.text);
+    for (const story of r.storylines) for (const stop of attackPath(story)) for (const item of stop.items) for (const d of item.did) {
+      const f = r.findings.find(x => x.id === d.id); assert.ok(f, `${s.id}: ${d.text}`);
+      if (stop.kind !== 'web') assert.ok(f.key === item.name || f.evidence.some(e => [e.src, e.user, e.host].some(v => v?.toLowerCase() === item.name.toLowerCase())), `${s.id}: ${item.name}`);
+    }
+  }
+});
+test('the path leaves out failed attempts, and is not drawn when nothing got in or clocks differ', () => {
+  assert.ok(!JSON.stringify(pathOf(example('breach'))).includes('oracle'), 'an account that was only guessed at');
+  const story = analyze(example('breach')).storylines[0], only = id => ({ ...story, findings: story.findings.filter(f => id.includes(f.rule.id)) });
+  assert.deepEqual(attackPath(only(['spray', 'port-sweep', 'brute-force'])), []);
+  const mixed = structuredClone(only(['success-after-fail', 'risky-sudo']).findings.map(f => ({ ...f, rule: { id: f.rule.id, entity: f.rule.entity } })));
+  assert.ok(attackPath({ ...story, findings: mixed }).length > 1);
+  mixed.at(-1).evidence.forEach(e => { e.time.clock = 'local'; });
+  assert.deepEqual(attackPath({ ...story, findings: mixed }), []);
 });
