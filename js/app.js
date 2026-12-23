@@ -13,6 +13,7 @@ import { desktopKey, startDesktop } from './desktop.js';
 import { startRoutes, addressFor } from './route.js';
 import { startPractice, inOrder, isRight } from './practice.js';
 import { startReplay } from './replay.js';
+import { toNavigator, NAVIGATOR_URL } from './navigator.js';
 import { makeRedactor, redactDeep, extractIndicators, checkCitations } from './evidence.js';
 
 const $ = id => document.getElementById(id);
@@ -629,12 +630,19 @@ function renderCoverage() {
       </div></section>
     </div>
     <h2 class="section">ATT&amp;CK coverage <span class="muted small" style="text-transform:none;letter-spacing:0">what this setup can see, and what fired</span></h2>
-    <div class="panel">${attackMatrix()}</div>`;
+    <div class="panel">${attackMatrix()}
+      <div class="row nav-row"><button class="secondary small" id="navMap">Download this map</button><span class="muted small">Opens in <a href="${NAVIGATOR_URL}" target="_blank" rel="noopener">MITRE's ATT&amp;CK Navigator</a>: choose <b>Open Existing Layer</b>. It names the accounts and addresses in this case. For a redacted copy, use Export.</span></div></div>`;
+  $('navMap').onclick = () => download(`${slug()}-attack-coverage.json`, JSON.stringify(toNavigator({ ...caseData(), rules: coverageRules().map(({ r, on }) => ({ rule: r, on })) }), null, 2), 'application/json');
+}
+
+/** Every rule with whether it ran, as the coverage map and its download both show it. */
+function coverageRules() {
+  return [...RULES.map(r => ({ r, on: state.enabled[r.id] !== false && (!r.needsBaseline || state.baseline) })),
+    ...state.custom.map(c => { try { const r = customRule(c); return { r, on: state.enabled['custom-' + c.id] !== false }; } catch { return null; } }).filter(Boolean)];
 }
 
 function attackMatrix() {
-  const rules = [...RULES.map(r => ({ r, on: state.enabled[r.id] !== false && (!r.needsBaseline || state.baseline) })),
-    ...state.custom.map(c => { try { const r = customRule(c); return { r, on: state.enabled['custom-' + c.id] !== false }; } catch { return null; } }).filter(Boolean)];
+  const rules = coverageRules();
   const fired = new Set(state.findings.map(f => f.rule.attack.id));
   const cols = TACTICS.map(t => {
     const techs = {};
@@ -753,6 +761,7 @@ $('exportDlg').addEventListener('close', () => {
   if (fmt === 'md') download(`${slug()}${sfx}.md`, fn(toMarkdown(c)), 'text/markdown');
   else if (fmt === 'json') download(`${slug()}${sfx}.json`, JSON.stringify(redactDeep(JSON.parse(toJSON(c)), fn), null, 2), 'application/json');
   else if (fmt === 'print') printHTML(toHTML(c, fn(toMarkdown(c))));
+  else if (fmt === 'nav') download(`${slug()}${sfx}-attack-layer.json`, JSON.stringify(toNavigator(c, fn), null, 2), 'application/json');
   else if (fmt === 'csv') download(`${slug()}${sfx}-timeline.csv`, toCSV(c, fn), 'text/csv');
   else download(`${slug()}${sfx}-indicators.txt`, fn(iocText(indicators(keepBenign))), 'text/plain');
 });
