@@ -946,8 +946,9 @@ $('exportBtn').onclick = () => {
   const available = inEvents && !!(state.query.trim() || tr || finding) && rows.length > 0;
   const option = $('exportMatchesOption');
   option.hidden = !available; $('exportMatches').disabled = !available;
+  $('exportRawMatchesOption').hidden = !available; $('exportRawMatches').disabled = !available;
   $('exportMatchesCount').textContent = rows.length.toLocaleString();
-  if (!available && $('exportMatches').checked) $('exportForm').querySelector('[value="print"]').checked = true;
+  if (!available && ($('exportMatches').checked || $('exportRawMatches').checked)) $('exportForm').querySelector('[value="print"]').checked = true;
   // Snapshot the selected rows and their findings at dialog open; a desktop rescan
   // must not silently change the set of lines being exported.
   filteredExport = available ? {
@@ -968,10 +969,14 @@ $('exportDlg').addEventListener('close', () => {
   if (state.triage) state.triage.saved = true; queueMicrotask(renderTriage);
   const fd = new FormData($('exportForm')); const fmt = fd.get('fmt'), redact = fd.has('redact'), keepBenign = fd.has('benign');
   const sfx = redact ? '-redacted' : '';
-  if (fmt === 'matches') {
+  if (fmt === 'matches' || fmt === 'raw-matches') {
     if (!filtered) return; // Never substitute the complete case for an unavailable selection.
     const { c, name, events, lines } = filtered;
     const fn = redact ? makeRedactor(events, lines) : s => s;
+    if (fmt === 'raw-matches') {
+      download(`${name}${sfx}-matches.txt`, numberedLogText(c.events, fn), 'text/plain;charset=utf-8');
+      return;
+    }
     if (!keepBenign) c.findings = c.findings.filter(f => c.verdicts[f.id] !== 'benign');
     download(`${name}${sfx}-matches.csv`, toCSV(c, fn), 'text/csv');
     return;
