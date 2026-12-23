@@ -45,6 +45,10 @@ export const MEANING = {
   'exfil-web': ['One address downloaded an unusually large amount from the website.', 'It could be a backup or a big download, or it could be someone taking your data.'],
   'exfil-tool': ['Files were uploaded to another computer with a transfer tool.', 'It\'s normal for backups. It\'s a problem if nobody recognizes the destination.'],
   'archive-staging': ['Files were packed together into an archive.', 'Attackers often zip up data right before they send it out.'],
+  'recovery-off': ['Backups or restore points on a Windows computer were deleted, or recovery was turned off.', 'Ransomware does this right before it locks files, so nobody can get them back. Act on this first.'],
+  'defender-off': ['Someone turned off part of the antivirus, or told it to skip something.', 'Attackers do this so their programs aren\'t caught.'],
+  'hidden-powershell': ['PowerShell, a built-in Windows tool, ran a command that was disguised or came straight from the internet.', 'Attackers disguise commands so people don\'t notice them. Some management software does it too.'],
+  'new-task': ['A program was scheduled to run by itself on a Windows computer.', 'It\'s normal for updaters. Attackers use it so their program comes back after a restart.'],
   'log-cleared': ['A log was wiped.', 'There\'s rarely a good reason to do this, and it hides what happened before it.']
 };
 /** [what it means, why it matters]; custom and Sigma rules fall back to the finding's own words. */
@@ -99,7 +103,7 @@ export function describeEvent(e) {
 }
 
 // Findings that mean someone was already inside, not only trying.
-const INSIDE = new Set(['success-after-fail', 'web-shell', 'c2-port', 'mfa-registered', 'risky-sudo', 'account-change', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared']);
+const INSIDE = new Set(['success-after-fail', 'web-shell', 'c2-port', 'mfa-registered', 'risky-sudo', 'account-change', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared', 'recovery-off', 'defender-off', 'hidden-powershell']);
 const n = (c, one, many = one + 's') => `${c.toLocaleString('en-US')} ${c === 1 ? one : many}`;
 
 /**
@@ -113,6 +117,10 @@ export function shortAnswer({ findings, storylines, events, lines, unparsed, ver
   const unread = unparsed.length ? ` Signal couldn't read ${n(unparsed.length, 'line')}, so check ${unparsed.length === 1 ? 'it' : 'those'} yourself.` : '';
   const urgent = open.filter(f => f.severity >= 3);
   if (!events.length) return { level: 'unread', title: 'Signal couldn\'t read these logs', text: `None of the ${n(lines.length, 'line')} matched a format Signal knows. That doesn't mean they're safe.`, next: ['Check "What logs can I use?" on the start screen, or try one of the examples.'], focus: null };
+  // Deleted backups can't wait for the rest of the story, so say so even when nothing shows how someone got in.
+  const backups = open.find(f => f.rule.id === 'recovery-off'), where = backups?.evidence.find(e => e.host)?.host;
+  if (backups && (!story?.findings.includes(backups) || (isPrivate(story.src) && !story.also?.length))) return { level: 'high', title: 'This could be ransomware getting ready', text: `Backups or recovery were switched off${where ? ` on ${where}` : ''}. Ransomware does that just before it locks files. Backup software sometimes does it too.${unread}`,
+    next: [`If nobody can explain it right now, disconnect ${where || 'the computer'} from the network, but leave it on.`, 'Check that you have a backup kept somewhere else.'], focus: backups.id };
   // Guessing from inside the network is often a program with an old saved password, so say so before "break-in".
   if (inside.length && isPrivate(story.src) && !story.also?.length) return { level: 'medium', title: 'This could be a break-in, or a simple mistake', text: `The activity came from ${story.src}, a computer inside your own network. A program with an old password saved can look just like this.${unread}`,
     next: [`Find out what ${story.src} is and who looks after it.`, 'Ask if a password was changed recently.', 'If nobody can explain it, treat it as a real break-in.'], focus: inside.sort((a, b) => b.severity - a.severity || a.first - b.first)[0].id };
@@ -146,6 +154,7 @@ export const GLOSSARY = [
   ['SSH', 'A way to log in to a computer remotely by typing commands. Very common on Linux servers.'],
   ['sudo / root', 'Root is the Linux account that can do anything. Sudo runs one command with that power.'],
   ['MFA', 'A second check when you sign in, like approving it on your phone.'],
+  ['Ransomware', 'A program that locks your files and asks for money to unlock them.'],
   ['MITRE ATT&CK', 'A public list of the methods attackers use. Codes like T1110 link to the page for that method.'],
   ['Baseline', 'Logs from a normal day, used to spot what\'s different.'],
   ['SIEM', 'The big systems companies use to collect and search logs from everything they run.']
