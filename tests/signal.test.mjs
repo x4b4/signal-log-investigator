@@ -806,3 +806,31 @@ test('blind spot review searches literal text and reaches unread lines beyond th
   assert.deepEqual(filterBlindSpots(rows, 'missing'), []);
   assert.equal(pageEvents(filterBlindSpots(rows), 3).rows.at(-1).n, 1501);
 });
+
+import { commandsFor } from '../js/commands.js';
+test('response-plan commands fit the system that wrote the log', () => {
+  const commands = id => analyze(SCENARIOS.find(s => s.id === id).text).storylines.flatMap(s => responsePlan(s).flatMap(p => p.commands));
+  const text = id => commands(id).map(c => c.text).join('\n');
+  assert.match(text('breach'), /^sudo ufw prepend deny from 203\.0\.113\.42$/m);
+  assert.match(text('breach'), /^sudo usermod --lock --expiredate 1 sysupdate$/m);
+  assert.match(text('windows'), /-RemoteAddress 198\.51\.100\.32 -Action Block/);
+  assert.match(text('windows'), /^net user helpdesk2 \/active:no$/m);
+  assert.match(text('cloud'), /^aws iam list-access-keys --user-name dev-sam$/m);
+  const key = 'AKIA' + 'EXAMPLE1'.repeat(2), used = { parser: 'json', user: 'sam', fields: { arn: 'x', keyId: key } };
+  assert.equal(commandsFor('reset', 'sam', [used])[0].text, `aws iam update-access-key --user-name sam --access-key-id ${key} --status Inactive`);
+  assert.match(text('k8s'), /^kubectl delete serviceaccount backup -n default$/m);
+  assert.deepEqual(new Set(commands('windows').map(c => c.system)), new Set(['Windows PowerShell', 'Windows']));
+  assert.deepEqual(commands('creds'), [], 'a VPN or sign-in log says nothing about which system to run a command on');
+  assert.doesNotMatch(text('lateral'), /ufw prepend deny from 10\./, 'internal machines are isolated by hand');
+});
+
+test('names an attacker chose never reach a command', () => {
+  const linux = [{ parser: 'sshd', fields: {} }], win = [{ parser: 'windows', fields: {} }], k8s = [{ parser: 'json', fields: { service: 'kubernetes' } }];
+  for (const bad of ['a;reboot', '$(id)', '`id`', 'a b', '-rf', 'a|b', 'a\nreboot', 'x\n', "a'b", 'a"b', 'a&b', '../x', '', undefined])
+    for (const [action, events] of [['reset', linux], ['disable', linux], ['cron', linux], ['reset', win], ['disable', win], ['disable', k8s], ['block', linux], ['block', win]])
+      assert.deepEqual(commandsFor(action, bad, events), [], `${action} ${JSON.stringify(bad)}`);
+  assert.deepEqual(commandsFor('disable', 'system:serviceaccount:a;b:c', k8s), []);
+  for (const bad of ['999.1.1.1', '1.2.3', '1.2.3.4.', '1.2.3.4;id', 'example.com', 'deploy']) assert.deepEqual(commandsFor('block', bad, linux), [], bad);
+  assert.equal(commandsFor('block', '2001:db8::1', linux).length, 1);
+  assert.deepEqual(commandsFor('disable', 'root', linux), [], 'never offers to lock root');
+});

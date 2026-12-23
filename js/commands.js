@@ -1,0 +1,58 @@
+// Commands for response-plan steps, for people to copy and run themselves. Signal never runs them.
+// Names and addresses come from logs, which an attacker can write to. Anything that isn't a plain
+// name or address gets no command at all, rather than an escaped one.
+const NAME = /^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/;
+const K8S_NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+const IPV4 = /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?!$)|$)){4}$/;
+const IPV6 = /^(?=.*:)[0-9A-Fa-f:]{3,39}$/;
+const LINUX = new Set(['sshd', 'sudo', 'accounts', 'auditd', 'web', 'firewall']);
+
+/** Which systems wrote these events. Other kinds, such as a VPN or sign-in service, get no commands. */
+function systemsOf(events) {
+  const out = new Set();
+  for (const e of events) {
+    if (LINUX.has(e.parser)) out.add('Linux');
+    else if (e.parser === 'windows') out.add('Windows');
+    else if (e.parser === 'json' && e.fields?.service === 'kubernetes') out.add('Kubernetes');
+    else if (e.parser === 'json' && e.fields?.arn) out.add('AWS');
+  }
+  return out;
+}
+
+const COMMANDS = {
+  block: {
+    Linux: ip => `sudo ufw prepend deny from ${ip}`,
+    Windows: ip => `New-NetFirewallRule -DisplayName "Block ${ip}" -Direction Inbound -RemoteAddress ${ip} -Action Block`
+  },
+  reset: {
+    Linux: user => `sudo passwd ${user}\nsudo loginctl terminate-user ${user}`,
+    Windows: user => `net user ${user} *`,
+    AWS: (user, events) => {
+      const keys = [...new Set(events.filter(e => e.user === user).map(e => e.fields?.keyId).filter(k => /^AKIA[A-Z0-9]{16}$/.test(k)))];
+      return keys.length ? keys.map(k => `aws iam update-access-key --user-name ${user} --access-key-id ${k} --status Inactive`).join('\n') : `aws iam list-access-keys --user-name ${user}`;
+    }
+  },
+  disable: {
+    // Locking root or the built-in administrator could shut the owner out too.
+    Linux: user => user === 'root' ? null : `sudo usermod --lock --expiredate 1 ${user}`,
+    Windows: user => /^administrator$/i.test(user) ? null : `net user ${user} /active:no`,
+    AWS: user => `aws iam delete-login-profile --user-name ${user}\naws iam list-access-keys --user-name ${user}`,
+    Kubernetes: user => {
+      const [, ns, name] = user.match(/^system:serviceaccount:([^:]+):([^:]+)$/) || [];
+      return K8S_NAME.test(ns || '') && K8S_NAME.test(name || '') ? `kubectl delete serviceaccount ${name} -n ${ns}` : null;
+    }
+  },
+  cron: { Linux: user => `sudo crontab -l -u ${user}` },
+  audit: { Linux: () => 'sudo auditctl -e 1' }
+};
+const LABEL = { Linux: { block: 'Linux with ufw' }, Windows: { block: 'Windows PowerShell' } };
+
+/** [{ system, text }] for one step. `target` is the address or account it acts on. */
+export function commandsFor(action, target, events) {
+  return [...systemsOf(events)].flatMap(system => {
+    const make = COMMANDS[action][system]; if (!make) return [];
+    const safe = action === 'audit' || (typeof target === 'string' && (action === 'block' ? IPV4.test(target) || IPV6.test(target) : system === 'Kubernetes' || NAME.test(target)));
+    const text = safe && make(target, events);
+    return text ? [{ system: LABEL[system]?.[action] || system, text }] : [];
+  });
+}

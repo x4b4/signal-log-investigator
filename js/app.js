@@ -228,10 +228,11 @@ function storyBrief(s, si) {
   return `<details class="brief" id="plan-${si}"${si === 0 ? ' open' : ''}><summary>What happened, and what to do <span class="muted small">${done}/${plan.length} steps done</span></summary>
     <div class="narrative">${narrate(s).map(p => `<p class="${p.caveat ? 'caveat' : ''}">${esc(p.text).replace(/`([^`]+)`/g, '<code>$1</code>')} ${cite(p.ids)}</p>`).join('')}</div>
     <h4>Response plan <span class="muted small">a draft from the evidence: adapt it to your environment</span></h4>
-    ${Object.entries(PHASES).map(([ph, label]) => { const items = plan.map((p, i) => ({ ...p, i })).filter(p => p.phase === ph); return items.length ? `<p class="phase">${label}</p><ul class="plan">${items.map(p => `<li><label><input type="checkbox" data-plan="${esc(s.src)}:${p.i}" ${state.plan[`${s.src}:${p.i}`] ? 'checked' : ''}> <span>${esc(p.text)}</span></label> ${cite(p.ids.slice(0, 3))}</li>`).join('')}</ul>` : ''; }).join('')}
+    ${Object.entries(PHASES).map(([ph, label]) => { const items = plan.map((p, i) => ({ ...p, i })).filter(p => p.phase === ph); return items.length ? `<p class="phase">${label}</p><ul class="plan">${items.map(p => `<li><label><input type="checkbox" data-plan="${esc(s.src)}:${p.i}" ${state.plan[`${s.src}:${p.i}`] ? 'checked' : ''}> <span>${esc(p.text)}</span></label> ${cite(p.ids.slice(0, 3))}${commandHtml(p)}</li>`).join('')}</ul>` : ''; }).join('')}
   </details>`;
 }
 
+const commandHtml = p => p.commands.length ? `<details class="plan-command"><summary>Show command</summary>${p.commands.map(c => `<p class="muted small">${esc(c.system)}</p><div><pre tabindex="0" aria-label="${esc(c.system)} command">${esc(c.text)}</pre><button class="secondary small" data-copy-command aria-label="Copy the ${esc(c.system)} command">Copy</button></div>`).join('')}</details>` : '';
 const code = t => esc(t).replace(/`([^`]+)`/g, '<code>$1</code>');
 const answer = () => shortAnswer(state);
 function answerHtml() {
@@ -266,7 +267,7 @@ function renderSimpleOverview() {
         ${missing.length ? `<p class="muted small">Signal saw no sign of ${missing.join(' or ')} in these logs. It can only see what the logs recorded.</p>` : ''}
       </div></section>
       <section id="plan-${si}" tabindex="-1"><h2 class="section">What to do next</h2><div class="panel"><details class="brief flat" open><summary>Response plan <span class="muted small">${done}/${plan.length} steps done</span></summary>
-        ${Object.entries(PHASES).map(([ph, label]) => { const items = plan.map((p, i) => ({ ...p, i })).filter(p => p.phase === ph); return items.length ? `<p class="phase">${label}</p><ul class="plan">${items.map(p => `<li><label><input type="checkbox" data-plan="${esc(s.src)}:${p.i}" ${state.plan[`${s.src}:${p.i}`] ? 'checked' : ''}> <span>${esc(p.text)}</span></label></li>`).join('')}</ul>` : ''; }).join('')}
+        ${Object.entries(PHASES).map(([ph, label]) => { const items = plan.map((p, i) => ({ ...p, i })).filter(p => p.phase === ph); return items.length ? `<p class="phase">${label}</p><ul class="plan">${items.map(p => `<li><label><input type="checkbox" data-plan="${esc(s.src)}:${p.i}" ${state.plan[`${s.src}:${p.i}`] ? 'checked' : ''}> <span>${esc(p.text)}</span></label>${commandHtml(p)}</li>`).join('')}</ul>` : ''; }).join('')}
       </details><p class="muted small">This is a draft. Check with whoever runs these computers before you block or remove anything.</p></div></section></div>`;
   }).join('');
   $('view-overview').innerHTML = `${answerHtml()}${stories}
@@ -728,6 +729,8 @@ document.querySelector('.tabs').addEventListener('keydown', e => {
 
 document.addEventListener('click', e => {
   const rb = e.target.closest('[data-replay]'); if (rb) { replayed = Number(rb.dataset.replay); replay.open(state.storylines[replayed]); return; }
+  const cc = e.target.closest('[data-copy-command]');
+  if (cc) { const pre = cc.previousElementSibling; navigator.clipboard?.writeText(pre.textContent).then(() => flash(cc, 'Copied ✓'), () => getSelection().selectAllChildren(pre)); return; }
   const vb = e.target.closest('[data-view]'); if (vb) { setView(vb.dataset.view); return; }
   if (e.target.id === 'copyIoc') { navigator.clipboard?.writeText(iocText(indicators())).then(() => flash(e.target, 'Copied ✓'), () => alert('Clipboard unavailable. Use Export → Indicator list.')); return; }
   const bin = e.target.closest('[data-bin]');
