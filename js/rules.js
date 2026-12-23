@@ -63,6 +63,20 @@ const UNREAD_FOLDER = /^(rss (feeds|subscriptions)|conversation history|sync iss
 const TELLTALE = /invoice|payment|payroll|\bwire\b|\bbank|remittance|passw|phish|hack|suspicious|security|fraud|scam|\bmfa\b/i;
 const hidesMail = e => e.type === 'Inbox rule set' && e.outcome !== 'failure' && Boolean(UNREAD_FOLDER.test(e.fields.moveTo || '') || ((e.fields.deletes || TIDY_FOLDER.test(e.fields.moveTo || '')) && TELLTALE.test(e.fields.words || '')));
 
+// Someone who has the password sends sign-in prompts until the owner gives in. Prompts and refusals are counted per account.
+function promptStorms(evs, c) {
+  const ms = c.windowMin * 2 * 60000, out = [];
+  for (const [user, items] of Object.entries(group(evs.filter(e => /^Sign-in prompt|^Successful login$/.test(e.type) && e.time), e => e.user))) {
+    const refused = slide(items.filter(e => e.type === 'Sign-in prompt refused'), ms, c.failThreshold); if (!refused) continue;
+    const from = refused[0].time.time, last = refused.at(-1).time.time, near = items.filter(e => e.time.clock === refused[0].time.clock && Math.abs(e.time.time - from) <= 2 * ms);
+    const sent = near.filter(e => e.type === 'Sign-in prompt sent' && e.time.time >= from - 60000 && e.time.time <= last);
+    const srcs = uniq((sent.some(e => e.src) ? sent : refused).map(e => e.src));
+    const win = near.filter(e => /approved$|^Successful login$/.test(e.type) && e.time.time >= refused[c.failThreshold - 1].time.time && e.time.time - last <= ms && (!e.src || !srcs.length || srcs.includes(e.src))).sort((a, b) => a.time.time - b.time.time)[0];
+    out.push({ user, refused, sent, srcs, win, before: win && refused.filter(e => e.time.time <= win.time.time) });
+  }
+  return out;
+}
+
 /** Sliding window over time-sorted events; returns the first cluster that satisfies test(). */
 /**
  * Largest window of at most `ms` (per clock) holding ≥ min events, or ≥ min distinct keys when key is given.
@@ -173,6 +187,28 @@ export const RULES = [
         }
       }
       return out;
+    }
+  },
+  {
+    id: 'mfa-prompts', name: 'Sign-in prompt bombing', severity: 3, entity: 'user',
+    attack: { id: 'T1621', name: 'Multi-Factor Authentication Request Generation', tactic: 'Credential Access' },
+    logic: c => `one account refuses ≥ ${c.failThreshold} sign-in prompts within ${c.windowMin * 2} min (Okta Verify)`,
+    benign: ['A device or app that keeps trying to sign in by itself', 'The owner tapped the wrong button a few times'],
+    next: ['Reset the password: prompts are usually sent only after the right one was typed', 'Ask the owner, by phone, whether they were signing in'],
+    run(evs, c) {
+      return promptStorms(evs, c).map(({ user, refused, sent, srcs }) => ({ key: user, srcs, title: `${user} refused ${refused.length} sign-in prompts`, evidence: [...sent, ...refused],
+        summary: `${refused.length} prompts refused in ${fmtSpan(span(refused))}${srcs.length ? `, sent by a sign-in from ${srcs.join(', ')}` : ''}.`, confidence: refused.length > c.failThreshold ? 'high' : 'medium' }));
+    }
+  },
+  {
+    id: 'mfa-worn-down', name: 'Sign-in approved after refusals', severity: 4, entity: 'user',
+    attack: { id: 'T1078.004', name: 'Valid Accounts: Cloud Accounts', tactic: 'Initial Access' },
+    logic: c => `a sign-in works within ${c.windowMin * 2} min after the account refused ≥ ${c.failThreshold} prompts, from the same source`,
+    benign: ['The owner was signing in and tapped the wrong button first'],
+    next: ['Ask the owner, by phone, whether they approved it', 'End every session on the account, then reset the password', 'Review everything the account did afterward'],
+    run(evs, c) {
+      return promptStorms(evs, c).filter(s => s.win).map(({ user, before, srcs, win }) => ({ key: user, srcs, focus: [win], title: `${user} approved a sign-in after refusing ${before.length}`, evidence: [...before, win],
+        summary: `The sign-in${win.src ? ` from ${win.src}` : ''} worked ${fmtSpan(win.time.time - before.at(-1).time.time)} after the last refusal.`, confidence: 'high' }));
     }
   },
   {

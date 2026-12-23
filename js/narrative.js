@@ -31,6 +31,8 @@ const SENTENCE = {
   spray: f => `${f.key} tried a few passwords against many accounts (${list(clip(users(f)))}), a password spray.`,
   distributed: f => `Several sources took turns guessing the password for ${f.key}.`,
   'success-after-fail': f => `The guessing worked: ${f.evidence.at(-1).user} logged in from ${f.key}${f.evidence.at(-1).host ? ` on ${f.evidence.at(-1).host}` : ''}.`,
+  'mfa-prompts': f => `Someone kept trying to sign in as ${f.key}, sending prompts to their phone. The owner refused ${f.evidence.filter(e => e.type === 'Sign-in prompt refused').length}.`,
+  'mfa-worn-down': f => `Then ${f.key} approved one, which let ${f.srcs?.[0] || 'the attacker'} in.`,
   'port-sweep': f => `${f.key} tried ${uniq(f.evidence.map(e => e.fields?.dport)).length} different ports to see what was open, and the firewall blocked it.`,
   'web-burst': f => `${f.key} sent a burst of requests to the web server.`,
   'priv-denied': f => `${f.key} tried to use admin rights and was refused.`,
@@ -102,11 +104,11 @@ export function responsePlan(story) {
   for (const f of by('recovery-off')) add('contain', `Disconnect ${hosts(f).length ? list(hosts(f)) : 'the computer'} from the network now, but leave it on.`, [f.id]);
   for (const src of [story.src, ...story.also]) {
     const ids = fs.filter(f => f.key === src || f.evidence.some(e => e.src === src)).map(f => f.id);
-    add('contain', isPrivate(src) ? `Find and isolate the internal machine at ${src}: the attacker worked from it.` : fs.filter(f => ids.includes(f.id)).every(f => f.evidence.every(e => e.fields?.service === 'microsoft365')) ? `Block ${src} in Microsoft Entra Conditional Access.` : `Block ${src} at the firewall or web application firewall.`, ids, isPrivate(src) ? null : ['block', src]);
+    add('contain', isPrivate(src) ? `Find and isolate the internal machine at ${src}: the attacker worked from it.` : fs.filter(f => ids.includes(f.id)).every(f => f.evidence.every(e => e.fields?.service === 'microsoft365')) ? `Block ${src} in Microsoft Entra Conditional Access.` : fs.filter(f => ids.includes(f.id)).every(f => f.evidence.every(e => e.fields?.service === 'okta')) ? `Block ${src} with an Okta network zone.` : `Block ${src} at the firewall or web application firewall.`, ids, isPrivate(src) ? null : ['block', src]);
   }
   for (const f of by('credential-dump')) add('contain', f.evidence.some(dumpsDomain) ? 'Treat every company password as stolen. Plan to reset them all, and the krbtgt account twice.' : `Reset the password of everyone who has signed in to ${hosts(f).length ? list(hosts(f)) : 'this computer'}.`, [f.id]);
   for (const f of by('kerberoast')) add('contain', `Give ${list(clip(services(f), 6))} long, random new passwords.`, [f.id]);
-  const accounts = uniq([...by('success-after-fail').map(f => f.evidence.at(-1).user), ...by('lateral').map(f => f.key), ...by('cloud-enum').map(f => f.key), ...by('k8s-exec').map(f => f.key), ...by('mfa-registered').map(f => f.key), ...by('kerberoast').map(f => f.key), ...by('credential-dump').map(f => f.key), ...by('mail-forward').map(f => f.key), ...by('mail-hide').map(f => f.key), ...story.handoffs?.map(h => h.via) || []]);
+  const accounts = uniq([...by('success-after-fail').map(f => f.evidence.at(-1).user), ...by('mfa-prompts').map(f => f.key), ...by('lateral').map(f => f.key), ...by('cloud-enum').map(f => f.key), ...by('k8s-exec').map(f => f.key), ...by('mfa-registered').map(f => f.key), ...by('kerberoast').map(f => f.key), ...by('credential-dump').map(f => f.key), ...by('mail-forward').map(f => f.key), ...by('mail-hide').map(f => f.key), ...story.handoffs?.map(h => h.via) || []]);
   for (const u of accounts) add('contain', `Reset the password and sessions for ${u}, and anywhere else that password is used.`, fs.filter(f => f.key === u || users(f).includes(u)).map(f => f.id), ['reset', u]);
   for (const f of by('account-change')) add('eradicate', `Disable or remove the account ${f.key} unless it was a planned change.`, [f.id], ['disable', f.key]);
   for (const f of by('mfa-registered')) add('eradicate', `Remove the MFA device added for ${f.key} and confirm with the owner which devices are theirs.`, [f.id]);
@@ -124,6 +126,7 @@ export function responsePlan(story) {
   const exfil = fs.filter(f => f.rule.attack.tactic === 'Exfiltration' || ['sensitive-data', 'archive-staging', 'mail-forward'].includes(f.rule.id));
   if (exfil.length) add('recover', 'Work out what data left and who it belongs to; data protection laws may require you to notify people within a deadline.', exfil.map(f => f.id));
   for (const f of by('mail-hide')) add('recover', `Warn people who email ${f.key} about fake messages, and check recent payment requests by phone.`, [f.id]);
+  for (const f of by('mfa-prompts')) add('recover', 'Turn on number matching for sign-in prompts, so nobody can approve one with a single tap.', [f.id]);
   add('recover', 'Watch for the same sources, accounts and commands for at least two weeks (save the queries from this case as custom rules).', []);
   return steps;
 }
