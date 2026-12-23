@@ -19,8 +19,8 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90' fill='%23c9ef89'>✳</text></svg>">
 <script>try{const t=localStorage.getItem("signal.theme")||(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");document.documentElement.dataset.theme=t}catch{}</script>
-<link rel="stylesheet" href="css/app.css?v=71">
-<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=71", "./js/cases.js": "./js/cases.js?v=71", "./js/collect.js": "./js/collect.js?v=71", "./js/commands.js": "./js/commands.js?v=71", "./js/desktop.js": "./js/desktop.js?v=71", "./js/evidence.js": "./js/evidence.js?v=71", "./js/hunts.js": "./js/hunts.js?v=71", "./js/lab.js": "./js/lab.js?v=71", "./js/narrative.js": "./js/narrative.js?v=71", "./js/navigator.js": "./js/navigator.js?v=71", "./js/parse.js": "./js/parse.js?v=71", "./js/path.js": "./js/path.js?v=71", "./js/plain.js": "./js/plain.js?v=71", "./js/practice.js": "./js/practice.js?v=71", "./js/query.js": "./js/query.js?v=71", "./js/replay.js": "./js/replay.js?v=71", "./js/report.js": "./js/report.js?v=71", "./js/route.js": "./js/route.js?v=71", "./js/rules.js": "./js/rules.js?v=71", "./js/samples.js": "./js/samples.js?v=71", "./js/sigma.js": "./js/sigma.js?v=71"}}</script>
+<link rel="stylesheet" href="css/app.css?v=72">
+<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=72", "./js/cases.js": "./js/cases.js?v=72", "./js/collect.js": "./js/collect.js?v=72", "./js/commands.js": "./js/commands.js?v=72", "./js/desktop.js": "./js/desktop.js?v=72", "./js/evidence.js": "./js/evidence.js?v=72", "./js/hunts.js": "./js/hunts.js?v=72", "./js/lab.js": "./js/lab.js?v=72", "./js/narrative.js": "./js/narrative.js?v=72", "./js/navigator.js": "./js/navigator.js?v=72", "./js/parse.js": "./js/parse.js?v=72", "./js/path.js": "./js/path.js?v=72", "./js/plain.js": "./js/plain.js?v=72", "./js/practice.js": "./js/practice.js?v=72", "./js/query.js": "./js/query.js?v=72", "./js/replay.js": "./js/replay.js?v=72", "./js/report.js": "./js/report.js?v=72", "./js/route.js": "./js/route.js?v=72", "./js/rules.js": "./js/rules.js?v=72", "./js/samples.js": "./js/samples.js?v=72", "./js/sigma.js": "./js/sigma.js?v=72"}}</script>
 </head>
 <body class="simple">
 <a class="skip" href="#main">Skip to content</a>
@@ -134,10 +134,18 @@
       <div role="tabpanel" id="view-findings" aria-labelledby="tab-findings" hidden></div>
       <div role="tabpanel" id="view-events" aria-labelledby="tab-events" hidden>
         <div class="quick-row" id="quickFilters" role="group" aria-label="Quick filters"></div>
-        <div class="query-row">
-          <label class="sr-only" for="query">Filter events</label>
-          <input id="query" type="search" placeholder='Filter: src:203.0.113.42 user:deploy cat:auth outcome:failure "free text"  (press / to focus)'>
-          <span id="queryCount" class="muted small"></span>
+        <div class="event-tools">
+          <div class="query-row">
+            <label class="sr-only" for="query">Filter events</label>
+            <input id="query" type="search" placeholder='Filter: src:203.0.113.42 user:deploy cat:auth outcome:failure "free text"  (press / to focus)'>
+            <span id="queryCount" class="muted small"></span>
+          </div>
+          <form id="lineJump" class="line-jump">
+            <label class="sr-only" for="lineJumpInput">Jump to log line</label>
+            <input id="lineJumpInput" type="text" inputmode="numeric" autocomplete="off" placeholder="Line #" aria-describedby="lineJumpStatus">
+            <button class="secondary small" type="submit" aria-label="Go to log line">Go</button>
+            <span id="lineJumpStatus" class="muted small" role="status"></span>
+          </form>
         </div>
         <p id="queryHint" class="muted small query-hint"></p>
         <div class="event-pager row" id="eventPager" role="group" aria-label="Event pages" hidden>

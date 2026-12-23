@@ -112,6 +112,14 @@ export function pageForLine(rows, n) {
   return i < 0 ? null : Math.floor(i / EVENTS_PER_PAGE);
 }
 
+// Resolve a physical, nonblank imported log line, not an array offset.
+export function resolveLogLine(lines, value) {
+  const raw = String(value).trim();
+  if (!/^\d+$/.test(raw)) return null;
+  const n = Number(raw);
+  return Number.isSafeInteger(n) && n > 0 && lines.some(line => line.n === n) ? n : null;
+}
+
 // Nearby nonblank lines in the original imported log order, including lines
 // that no parser recognized. Do not imply chronological order or evidence.
 export function adjacentLogLines(lines, n) {

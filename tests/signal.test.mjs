@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, customRule, DEFAULTS } from '../js/rules.js';
-import { compile, pageEvents, pageForLine, filterEvidenceEvents, selectEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence } from '../js/query.js';
+import { compile, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence } from '../js/query.js';
 import { makeRedactor, extractIndicators, copyRawLine } from '../js/evidence.js';
 import { toMarkdown, toJSON, findingEvidenceText, numberedLogText } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
@@ -1413,4 +1413,13 @@ test('entity search finds accounts, sources and hosts before a display cap', () 
   assert.deepEqual(filterEntities(entries, '"<tag>"'), [entries.at(-1)]);
   assert.deepEqual(filterEntities(entries, 'not there'), []);
   assert.equal(filterEntities(entries, ' '), entries);
+});
+
+test('line jump resolves physical lines including unread, not blank line or row index', () => {
+  const lines = [{ n: 1 }, { n: 3 }, { n: 501 }];
+  assert.equal(resolveLogLine(lines, ' 003 '), 3);
+  assert.equal(resolveLogLine(lines, '501'), 501);
+  for (const invalid of ['', '2', '0', '-1', '1.5', '1e0', 'Infinity', '9007199254740993', '501foo']) {
+    assert.equal(resolveLogLine(lines, invalid), null, invalid);
+  }
 });
