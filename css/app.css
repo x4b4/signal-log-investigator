@@ -183,6 +183,8 @@ td { padding: 6px 10px; border-top: 1px solid var(--line); vertical-align: top; 
 .drawer h2 { margin: 6px 0 8px; font-size: 22px; letter-spacing: -.4px; padding-right: 40px; }
 .drawer h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); margin: 22px 0 8px; }
 .drawer .why h3 { margin-top: 0; }
+.drawer .finding-nav { gap: 8px; justify-content: space-between; margin-bottom: 12px; }
+.drawer .finding-nav button { min-height: 40px; }
 .drawer .log-neighbors { margin: 10px 0; }
 .drawer .log-neighbors button { flex: 1; justify-content: center; min-height: 40px; }
 .drawer ul { padding-left: 18px; margin: 0; font-size: 14px; }

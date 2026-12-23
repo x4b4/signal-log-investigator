@@ -159,3 +159,17 @@ export function stepFinding(findings, verdicts, filter, currentId, direction, se
   const ids = new Set(visible.map(f => f.id));
   return candidates.find(f => ids.has(f.id)) ?? null;
 }
+
+
+// Navigation uses the same search, status filter and order as keyboard stepping.
+// A reviewed finding may no longer match a pending filter; keep its neighbors
+// available without claiming that the current finding is part of that list.
+export function findingNavigation(findings, verdicts, filter, currentId, search = '') {
+  const visible = filterFindings(findings, verdicts, filter, search);
+  const position = visible.findIndex(f => f.id === currentId) + 1;
+  const neighbor = direction => {
+    const f = stepFinding(findings, verdicts, filter, currentId, direction, search);
+    return f && f.id !== currentId ? f.id : null;
+  };
+  return { count: visible.length, position, previous: neighbor(-1), next: neighbor(1) };
+}
