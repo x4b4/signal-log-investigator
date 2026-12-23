@@ -50,6 +50,13 @@ const winCommand = e => { const c = e.fields?.command; if (!c) return ''; const 
 const quoteCmds = items => uniq(items.map(e => `"${(decodePowerShell(e.fields.command) || e.fields.command).slice(0, 120)}"`)).slice(0, 3).join('; ') + '.';
 const byWho = (evs, re) => Object.entries(group(evs.filter(e => re.test(winCommand(e))), e => e.user || e.host || 'unknown'));
 
+// Microsoft 365 mail rules. Mail kept inside the company, and rules that sort newsletters, are left alone.
+const domainOf = address => String(address || '').split('@')[1]?.toLowerCase();
+export const outsideMail = e => e.outcome !== 'failure' && domainOf(e.user) ? (e.fields?.forwardTo || []).filter(to => domainOf(to) !== domainOf(e.user)) : [];
+const UNREAD_FOLDER = /^(rss (feeds|subscriptions)|conversation history|sync issues)$/i, TIDY_FOLDER = /^(archive|deleted items|junk e-?mail)$/i;
+const TELLTALE = /invoice|payment|payroll|\bwire\b|\bbank|remittance|passw|phish|hack|suspicious|security|fraud|scam|\bmfa\b/i;
+const hidesMail = e => e.type === 'Inbox rule set' && e.outcome !== 'failure' && Boolean(UNREAD_FOLDER.test(e.fields.moveTo || '') || ((e.fields.deletes || TIDY_FOLDER.test(e.fields.moveTo || '')) && TELLTALE.test(e.fields.words || '')));
+
 /** Sliding window over time-sorted events; returns the first cluster that satisfies test(). */
 /**
  * Largest window of at most `ms` (per clock) holding ≥ min events, or ≥ min distinct keys when key is given.
@@ -601,6 +608,28 @@ export const RULES = [
     benign: ['Installers and updaters add tasks all the time', 'A script an administrator scheduled'],
     next: ['Check which program the task starts and when'],
     run(evs) { return byWho(evs, NEW_TASK).map(([u, items]) => ({ key: u, title: `Scheduled task created by ${u}`, evidence: items, summary: quoteCmds(items), confidence: 'medium' })); }
+  },
+  {
+    id: 'mail-forward', name: 'Email sent on to an outside address', severity: 3, entity: 'user',
+    attack: { id: 'T1114.003', name: 'Email Collection: Email Forwarding Rule', tactic: 'Collection' },
+    logic: () => 'a Microsoft 365 inbox rule or mailbox setting forwards or redirects mail to a different domain than the account\'s own',
+    benign: ['Someone sends work email to a personal address', 'The company uses more than one domain'],
+    next: ['Ask the owner if they set this up, by phone and not by email', 'Remove the rule or forwarding if they didn\'t'],
+    run(evs) {
+      return Object.entries(group(evs.filter(e => outsideMail(e).length), e => e.user)).map(([user, items]) => ({ key: user, title: `Email of ${user} sent outside`, evidence: items, srcs: uniq(items.map(e => e.src)),
+        summary: `Mail goes to ${uniq(items.flatMap(outsideMail)).join(', ')}.`, confidence: 'medium' }));
+    }
+  },
+  {
+    id: 'mail-hide', name: 'Inbox rule hides email', severity: 3, entity: 'user',
+    attack: { id: 'T1564.008', name: 'Hide Artifacts: Email Hiding Rules', tactic: 'Defense Evasion' },
+    logic: () => 'a Microsoft 365 inbox rule moves mail to a folder few people open (RSS, Conversation History, Sync Issues), or deletes or files away mail that mentions payments, passwords or security',
+    benign: ['Someone tidying their own inbox'],
+    next: ['Read the rule and ask the owner if they made it', 'Look in that folder for replies the owner never saw'],
+    run(evs) {
+      return Object.entries(group(evs.filter(hidesMail), e => e.user)).map(([user, items]) => ({ key: user, title: `Inbox rule hides email from ${user}`, evidence: items, srcs: uniq(items.map(e => e.src)),
+        summary: uniq(items.map(e => `Mail ${e.fields.words ? `mentioning ${e.fields.words} ` : ''}is ${e.fields.deletes ? 'deleted' : `moved to "${e.fields.moveTo}"`}.`)).join(' '), confidence: 'medium' }));
+    }
   }
 ];
 

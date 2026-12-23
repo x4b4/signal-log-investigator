@@ -113,6 +113,45 @@ export const SCENARIOS = [
   "baseline": "2026-12-05T03:00:00+00:00 fw-01 kernel: [UFW ALLOW] IN= OUT=eth0 SRC=10.20.0.5 DST=192.0.2.53 PROTO=UDP SPT=52000 DPT=53\n2026-12-05T03:10:00+00:00 fw-01 kernel: [UFW ALLOW] IN= OUT=eth0 SRC=10.20.0.5 DST=198.51.100.10 PROTO=TCP SPT=52001 DPT=443\n2026-12-05T03:20:00+00:00 fw-01 kernel: [UFW ALLOW] IN= OUT=eth0 SRC=10.20.0.5 DST=198.51.100.11 PROTO=TCP SPT=52002 DPT=443\n2026-12-05T04:00:00+00:00 shop-01 CRON[2001]: (root) CMD (/usr/local/bin/backup-db.sh)\n2026-12-06T03:00:00+00:00 fw-01 kernel: [UFW ALLOW] IN= OUT=eth0 SRC=10.20.0.5 DST=192.0.2.53 PROTO=UDP SPT=52000 DPT=53\n2026-12-06T03:10:00+00:00 fw-01 kernel: [UFW ALLOW] IN= OUT=eth0 SRC=10.20.0.5 DST=198.51.100.10 PROTO=TCP SPT=52001 DPT=443\n2026-12-06T03:20:00+00:00 fw-01 kernel: [UFW ALLOW] IN= OUT=eth0 SRC=10.20.0.5 DST=198.51.100.11 PROTO=TCP SPT=52002 DPT=443\n2026-12-06T04:00:00+00:00 shop-01 CRON[2001]: (root) CMD (/usr/local/bin/backup-db.sh)\n2026-12-07T03:00:00+00:00 fw-01 kernel: [UFW ALLOW] IN= OUT=eth0 SRC=10.20.0.5 DST=192.0.2.53 PROTO=UDP SPT=52000 DPT=53\n2026-12-07T03:10:00+00:00 fw-01 kernel: [UFW ALLOW] IN= OUT=eth0 SRC=10.20.0.5 DST=198.51.100.10 PROTO=TCP SPT=52001 DPT=443\n2026-12-07T03:20:00+00:00 fw-01 kernel: [UFW ALLOW] IN= OUT=eth0 SRC=10.20.0.5 DST=198.51.100.11 PROTO=TCP SPT=52002 DPT=443\n2026-12-07T04:00:00+00:00 shop-01 CRON[2001]: (root) CMD (/usr/local/bin/backup-db.sh)"
  },
  {
+  "id": "email",
+  "title": "Hijacked work email",
+  "level": "Intermediate",
+  "blurb": "Someone else is using an office worker's Microsoft 365 account. Find out what they changed and what they were after.",
+  "text": "{\"CreationTime\":\"2026-12-15T08:02:11\",\"Operation\":\"UserLoggedIn\",\"Workload\":\"AzureActiveDirectory\",\"UserId\":\"maria.lopez@maplecourt.example\",\"ClientIP\":\"192.0.2.25\",\"ResultStatus\":\"Success\"}\n{\"CreationTime\":\"2026-12-15T08:05:40\",\"Operation\":\"UserLoggedIn\",\"Workload\":\"AzureActiveDirectory\",\"UserId\":\"ben.carter@maplecourt.example\",\"ClientIP\":\"192.0.2.25\",\"ResultStatus\":\"Success\"}\n{\"CreationTime\":\"2026-12-15T08:31:02\",\"Operation\":\"UserLoggedIn\",\"Workload\":\"AzureActiveDirectory\",\"UserId\":\"dana.ito@maplecourt.example\",\"ClientIP\":\"192.0.2.25\",\"ResultStatus\":\"Success\"}\n{\"CreationTime\":\"2026-12-15T08:40:19\",\"Operation\":\"FileAccessed\",\"Workload\":\"SharePoint\",\"UserId\":\"ben.carter@maplecourt.example\",\"ClientIP\":\"192.0.2.25\",\"SourceRelativeUrl\":\"Shared Documents/Projects\",\"SourceFileName\":\"roof-repair-plan.docx\"}\n{\"CreationTime\":\"2026-12-15T09:12:44\",\"Operation\":\"New-InboxRule\",\"Workload\":\"Exchange\",\"UserId\":\"dana.ito@maplecourt.example\",\"ClientIP\":\"192.0.2.25:50211\",\"ResultStatus\":\"True\",\"Parameters\":[{\"Name\":\"Name\",\"Value\":\"Newsletters\"},{\"Name\":\"SubjectContainsWords\",\"Value\":\"newsletter\"},{\"Name\":\"MoveToFolder\",\"Value\":\"Newsletters\"}]}\n{\"CreationTime\":\"2026-12-15T13:20:05\",\"Operation\":\"New-InboxRule\",\"Workload\":\"Exchange\",\"UserId\":\"ben.carter@maplecourt.example\",\"ClientIP\":\"192.0.2.25:50377\",\"ResultStatus\":\"True\",\"Parameters\":[{\"Name\":\"Name\",\"Value\":\"Holiday cover\"},{\"Name\":\"ForwardTo\",\"Value\":\"dana.ito@maplecourt.example\"}]}\n{\"CreationTime\":\"2026-12-16T08:01:37\",\"Operation\":\"UserLoggedIn\",\"Workload\":\"AzureActiveDirectory\",\"UserId\":\"maria.lopez@maplecourt.example\",\"ClientIP\":\"192.0.2.25\",\"ResultStatus\":\"Success\"}\n{\"CreationTime\":\"2026-12-16T08:14:20\",\"Operation\":\"UserLoginFailed\",\"Workload\":\"AzureActiveDirectory\",\"UserId\":\"dana.ito@maplecourt.example\",\"ClientIP\":\"192.0.2.25\",\"ResultStatus\":\"Failed\",\"LogonError\":\"InvalidUserNameOrPassword\"}\n{\"CreationTime\":\"2026-12-16T08:14:52\",\"Operation\":\"UserLoggedIn\",\"Workload\":\"AzureActiveDirectory\",\"UserId\":\"dana.ito@maplecourt.example\",\"ClientIP\":\"192.0.2.25\",\"ResultStatus\":\"Success\"}\n{\"CreationTime\":\"2026-12-16T08:20:33\",\"Operation\":\"FileAccessed\",\"Workload\":\"SharePoint\",\"UserId\":\"maria.lopez@maplecourt.example\",\"ClientIP\":\"192.0.2.25\",\"SourceRelativeUrl\":\"Shared Documents/Front desk\",\"SourceFileName\":\"visitor-list.xlsx\"}\n{\"CreationTime\":\"2026-12-16T13:46:58\",\"Operation\":\"UserLoginFailed\",\"Workload\":\"AzureActiveDirectory\",\"UserId\":\"maria.lopez@maplecourt.example\",\"ClientIP\":\"203.0.113.88\",\"ResultStatus\":\"Failed\",\"LogonError\":\"UserStrongAuthClientAuthNRequiredInterrupt\"}\n{\"CreationTime\":\"2026-12-16T13:47:21\",\"Operation\":\"UserLoggedIn\",\"Workload\":\"AzureActiveDirectory\",\"UserId\":\"maria.lopez@maplecourt.example\",\"ClientIP\":\"203.0.113.88\",\"ResultStatus\":\"Success\"}\n{\"CreationTime\":\"2026-12-16T13:50:09\",\"Operation\":\"User registered security info\",\"Workload\":\"AzureActiveDirectory\",\"UserId\":\"maria.lopez@maplecourt.example\",\"ClientIP\":\"203.0.113.88\",\"ResultStatus\":\"Success\"}\n{\"CreationTime\":\"2026-12-16T13:52:30\",\"Operation\":\"MailItemsAccessed\",\"Workload\":\"Exchange\",\"UserId\":\"maria.lopez@maplecourt.example\",\"ClientIP\":\"203.0.113.88\",\"ResultStatus\":\"Succeeded\"}\n{\"CreationTime\":\"2026-12-16T13:55:41\",\"Operation\":\"New-InboxRule\",\"Workload\":\"Exchange\",\"UserId\":\"maria.lopez@maplecourt.example\",\"ClientIP\":\"203.0.113.88:61044\",\"ResultStatus\":\"True\",\"Parameters\":[{\"Name\":\"Name\",\"Value\":\".\"},{\"Name\":\"SubjectOrBodyContainsWords\",\"Value\":\"invoice;payment;bank\"},{\"Name\":\"MoveToFolder\",\"Value\":\"RSS Subscriptions\"},{\"Name\":\"MarkAsRead\",\"Value\":\"True\"}]}\n{\"CreationTime\":\"2026-12-16T13:58:12\",\"Operation\":\"Set-Mailbox\",\"Workload\":\"Exchange\",\"UserId\":\"maria.lopez@maplecourt.example\",\"ClientIP\":\"203.0.113.88:61044\",\"ResultStatus\":\"True\",\"Parameters\":[{\"Name\":\"Identity\",\"Value\":\"maria.lopez\"},{\"Name\":\"ForwardingSmtpAddress\",\"Value\":\"smtp:accounts.maplecourt@mailbox.example\"},{\"Name\":\"DeliverToMailboxAndForward\",\"Value\":\"True\"}]}\n{\"CreationTime\":\"2026-12-16T14:03:26\",\"Operation\":\"FileDownloaded\",\"Workload\":\"SharePoint\",\"UserId\":\"maria.lopez@maplecourt.example\",\"ClientIP\":\"203.0.113.88\",\"SourceRelativeUrl\":\"Shared Documents/Finance\",\"SourceFileName\":\"vendor-bank-details.xlsx\"}\n{\"CreationTime\":\"2026-12-16T14:04:02\",\"Operation\":\"FileDownloaded\",\"Workload\":\"SharePoint\",\"UserId\":\"maria.lopez@maplecourt.example\",\"ClientIP\":\"203.0.113.88\",\"SourceRelativeUrl\":\"Shared Documents/Finance\",\"SourceFileName\":\"open-invoices-december.xlsx\"}\n{\"CreationTime\":\"2026-12-16T14:10:48\",\"Operation\":\"FileAccessed\",\"Workload\":\"SharePoint\",\"UserId\":\"ben.carter@maplecourt.example\",\"ClientIP\":\"192.0.2.25\",\"SourceRelativeUrl\":\"Shared Documents/Projects\",\"SourceFileName\":\"roof-repair-plan.docx\"}\n{\"CreationTime\":\"2026-12-16T14:22:15\",\"Operation\":\"FileAccessed\",\"Workload\":\"SharePoint\",\"UserId\":\"maria.lopez@maplecourt.example\",\"ClientIP\":\"192.0.2.25\",\"SourceRelativeUrl\":\"Shared Documents/Front desk\",\"SourceFileName\":\"visitor-list.xlsx\"}\n{\"CreationTime\":\"2026-12-17T08:03:09\",\"Operation\":\"UserLoggedIn\",\"Workload\":\"AzureActiveDirectory\",\"UserId\":\"maria.lopez@maplecourt.example\",\"ClientIP\":\"192.0.2.25\",\"ResultStatus\":\"Success\"}\n{\"CreationTime\":\"2026-12-17T08:06:51\",\"Operation\":\"UserLoggedIn\",\"Workload\":\"AzureActiveDirectory\",\"UserId\":\"ben.carter@maplecourt.example\",\"ClientIP\":\"192.0.2.25\",\"ResultStatus\":\"Success\"}",
+  "questions": [
+   {
+    "q": "Whose account was taken over?",
+    "a": "maria.lopez@maplecourt.example",
+    "also": [
+     "maria.lopez",
+     "maria lopez",
+     "maria"
+    ]
+   },
+   {
+    "q": "Which folder were emails about payments hidden in?",
+    "a": "RSS Subscriptions",
+    "also": [
+     "rss"
+    ],
+    "why": "Almost nobody opens this folder, so the owner doesn't see the replies."
+   },
+   {
+    "q": "What address was all the email sent on to?",
+    "a": "accounts.maplecourt@mailbox.example",
+    "why": "It looks like the company's name, but it's a different domain."
+   },
+   {
+    "q": "Which file did they download first?",
+    "a": "vendor-bank-details.xlsx",
+    "also": [
+     "Shared Documents/Finance/vendor-bank-details.xlsx"
+    ],
+    "why": "With this, they can send vendors and coworkers believable fake payment requests."
+   }
+  ]
+ },
+ {
   "id": "creds",
   "title": "Stolen VPN credentials",
   "level": "Intermediate",

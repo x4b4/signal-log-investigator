@@ -101,6 +101,37 @@ function k8sAudit(o, f, time) {
   return { ...base, category: 'cloud', type: 'Kubernetes API call' };
 }
 
+/**
+ * Microsoft 365 audit record (the AuditData JSON from Purview or Search-UnifiedAuditLog).
+ * CreationTime is always UTC, although it's written without a zone.
+ */
+const EMAIL = /[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+/g;
+function microsoft365(o, f, cfg) {
+  const action = String(o.Operation).replace(/\.$/, ''), stamp = String(o.CreationTime), failed = /^(false|fail)/i.test(String(o.ResultStatus ?? ''));
+  const t = parseTimestamp(/(Z|[+-]\d{2}:?\d{2})$/.test(stamp) ? stamp : stamp + 'Z', cfg);
+  // Addresses can carry a port: 203.0.113.9:51234 or [2001:db8::1]:51234.
+  const ip = String(o.ClientIP || o.ActorIpAddress || o.ClientIPAddress || '').replace(/^\[(.+)\](?::\d+)?$/, '$1').replace(/^::ffff:(?=\d+\.)/i, '').replace(/^(\d+\.\d+\.\d+\.\d+):\d+$/, '$1');
+  const fields = { action, service: 'microsoft365', workload: o.Workload, agent: f.useragent };
+  const base = { time: t && { ...t, label: 'Microsoft 365 (UTC)' }, src: ip || undefined, user: o.UserId ? String(o.UserId) : undefined, outcome: failed ? 'failure' : 'success', fields };
+  const target = o.ObjectId ? String(o.ObjectId) : undefined;
+  if (action === 'UserLoggedIn') return { ...base, category: 'auth', type: failed ? 'Failed login' : 'Successful login' };
+  // "Interrupt" means the password was right and Microsoft asked for something more, such as MFA.
+  if (action === 'UserLoginFailed') return /interrupt/i.test(String(o.LogonError || '')) ? { ...base, category: 'auth', outcome: null, type: 'Authentication', fields: { ...fields, error: o.LogonError } }
+    : { ...base, category: 'auth', outcome: 'failure', type: 'Failed login', fields: { ...fields, error: o.LogonError } };
+  const p = {}; for (const x of Array.isArray(o.Parameters) ? o.Parameters : []) if (x?.Name) p[x.Name] = String(x.Value ?? '');
+  if (/^(New|Set)-InboxRule$|^Set-Mailbox$/.test(action)) {
+    const forwardTo = [...new Set(['ForwardTo', 'ForwardAsAttachmentTo', 'RedirectTo', 'ForwardingSmtpAddress', 'ForwardingAddress'].flatMap(k => (p[k] || '').replace(/smtp:/gi, ' ').match(EMAIL) || []))];
+    if (action !== 'Set-Mailbox' || forwardTo.length) return { ...base, category: 'cloud', type: action === 'Set-Mailbox' ? 'Mail forwarding set' : 'Inbox rule set', fields: { ...fields, rule: p.Name || undefined, forwardTo: forwardTo.length ? forwardTo : undefined,
+      moveTo: p.MoveToFolder ? p.MoveToFolder.split(/[\\/:]/).pop() : undefined, deletes: /^true$/i.test(p.DeleteMessage || '') || undefined,
+      words: [p.SubjectContainsWords, p.SubjectOrBodyContainsWords, p.BodyContainsWords].filter(Boolean).join(';').split(/\s*[;,]\s*/).filter(Boolean).join(', ') || undefined } };
+  }
+  if (action === 'User registered security info' && !failed) return { ...base, category: 'account', type: 'MFA device registered' };
+  if (action === 'Add user') return { ...base, category: 'account', type: 'Cloud user created', fields: { ...fields, target } };
+  if (action === 'Set-AdminAuditLogConfig' && /^false$/i.test(p.UnifiedAuditLogIngestionEnabled || '') && !failed) return { ...base, category: 'defense', type: 'Cloud logging disabled' };
+  if (/^File(Downloaded|SyncDownloadedFull|Accessed)$/.test(action)) return { ...base, category: 'data', type: 'File accessed', fields: { ...fields, path: [o.SourceRelativeUrl, o.SourceFileName].filter(Boolean).join('/') || target } };
+  return { ...base, category: 'cloud', type: 'Microsoft 365 activity', fields: { ...fields, target } };
+}
+
 /** Linux audit (auditd) records. Raw or enriched format; EXECVE args may be hex-encoded. */
 const hexArg = v => /^(?:[0-9A-F]{2})+$/.test(v) && !/^\d+$/.test(v) ? v.match(/../g).map(h => String.fromCharCode(parseInt(h, 16))).join('') : v;
 function auditd(line, ctx) {
@@ -137,7 +168,7 @@ function auditd(line, ctx) {
 const parsers = [
   { id: 'auditd', name: 'Linux auditd', parse: (line, ts, cfg, ctx) => auditd(line, ctx) },
   {
-    id: 'json', name: 'JSON lines (incl. CloudTrail, Kubernetes audit)',
+    id: 'json', name: 'JSON lines (incl. CloudTrail, Microsoft 365, Kubernetes audit)',
     parse(line, ts, cfg) {
       const t = line.trim(); if (!t.startsWith('{')) return null;
       let o; try { o = JSON.parse(t); } catch { return null; }
@@ -151,6 +182,7 @@ const parsers = [
       const outcome = /fail|deny|denied|error|reject|invalid/.test(outcomeRaw + ' ' + action) ? 'failure' : /success|ok|accept|allow|pass/.test(outcomeRaw + ' ' + action) ? 'success' : null;
       const src = pick(flat, 'source.ip', 'src_ip', 'srcip', 'src', 'client_ip', 'clientip', 'ip', 'remote_addr', 'sourceipaddress');
       const user = pick(flat, 'user.name', 'user', 'username', 'usr', 'account', 'useridentity.username');
+      if (o.Workload && o.Operation && o.CreationTime) return microsoft365(o, flat, cfg);
       if (flat.eventsource && flat.eventname) return cloudTrail(flat, time);
       if (String(flat.apiversion || '').startsWith('audit.k8s.io')) return k8sAudit(o, flat, time ?? parseTimestamp(String(flat.requestreceivedtimestamp || flat.stagetimestamp || ''), cfg));
       let type = 'Other', category = 'system';

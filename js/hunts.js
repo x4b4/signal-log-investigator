@@ -91,11 +91,11 @@ export const HUNTS = [
   {
     id: 'rare-api', title: 'Cloud calls a principal rarely makes', tactic: 'Discovery',
     hypothesis: 'A stolen key gets used for things its owner never does: listing users, reading secrets, changing policies.',
-    method: 'For each principal, list CloudTrail calls made only once.',
+    method: 'For each principal, list cloud calls made only once.',
     innocent: 'New automation, a one-time setup task.',
     run(evs) {
       const cloud = evs.filter(e => e.fields?.service && e.fields?.action);
-      if (!cloud.length) return { rows: [], note: 'Needs AWS CloudTrail records.' };
+      if (!cloud.length) return { rows: [], note: 'Needs cloud records, such as AWS CloudTrail or Microsoft 365.' };
       const c = count(cloud, e => `${e.user}|${e.fields.service}:${e.fields.action}`);
       return { rows: [...c].filter(([, n]) => n === 1).slice(0, 15).map(([k]) => { const [user, call] = k.split('|'); return { label: `${user} · ${call}`, detail: 'made once', n: 1, q: `user:=${q(user)} action:=${q(call.split(':')[1])}` }; }) };
     }

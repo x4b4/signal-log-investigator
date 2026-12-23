@@ -37,10 +37,17 @@ function jsonRecords(text) {
   return list.map(r => JSON.stringify(r));
 }
 
+/** A Microsoft 365 audit CSV keeps each record as JSON in its AuditData column. A row without one is left as it was. */
+function auditCsv(text) {
+  const [head, ...rows] = text.split(/\r?\n/);
+  if (!/(^|,)"?AuditData"?(,|$)/.test(head)) return null;
+  return rows.filter(r => r.trim()).map(r => r.match(/(?:^|,)"(\{"".*\})"(?=,|$)/)?.[1].replaceAll('""', '"') ?? r);
+}
+
 /** Replace Windows event XML with one line per event, and split JSON exports. Everything else is left exactly as it was. */
 export function prepare(text) {
   let converted = 0, note = '';
-  const records = jsonRecords(text);
+  const records = jsonRecords(text) ?? auditCsv(text);
   if (records) return { text: records.join('\n'), converted: records.length, note: `Split the file into ${records.length.toLocaleString('en-US')} record${records.length === 1 ? '' : 's'}, one per line.` };
   if (/<Event\b/.test(text)) {
     text = text.replace(/<Event\b[^>]*>[\s\S]*?<\/Event>/g, m => { const l = eventLine(m); if (!l) return m; converted++; return `\n${l}\n`; });

@@ -1,10 +1,11 @@
 // Evidence helpers: identifier redaction and indicator extraction. Pure functions, unit-tested.
 import { ipContext } from './parse.js';
+import { outsideMail } from './rules.js';
 
 export function makeRedactor(events, lines) {
   const map = new Map(), back = new Map(); const n = { ip: 0, user: 0, host: 0 };
   const add = (v, kind) => { if (v && v.length > 1 && !map.has(v)) map.set(v, `${kind}-${++n[kind]}`); };
-  for (const e of events) { add(e.src, 'ip'); add(e.user, 'user'); add(e.host, 'host'); }
+  for (const e of events) { add(e.src, 'ip'); add(e.user, 'user'); add(e.host, 'host'); for (const to of e.fields?.forwardTo || []) add(to, 'user'); }
   for (const l of lines) for (const m of l.raw.matchAll(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g)) add(m[0], 'ip');
   const keys = [...map.keys()].sort((a, b) => b.length - a.length).map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   const re = keys.length ? new RegExp(`(?<![\\w.-])(?:${keys.join('|')})(?![\\w-]|\\.\\d)`, 'g') : null;
@@ -30,7 +31,7 @@ export function extractIndicators(findings, verdicts, includeBenign = false) {
     for (const m of (e.fields?.command || '').matchAll(/(?:^|\s|=)(\/(?:tmp|dev\/shm|var\/tmp|var\/log|etc|root|home|usr\/local)\/[^\s;|&'"]+)/g)) out.files.add(m[1]);
     if (e.fields?.agent && e.category === 'web') out.agents.add(e.fields.agent);
   }
-  for (const f of fs) { if (f.rule.id === 'account-change') out.accounts.add(f.key); if (f.rule.id === 'success-after-fail') out.accounts.add(f.evidence[f.evidence.length - 1].user); }
+  for (const f of fs) { if (f.rule.id === 'mail-forward') for (const e of f.evidence) for (const to of outsideMail(e)) out.accounts.add(to); if (f.rule.id === 'account-change') out.accounts.add(f.key); if (f.rule.id === 'success-after-fail') out.accounts.add(f.evidence[f.evidence.length - 1].user); }
   return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, [...v].sort()]));
 }
 
