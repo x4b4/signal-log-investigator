@@ -1,5 +1,6 @@
 import http.client, json, subprocess, sys, tempfile, threading, types, unittest
 from pathlib import Path
+from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import signal_desktop as desk
 
@@ -24,6 +25,11 @@ class Desktop(unittest.TestCase):
         r, data = self.ask('GET', '/api/sources', **self.good())
         self.assertEqual(r.status, 200); self.assertNotIn(b'SECRET', data); self.assertNotIn(b'allowed line', data)
         self.assertEqual([s['found'] for s in json.loads(data)['sources']], [True, True, False])
+        self.assertIn('outside your selected days', json.loads(data)['sources'][0]['what'])
+    def test_file_scan_discloses_scope(self):
+        r, data = self.ask('POST', '/api/scan', {'allow': ['yes'], 'days': 1}, **self.good())
+        self.assertEqual(r.status, 200)
+        self.assertIn('outside your selected days', json.loads(data)['results'][0]['message'])
     def test_other_sites_and_programs_are_refused(self):
         body = {'allow': ['yes'], 'days': 1}
         for change in ({'X-Signal-Key': 'wrong'}, {'Origin': 'https://example.com'}, {'Host': 'evil.example'}, {'X-Signal-Key': '\u00e9'}):
@@ -53,6 +59,40 @@ class Reading(unittest.TestCase):
         def absent(*a, **k): raise FileNotFoundError
         s = {'id': 'x', 'name': 'X', 'command': lambda d: ['x']}
         self.assertEqual((desk.read_source(s, 1, slow)['status'], desk.read_source(s, 1, absent)['status']), ('error', 'missing'))
+    def test_incomplete_command_scan_explains_partial_data(self):
+        partial = self.run_as(1, b'a line\n', b'private command error')
+        self.assertEqual((partial['status'], partial['lines']), ('ok', 1))
+        self.assertIn('stopped early', partial['message'])
+        self.assertNotIn('private command error', partial['message'])
+        headers_only = self.run_as(1, b'Timestamp   (process)[PID]\n')
+        self.assertEqual(headers_only['status'], 'error')
+        denied = self.run_as(4, b'Timestamp   (process)[PID]\n')
+        self.assertEqual(denied['status'], 'denied')
+
+    def test_file_errors_are_not_reported_as_missing_or_empty(self):
+        source = {'id': 'x', 'name': 'X', 'paths': ('broken',)}
+        with patch('builtins.open', side_effect=OSError('private path')):
+            result = desk.read_source(source, 1)
+        self.assertEqual(result['status'], 'error')
+        self.assertNotIn('private path', result['message'])
+        with tempfile.TemporaryDirectory() as tmp:
+            valid = Path(tmp) / 'valid.log'
+            valid.write_text('one event\n')
+            source['paths'] += (str(valid),)
+            real_open = open
+            def sometimes_fails(path, *args, **kwargs):
+                if path == 'broken': raise OSError('private path')
+                return real_open(path, *args, **kwargs)
+            with patch('builtins.open', side_effect=sometimes_fails):
+                partial = desk.read_source(source, 1)
+            self.assertEqual((partial['status'], partial['lines']), ('ok', 1))
+            self.assertIn('Some of these files could not be read', partial['message'])
+            self.assertIn('outside your selected days', partial['message'])
+            valid.write_text('')
+            with patch('builtins.open', side_effect=sometimes_fails):
+                empty = desk.read_source(source, 1)
+            self.assertEqual(empty['status'], 'error')
+
     def test_long_logs_keep_the_newest_lines(self):
         lines, cut = desk.newest(b''.join(b'line %d\n' % i for i in range(desk.MAX_LINES + 5))); self.assertTrue(cut); self.assertEqual((len(lines), lines[-1]), (desk.MAX_LINES, 'line %d' % (desk.MAX_LINES + 4)))
     def test_commands_only_read(self):

@@ -58,12 +58,14 @@ def sources(system=sys.platform):
 
 def describe(source):
     """What the permission screen shows. Looks at whether a log exists, never at what's inside."""
+    what = source['what']
     if 'command' in source:
         found, shows = bool(shutil.which(source['tool'])), ' '.join(source['command'](1))
     else:
         here = [p for p in source['paths'] if os.path.lexists(p)]
         found, shows = bool(here), ', '.join(here or source['paths'])
-    return {'id': source['id'], 'name': source['name'], 'what': source['what'], 'reads': shows, 'found': found, 'suggested': found and source['id'] != 'auth'}
+        what += ' Reads the newest saved lines, which may be outside your selected days.'
+    return {'id': source['id'], 'name': source['name'], 'what': what, 'reads': shows, 'found': found, 'suggested': found and source['id'] != 'auth'}
 
 
 def newest(raw):
@@ -77,6 +79,8 @@ def newest(raw):
 def read_source(source, days, run=subprocess.run):
     out = {'id': source['id'], 'name': source['name'], 'status': 'ok', 'lines': 0, 'shortened': False, 'text': ''}
     denied = 'Your account isn\'t allowed to read this one.'
+    notices = []
+    incomplete = None
     if 'command' in source:
         try: done = run(source['command'](days), stdin=subprocess.DEVNULL, capture_output=True, timeout=TIMEOUT)
         except FileNotFoundError: return {**out, 'status': 'missing', 'message': 'This computer doesn\'t have it.'}
@@ -85,25 +89,39 @@ def read_source(source, days, run=subprocess.run):
         raw, blocked = done.stdout, done.returncode == 4 or b'insufficient permissions' in done.stderr or b'not seeing messages from other users' in done.stderr
         if done.returncode not in (0, 3) and not raw.strip():
             return {**out, 'status': 'denied' if blocked else 'error', 'message': denied if blocked else 'The log tool stopped with an error.'}
-        if blocked: out['message'] = 'Your account can only see part of this log.'
+        if blocked:
+            incomplete = 'denied'
+            notices.append('Your account can only see part of this log.')
+        elif done.returncode not in (0, 3):
+            incomplete = 'error'
+            notices.append('The log tool stopped early. This may be only part of the log.')
         parts = [raw]
     else:
-        parts, blocked = [], False
+        parts, blocked, failed = [], False, False
         for path in source['paths']:
             try:
                 with open(path, 'rb') as f:
                     size = f.seek(0, os.SEEK_END); f.seek(max(0, size - MAX_BYTES - 1)); parts.append(f.read(MAX_BYTES + 1))
             except (FileNotFoundError, NotADirectoryError, IsADirectoryError): continue
             except PermissionError: blocked = True
-            except OSError: continue
-        if not parts: return {**out, 'status': 'denied' if blocked else 'missing', 'message': denied if blocked else 'This computer doesn\'t have it.'}
-        if blocked: out['message'] = 'Some of these files couldn\'t be opened.'
+            except OSError: failed = True
+        if not parts:
+            if failed: return {**out, 'status': 'error', 'message': 'The log file could not be read.'}
+            return {**out, 'status': 'denied' if blocked else 'missing', 'message': denied if blocked else 'This computer doesn\'t have it.'}
+        if blocked or failed:
+            incomplete = 'error' if failed else 'denied'
+            notices.append('Some of these files could not be read.')
+        notices.append('Reads the newest saved lines, which may be outside your selected days.')
     lines = []
     for part in parts:
         got, cut = newest(part); out['shortened'] |= cut
         lines += [x for x in got if not x.startswith('Timestamp  ') and not x.startswith('-- ')]
     out.update(lines=len(lines), text='\n'.join(lines))
-    if not lines: out.update(status='empty', message=out.get('message') or 'Nothing was recorded in that time.')
+    if not lines:
+        out['status'] = incomplete or 'empty'
+        if not incomplete:
+            notices.insert(0, 'No lines were found in the selected log files.' if 'paths' in source else 'Nothing was recorded in that time.')
+    if notices: out['message'] = ' '.join(notices)
     return out
 
 
