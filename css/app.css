@@ -458,3 +458,5 @@ code { font-family: var(--mono); font-size: .92em; }
 .replay-says { margin: 0 0 3px; font: 13.5px/1.45 var(--sans); } .replay-says + code { -webkit-line-clamp: 2 !important; opacity: .8; }
 .replay-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 18px; } .replay-bar [data-r=play] { min-width: 104px; justify-content: center; } .replay-bar .link { margin-left: auto; } .replay-bar [data-r=share]:not([hidden]) + .link { margin-left: 6px; }
 @media (max-width: 600px) { #replay { padding: 16px; width: calc(100% - 16px); } .replay-text { font-size: 17px; } .replay-bar .link { margin: 4px 8px 4px 0 !important; } }
+
+.finding-filters { margin: 0 0 14px; }

@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, customRule, DEFAULTS } from '../js/rules.js';
-import { compile, pageEvents, pageForLine, EVENTS_PER_PAGE, filterBlindSpots } from '../js/query.js';
+import { compile, pageEvents, pageForLine, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding } from '../js/query.js';
 import { makeRedactor, extractIndicators } from '../js/evidence.js';
 import { toMarkdown, toJSON } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
@@ -833,4 +833,19 @@ test('names an attacker chose never reach a command', () => {
   for (const bad of ['999.1.1.1', '1.2.3', '1.2.3.4.', '1.2.3.4;id', 'example.com', 'deploy']) assert.deepEqual(commandsFor('block', bad, linux), [], bad);
   assert.equal(commandsFor('block', '2001:db8::1', linux).length, 1);
   assert.deepEqual(commandsFor('disable', 'root', linux), [], 'never offers to lock root');
+});
+
+test('finding verdict filters preserve findings and navigate only visible results', () => {
+  const findings = ['a','b','c','d'].map(id => ({ id })), verdicts = { b: 'benign', c: 'confirmed' };
+  assert.deepEqual(filterFindings(findings, verdicts, 'all'), findings);
+  assert.deepEqual(filterFindings(findings, verdicts, 'pending').map(f => f.id), ['a','d']);
+  assert.deepEqual(filterFindings(findings, verdicts, 'confirmed').map(f => f.id), ['c']);
+  assert.deepEqual(filterFindings(findings, verdicts, 'benign').map(f => f.id), ['b']);
+  assert.equal(stepFinding(findings, verdicts, 'pending', 'a', 1).id, 'd');
+  assert.equal(stepFinding(findings, verdicts, 'pending', 'd', 1).id, 'a');
+  assert.equal(stepFinding(findings, verdicts, 'pending', 'b', -1).id, 'a');
+  verdicts.a = 'benign'; // A just-reviewed finding falls out of Unreviewed.
+  assert.equal(stepFinding(findings, verdicts, 'pending', 'a', 1).id, 'd');
+  verdicts.d = 'confirmed';
+  assert.equal(stepFinding(findings, verdicts, 'pending', 'a', 1), null);
 });
