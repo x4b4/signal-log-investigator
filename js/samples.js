@@ -284,6 +284,40 @@ export const SCENARIOS = [
   ]
  },
  {
+  "id": "tickets",
+  "title": "Stolen company passwords",
+  "level": "Advanced",
+  "blurb": "One weak password opens the remote desktop server. See how that turns into everyone's passwords.",
+  "text": "2026-12-17T08:02:11+00:00 OFFICE-07 EventID=4624 LogonType=2 TargetUserName=s.haddad IpAddress=10.0.6.17\n2026-12-17T08:02:12+00:00 DC-01 EventID=4769 TargetUserName=s.haddad@EXAMPLE.LOCAL ServiceName=FILE-01$ IpAddress=::ffff:10.0.6.17 TicketEncryptionType=0x12 Status=0x0\n2026-12-17T08:02:15+00:00 DC-01 EventID=4769 TargetUserName=s.haddad@EXAMPLE.LOCAL ServiceName=svc-print IpAddress=::ffff:10.0.6.17 TicketEncryptionType=0x12 Status=0x0\n2026-12-17T08:30:40+00:00 REMOTE-01 EventID=4624 LogonType=10 TargetUserName=l.novak IpAddress=192.0.2.44\n2026-12-17T08:30:42+00:00 DC-01 EventID=4769 TargetUserName=l.novak@EXAMPLE.LOCAL ServiceName=FILE-01$ IpAddress=::ffff:10.0.6.30 TicketEncryptionType=0x12 Status=0x0\n2026-12-17T09:15:00+00:00 DC-01 EventID=4769 TargetUserName=erp.app@EXAMPLE.LOCAL ServiceName=svc-sql IpAddress=::ffff:10.0.6.40 TicketEncryptionType=0x17 Status=0x0\n2026-12-17T13:04:05+00:00 REMOTE-01 EventID=4625 LogonType=10 TargetUserName=j.park IpAddress=198.51.100.23\n2026-12-17T13:04:13+00:00 REMOTE-01 EventID=4625 LogonType=10 TargetUserName=s.haddad IpAddress=198.51.100.23\n2026-12-17T13:04:21+00:00 REMOTE-01 EventID=4625 LogonType=10 TargetUserName=l.novak IpAddress=198.51.100.23\n2026-12-17T13:04:29+00:00 REMOTE-01 EventID=4625 LogonType=10 TargetUserName=a.brandt IpAddress=198.51.100.23\n2026-12-17T13:04:37+00:00 REMOTE-01 EventID=4625 LogonType=10 TargetUserName=m.reyes IpAddress=198.51.100.23\n2026-12-17T13:04:45+00:00 REMOTE-01 EventID=4625 LogonType=10 TargetUserName=it.helpdesk IpAddress=198.51.100.23\n2026-12-17T13:05:10+00:00 REMOTE-01 EventID=4625 LogonType=10 TargetUserName=m.reyes IpAddress=198.51.100.23\n2026-12-17T13:05:31+00:00 REMOTE-01 EventID=4624 LogonType=10 TargetUserName=m.reyes IpAddress=198.51.100.23\n2026-12-17T13:07:02+00:00 REMOTE-01 EventID=4688 SubjectUserName=m.reyes NewProcessName=\"C:\\Windows\\System32\\whoami.exe\" CommandLine=\"whoami /groups\"\n2026-12-17T13:08:20+00:00 REMOTE-01 EventID=4688 SubjectUserName=m.reyes NewProcessName=\"C:\\Windows\\System32\\setspn.exe\" CommandLine=\"setspn -T example.local -Q */*\"\n2026-12-17T13:09:10+00:00 DC-01 EventID=4769 TargetUserName=m.reyes@EXAMPLE.LOCAL ServiceName=svc-sql IpAddress=::ffff:10.0.6.30 TicketEncryptionType=0x17 Status=0x0\n2026-12-17T13:09:11+00:00 DC-01 EventID=4769 TargetUserName=m.reyes@EXAMPLE.LOCAL ServiceName=svc-backup IpAddress=::ffff:10.0.6.30 TicketEncryptionType=0x17 Status=0x0\n2026-12-17T13:09:12+00:00 DC-01 EventID=4769 TargetUserName=m.reyes@EXAMPLE.LOCAL ServiceName=svc-print IpAddress=::ffff:10.0.6.30 TicketEncryptionType=0x17 Status=0x0\n2026-12-17T13:09:13+00:00 DC-01 EventID=4769 TargetUserName=m.reyes@EXAMPLE.LOCAL ServiceName=svc-web IpAddress=::ffff:10.0.6.30 TicketEncryptionType=0x17 Status=0x0\n2026-12-17T13:09:14+00:00 DC-01 EventID=4769 TargetUserName=m.reyes@EXAMPLE.LOCAL ServiceName=svc-scan IpAddress=::ffff:10.0.6.30 TicketEncryptionType=0x17 Status=0x0\n2026-12-17T13:40:00+00:00 OFFICE-07 EventID=4624 LogonType=7 TargetUserName=s.haddad IpAddress=10.0.6.17\n2026-12-17T13:40:02+00:00 DC-01 EventID=4769 TargetUserName=s.haddad@EXAMPLE.LOCAL ServiceName=svc-print IpAddress=::ffff:10.0.6.17 TicketEncryptionType=0x12 Status=0x0\n2026-12-17T15:22:47+00:00 DC-01 EventID=4624 LogonType=3 TargetUserName=svc-backup IpAddress=10.0.6.30\n2026-12-17T15:22:47+00:00 DC-01 EventID=4672 SubjectUserName=svc-backup\n2026-12-17T15:24:05+00:00 DC-01 EventID=4688 SubjectUserName=svc-backup NewProcessName=\"C:\\Windows\\System32\\ntdsutil.exe\" CommandLine=\"ntdsutil 'ac i ntds' 'ifm' 'create full C:\\Temp\\ad' q q\"\n2026-12-17T15:31:18+00:00 DC-01 EventID=4688 SubjectUserName=svc-backup NewProcessName=\"C:\\Windows\\System32\\cmd.exe\" CommandLine=\"cmd /c rmdir /s /q C:\\Temp\\ad\"\n2026-12-17T16:58:30+00:00 REMOTE-01 EventID=4634 LogonType=10 TargetUserName=l.novak",
+  "questions": [
+   {
+    "q": "Which account did the password guessing get into?",
+    "a": "m.reyes"
+   },
+   {
+    "q": "How many service accounts did they collect tickets for?",
+    "a": "5",
+    "also": [
+     "five"
+    ],
+    "why": "They took the tickets away and guessed the passwords from them, so there were no failed logins to see."
+   },
+   {
+    "q": "Which service account did they use next?",
+    "a": "svc-backup",
+    "why": "It signed in from the remote desktop server two hours after its ticket was taken."
+   },
+   {
+    "q": "Which program copied the company's passwords?",
+    "a": "ntdsutil",
+    "also": [
+     "ntdsutil.exe"
+    ],
+    "why": "It's a normal Windows tool for managing a domain controller, so antivirus lets it run."
+   }
+  ]
+ },
+ {
   "id": "benign",
   "title": "Noisy but harmless",
   "level": "Beginner",

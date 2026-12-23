@@ -1111,3 +1111,34 @@ test('nearby log lines follow input order, including unread lines and gaps', () 
   assert.deepEqual(adjacentLogLines(parsed.lines.slice(0, 1), 1), { previous: null, next: null });
   assert.deepEqual(adjacentLogLines([], 1), { previous: null, next: null });
 });
+
+const ticket = (svc, { user = 'pat', enc = '0x17', status = '0x0', sec = 0 } = {}) => `2026-12-21T12:00:${String(sec).padStart(2, '0')}+00:00 DC-1 EventID=4769 TargetUserName=${user}@EXAMPLE.LOCAL ServiceName=${svc} IpAddress=::ffff:10.0.0.9 TicketEncryptionType=${enc} Status=${status}`;
+test('stolen passwords: copied password stores fire, everyday commands do not', () => {
+  const hits = c => analyze(proc(c)).findings.filter(f => f.rule.id === 'credential-dump').length;
+  for (const c of ['procdump64.exe -accepteula -ma lsass.exe out.dmp', 'rundll32 C:\\Windows\\System32\\comsvcs.dll, MiniDump 612 C:\\x.dmp full', 'rundll32 comsvcs.dll #24 612 x.dmp full', 'reg save HKLM\\SAM C:\\sam', 'reg.exe export hklm\\security s.reg',
+    "ntdsutil 'ac i ntds' 'ifm' 'create full C:\\x' q q", 'cmd /c copy \\\\?\\GLOBALROOT\\Device\\HarddiskVolumeShadowCopy1\\Windows\\NTDS\\ntds.dit C:\\x', `powershell -enc ${utf16('reg save HKLM\\SAM C:\\sam')}`]) assert.equal(hits(c), 1, c);
+  for (const c of ['procdump -ma myapp.exe', 'tasklist /fi "imagename eq lsass.exe"', 'reg save HKLM\\SOFTWARE\\Example x.hiv', 'reg query HKLM\\SAM', 'ntdsutil files info q q', 'regsvr32 comsvcs.dll', 'dir C:\\Windows\\NTDS\\ntds.dit']) assert.equal(hits(c), 0, c);
+});
+test('stolen passwords: many old-style tickets fire; normal, failed and computer tickets do not', () => {
+  const hits = (opt, names = ['svc-a', 'svc-b', 'svc-c']) => analyze(names.map((s, i) => ticket(s, { sec: i, ...opt })).join('\n')).findings.filter(f => f.rule.id === 'kerberoast');
+  const [f] = hits(); assert.equal(f.key, 'pat'); assert.deepEqual(f.srcs, ['10.0.0.9']);
+  assert.equal(hits({ enc: '0x12' }).length, 0, 'modern tickets'); assert.equal(hits({ status: '0x1b' }).length, 0, 'refused'); assert.equal(hits({ user: 'WEB-1$' }).length, 0, 'a computer asking');
+  assert.equal(hits({}, ['svc-a', 'svc-a', 'svc-a']).length, 0, 'one service'); assert.equal(hits({}, ['PC-1$', 'PC-2$', 'krbtgt', 'svc-a']).length, 0, 'computer accounts');
+  const e = one(ticket('svc-a')); assert.equal(e.outcome, null, 'a ticket is not a login'); assert.match(describeEvent(e), /"pat" asked DC-1 for a ticket to use "svc-a" from 10\.0\.0\.9/);
+  const xml = prepare(winEvent(4769, 5, { TargetUserName: 'pat@EXAMPLE.LOCAL', ServiceName: 'svc-a', TicketEncryptionType: '0x17', IpAddress: '::ffff:10.0.0.9', Status: '0x0' }));
+  assert.deepEqual([one(xml.text).user, one(xml.text).src, one(xml.text).fields.service, one(xml.text).fields.encryption], ['pat', '10.0.0.9', 'svc-a', '0x17']);
+});
+test('stolen passwords case: the cracked service account joins the story', () => {
+  const c = caseOf('tickets'), [s] = c.storylines;
+  assert.equal(c.storylines.length, 1); assert.equal(s.src, '198.51.100.23');
+  assert.match(s.findings.find(f => f.id === 'credential-dump:svc-backup').linkedVia, /after m\.reyes collected its ticket/);
+  assert.ok(!c.findings.some(f => ['s.haddad', 'erp.app'].includes(f.key)), 'normal tickets are harmless');
+  assert.ok(responsePlan(s).some(p => /every company password/.test(p.text)));
+  // One computer's passwords are not the whole company's.
+  const local = narrate({ ...s, findings: analyze(proc('reg save HKLM\\SAM C:\\sam')).findings }).map(p => p.text).join(' ');
+  assert.match(local, /copied stored passwords from PC-1/);
+});
+test('redaction hides service account names from ticket events', () => {
+  const p = parseLogs(SCENARIOS.find(s => s.id === 'tickets').text), out = makeRedactor(p.events, p.lines)(SCENARIOS.find(s => s.id === 'tickets').text);
+  assert.doesNotMatch(out, /svc-(sql|backup|print|web|scan)|FILE-01|EXAMPLE\.LOCAL/);
+});

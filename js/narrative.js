@@ -1,6 +1,6 @@
 // Plain-English account of a storyline, and a response plan built from its evidence.
 // Both are drafts for the analyst: every sentence and step names the findings it rests on.
-import { TACTIC_ORDER, isPrivate, fmtSpan, decodePowerShell, outsideMail } from './rules.js';
+import { TACTIC_ORDER, isPrivate, fmtSpan, decodePowerShell, outsideMail, dumpsDomain } from './rules.js';
 import { commandsFor } from './commands.js';
 
 const uniq = a => [...new Set(a.filter(Boolean))];
@@ -14,6 +14,8 @@ const hosts = f => uniq(f.evidence.map(e => e.host));
 const cmds = f => uniq(f.evidence.map(e => e.fields?.command)).map(c => `\`${c.length > 90 ? c.slice(0, 87) + '…' : c}\``);
 
 const taskNames = f => uniq(f.evidence.map(e => String(e.fields?.command || '').match(/\/tn\s+["']?([\w.-]+)/i)?.[1]));
+
+const services = f => uniq(f.evidence.map(e => e.fields?.service));
 
 /** When a step happened. A guessed login happened when the login worked, not when the guessing began. */
 export const stepTime = f => f.rule.id === 'success-after-fail' && Number.isFinite(f.last) ? f.last : f.first;
@@ -55,6 +57,8 @@ const SENTENCE = {
   'defender-off': f => `${f.key} weakened the antivirus${hosts(f).length ? ` on ${list(hosts(f))}` : ''}.`,
   'hidden-powershell': f => { const c = f.evidence.map(e => decodePowerShell(e.fields?.command)).find(Boolean); return c ? `${f.key} ran a disguised command. Decoded, it says: \`${c.length > 90 ? c.slice(0, 87) + '…' : c}\`.` : `${f.key} ran a disguised command, or one that downloads and runs code.`; },
   'new-task': f => `${f.key} scheduled a program to keep running${taskNames(f).length ? `, named ${list(clip(taskNames(f), 2))}` : ''}.`,
+  'credential-dump': f => `${f.key} copied ${f.evidence.some(dumpsDomain) ? 'the password database for the whole company' : 'stored passwords'}${hosts(f).length ? ` from ${list(hosts(f))}` : ''}.`,
+  kerberoast: f => `${f.key} collected sign-in tickets for service accounts (${list(clip(services(f)))}). Their passwords can be guessed from those tickets without any failed logins.`,
   'mail-forward': f => `${f.key} was set to send email on to ${list(clip(uniq(f.evidence.flatMap(outsideMail)), 2))}, outside the company.`,
   'mail-hide': f => { const w = uniq(f.evidence.map(e => e.fields?.words)); return `A rule on ${f.key} started hiding email${w.length ? ` that mentions ${w.join(', ')}` : ''}, so the owner wouldn't see it.`; },
   'k8s-exec': f => `${f.key} ran commands inside running containers.`,
@@ -100,7 +104,9 @@ export function responsePlan(story) {
     const ids = fs.filter(f => f.key === src || f.evidence.some(e => e.src === src)).map(f => f.id);
     add('contain', isPrivate(src) ? `Find and isolate the internal machine at ${src}: the attacker worked from it.` : fs.filter(f => ids.includes(f.id)).every(f => f.evidence.every(e => e.fields?.service === 'microsoft365')) ? `Block ${src} in Microsoft Entra Conditional Access.` : `Block ${src} at the firewall or web application firewall.`, ids, isPrivate(src) ? null : ['block', src]);
   }
-  const accounts = uniq([...by('success-after-fail').map(f => f.evidence.at(-1).user), ...by('lateral').map(f => f.key), ...by('cloud-enum').map(f => f.key), ...by('k8s-exec').map(f => f.key), ...by('mfa-registered').map(f => f.key), ...by('mail-forward').map(f => f.key), ...by('mail-hide').map(f => f.key), ...story.handoffs?.map(h => h.via) || []]);
+  for (const f of by('credential-dump')) add('contain', f.evidence.some(dumpsDomain) ? 'Treat every company password as stolen. Plan to reset them all, and the krbtgt account twice.' : `Reset the password of everyone who has signed in to ${hosts(f).length ? list(hosts(f)) : 'this computer'}.`, [f.id]);
+  for (const f of by('kerberoast')) add('contain', `Give ${list(clip(services(f), 6))} long, random new passwords.`, [f.id]);
+  const accounts = uniq([...by('success-after-fail').map(f => f.evidence.at(-1).user), ...by('lateral').map(f => f.key), ...by('cloud-enum').map(f => f.key), ...by('k8s-exec').map(f => f.key), ...by('mfa-registered').map(f => f.key), ...by('kerberoast').map(f => f.key), ...by('credential-dump').map(f => f.key), ...by('mail-forward').map(f => f.key), ...by('mail-hide').map(f => f.key), ...story.handoffs?.map(h => h.via) || []]);
   for (const u of accounts) add('contain', `Reset the password and sessions for ${u}, and anywhere else that password is used.`, fs.filter(f => f.key === u || users(f).includes(u)).map(f => f.id), ['reset', u]);
   for (const f of by('account-change')) add('eradicate', `Disable or remove the account ${f.key} unless it was a planned change.`, [f.id], ['disable', f.key]);
   for (const f of by('mfa-registered')) add('eradicate', `Remove the MFA device added for ${f.key} and confirm with the owner which devices are theirs.`, [f.id]);
@@ -110,7 +116,7 @@ export function responsePlan(story) {
   for (const f of by('cryptominer')) add('eradicate', `Kill the miner run by ${f.key} and delete its binary.`, [f.id]);
   for (const f of by('new-task')) for (const t of taskNames(f)) add('eradicate', `Delete the scheduled task ${t} unless someone can explain it.`, [f.id], ['task', t]);
   for (const f of by('k8s-priv-pod')) add('eradicate', `Delete the privileged pod started by ${f.key} and treat its node as compromised.`, [f.id]);
-  const touched = uniq(fs.filter(f => ['Execution', 'Privilege Escalation', 'Persistence', 'Defense Evasion', 'Impact', 'Collection'].includes(f.rule.attack.tactic)).flatMap(hosts));
+  const touched = uniq(fs.filter(f => ['Execution', 'Privilege Escalation', 'Persistence', 'Defense Evasion', 'Impact', 'Collection'].includes(f.rule.attack.tactic) || f.rule.id === 'credential-dump').flatMap(hosts));
   if (touched.length) add('eradicate', `Image, then rebuild or clean ${list(clip(touched, 6))}: commands ran there with elevated rights.`, fs.filter(f => hosts(f).some(h => touched.includes(h))).map(f => f.id));
   for (const f of [...by('log-cleared'), ...by('audit-disabled'), ...by('cloud-logging-off')]) add('recover', `Turn logging back on${hosts(f).length ? ` for ${list(hosts(f))}` : ''} and pull logs from another source (SIEM, EDR, cloud) for the gap.`, [f.id], f.rule.id === 'audit-disabled' ? ['audit', null] : null);
   for (const f of by('defender-off')) add('recover', `Turn Microsoft Defender on again${hosts(f).length ? ` for ${list(hosts(f))}` : ''} and run a full scan.`, [f.id], ['defender', null]);

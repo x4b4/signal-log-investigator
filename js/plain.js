@@ -5,7 +5,7 @@ import { isPrivate } from './rules.js';
 
 /** Everyday names for the ATT&CK tactics, used by the Simple view. */
 export const STAGES = {
-  Reconnaissance: 'Looked for weak spots', Discovery: 'Checked what was there', 'Credential Access': 'Tried passwords',
+  Reconnaissance: 'Looked for weak spots', Discovery: 'Checked what was there', 'Credential Access': 'Went after passwords',
   'Initial Access': 'Got a way in', Execution: 'Ran programs', 'Privilege Escalation': 'Got admin power',
   Persistence: 'Left a way back in', 'Defense Evasion': 'Hid their tracks', 'Lateral Movement': 'Moved to other computers',
   Collection: 'Gathered data', 'Command and Control': 'Controlled it remotely', Exfiltration: 'Sent data out', Impact: 'Caused damage'
@@ -49,6 +49,8 @@ export const MEANING = {
   'defender-off': ['Someone turned off part of the antivirus, or told it to skip something.', 'Attackers do this so their programs aren\'t caught.'],
   'hidden-powershell': ['PowerShell, a built-in Windows tool, ran a command that was disguised or came straight from the internet.', 'Attackers disguise commands so people don\'t notice them. Some management software does it too.'],
   'new-task': ['A program was scheduled to run by itself on a Windows computer.', 'It\'s normal for updaters. Attackers use it so their program comes back after a restart.'],
+  'credential-dump': ['Someone copied the passwords Windows keeps stored.', 'With that copy, an attacker can sign in as other people. If it came from a domain controller, that means everyone.'],
+  kerberoast: ['One account asked for sign-in tickets to several service accounts, the accounts programs use to sign in.', 'Attackers take the tickets away and guess the passwords from them, where nobody sees the failures.'],
   'mail-forward': ['Email from this account is being sent on to an address outside the company.', 'Attackers do this to keep reading someone\'s email, even after the password is changed.'],
   'mail-hide': ['A rule is hiding some of this person\'s email from them.', 'Attackers do this so the owner misses replies and warnings while they pretend to be them.'],
   'log-cleared': ['A log was wiped.', 'There\'s rarely a good reason to do this, and it hides what happened before it.']
@@ -89,6 +91,7 @@ export function describeEvent(e) {
     case 'Audit rules removed': return `Activity recording was changed${on}: a rule was removed.`;
     case 'Scheduled task ran': return `A scheduled task ran${on} as ${who}: ${f.command || 'not recorded'}`;
     case 'Process created': return `${who} started a program${on}: ${f.command || f.exe || 'not recorded'}`;
+    case 'Service ticket requested': return `${who} asked${e.host ? ` ${e.host}` : ''} for a ticket to use ${f.service ? `"${f.service}"` : 'a service'}${from}.`;
     case 'MFA device registered': return `A new sign-in approval device was added for ${who}${from}.`;
     case 'File accessed': return `${who} opened or downloaded ${f.path || 'a file'}${from}.`;
     case 'Cloud logging disabled': return `${who} turned off cloud activity logging${from}.`;
@@ -109,7 +112,7 @@ export function describeEvent(e) {
 }
 
 // Findings that mean someone was already inside, not only trying.
-const INSIDE = new Set(['success-after-fail', 'web-shell', 'c2-port', 'mfa-registered', 'risky-sudo', 'account-change', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared', 'recovery-off', 'defender-off', 'hidden-powershell', 'mail-forward', 'mail-hide']);
+const INSIDE = new Set(['success-after-fail', 'web-shell', 'c2-port', 'mfa-registered', 'risky-sudo', 'account-change', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared', 'recovery-off', 'defender-off', 'hidden-powershell', 'credential-dump', 'kerberoast', 'mail-forward', 'mail-hide']);
 const n = (c, one, many = one + 's') => `${c.toLocaleString('en-US')} ${c === 1 ? one : many}`;
 
 /**
@@ -162,6 +165,7 @@ export const GLOSSARY = [
   ['sudo / root', 'Root is the Linux account that can do anything. Sudo runs one command with that power.'],
   ['MFA', 'A second check when you sign in, like approving it on your phone.'],
   ['Ransomware', 'A program that locks your files and asks for money to unlock them.'],
+  ['Domain controller', 'The Windows server that checks everyone\'s password on a company network.'],
   ['MITRE ATT&CK', 'A public list of the methods attackers use. Codes like T1110 link to the page for that method.'],
   ['Baseline', 'Logs from a normal day, used to spot what\'s different.'],
   ['SIEM', 'The big systems companies use to collect and search logs from everything they run.']
