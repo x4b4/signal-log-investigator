@@ -12,6 +12,7 @@ import { prepare, decodeFile, unpack, MAX_BYTES, SYSTEMS, guessSystem } from './
 import { desktopKey, startDesktop } from './desktop.js';
 import { startRoutes, addressFor } from './route.js';
 import { startPractice, inOrder, isRight } from './practice.js';
+import { startReplay } from './replay.js';
 import { makeRedactor, redactDeep, extractIndicators, checkCitations } from './evidence.js';
 
 const $ = id => document.getElementById(id);
@@ -220,7 +221,7 @@ function storyBrief(s, si) {
   const cite = ids => ids.map(id => `<button class="link cite" data-finding="${esc(id)}" title="Open the finding">${esc(state.findings.find(f => f.id === id)?.rule.attack.id || 'evidence')}</button>`).join(' ');
   const plan = responsePlan(s);
   const done = plan.filter((p, i) => state.plan[`${s.src}:${i}`]).length;
-  return `<details class="brief"${si === 0 ? ' open' : ''}><summary>What happened, and what to do <span class="muted small">${done}/${plan.length} steps done</span></summary>
+  return `<details class="brief" id="plan-${si}"${si === 0 ? ' open' : ''}><summary>What happened, and what to do <span class="muted small">${done}/${plan.length} steps done</span></summary>
     <div class="narrative">${narrate(s).map(p => `<p class="${p.caveat ? 'caveat' : ''}">${esc(p.text).replace(/`([^`]+)`/g, '<code>$1</code>')} ${cite(p.ids)}</p>`).join('')}</div>
     <h4>Response plan <span class="muted small">a draft from the evidence: adapt it to your environment</span></h4>
     ${Object.entries(PHASES).map(([ph, label]) => { const items = plan.map((p, i) => ({ ...p, i })).filter(p => p.phase === ph); return items.length ? `<p class="phase">${label}</p><ul class="plan">${items.map(p => `<li><label><input type="checkbox" data-plan="${esc(s.src)}:${p.i}" ${state.plan[`${s.src}:${p.i}`] ? 'checked' : ''}> <span>${esc(p.text)}</span></label> ${cite(p.ids.slice(0, 3))}</li>`).join('')}</ul>` : ''; }).join('')}
@@ -235,19 +236,25 @@ function answerHtml() {
     ${a.next.length ? `<h3>Do this first</h3><ol>${a.next.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}
     ${a.focus ? `<button class="primary" data-finding="${esc(a.focus)}">Show me the proof</button>` : ''}</section>`;
 }
+const replayBtn = (s, si) => attackSteps(s).length > 1 ? `<button class="secondary small" data-replay="${si}" aria-haspopup="dialog"><span aria-hidden="true">▶</span> Replay it</button>` : '';
+let replayed = 0;
+const replay = startReplay({
+  dialog: $('replay'), esc, code, line: (e, id) => highlight(e.raw, state.findings.find(f => f.id === id)), onProof: openFinding,
+  onPlan: () => { const p = $('plan-' + replayed); if (!p) return; if (p.tagName === 'DETAILS') p.open = true; p.scrollIntoView({ block: 'start' }); (p.querySelector('summary') || p).focus({ preventScroll: true }); }
+});
 function renderSimpleOverview() {
   const { findings, storylines } = state;
   const proof = ids => ids.length ? `<button class="link proof" data-finding="${esc(ids[0])}">See the proof</button>` : '';
-  const stories = storylines.slice(0, 3).map(s => {
+  const stories = storylines.slice(0, 3).map((s, si) => {
     const steps = narrate(s).slice(1), plan = responsePlan(s), done = plan.filter((p, i) => state.plan[`${s.src}:${i}`]).length;
     const missing = ['Persistence', 'Exfiltration'].filter(t => !s.stages.includes(t)).map(t => ({ Persistence: 'leaving a way back in', Exfiltration: 'sending data out' })[t]);
     return `<div class="grid-2 plain-story"><section><h2 class="section">What happened</h2><div class="panel">
-        <p class="who">All of this traces back to <button class="link mono" data-entity="src:${esc(s.src)}">${esc(s.src)}</button>${s.also.length ? `, then ${s.also.map(x => `<button class="link mono" data-entity="src:${esc(x)}">${esc(x)}</button>`).join(', ')}` : ''}.</p>
+        <div class="who-row"><p class="who">All of this traces back to <button class="link mono" data-entity="src:${esc(s.src)}">${esc(s.src)}</button>${s.also.length ? `, then ${s.also.map(x => `<button class="link mono" data-entity="src:${esc(x)}">${esc(x)}</button>`).join(', ')}` : ''}.</p>${replayBtn(s, si)}</div>
         <p class="stages">${s.stages.map(t => `<span title="${esc(t)}">${esc(STAGES[t] || t)}</span>`).join('')}</p>
         <ol class="plain-steps">${steps.filter(p => !p.caveat).map(p => { const m = p.text.match(/^At ((?:\d\d-\d\d )?\d\d:\d\d): (.*)$/s); return `<li><span class="mono small muted">${m ? esc(m[1]) : ''}</span><span>${code(m ? m[2] : p.text)} ${proof(p.ids)}</span></li>`; }).join('')}</ol>
         ${missing.length ? `<p class="muted small">Signal saw no sign of ${missing.join(' or ')} in these logs. It can only see what the logs recorded.</p>` : ''}
       </div></section>
-      <section><h2 class="section">What to do next</h2><div class="panel"><details class="brief flat" open><summary>Response plan <span class="muted small">${done}/${plan.length} steps done</span></summary>
+      <section id="plan-${si}" tabindex="-1"><h2 class="section">What to do next</h2><div class="panel"><details class="brief flat" open><summary>Response plan <span class="muted small">${done}/${plan.length} steps done</span></summary>
         ${Object.entries(PHASES).map(([ph, label]) => { const items = plan.map((p, i) => ({ ...p, i })).filter(p => p.phase === ph); return items.length ? `<p class="phase">${label}</p><ul class="plan">${items.map(p => `<li><label><input type="checkbox" data-plan="${esc(s.src)}:${p.i}" ${state.plan[`${s.src}:${p.i}`] ? 'checked' : ''}> <span>${esc(p.text)}</span></label></li>`).join('')}</ul>` : ''; }).join('')}
       </details><p class="muted small">This is a draft. Check with whoever runs these computers before you block or remove anything.</p></div></section></div>`;
   }).join('');
@@ -263,7 +270,7 @@ function renderOverview() {
   const { findings, storylines } = state;
   const stories = storylines.length ? storylines.slice(0, 3).map((s, si) => `
     <article class="story panel">
-      <header><div><h3 class="mono">${esc(s.src)}${s.also.length ? ` <span class="handoff">→ ${s.also.map(esc).join(" → ")}</span>` : ""}</h3><span class="muted small">${ipContext(s.src)} address · ${s.stages.length} tactics · ${s.findings.length} findings${s.findings[0].first !== Infinity ? ' · ' + fmtSpan(maxOf(attackSteps(s).map(f => f.last)) - minOf(attackSteps(s).map(f => f.first))) : ''}</span></div><button class="secondary small" data-entity="src:${esc(s.src)}">Open source</button></header>
+      <header><div><h3 class="mono">${esc(s.src)}${s.also.length ? ` <span class="handoff">→ ${s.also.map(esc).join(" → ")}</span>` : ""}</h3><span class="muted small">${ipContext(s.src)} address · ${s.stages.length} tactics · ${s.findings.length} findings${s.findings[0].first !== Infinity ? ' · ' + fmtSpan(maxOf(attackSteps(s).map(f => f.last)) - minOf(attackSteps(s).map(f => f.first))) : ''}</span></div><span class="story-actions">${replayBtn(s, si)}<button class="secondary small" data-entity="src:${esc(s.src)}">Open source</button></span></header>
       <div class="chain" role="img" aria-label="ATT&CK tactics reached: ${esc(s.stages.join(', '))}">${TACTIC_ORDER.map(t => `<i class="${s.stages.includes(t) ? 'on' : ''}" title="${t}"></i>`).join('')}</div>
       <p class="chain-path">${s.stages.map(t => `<span>${esc(t)}</span>`).join('<b>→</b>')}</p>
       ${s.handoffs.map(h => `<p class="note small">⛓ Continues at ${esc(h.to)} as <code>${esc(h.via)}</code>${h.kind === 'pivot' ? ', the account whose password was guessed earlier in this storyline, now used from inside the network' : ', an account created earlier in this storyline'}.</p>`).join('')}
@@ -653,6 +660,7 @@ document.querySelector('.tabs').addEventListener('keydown', e => {
 });
 
 document.addEventListener('click', e => {
+  const rb = e.target.closest('[data-replay]'); if (rb) { replayed = Number(rb.dataset.replay); replay.open(state.storylines[replayed]); return; }
   const vb = e.target.closest('[data-view]'); if (vb) { setView(vb.dataset.view); return; }
   if (e.target.id === 'copyIoc') { navigator.clipboard?.writeText(iocText(indicators())).then(() => flash(e.target, 'Copied ✓'), () => alert('Clipboard unavailable. Use Export → Indicator list.')); return; }
   const bin = e.target.closest('[data-bin]');

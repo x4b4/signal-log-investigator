@@ -10,6 +10,8 @@ import { compile } from '../js/query.js';
 import { makeRedactor, extractIndicators } from '../js/evidence.js';
 import { toMarkdown, toJSON } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
+import { attackSteps, stepTime } from '../js/narrative.js';
+import { replayFrames, pickLines, holdFor } from '../js/replay.js';
 import { startPractice, inOrder, isRight } from '../js/practice.js';
 
 const one = line => parseLogs(line).events[0];
@@ -660,4 +662,38 @@ test('a CloudTrail file as AWS saves it gives the same findings as one record pe
 });
 test('other JSON is left exactly as it was', () => {
   for (const t of ['{"Records":[]}', '{"Records":["a"]}', '[1,2]', '[{"a":1}', '{"tool":"Signal","log":"x"}', '{"a":1}\n{"a":2}', '[{"a":1}]\nNov 30 08:15:03 h sshd[1]: x']) assert.equal(prepare(t).text, t, t);
+});
+
+test('replay: every storyline plays oldest first, with the same words and lines as its findings', () => {
+  let played = 0;
+  for (const s of SCENARIOS) {
+    const { storylines } = analyze(s.text), lines = s.text.split('\n');
+    for (const story of storylines) {
+      const frames = replayFrames(story), byId = new Map(story.findings.map(f => [f.id, f]));
+      assert.equal(frames.length, attackSteps(story).length, s.id); played++;
+      const first = frames.map(f => stepTime(byId.get(f.id))).filter(Number.isFinite);
+      assert.deepEqual(first, [...first].sort((a, b) => a - b), `${s.id} is in order`);
+      const words = narrate(story).map(p => p.text).join('\n');
+      for (const f of frames) {
+        assert.ok(f.text && words.includes(f.text) && f.stage, `${s.id}: ${f.text}`);
+        assert.equal(f.head.length + f.hidden + f.tail.length, f.count, 'every line is shown or counted');
+        assert.ok([...f.head, ...f.tail].every(e => lines[e.n - 1].trim() === e.raw.trim()), `${s.id}: lines are exact`);
+        assert.ok(holdFor(f) >= 4500 && holdFor(f) <= 11000);
+      }
+    }
+  }
+  assert.ok(played >= 8);
+});
+test('replay: the login that worked stays visible, and clocks are not compared', () => {
+  const picked = pickLines([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]); assert.deepEqual(picked, { head: [1, 2], hidden: 6, tail: [9, 10] });
+  assert.deepEqual(pickLines([1, 2]), { head: [1, 2], hidden: 0, tail: [] });
+  const { storylines } = analyze(SCENARIOS.find(s => s.id === 'breach').text), frames = replayFrames(storylines[0]);
+  const won = frames.find(f => /The guessing worked/.test(f.text)); assert.match(won.tail.at(-1).raw, /Accepted password for deploy/);
+  assert.equal(won.time, '08:13', 'the time of the login, not of the first guess');
+  assert.equal(frames[0].gap, ''); assert.ok(frames.slice(1).every(f => /later|same moment/.test(f.gap)));
+  const mixed = structuredClone(storylines[0].findings.map(f => ({ ...f, rule: { id: f.rule.id, attack: f.rule.attack } })));
+  for (const e of mixed[1].evidence) e.time.clock = 'local';
+  const apart = replayFrames({ ...storylines[0], findings: mixed }); assert.equal(apart.find(f => f.id === mixed[1].id).gap, '', 'no gap across different clocks');
+  mixed[1].first = Infinity; const unknown = replayFrames({ ...storylines[0], findings: mixed }).at(-1);
+  assert.equal(unknown.id, mixed[1].id); assert.equal(unknown.time, ''); assert.equal(unknown.gap, '');
 });

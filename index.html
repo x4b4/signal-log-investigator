@@ -19,8 +19,8 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90' fill='%23c9ef89'>✳</text></svg>">
 <script>try{const t=localStorage.getItem("signal.theme")||(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");document.documentElement.dataset.theme=t}catch{}</script>
-<link rel="stylesheet" href="css/app.css?v=36">
-<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=36", "./js/collect.js": "./js/collect.js?v=36", "./js/desktop.js": "./js/desktop.js?v=36", "./js/evidence.js": "./js/evidence.js?v=36", "./js/hunts.js": "./js/hunts.js?v=36", "./js/lab.js": "./js/lab.js?v=36", "./js/narrative.js": "./js/narrative.js?v=36", "./js/parse.js": "./js/parse.js?v=36", "./js/plain.js": "./js/plain.js?v=36", "./js/practice.js": "./js/practice.js?v=36", "./js/query.js": "./js/query.js?v=36", "./js/report.js": "./js/report.js?v=36", "./js/route.js": "./js/route.js?v=36", "./js/rules.js": "./js/rules.js?v=36", "./js/samples.js": "./js/samples.js?v=36", "./js/sigma.js": "./js/sigma.js?v=36"}}</script>
+<link rel="stylesheet" href="css/app.css?v=37">
+<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=37", "./js/collect.js": "./js/collect.js?v=37", "./js/desktop.js": "./js/desktop.js?v=37", "./js/evidence.js": "./js/evidence.js?v=37", "./js/hunts.js": "./js/hunts.js?v=37", "./js/lab.js": "./js/lab.js?v=37", "./js/narrative.js": "./js/narrative.js?v=37", "./js/parse.js": "./js/parse.js?v=37", "./js/plain.js": "./js/plain.js?v=37", "./js/practice.js": "./js/practice.js?v=37", "./js/query.js": "./js/query.js?v=37", "./js/replay.js": "./js/replay.js?v=37", "./js/report.js": "./js/report.js?v=37", "./js/route.js": "./js/route.js?v=37", "./js/rules.js": "./js/rules.js?v=37", "./js/samples.js": "./js/samples.js?v=37", "./js/sigma.js": "./js/sigma.js?v=37"}}</script>
 </head>
 <body class="simple">
 <a class="skip" href="#main">Skip to content</a>
@@ -193,6 +193,12 @@
   <p class="muted small">🔒 The file stays in this browser. Signal doesn't upload it.</p>
   <p class="small">Don't want to do this by hand? <a href="https://github.com/x4b4/signal-log-investigator#let-it-read-your-logs-for-you" target="_blank" rel="noopener">Get the desktop version</a>. It asks first, then reads your logs for you.</p></dialog>
 <dialog id="glossary" aria-labelledby="glossaryTitle"><h2 id="glossaryTitle">What do these words mean?</h2><dl class="gloss" id="glossaryList"></dl><form method="dialog"><button class="secondary">Close</button></form></dialog>
+<dialog id="replay" aria-labelledby="replayTitle">
+  <div class="replay-top"><h2 id="replayTitle">How it happened</h2><button type="button" class="ghost" data-r="close" aria-label="Close the replay">✕</button></div>
+  <div class="replay-track" data-r="track" role="group" aria-label="Steps"></div>
+  <div class="replay-body" data-r="body" tabindex="0" role="group" aria-label="This step"></div>
+  <div class="replay-bar"><button type="button" class="primary" data-r="play">Play</button><button type="button" class="secondary" data-r="back">Back</button><button type="button" class="secondary" data-r="next">Next</button><button type="button" class="secondary" data-r="plan" hidden>What to do next</button><span class="muted small" data-r="count"></span><button type="button" class="link" data-r="proof">Open the full proof</button></div>
+</dialog>
 <dialog id="help">
   <h2>Keyboard shortcuts</h2>
   <dl class="keys">

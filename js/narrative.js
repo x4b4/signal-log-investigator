@@ -12,6 +12,9 @@ const users = f => uniq(f.evidence.map(e => e.user));
 const hosts = f => uniq(f.evidence.map(e => e.host));
 const cmds = f => uniq(f.evidence.map(e => e.fields?.command)).map(c => `\`${c.length > 90 ? c.slice(0, 87) + '…' : c}\``);
 
+/** When a step happened. A guessed login happened when the login worked, not when the guessing began. */
+export const stepTime = f => f.rule.id === 'success-after-fail' && Number.isFinite(f.last) ? f.last : f.first;
+
 function when(ms, multiDay) {
   if (!Number.isFinite(ms)) return 'At an unknown time';
   const d = new Date(ms).toISOString();
@@ -57,10 +60,10 @@ export function narrate(story) {
   const multiDay = Number.isFinite(start) && new Date(start).toISOString().slice(0, 10) !== new Date(end).toISOString().slice(0, 10);
   const sources = [story.src, ...story.also];
   const out = [{ text: `Activity from ${list(sources)} ${Number.isFinite(start) ? `over ${fmtSpan(end - start)} ` : ''}moved through ${story.stages.length} attack stages: ${story.stages.join(' → ')}.`, ids: [] }];
-  for (const f of fs) {
+  for (const f of fs.slice().sort((a, b) => stepTime(a) === stepTime(b) ? 0 : stepTime(a) - stepTime(b))) {
     if (CONTEXT.has(f.rule.id) && steps.length) continue; // context, not steps
     const s = SENTENCE[f.rule.id]?.(f) ?? `${f.title}. ${f.summary}`;
-    out.push({ text: `${when(f.first, multiDay)}: ${s}`, ids: [f.id] });
+    out.push({ text: `${when(stepTime(f), multiDay)}: ${s}`, ids: [f.id] });
   }
   for (const h of story.handoffs || []) out.push({ text: `Signal followed the attacker from ${story.src} to ${h.to} because both used the account ${h.via}.`, ids: [] });
   const seen = new Set(story.stages);

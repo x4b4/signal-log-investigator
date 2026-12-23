@@ -62,6 +62,7 @@ Signal opens in the **Simple** view. It shows the answer, what happened in order
 | **Web foothold** | After an exploit request that succeeded, findings for a web service account (`www-data`, `jenkins`, `tomcat`…) shortly afterwards join the exploiting source's storyline, with a note saying why |
 | **Account pivot** | When an account whose password was guessed from outside is then used from an internal address, both sources become one storyline. Findings on the hosts it hopped to join as well |
 | **What happened, and what to do** | Each storyline gets a plain-English account of the attack, oldest step first, with every sentence linked to the finding behind it and a line naming the stages that were *not* seen. Below it, a draft response plan in four phases (preserve evidence, contain, remove what the attacker left, recover) built from the evidence: which addresses to block or isolate, which accounts to reset, which hosts to rebuild, where logging needs restoring. Checkboxes are saved with the case and exported to the Markdown report |
+| **Replay** | Press **Replay it** on a storyline to watch the attack one step at a time: when it happened, how long after the last step, what it means, and the log lines behind it. Pause it, step with the arrow keys, or jump to any step. It ends at the response plan. If your device asks for less motion, it waits for you to press Next |
 | **Relationship map** | Sources → accounts → hosts, with edges colored by success or failure and sized by volume. Nodes grow with risk; click one to open it |
 | **Event inspector** | Click any line number to see exactly how Signal parsed it (type, fields, timestamp clock, parser) and which findings use it. Unparsed lines say so plainly |
 | **Context** | Private, loopback, CGNAT, and documentation ranges are recognized, and confidence is lowered automatically for internal sources |
@@ -149,6 +150,7 @@ js/evidence.js    redaction and indicator extraction
 js/report.js      Markdown / JSON export
 js/route.js       links to examples and the Back button
 js/practice.js    questions answered in the examples (kept in this browser)
+js/replay.js      step-by-step replay of a storyline
 js/plain.js       short answer, plain-English explanations, glossary
 js/samples.js     training scenarios (synthetic; documentation and private IP ranges only)
 js/app.js         workspace UI
