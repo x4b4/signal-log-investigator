@@ -460,3 +460,25 @@ code { font-family: var(--mono); font-size: .92em; }
 @media (max-width: 600px) { #replay { padding: 16px; width: calc(100% - 16px); } .replay-text { font-size: 17px; } .replay-bar .link { margin: 4px 8px 4px 0 !important; } }
 
 .finding-filters { margin: 0 0 14px; }
+.events td:nth-child(2) { white-space: nowrap; }
+/* Findings are already under a severity heading, so rows don't repeat it. */
+#view-findings .finding-row { grid-template-columns: 1fr auto; } #view-findings .finding-row .sev { display: none; }
+@media (max-width: 600px) {
+  .intake-copy .how { display: none; }
+  .case-bar > .ghost { padding-inline: 4px; }
+  .case-actions { width: 100%; justify-content: space-between; gap: 4px 0; }
+  .case-actions button { padding: 8px; font-size: 13px; white-space: nowrap; } .case-actions > .secondary { padding-inline: 12px; }
+  .tabs [role=tab] { padding-inline: 9px; }
+  .fr-title { white-space: normal; overflow-wrap: anywhere; }
+  /* Log lines become cards. The Simple sentence already says the type. */
+  .table-wrap:has(> .events) { border: 0; }
+  .events thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .events, .events tbody { display: block; }
+  .events tbody tr { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 10px 12px; margin-bottom: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+  .events tbody td { padding: 0; border: 0; color: var(--muted); font-size: 12px; } .events tbody td:empty { display: none; }
+  .events tbody td.says, .events tbody td.detail { order: 1; flex: 1 0 100%; min-width: 0; max-width: none; white-space: normal; overflow-wrap: anywhere; color: var(--text); font-size: 14px; }
+  .events tbody td:nth-child(4), .events tbody td:nth-child(5) { min-width: 0; overflow-wrap: anywhere; }
+  .simple .ev-type, .simple .events tr:not(.flag) td:nth-child(3), .keys-btn { display: none; }
+  .events tbody tr.flag { box-shadow: inset 3px 0 0 var(--s2); } .events tbody tr.sev-row-3 { box-shadow: inset 3px 0 0 var(--s3); } .events tbody tr.sev-row-4 { box-shadow: inset 3px 0 0 var(--s4); }
+  .events tbody tr.flag td:first-child { box-shadow: none; }
+}

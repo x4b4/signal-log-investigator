@@ -320,6 +320,7 @@ function findingRow(f) {
   return `<button class="finding-row ${v ? 'v-' + v : ''}" data-finding="${esc(f.id)}">${sevBadge(f.severity)}<span class="fr-title">${esc(f.title)}</span><span class="fr-meta">${simple ? '' : esc(f.rule.attack.id) + ' · '}${f.evidence.length} line${f.evidence.length === 1 ? '' : 's'}${v ? ' · ' + (simple ? { confirmed: 'real problem', benign: 'harmless' }[v] : v) : ''}</span></button>`;
 }
 
+const CATEGORY_WORDS = { auth: 'logins', web: 'website visits', network: 'network', priv: 'admin commands', account: 'account changes', data: 'files and data', cloud: 'cloud activity', defense: 'security settings', other: 'other' };
 function histogram() {
   const evs = state.events.filter(e => e.time);
   if (!evs.length) return '<p class="muted">No timestamps to chart.</p>';
@@ -338,7 +339,7 @@ function histogram() {
   const bars = bins.map((b, i) => { let y = H; return `<g class="bin" data-bin="${i}" tabindex="-1"><rect class="hit" x="${(i * bw).toFixed(1)}" y="0" width="${bw.toFixed(1)}" height="${H}"></rect>` + cats.map(c => { const h = b[c] / peak * (H - 14); y -= h; return h ? `<rect x="${(i * bw + 1).toFixed(1)}" y="${y.toFixed(1)}" width="${(bw - 2).toFixed(1)}" height="${h.toFixed(1)}" class="c-${c}"><title>${b[c]} ${c} · ${new Date(min + i * step).toISOString().slice(11, 19)}</title></rect>` : ''; }).join('') + (hot[i] ? `<circle cx="${(i * bw + bw / 2).toFixed(1)}" cy="6" r="3" class="hotdot"><title>${hot[i]} flagged events</title></circle>` : '') + '</g>'; }).join('');
   const lab = t => clock === 'abs' ? new Date(t).toISOString().slice(5, 16).replace('T', ' ') : new Date(t).toISOString().slice(5, 16).replace('T', ' ') + ' (no year)';
   return `<svg viewBox="0 0 ${W} ${H + 18}" class="hist" role="img" aria-label="Events over time by category. Click a bar to filter events to that time.">${bars}<text x="0" y="${H + 14}" class="axis">${lab(min)}</text><text x="${W}" y="${H + 14}" text-anchor="end" class="axis">${lab(max)}</text></svg>
-    <div class="legend">${cats.map(c => `<span><i class="c-${c}"></i>${c}</span>`).join('')}<span><i class="hotdot-key"></i>flagged</span></div>
+    <div class="legend">${cats.filter(c => bins.some(b => b[c])).map(c => `<span><i class="c-${c}"></i>${simple ? CATEGORY_WORDS[c] : c}</span>`).join('')}${flagged.size ? '<span><i class="hotdot-key"></i>flagged</span>' : ''}</div>
     <p class="muted small">Click a bar to see its events.</p>${pts.length < evs.length ? `<p class="muted small">${evs.length - pts.length} events on a different clock are not charted.</p>` : ''}`;
 }
 
@@ -507,9 +508,9 @@ function renderEvents() {
   $('quickFilters').innerHTML = [[finding ? 'All evidence' : 'Everything', ''], ...QUICK_FILTERS].map(([label, fq]) => [label, fq, fq ? scoped.filter(compile(fq)).length : scoped.length]).filter(x => x[2]).map(([label, fq, c]) => `<button class="chip quick" data-filter-q="${esc(fq)}" aria-pressed="${state.query === fq && !tr}">${label} <b>${c.toLocaleString()}</b></button>`).join('');
   $('queryCount').textContent = `${rows.length.toLocaleString()} of ${scoped.length.toLocaleString()}`;
   const detail = e => e.fields?.path ? `${e.fields.method || ''} ${e.fields.path} → ${e.fields.status}` : e.fields?.command ? e.fields.command : e.fields?.dport ? `port ${e.fields.dport}/${e.fields.proto || ''}` : e.fields?.group ? `group ${e.fields.group}` : e.fields?.eventId ? `event ${e.fields.eventId}` : '';
-  $('eventRows').innerHTML = page.rows.map(e => { const f = flagged.get(e.n); return `<tr id="row-${e.n}" class="${f ? 'flag sev-row-' + f.severity : ''}">
-    <td><button class="link" data-inspect="${e.n}" title="How Signal read this line">${e.n}</button></td><td class="mono">${fmtTime(e)}</td><td>${f ? `<button class="link" data-finding="${esc(f.id)}" title="${esc(f.title)}">●</button> ` : ''}${esc(e.type)}</td>
-    <td>${e.src ? `<button class="link" data-entity="src:${esc(e.src)}">${esc(e.src)}</button>` : ''}</td><td>${e.user ? `<button class="link" data-entity="user:${esc(e.user)}">${esc(e.user)}</button>` : ''}</td><td class="${simple ? 'says' : 'mono detail'}">${esc(simple ? describeEvent(e) : detail(e))}</td></tr>`; }).join('');
+  $('eventRows').innerHTML = page.rows.map(e => { const f = flagged.get(e.n); return `<tr role="row" id="row-${e.n}" class="${f ? 'flag sev-row-' + f.severity : ''}">
+    <td role="cell"><button class="link" data-inspect="${e.n}" title="How Signal read this line">${e.n}</button></td><td role="cell" class="mono">${fmtTime(e)}</td><td role="cell">${f ? `<button class="link" data-finding="${esc(f.id)}" title="${esc(f.title)}">●</button> ` : ''}<span class="ev-type">${esc(e.type)}</span></td>
+    <td role="cell">${e.src ? `<button class="link" data-entity="src:${esc(e.src)}">${esc(e.src)}</button>` : ''}</td><td role="cell">${e.user ? `<button class="link" data-entity="user:${esc(e.user)}">${esc(e.user)}</button>` : ''}</td><td role="cell" class="${simple ? 'says' : 'mono detail'}">${esc(simple ? describeEvent(e) : detail(e))}</td></tr>`; }).join('');
 }
 function resetTableScroll() { $('eventRows').closest('.table-wrap').scrollTop = 0; }
 function moveEventPage(delta) {
@@ -713,7 +714,7 @@ function renderQuiz() {
   const s = state.scenario;
   if (!s) { $('quiz').innerHTML = ''; return; }
   const mine = typed[s.id] ??= {}, given = i => mine[i] ?? (practice.answered(s, i) ? s.questions[i].a : '');
-  $('quiz').innerHTML = `<details class="quiz panel"${quizOpen === s.id ? ' open' : ''}><summary><strong>${simple ? 'Test yourself' : 'Scenario questions'}</strong> · ${esc(s.title)} <span class="muted small" id="quizScore"></span></summary>
+  $('quiz').innerHTML = `<details class="quiz panel"${quizOpen === s.id ? ' open' : ''}><summary><strong>${simple ? 'Test yourself' : 'Scenario questions'}</strong> <span class="muted small" id="quizScore"></span></summary>
     <ol>${s.questions.map((q, i) => `<li><label for="q${i}">${esc(q.q)}</label><span class="qa"><input id="q${i}" data-q="${i}" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(given(i))}" aria-describedby="qr${i}"><span class="qres" id="qr${i}" aria-live="polite"></span></span></li>`).join('')}</ol>
     <div class="quiz-end"><button class="ghost small" id="reveal">Reveal answers</button><span id="quizDone" role="status"></span></div></details>`;
   const box = $('quiz').querySelector('details');
