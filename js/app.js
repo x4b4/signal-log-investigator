@@ -1,7 +1,7 @@
 import { parseLogs, PARSERS, ipContext } from './parse.js';
 import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, buildStorylines, fmtSpan, customRule, minOf, maxOf, buildBaseline, nearMisses } from './rules.js';
 import { SCENARIOS } from './samples.js';
-import { toMarkdown, toJSON, download, toHTML, toCSV } from './report.js';
+import { toMarkdown, toJSON, download, toHTML, toCSV, findingEvidenceText } from './report.js';
 import { HUNTS } from './hunts.js';
 import { labData, labRow, labVerdict } from './lab.js';
 import { compile, pageEvents, pageForLine, filterBlindSpots, filterFindings, stepFinding } from './query.js';
@@ -411,7 +411,8 @@ function openFinding(id) {
       <p><a href="https://attack.mitre.org/techniques/${f.rule.attack.id.replace('.', '/')}/" target="_blank" rel="noopener">${esc(f.rule.attack.id)} · ${esc(f.rule.attack.name)}</a> <span class="muted">(${esc(f.rule.attack.tactic)})</span></p>
     </div>${simple ? '</details>' : ''}
     <h3>Evidence <span class="muted small">${f.evidence.length} line${f.evidence.length === 1 ? '' : 's'}${f.first !== Infinity && f.last > f.first ? ' over ' + fmtSpan(f.last - f.first) : ''}</span></h3>
-    <div class="evidence">${f.evidence.slice(0, 40).map(e => `<div class="ev"><button class="link ln" data-line="${e.n}">L${e.n}</button><code>${highlight(e.raw, f)}</code></div>`).join('')}${f.evidence.length > 40 ? `<p class="muted small">+${f.evidence.length - 40} more lines in the report.</p>` : ''}</div>
+    ${f.evidence.length ? '<div class="row"><button class="secondary small" id="downloadFindingEvidence" aria-describedby="findingEvidenceHint">Save raw evidence (.txt)</button><span class="muted small" id="findingEvidenceHint">Original log lines may contain private details.</span></div>' : ''}
+    <div class="evidence">${f.evidence.slice(0, 40).map(e => `<div class="ev"><button class="link ln" data-line="${e.n}">L${e.n}</button><code>${highlight(e.raw, f)}</code></div>`).join('')}${f.evidence.length > 40 ? `<p class="muted small">+${f.evidence.length - 40} more lines; save raw evidence to see them all.</p>` : ''}</div>
     <div class="grid-2 tight">
       <div><h3>${simple ? 'It could be harmless if…' : 'Could be benign if…'}</h3><ul>${f.rule.benign.map(b => `<li>${esc(b)}</li>`).join('')}</ul></div>
       <div><h3>${simple ? 'What to check' : 'Next steps'}</h3><ul>${f.rule.next.map(b => `<li>${esc(b)}</li>`).join('')}</ul></div>
@@ -426,6 +427,8 @@ function openFinding(id) {
     <label class="small" for="fnote">Reasoning</label>
     <textarea id="fnote" class="notes" placeholder="What did you check? Why do you think so?">${esc(state.notes[id] || '')}</textarea>`;
   $('fnote').oninput = e => { state.notes[id] = e.target.value; };
+  const saveEvidence = $('downloadFindingEvidence');
+  if (saveEvidence) saveEvidence.onclick = () => download(`signal-finding-${state.findings.indexOf(f) + 1}-evidence.txt`, findingEvidenceText(f), 'text/plain;charset=utf-8');
   showDrawer();
 }
 function highlight(raw, f) {
