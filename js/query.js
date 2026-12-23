@@ -53,6 +53,15 @@ export function filterEvidenceEvents(events, finding) {
   return events.filter(e => lines.has(e.n));
 }
 
+// The Events view and its filtered CSV use the same selection, before paging.
+export function selectEvents(events, query = '', timeRange = null, finding = null) {
+  const q = compile(query);
+  const scoped = finding ? filterEvidenceEvents(events, finding) : events;
+  const rows = scoped.filter(e => q(e) && (!timeRange ||
+    (e.time && e.time.clock === timeRange.clock && e.time.time >= timeRange.from && e.time.time < timeRange.to)));
+  return { q, scoped, rows };
+}
+
 // Unparsed lines have no normalized fields. Only literal raw text or an exact
 // physical line number is searched, not the parsed event query language.
 export function filterBlindSpots(lines, query = '') {

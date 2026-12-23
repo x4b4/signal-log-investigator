@@ -4,7 +4,7 @@ import { SCENARIOS } from './samples.js';
 import { toMarkdown, toJSON, download, toHTML, toCSV, findingEvidenceText } from './report.js';
 import { HUNTS } from './hunts.js';
 import { labData, labRow, labVerdict } from './lab.js';
-import { compile, pageEvents, pageForLine, filterBlindSpots, filterFindings, stepFinding, filterEvidenceEvents } from './query.js';
+import { compile, pageEvents, pageForLine, filterBlindSpots, filterFindings, stepFinding, selectEvents } from './query.js';
 import { narrate, responsePlan, PHASES, attackSteps } from './narrative.js';
 import { compileSigma, toSigma } from './sigma.js';
 import { STAGES, URGENCY, GLOSSARY, QUICK_FILTERS, meaning, describeEvent, shortAnswer } from './plain.js';
@@ -484,19 +484,20 @@ function pivots(f) {
 }
 
 // ---------- events ----------
-function renderEvents() {
-  const q = compile(state.query); const tr = state.timeRange;
+function eventSelection() {
+  const tr = state.timeRange;
   const finding = state.findings.find(f => f.id === state.evidenceFinding);
   if (!finding) state.evidenceFinding = null;
-  const scoped = finding ? filterEvidenceEvents(state.events, finding) : state.events;
-  const match = e => q(e) && (!tr || (e.time && e.time.clock === tr.clock && e.time.time >= tr.from && e.time.time < tr.to));
+  return { tr, finding, ...selectEvents(state.events, state.query, tr, finding) };
+}
+function renderEvents() {
+  const { q, tr, finding, scoped, rows } = eventSelection();
   $('queryHint').innerHTML = (q.unknownFields.length ? `Unknown field${q.unknownFields.length > 1 ? 's' : ''}: ${esc(q.unknownFields.join(', '))} (matched as text). ` : '')
     + (tr ? `<span class="chip">Time ${new Date(tr.from).toISOString().slice(11, 19)}–${new Date(tr.to).toISOString().slice(11, 19)} <button class="link" id="clearTime" aria-label="Clear time filter">✕</button></span>` : '')
     + (finding ? `<span class="chip" title="${esc(finding.title)}">Finding evidence · ${scoped.length.toLocaleString()} lines <button class="link" id="clearFindingEvidence" aria-label="Clear finding evidence filter">✕</button></span>` : '');
   if (finding) $('clearFindingEvidence').onclick = () => { state.evidenceFinding = null; state.eventPage = 0; renderEvents(); resetTableScroll(); $('tab-events').focus({ preventScroll: true }); };
   if (tr) $('clearTime').onclick = () => { state.timeRange = null; state.eventPage = 0; renderEvents(); $('query').focus(); };
   const flagged = new Map(); for (const f of state.findings) for (const e of f.evidence) if (!flagged.has(e.n) || flagged.get(e.n).severity < f.severity) flagged.set(e.n, f);
-  const rows = scoped.filter(match);
   const page = pageEvents(rows, state.eventPage);
   state.eventPage = page.index;
   $('eventPager').hidden = page.count < 2;
@@ -801,12 +802,45 @@ const redactor = () => makeRedactor([...state.events, ...(state.baselineParsed?.
 const indicators = (includeBenign = false) => extractIndicators(state.findings, state.verdicts, includeBenign);
 const iocText = ioc => Object.entries(ioc).filter(([, v]) => v.length).map(([k, v]) => `# ${k}\n${v.join('\n')}`).join('\n\n') + '\n';
 
-$('exportBtn').onclick = () => { $('exportNote').textContent = `${state.findings.filter(f => state.verdicts[f.id] === 'benign').length} finding(s) are marked benign.`; $('exportDlg').showModal(); };
+let filteredExport = null;
+$('exportBtn').onclick = () => {
+  // Finish any pending input debounce before capturing the visible selection.
+  const inEvents = !$('view-events').hidden;
+  if (inEvents && state.query !== $('query').value) {
+    clearTimeout(qTimer); state.query = $('query').value; state.eventPage = 0; renderEvents(); resetTableScroll();
+  }
+  const { tr, finding, rows } = inEvents ? eventSelection() : { rows: [] };
+  const available = inEvents && !!(state.query.trim() || tr || finding) && rows.length > 0;
+  const option = $('exportMatchesOption');
+  option.hidden = !available; $('exportMatches').disabled = !available;
+  $('exportMatchesCount').textContent = rows.length.toLocaleString();
+  if (!available && $('exportMatches').checked) $('exportForm').querySelector('[value="md"]').checked = true;
+  // Snapshot the selected rows and their findings at dialog open; a desktop rescan
+  // must not silently change the set of lines being exported.
+  filteredExport = available ? {
+    c: { events: rows, findings: state.findings, verdicts: { ...state.verdicts } }, name: slug(),
+    events: [...state.events, ...(state.baselineParsed?.events || [])],
+    lines: [...state.lines, ...(state.baselineParsed?.lines || [])]
+  } : null;
+  $('exportNote').textContent = `${state.findings.filter(f => state.verdicts[f.id] === 'benign').length} finding(s) are marked benign.`;
+  $('exportDlg').returnValue = '';
+  $('exportDlg').showModal();
+};
 $('exportDlg').addEventListener('close', () => {
+  const filtered = filteredExport; filteredExport = null;
   if ($('exportDlg').returnValue !== 'go') return;
   if (state.triage) state.triage.saved = true; queueMicrotask(renderTriage);
   const fd = new FormData($('exportForm')); const fmt = fd.get('fmt'), redact = fd.has('redact'), keepBenign = fd.has('benign');
-  const fn = redact ? redactor() : s => s; const sfx = redact ? '-redacted' : '';
+  const sfx = redact ? '-redacted' : '';
+  if (fmt === 'matches') {
+    if (!filtered) return; // Never substitute the complete case for an unavailable selection.
+    const { c, name, events, lines } = filtered;
+    const fn = redact ? makeRedactor(events, lines) : s => s;
+    if (!keepBenign) c.findings = c.findings.filter(f => c.verdicts[f.id] !== 'benign');
+    download(`${name}${sfx}-matches.csv`, toCSV(c, fn), 'text/csv');
+    return;
+  }
+  const fn = redact ? redactor() : s => s;
   const c = caseData(); if (!keepBenign) c.findings = c.findings.filter(f => c.verdicts[f.id] !== 'benign');
   if (fmt === 'md') download(`${slug()}${sfx}.md`, fn(toMarkdown(c)), 'text/markdown');
   else if (fmt === 'json') download(`${slug()}${sfx}.json`, JSON.stringify(redactDeep(JSON.parse(toJSON(c)), fn), null, 2), 'application/json');

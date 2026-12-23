@@ -19,8 +19,8 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90' fill='%23c9ef89'>✳</text></svg>">
 <script>try{const t=localStorage.getItem("signal.theme")||(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");document.documentElement.dataset.theme=t}catch{}</script>
-<link rel="stylesheet" href="css/app.css?v=47">
-<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=47", "./js/collect.js": "./js/collect.js?v=47", "./js/commands.js": "./js/commands.js?v=47", "./js/desktop.js": "./js/desktop.js?v=47", "./js/evidence.js": "./js/evidence.js?v=47", "./js/hunts.js": "./js/hunts.js?v=47", "./js/lab.js": "./js/lab.js?v=47", "./js/narrative.js": "./js/narrative.js?v=47", "./js/navigator.js": "./js/navigator.js?v=47", "./js/parse.js": "./js/parse.js?v=47", "./js/plain.js": "./js/plain.js?v=47", "./js/practice.js": "./js/practice.js?v=47", "./js/query.js": "./js/query.js?v=47", "./js/replay.js": "./js/replay.js?v=47", "./js/report.js": "./js/report.js?v=47", "./js/route.js": "./js/route.js?v=47", "./js/rules.js": "./js/rules.js?v=47", "./js/samples.js": "./js/samples.js?v=47", "./js/sigma.js": "./js/sigma.js?v=47"}}</script>
+<link rel="stylesheet" href="css/app.css?v=48">
+<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=48", "./js/collect.js": "./js/collect.js?v=48", "./js/commands.js": "./js/commands.js?v=48", "./js/desktop.js": "./js/desktop.js?v=48", "./js/evidence.js": "./js/evidence.js?v=48", "./js/hunts.js": "./js/hunts.js?v=48", "./js/lab.js": "./js/lab.js?v=48", "./js/narrative.js": "./js/narrative.js?v=48", "./js/navigator.js": "./js/navigator.js?v=48", "./js/parse.js": "./js/parse.js?v=48", "./js/plain.js": "./js/plain.js?v=48", "./js/practice.js": "./js/practice.js?v=48", "./js/query.js": "./js/query.js?v=48", "./js/replay.js": "./js/replay.js?v=48", "./js/report.js": "./js/report.js?v=48", "./js/route.js": "./js/route.js?v=48", "./js/rules.js": "./js/rules.js?v=48", "./js/samples.js": "./js/samples.js?v=48", "./js/sigma.js": "./js/sigma.js?v=48"}}</script>
 </head>
 <body class="simple">
 <a class="skip" href="#main">Skip to content</a>
@@ -232,6 +232,7 @@
       <label class="check"><input type="radio" name="fmt" value="print"> Printable report: opens your browser's print dialog, where you can save a PDF</label>
       <label class="check"><input type="radio" name="fmt" value="json"> JSON case file: re-open later in Signal or feed other tools</label>
       <label class="check"><input type="radio" name="fmt" value="csv"> Event timeline (.csv): every event, the findings it supports, and your verdicts, for Excel or a SIEM</label>
+      <label class="check" id="exportMatchesOption" hidden><input type="radio" name="fmt" value="matches" id="exportMatches" disabled> <span>Matching events (.csv): <span id="exportMatchesCount"></span> lines across all pages</span></label>
       <label class="check"><input type="radio" name="fmt" value="nav"> ATT&amp;CK Navigator layer (.json): your findings on MITRE's free map of attack techniques</label>
       <label class="check"><input type="radio" name="fmt" value="ioc"> Indicator list (.txt): addresses, URLs, files, accounts</label>
     </fieldset>

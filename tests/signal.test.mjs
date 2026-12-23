@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, customRule, DEFAULTS } from '../js/rules.js';
-import { compile, pageEvents, pageForLine, filterEvidenceEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding } from '../js/query.js';
+import { compile, pageEvents, pageForLine, filterEvidenceEvents, selectEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding } from '../js/query.js';
 import { makeRedactor, extractIndicators } from '../js/evidence.js';
 import { toMarkdown, toJSON, findingEvidenceText } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
@@ -349,6 +349,28 @@ test('CSV timeline: one row per event, findings attached, formulas defused, reda
   assert.ok(rows.some(x => x.includes('confirmed') && x.includes('critical')));
   const red = makeRedactor(r.events, r.lines);
   assert.doesNotMatch(toCSV(c, red), /203\.0\.113\.42|\bdeploy\b/);
+});
+
+test('Filtered CSV selects every matching evidence line across pages, not the whole case', () => {
+  const start = Date.UTC(2026, 11, 23, 7);
+  const events = Array.from({ length: 305 }, (_, i) => ({
+    n: i + 1, raw: i === 303 ? 'unrelated' : '=private event', user: i === 302 ? 'other' : 'deploy', src: '203.0.113.42',
+    time: { clock: i === 301 ? 'local' : 'abs', time: start + i * 1000 }, type: 'Failed login'
+  }));
+  const finding = { id: 'f', title: 'Evidence', severity: 3, rule: { attack: { id: 'T1110' } }, evidence: events.slice(1) };
+  const scope = selectEvents(events, 'user:=deploy "private event"', { clock: 'abs', from: start + 1000, to: start + 304000 }, finding);
+  assert.equal(scope.scoped.length, 304);
+  assert.equal(scope.rows.length, 300);
+  assert.equal(pageEvents(scope.rows).rows.length, 250);
+  assert.deepEqual(scope.rows.map(e => e.n), Array.from({ length: 300 }, (_, i) => i + 2));
+  const c = { events: scope.rows, findings: [finding], verdicts: { f: 'confirmed' } };
+  const csv = toCSV(c);
+  assert.equal(csv.trim().split('\r\n').length, 301);
+  assert.match(csv, /confirmed/);
+  assert.match(csv, /'=private event/);
+  assert.doesNotMatch(csv, /(^|\r\n)(1|302|303|304|305),/);
+  assert.doesNotMatch(toCSV(c, makeRedactor(events, [])), /203\.0\.113\.42|\bdeploy\b/);
+  assert.deepEqual(selectEvents(events, 'user:=none').rows, []);
 });
 
 test('CSV keeps UTC, unzoned, yearless and unknown times in separate clock groups', () => {
