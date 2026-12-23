@@ -21,7 +21,7 @@ A website isn't allowed to open the logs on your computer, so I made a desktop v
 - **Nothing leaves your computer.** The page is blocked from contacting the internet. Logs are only kept if you press Save case.
 - **It can keep checking.** Turn on "Check every 10 minutes" and it tells you when something new shows up. This stops when you press Stop or close it.
 
-Some logs are locked to administrators. On Windows, right-click `Start-Signal.bat` and pick **Run as administrator**. On Linux, your account may need to be in the `adm` or `systemd-journal` group. If Signal can't read a log, it says so.
+Some logs are locked to administrators. On Windows, right-click `Start-Signal.bat` and pick **Run as administrator**. On Linux, your account may need to be in the `adm` or `systemd-journal` group. If Signal can't read a log, it says so, including when it can read only part of a log. The day choice applies to system log tools; plain log files use the newest saved lines and can contain older entries.
 
 ## How to use it
 
