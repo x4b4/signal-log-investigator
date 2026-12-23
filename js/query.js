@@ -112,6 +112,11 @@ export function adjacentLogLines(lines, n) {
   };
 }
 
+// The combined scope uses the original evidence references from all findings.
+export function allFindingEvidence(findings) {
+  return { title: 'All finding evidence', evidence: findings.flatMap(f => f.evidence) };
+}
+
 // A finding is an exact set of physical log line numbers, never a substring
 // query. Keep original event order, and never pull unrelated rows into proof.
 export function filterEvidenceEvents(events, finding) {

@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, customRule, DEFAULTS } from '../js/rules.js';
-import { compile, pageEvents, pageForLine, filterEvidenceEvents, selectEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding, entityTimeline, exactEntityQuery, entityStats, adjacentLogLines, eventFieldFilter } from '../js/query.js';
+import { compile, pageEvents, pageForLine, filterEvidenceEvents, selectEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding, entityTimeline, exactEntityQuery, entityStats, adjacentLogLines, eventFieldFilter, allFindingEvidence } from '../js/query.js';
 import { makeRedactor, extractIndicators } from '../js/evidence.js';
 import { toMarkdown, toJSON, findingEvidenceText } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
@@ -1188,4 +1188,18 @@ test('event inspector pivots only from exact normalized entity fields', () => {
   const query = compile(exactEntityQuery(field, value.join(':')));
   assert.equal(query(event), true);
   assert.equal(query({ ...event, user: event.user + '2' }), false);
+});
+
+test('combined finding evidence filters exact physical lines without duplicates', () => {
+  const events = [
+    { n: 1, user: 'alice', raw: 'one' },
+    { n: 2, user: 'bob', raw: 'two' },
+    { n: 8, user: 'alice', raw: 'eight' },
+    { n: 11, user: 'alice', raw: 'eleven' },
+  ];
+  const f = allFindingEvidence([{ evidence: [events[2], events[0], events[2]] }, { evidence: [events[1], events[0]] }]);
+  const selection = selectEvents(events, 'user:=alice', null, f);
+  assert.deepEqual(selection.scoped.map(e => e.n), [1, 2, 8]);
+  assert.deepEqual(selection.rows.map(e => e.n), [1, 8]);
+  assert.deepEqual(selectEvents(events, '', null, allFindingEvidence([])).rows, []);
 });
