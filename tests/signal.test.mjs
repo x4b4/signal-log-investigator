@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, customRule, DEFAULTS } from '../js/rules.js';
-import { compile, pageEvents, pageForLine, filterEvidenceEvents, selectEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding, entityTimeline, exactEntityQuery, entityStats, adjacentLogLines } from '../js/query.js';
+import { compile, pageEvents, pageForLine, filterEvidenceEvents, selectEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding, entityTimeline, exactEntityQuery, entityStats, adjacentLogLines, eventFieldFilter } from '../js/query.js';
 import { makeRedactor, extractIndicators } from '../js/evidence.js';
 import { toMarkdown, toJSON, findingEvidenceText } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
@@ -1141,4 +1141,20 @@ test('stolen passwords case: the cracked service account joins the story', () =>
 test('redaction hides service account names from ticket events', () => {
   const p = parseLogs(SCENARIOS.find(s => s.id === 'tickets').text), out = makeRedactor(p.events, p.lines)(SCENARIOS.find(s => s.id === 'tickets').text);
   assert.doesNotMatch(out, /svc-(sql|backup|print|web|scan)|FILE-01|EXAMPLE\.LOCAL/);
+});
+
+test('event inspector pivots only from exact normalized entity fields', () => {
+  const event = { src: '2001:db8::1', user: 'Domain\\A "B" <x>', host: 'host:1' };
+  assert.equal(eventFieldFilter(event, 'source', event.src), 'src:' + event.src);
+  assert.equal(eventFieldFilter(event, 'account', event.user), 'user:' + event.user);
+  assert.equal(eventFieldFilter(event, 'host', event.host), 'host:' + event.host);
+  assert.equal(eventFieldFilter(event, 'source', '2001:db8::10'), null);
+  assert.equal(eventFieldFilter(event, 'constructor', 'x'), null);
+  assert.equal(eventFieldFilter(event, 'command', event.src), null);
+  assert.equal(eventFieldFilter({user: ''}, 'account', ''), null);
+  const ref = eventFieldFilter(event, 'account', event.user);
+  const [field, ...value] = ref.split(':');
+  const query = compile(exactEntityQuery(field, value.join(':')));
+  assert.equal(query(event), true);
+  assert.equal(query({ ...event, user: event.user + '2' }), false);
 });

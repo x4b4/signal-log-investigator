@@ -36,6 +36,12 @@ export function exactEntityQuery(field, value) {
   return field + ':="' + String(value).replaceAll('\\', '\\\\').replaceAll('"', '\\"') + '"';
 }
 
+// Only normalized source, account and host values are investigation pivots.
+export function eventFieldFilter(event, field, value) {
+  const kind = field === 'source' ? 'src' : field === 'account' ? 'user' : field === 'host' ? 'host' : null;
+  return kind && typeof value === 'string' && value && event[kind] === value ? kind + ':' + value : null;
+}
+
 // Rank sources, accounts and hosts from observed events and finding evidence.
 export function entityStats(events, findings) {
   const entities = new Map();
