@@ -241,6 +241,8 @@ const parsers = [
       const id = Number(pick(f, 'eventid', 'eventcode'));
       let user = pick(f, 'targetusername', 'account_name', 'accountname', 'user', 'subjectusername');
       let domain; if (id === 4769) [user, domain] = (user || '').split('@'); // written as name@DOMAIN, unlike other events
+      // Here AccountName is who the service runs as, not who installed it. Event 7045 doesn't say who did.
+      if (id === 4697 || id === 7045) user = id === 4697 ? pick(f, 'subjectusername')?.replace(/^.*\$$/, '') || undefined : undefined;
       const src = pick(f, 'ipaddress', 'source_network_address', 'sourcenetworkaddress', 'src')?.replace(/^::ffff:(?=\d+\.)/i, '');
       const map = {
         4624: ['Successful login', 'auth', 'success'], 4625: ['Failed login', 'auth', 'failure'],
@@ -248,7 +250,7 @@ const parsers = [
         4728: ['Added to privileged group', 'account', null], 4732: ['Added to privileged group', 'account', null],
         4634: ['Session closed', 'auth', null], 4647: ['Session closed', 'auth', null],
         4740: ['Account locked out', 'auth', 'failure'], 1102: ['Audit log cleared', 'defense', null], 4688: ['Process created', 'process', null],
-        4769: ['Service ticket requested', 'auth', null]
+        4769: ['Service ticket requested', 'auth', null], 4697: ['Service installed', 'system', null], 7045: ['Service installed', 'system', null]
       }[id];
       const other = { user, fields: { eventId: id } };
       if (!map) return { ...other, type: 'Other Windows event', category: 'system', outcome: null };
@@ -256,6 +258,7 @@ const parsers = [
       if ((id === 4624 || id === 4672 || id === 4634) && (/^(SYSTEM|LOCAL SERVICE|NETWORK SERVICE|(DWM|UMFD)-\d+)$/i.test(user || '') || /\$$/.test(user || '') || /^[05]$/.test(pick(f, 'logontype') || '')))
         return { ...other, type: 'Windows background activity', category: 'system', outcome: null, fields: { eventId: id, logonType: pick(f, 'logontype') } };
       return { type: map[0], category: map[1], outcome: map[2], src: src && !/^(::1|127\.0\.0\.1|-)$/.test(src) ? src : undefined, user, fields: { eventId: id, logonType: pick(f, 'logontype'), process: pick(f, 'newprocessname', 'processname'), command: pick(f, 'commandline'), group: pick(f, 'groupname', 'targetgroup'),
+        ...((id === 4697 || id === 7045) && { service: pick(f, 'servicename'), command: pick(f, 'servicefilename', 'imagepath') }),
         ...(id === 4769 && { service: pick(f, 'servicename'), domain, encryption: pick(f, 'ticketencryptiontype'), status: pick(f, 'status') }) } };
     }
   },

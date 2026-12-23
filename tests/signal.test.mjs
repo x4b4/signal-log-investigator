@@ -1423,3 +1423,34 @@ test('line jump resolves physical lines including unread, not blank line or row 
     assert.equal(resolveLogLine(lines, invalid), null, invalid);
   }
 });
+
+test('Windows services: odd ones are flagged, installed programs are not', () => {
+  const at = '2026-12-21T12:00:00+00:00 PC-1 EventID=';
+  const service = (path, name = 'Helper') => analyze(`${at}7045 ServiceName=${name} ImagePath="${path}" AccountName=LocalSystem`);
+  const hit = r => r.findings.some(f => f.rule.id === 'win-service');
+  for (const p of ['C:\\Users\\Public\\a.exe', '%COMSPEC% /c echo x', 'C:\\Windows\\System32\\cmd.exe /c start a', 'powershell -File C:\\x.ps1', '\\\\127.0.0.1\\ADMIN$\\a.exe', 'C:\\ProgramData\\a.exe', '%TEMP%\\a.exe', '%SystemRoot%\\PSEXESVC.exe'])
+    assert.ok(hit(service(p)), p);
+  for (const p of ['C:\\Program Files\\Users\\a.exe', "'C:\\Program Files (x86)\\App\\a.exe' --service", 'C:\\Windows\\System32\\svchost.exe -k netsvcs', 'C:\\ProgramData\\Microsoft\\Windows Defender\\Platform\\MsMpEng.exe', '\\SystemRoot\\System32\\drivers\\a.sys', '%SystemRoot%\\System32\\spoolsv.exe', ''])
+    assert.ok(!hit(service(p)), p);
+  const r = service('C:\\Users\\Public\\a.exe'); assert.equal(r.events[0].user, undefined, 'the service account did not install it'); assert.equal(r.findings[0].key, 'PC-1');
+  assert.equal(analyze(`${at}4697 SubjectUserName=PC-1$ ServiceName=a ServiceFileName="C:\\Temp\\a.exe"`).findings[0].key, 'PC-1');
+  for (const c of ['sc create x binPath= C:\\Users\\Public\\a.exe start= auto', 'sc.exe \\\\FS01 create x binpath= C:\\Temp\\a.exe', 'powershell New-Service -Name x -BinaryPathName C:\\Temp\\a.exe']) assert.ok(hit(analyze(proc(c))), c);
+  for (const c of ['sc query x', 'sc create x binPath= C:\\Apps\\a.exe', 'sc delete x']) assert.ok(!hit(analyze(proc(c))), c);
+  const xml = prepare(winEvent(7045, 5, { ServiceName: 'x', ImagePath: '"C:\\Users\\Public\\a.exe" -s', StartType: 'auto start', AccountName: 'LocalSystem' }));
+  assert.ok(hit(analyze(xml.text)));
+});
+test('startup programs: adding one is flagged, reading or removing one is not', () => {
+  const hit = c => analyze(proc(c)).findings.some(f => f.rule.id === 'startup-entry'), run = 'Software\\Microsoft\\Windows\\CurrentVersion\\Run';
+  for (const c of [`reg add HKCU\\${run} /v a /d b.exe`, `reg.exe add 'HKLM\\${run}Once' /v a /d b.exe`, `powershell Set-ItemProperty -Path HKCU:\\${run} -Name a -Value b.exe`, 'cmd /c copy a.lnk C:\\Users\\p\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup']) assert.ok(hit(c), c);
+  for (const c of [`reg query HKCU\\${run}`, `reg delete HKCU\\${run} /v a`, 'reg add HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\RunMRU /v a', `reg add HKCU\\${run}MRU /v a`]) assert.ok(!hit(c), c);
+});
+test('restart case: one break-in, both ways back in are named, and the printer service is left alone', () => {
+  const c = caseOf('restart'), s = c.storylines[0], plan = responsePlan(s);
+  assert.equal(c.storylines.length, 1); assert.equal(shortAnswer(c).level, 'high');
+  assert.ok(!c.findings.some(f => f.key === 'it.admin'));
+  assert.deepEqual(pathOf(example('restart')), [['198.51.100.61'], ['scanner'], ['DESK-04']]);
+  assert.match(narrate(s).map(p => p.text).join('\n'), /service named WinUpdateHelper on DESK-04[^]*start at sign-in, named PhotoSync/);
+  assert.ok(plan.some(p => p.commands.some(x => x.text === 'Stop-Service -Name WinUpdateHelper\nsc.exe delete WinUpdateHelper')));
+  assert.ok(plan.some(p => /Remove PhotoSync from the startup list/.test(p.text)));
+  assert.deepEqual(commandsFor('service', 'a;reboot', [{ parser: 'windows', fields: {} }]), []);
+});

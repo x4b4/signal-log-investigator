@@ -8,7 +8,7 @@ const entity = s => s.replace(/&(lt|gt|quot|apos|amp|#\d+|#x[0-9a-f]+);/gi, (m, 
 });
 // Log text can be written by an attacker, so a value can never close its own quotes and add a field.
 const clean = s => entity(s).replace(/"/g, "'").replace(/\s+/g, ' ').trim();
-const KEEP = ['TargetUserName', 'SubjectUserName', 'IpAddress', 'LogonType', 'NewProcessName', 'CommandLine', 'WorkstationName', 'Status', 'SubStatus', 'ServiceName', 'TicketEncryptionType'];
+const KEEP = ['TargetUserName', 'SubjectUserName', 'IpAddress', 'LogonType', 'NewProcessName', 'CommandLine', 'WorkstationName', 'Status', 'SubStatus', 'ServiceName', 'TicketEncryptionType', 'ServiceFileName', 'ImagePath'];
 
 /** One Windows <Event> block as one line, or null when it has no ID or time. */
 function eventLine(xml) {
@@ -98,9 +98,9 @@ export function decodeFile(buffer) {
 export const SYSTEMS = [
   { id: 'windows', name: 'Windows', steps: [
     ['Open PowerShell as an administrator', 'Right-click the Start button and pick Terminal (Admin) or PowerShell (Admin).'],
-    ['Paste this and press Enter', 'It copies the last 7 days of logins and account changes into a file. It only reads. It doesn\'t change anything.'],
+    ['Paste this and press Enter', 'It copies the last 7 days of logins, account changes and new services into a file. It only reads. It doesn\'t change anything.'],
     ['Add the file here', 'Look for signal-logs.xml in your Downloads folder.']],
-    command: `Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4624,4625,4672,4688,4720,4728,4732,4740,1102; StartTime=(Get-Date).AddDays(-7)} -MaxEvents 5000 | ForEach-Object { $_.ToXml() } | Set-Content "$HOME\\Downloads\\signal-logs.xml" -Encoding UTF8`,
+    command: `Get-WinEvent -FilterHashtable @{LogName='Security','System'; Id=4624,4625,4672,4688,4697,4720,4728,4732,4740,1102,7045; StartTime=(Get-Date).AddDays(-7)} -MaxEvents 5000 | ForEach-Object { $_.ToXml() } | Set-Content "$HOME\\Downloads\\signal-logs.xml" -Encoding UTF8`,
     note: 'You can also use Event Viewer: open Windows Logs, then Security, choose Save All Events As and pick XML. Some Windows computers don\'t record failed logins, so finding none doesn\'t prove there weren\'t any.' },
   { id: 'mac', name: 'Mac', steps: [
     ['Open Terminal', 'Press Command and Space, type Terminal and press Return.'],
