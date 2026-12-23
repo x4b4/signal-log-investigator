@@ -54,6 +54,8 @@ export const MEANING = {
   'defender-off': ['Someone turned off part of the antivirus, or told it to skip something.', 'Attackers do this so their programs aren\'t caught.'],
   'hidden-powershell': ['PowerShell, a built-in Windows tool, ran a command that was disguised or came straight from the internet.', 'Attackers disguise commands so people don\'t notice them. Some management software does it too.'],
   'new-task': ['A program was scheduled to run by itself on a Windows computer.', 'It\'s normal for updaters. Attackers use it so their program comes back after a restart.'],
+  'win-service': ['A program was set up as a Windows service, which runs in the background with full control.', 'It starts again after every restart. This one is not where normal programs live, or runs commands instead.'],
+  'startup-entry': ['A program was set to open each time someone signs in to Windows.', 'Plenty of normal programs do this. Attackers use it so theirs comes back too.'],
   'credential-dump': ['Someone copied the passwords Windows keeps stored.', 'With that copy, an attacker can sign in as other people. If it came from a domain controller, that means everyone.'],
   kerberoast: ['One account asked for sign-in tickets to several service accounts, the accounts programs use to sign in.', 'Attackers take the tickets away and guess the passwords from them, where nobody sees the failures.'],
   'mail-forward': ['Email from this account is being sent on to an address outside the company.', 'Attackers do this to keep reading someone\'s email, even after the password is changed.'],
@@ -97,6 +99,7 @@ export function describeEvent(e) {
     case 'Scheduled task ran': return `A scheduled task ran${on} as ${who}: ${f.command || 'not recorded'}`;
     case 'Timed jobs changed': return `The timed jobs for ${who} were ${f.message === 'DELETE' ? 'deleted' : 'changed'}${on}.`;
     case 'Process created': return `${who} started a program${on}: ${f.command || f.exe || 'not recorded'}`;
+    case 'Service installed': return `${e.user ? `${who} installed` : 'Someone installed'} the service ${f.service ? `"${f.service}"` : '(no name)'}${on}. It runs: ${f.command || 'not recorded'}`;
     case 'Service ticket requested': return `${who} asked${e.host ? ` ${e.host}` : ''} for a ticket to use ${f.service ? `"${f.service}"` : 'a service'}${from}.`;
     case 'Sign-in prompt sent': return `${who} was asked to approve a sign-in${from}.`;
     case 'Sign-in prompt refused': return `${who} refused to approve a sign-in${from}.`;
@@ -122,7 +125,7 @@ export function describeEvent(e) {
 }
 
 // Findings that mean someone was already inside, not only trying.
-const INSIDE = new Set(['success-after-fail', 'mfa-worn-down', 'web-shell', 'c2-port', 'mfa-registered', 'risky-sudo', 'account-change', 'cron-job', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared', 'recovery-off', 'defender-off', 'hidden-powershell', 'credential-dump', 'kerberoast', 'mail-forward', 'mail-hide']);
+const INSIDE = new Set(['success-after-fail', 'mfa-worn-down', 'web-shell', 'c2-port', 'mfa-registered', 'risky-sudo', 'account-change', 'cron-job', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared', 'recovery-off', 'defender-off', 'hidden-powershell', 'win-service', 'credential-dump', 'kerberoast', 'mail-forward', 'mail-hide']);
 const n = (c, one, many = one + 's') => `${c.toLocaleString('en-US')} ${c === 1 ? one : many}`;
 
 /**
@@ -177,6 +180,7 @@ export const GLOSSARY = [
   ['MFA fatigue', 'Sending sign-in prompts over and over until the owner approves one.'],
   ['Ransomware', 'A program that locks your files and asks for money to unlock them.'],
   ['Domain controller', 'The Windows server that checks everyone\'s password on a company network.'],
+  ['Windows service', 'A program Windows runs in the background and starts by itself.'],
   ['MITRE ATT&CK', 'A public list of the methods attackers use. Codes like T1110 link to the page for that method.'],
   ['Baseline', 'Logs from a normal day, used to spot what\'s different.'],
   ['SIEM', 'The big systems companies use to collect and search logs from everything they run.']

@@ -453,5 +453,28 @@ export const SCENARIOS = [
     "why": "Deleting the program doesn't touch the job, so it's back within 15 minutes."
    }
   ]
+ },
+ {
+  "id": "restart",
+  "title": "Back after every restart",
+  "level": "Beginner",
+  "blurb": "Someone closes a strange program and restarts the office PC, but it opens again. Find out what starts it.",
+  "text": "2026-12-18T07:55:02+00:00 DESK-04 EventID=4624 LogonType=2 TargetUserName=m.lind IpAddress=10.0.7.14\n2026-12-18T07:55:40+00:00 DESK-04 EventID=4688 SubjectUserName=m.lind NewProcessName=\"C:\\Program Files\\Microsoft Office\\OUTLOOK.EXE\" CommandLine=OUTLOOK.EXE\n2026-12-18T08:20:11+00:00 DESK-02 EventID=4624 LogonType=2 TargetUserName=it.admin IpAddress=10.0.7.12\n2026-12-18T08:22:30+00:00 DESK-02 EventID=4697 SubjectUserName=it.admin ServiceName=PrintShare ServiceFileName=\"C:\\Program Files\\PrintShare\\printshare.exe\"\n2026-12-18T11:30:05+00:00 DESK-04 EventID=4625 LogonType=10 TargetUserName=admin IpAddress=198.51.100.61\n2026-12-18T11:30:14+00:00 DESK-04 EventID=4625 LogonType=10 TargetUserName=reception IpAddress=198.51.100.61\n2026-12-18T11:30:22+00:00 DESK-04 EventID=4625 LogonType=10 TargetUserName=scanner IpAddress=198.51.100.61\n2026-12-18T11:30:31+00:00 DESK-04 EventID=4625 LogonType=10 TargetUserName=scanner IpAddress=198.51.100.61\n2026-12-18T11:30:40+00:00 DESK-04 EventID=4625 LogonType=10 TargetUserName=scanner IpAddress=198.51.100.61\n2026-12-18T11:30:49+00:00 DESK-04 EventID=4625 LogonType=10 TargetUserName=scanner IpAddress=198.51.100.61\n2026-12-18T11:31:02+00:00 DESK-04 EventID=4624 LogonType=10 TargetUserName=scanner IpAddress=198.51.100.61\n2026-12-18T11:32:10+00:00 DESK-04 EventID=4688 SubjectUserName=scanner NewProcessName=\"C:\\Windows\\System32\\whoami.exe\" CommandLine=whoami\n2026-12-18T11:33:25+00:00 DESK-04 EventID=4688 SubjectUserName=scanner NewProcessName=\"C:\\Windows\\System32\\sc.exe\" CommandLine=\"sc create WinUpdateHelper binPath= C:\\Users\\Public\\wuhelp.exe start= auto\"\n2026-12-18T11:33:25+00:00 DESK-04 EventID=4697 SubjectUserName=scanner ServiceName=WinUpdateHelper ServiceFileName=\"C:\\Users\\Public\\wuhelp.exe\"\n2026-12-18T11:33:40+00:00 DESK-04 EventID=4688 SubjectUserName=DESK-04$ NewProcessName=\"C:\\Users\\Public\\wuhelp.exe\" CommandLine=\"C:\\Users\\Public\\wuhelp.exe\"\n2026-12-18T11:34:50+00:00 DESK-04 EventID=4688 SubjectUserName=scanner NewProcessName=\"C:\\Windows\\System32\\reg.exe\" CommandLine=\"reg add HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Run /v PhotoSync /d C:\\Users\\Public\\wuhelp.exe\"\n2026-12-18T11:36:00+00:00 DESK-04 EventID=4634 TargetUserName=scanner\n2026-12-18T13:10:20+00:00 DESK-04 EventID=4688 SubjectUserName=m.lind NewProcessName=\"C:\\Windows\\System32\\taskkill.exe\" CommandLine=\"taskkill /f /im wuhelp.exe\"\n2026-12-18T13:12:00+00:00 DESK-04 EventID=4688 SubjectUserName=m.lind NewProcessName=\"C:\\Windows\\System32\\shutdown.exe\" CommandLine=\"shutdown /r /t 0\"\n2026-12-18T13:14:08+00:00 DESK-04 EventID=4688 SubjectUserName=DESK-04$ NewProcessName=\"C:\\Users\\Public\\wuhelp.exe\" CommandLine=\"C:\\Users\\Public\\wuhelp.exe\"\n2026-12-18T13:15:30+00:00 DESK-04 EventID=4624 LogonType=2 TargetUserName=m.lind IpAddress=10.0.7.14\n2026-12-18T13:15:41+00:00 DESK-04 EventID=4688 SubjectUserName=m.lind NewProcessName=\"C:\\Users\\Public\\wuhelp.exe\" CommandLine=\"C:\\Users\\Public\\wuhelp.exe\"\n2026-12-18T13:17:02+00:00 DESK-04 EventID=4688 SubjectUserName=m.lind NewProcessName=\"C:\\Program Files\\Microsoft Office\\EXCEL.EXE\" CommandLine=\"EXCEL.EXE schedule.xlsx\"",
+  "questions": [
+   {
+    "q": "Which account did they guess the password for?",
+    "a": "scanner"
+   },
+   {
+    "q": "What is the name of the service that starts the program?",
+    "a": "WinUpdateHelper",
+    "why": "It sounds like Windows, but its file is in a public folder."
+   },
+   {
+    "q": "They added a second way in case the first is found. What did they name it?",
+    "a": "PhotoSync",
+    "why": "Remove both, or the program comes back."
+   }
+  ]
  }
 ];

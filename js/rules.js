@@ -37,6 +37,22 @@ const CRADLE = /\b(?:powershell|pwsh)(?:\.exe)?\b(?=.*(?:\bIEX\b|Invoke-Expressi
 const RECOVERY = /\bvssadmin(?:\.exe)?\s+delete\s+shadows|\bwmic(?:\.exe)?\s+shadowcopy\s.*\bdelete|\bwbadmin(?:\.exe)?\s+delete\s|\bbcdedit(?:\.exe)?\s.*\brecoveryenabled\s+(?:no|off|0)\b|Win32_ShadowCopy\b.*(?:\.Delete\(|Remove-)/i;
 const DEFENDER = /\b(?:Set|Add)-MpPreference\s.*-(?:Disable\w+\s+(?:\$?true|1)\b|Exclusion\w+\s)|\b(?:sc|net)(?:\.exe)?\s+(?:stop|delete)\s+"?WinDefend\b|\bsc(?:\.exe)?\s+config\s+"?WinDefend\b.*\bdisabled|\bDisableAntiSpyware\b.*\s1\b/i;
 const NEW_TASK = /\bschtasks(?:\.exe)?\s.*\/create\b|\b(?:Register|New)-ScheduledTask\s/i;
+// Programs that Windows starts by itself. Installers add these too, so a service only counts when its program is in an odd place or is really a script.
+const BAD_SERVICE = [
+  [/\bPSEXE(?:SVC|C)\b/i, 'is what PsExec leaves when someone runs commands from another computer'],
+  [/%COMSPEC%|\bcmd(?:\.exe)?["']?\s+\/[ckq]\b|\b(?:powershell|pwsh|mshta|wscript|cscript)(?:\.exe)?\b/i, 'runs a command or script instead of a program'],
+  [/^["']?\\\\[\w.-]+\\/, 'runs from a shared folder'],
+  [/^["']?(?:[a-z]:|%SystemDrive%)\\(?:Users|Temp|Windows\\Temp|PerfLogs)\\|^["']?(?:%(?:TEMP|TMP|APPDATA|LOCALAPPDATA|PUBLIC)%)\\|^["']?(?:[a-z]:\\ProgramData|%ProgramData%)\\[^\\]+$/i, 'runs from a folder programs aren\'t normally installed in']
+];
+const NEW_SERVICE = /\bsc(?:\.exe)?["']?\s+(?:\\\\\S+\s+)?create\s+["']?([\w.-]+).*?\bbinpath=\s*(.+)/i;
+/** { name, path } of a service this event installs, or null. */
+export function newService(e) {
+  if (e.type === 'Service installed') return { name: e.fields.service, path: e.fields.command || '' };
+  const c = winCommand(e), m = c.match(NEW_SERVICE); if (m) return { name: m[1], path: m[2] };
+  return /\bNew-Service\s/i.test(c) ? { name: c.match(/-Name\s+["']?([\w.-]+)/i)?.[1], path: c.match(/-BinaryPathName\s+(.+)/i)?.[1] || '' } : null;
+}
+const badService = e => { const s = newService(e); return s && BAD_SERVICE.find(([re]) => re.test(s.path) || re.test(s.name || '')); };
+const STARTUP = /(?:\breg(?:\.exe)?["']?\s+add\b|\b(?:Set|New)-ItemProperty\s).*\\CurrentVersion\\Run(?:Once)?(?![\w\\])|\b(?:copy|xcopy|move|Copy-Item|Move-Item)\s.*\\Start Menu\\Programs\\Startup\b/i;
 // Copies of Windows' stored passwords: memory of the sign-in process, the local SAM, or the whole company's (ntds.dit).
 const DUMP = /\bprocdump(?:64)?(?:\.exe)?\b.*\blsass\b|\bcomsvcs(?:\.dll)?\b.*(?:\bMiniDump\b|#\+?0*24\b)|\breg(?:\.exe)?["']?\s+(?:save|export)\s+["']?(?:HKLM|HKEY_LOCAL_MACHINE)\\(?:SAM|SECURITY)\b|\bntdsutil(?:\.exe)?\b.*\bifm\b|HarddiskVolumeShadowCopy\d+\\.*(?:\bntds\.dit\b|\\config\\(?:SAM|SECURITY)\b)|\b(?:sekurlsa|lsadump)::/i;
 /** True when a command copies the password database of the whole company, not one computer. */
@@ -724,6 +740,28 @@ export const RULES = [
     benign: ['Installers and updaters add tasks all the time', 'A script an administrator scheduled'],
     next: ['Check which program the task starts and when'],
     run(evs) { return byWho(evs, NEW_TASK).map(([u, items]) => ({ key: u, title: `Scheduled task created by ${u}`, evidence: items, summary: quoteCmds(items), confidence: 'medium' })); }
+  },
+  {
+    id: 'win-service', name: 'Suspicious Windows service', severity: 3, entity: 'user',
+    attack: { id: 'T1543.003', name: 'Create or Modify System Process: Windows Service', tactic: 'Persistence' },
+    logic: () => 'a new Windows service (event 4697 or 7045, or sc create) runs a script, or a program from a shared folder or one programs aren\'t normally installed in, or belongs to PsExec',
+    benign: ['An administrator using PsExec', 'Hardware tools that load a driver from a temporary folder', 'Remote management software'],
+    next: ['Find the file the service runs', 'Check if the same service is on other computers'],
+    run(evs) {
+      return Object.entries(group(evs.filter(badService), e => e.user || e.host || 'unknown')).map(([u, items]) => {
+        const names = uniq(items.map(e => newService(e).name));
+        return { key: u, title: `Suspicious service installed ${items[0].user ? 'by' : 'on'} ${u}`, evidence: items,
+          summary: `${names.slice(0, 3).map(n => `"${n}"`).join(', ') || 'It'} ${uniq(items.map(e => badService(e)[1])).join(' and ')}.`, confidence: 'medium' };
+      });
+    }
+  },
+  {
+    id: 'startup-entry', name: 'Program set to start at sign-in', severity: 2, entity: 'user',
+    attack: { id: 'T1547.001', name: 'Boot or Logon Autostart Execution: Registry Run Keys / Startup Folder', tactic: 'Persistence' },
+    logic: () => 'a command adds a program to the registry\'s Run list or the Startup folder',
+    benign: ['Installers and chat programs that start with Windows', 'An administrator\'s setup script'],
+    next: ['Check which program it starts and where the file came from'],
+    run(evs) { return byWho(evs, STARTUP).map(([u, items]) => ({ key: u, title: `Startup program added by ${u}`, evidence: items, summary: quoteCmds(items), confidence: 'medium' })); }
   },
   {
     id: 'credential-dump', name: 'Stored passwords copied', severity: 4, entity: 'user',
