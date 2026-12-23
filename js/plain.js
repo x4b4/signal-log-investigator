@@ -33,6 +33,7 @@ export const MEANING = {
   'account-change': ['An account was created, or an account was given more power.', 'Attackers add accounts so they can come back even after the first password is changed.'],
   'ssh-key-added': ['A new key was added to this account, and it opens the account without a password.', 'It\'s normal for a new computer. Attackers add their own so they can come back after the password is changed.'],
   'ssh-key-used': ['Someone logged in with a key soon after it was added, from an address that was new to this account.', 'If nobody knows this address, an attacker is using the key to come back.'],
+  'cron-job': ['This computer keeps running something suspicious by itself, on a timer.', 'Attackers use timed jobs so their program comes back after someone deletes it.'],
   'new-source': ['This account logged in from somewhere it hadn\'t used before in these logs.', 'It could be travel or a new network. It could also be someone else with the password.'],
   'off-hours': ['Admin work happened outside normal working hours.', 'This alone isn\'t proof of anything, but attackers like working when nobody is watching.'],
   'baseline-login': ['This login doesn\'t match anything in your known-good logs.', 'It\'s new for this account, so it\'s worth asking the owner about.'],
@@ -94,6 +95,7 @@ export function describeEvent(e) {
     case 'Audit log cleared': return `The security log was wiped${on}${e.user ? ` by ${who}` : ''}.`;
     case 'Audit rules removed': return `Activity recording was changed${on}: a rule was removed.`;
     case 'Scheduled task ran': return `A scheduled task ran${on} as ${who}: ${f.command || 'not recorded'}`;
+    case 'Timed jobs changed': return `The timed jobs for ${who} were ${f.message === 'DELETE' ? 'deleted' : 'changed'}${on}.`;
     case 'Process created': return `${who} started a program${on}: ${f.command || f.exe || 'not recorded'}`;
     case 'Service ticket requested': return `${who} asked${e.host ? ` ${e.host}` : ''} for a ticket to use ${f.service ? `"${f.service}"` : 'a service'}${from}.`;
     case 'Sign-in prompt sent': return `${who} was asked to approve a sign-in${from}.`;
@@ -120,7 +122,7 @@ export function describeEvent(e) {
 }
 
 // Findings that mean someone was already inside, not only trying.
-const INSIDE = new Set(['success-after-fail', 'mfa-worn-down', 'web-shell', 'c2-port', 'mfa-registered', 'risky-sudo', 'account-change', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared', 'recovery-off', 'defender-off', 'hidden-powershell', 'credential-dump', 'kerberoast', 'mail-forward', 'mail-hide']);
+const INSIDE = new Set(['success-after-fail', 'mfa-worn-down', 'web-shell', 'c2-port', 'mfa-registered', 'risky-sudo', 'account-change', 'cron-job', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared', 'recovery-off', 'defender-off', 'hidden-powershell', 'credential-dump', 'kerberoast', 'mail-forward', 'mail-hide']);
 const n = (c, one, many = one + 's') => `${c.toLocaleString('en-US')} ${c === 1 ? one : many}`;
 
 /**

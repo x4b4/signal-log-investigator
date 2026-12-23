@@ -6,7 +6,7 @@ Everything Signal reads, detects and exports. New here? Start with the [README](
 
 ### Parsers
 
-- **Linux:** OpenSSH, sudo, account changes (useradd, usermod, passwd, cron) and iptables/UFW firewall. Also auditd, raw or enriched: the account comes from the SYSCALL record, EXECVE arguments are decoded from hex, plus logins and audit-rule changes.
+- **Linux:** OpenSSH, sudo, account changes (useradd, usermod, passwd, cron, crontab) and iptables/UFW firewall. Also auditd, raw or enriched: the account comes from the SYSCALL record, EXECVE arguments are decoded from hex, plus logins and audit-rule changes.
 - **Web servers:** Apache and Nginx, Common and Combined formats.
 - **Windows Security events:** 4624, 4625, 4672, 4688, 4720, 4728, 4732, 4740, 4769 and 1102, as XML from Event Viewer or PowerShell, or in key=value form. Windows logging itself in is kept apart from people logging in.
 - **JSON lines:** ECS-style and flat keys.
@@ -40,7 +40,7 @@ Every ATT&CK tactic in the matrix has at least one rule.
 - **Passwords and logins:** password guessing, password spraying, coordinated multi-source attacks, success after failures, new MFA device registration, and logins from a source an account hasn't used before.
 - **Web:** wordlist scanning, exploit patterns (traversal, SQLi, XSS, Log4Shell, command injection), request bursts, web shells (command-style parameters on uploaded scripts), and large transfers to one client (T1041).
 - **Network:** firewall port sweeps, and outbound connections on reverse-shell/C2 ports.
-- **Linux and hosts:** high-risk sudo commands, denied sudo, account creation and privilege grants, SSH keys added to an account (T1098.004) and then used from a new address (T1078.003), sensitive file access, privileged activity outside configurable working hours, cryptocurrency miners (T1496), and audit-system tampering (T1562.012).
+- **Linux and hosts:** high-risk sudo commands, denied sudo, account creation and privilege grants, SSH keys added to an account (T1098.004) and then used from a new address (T1078.003), cron jobs that run downloaded, disguised, hidden or temporary files (T1053.003), sensitive file access, privileged activity outside configurable working hours, cryptocurrency miners (T1496), and audit-system tampering (T1562.012).
 - **Moving and taking data:** one account reaching several hosts from inside the network (T1021), uploads with scp, rsync, rclone, curl or cloud CLIs (T1048), and archive staging (T1560.001).
 - **Windows:** audit log clearing, deleted backups or recovery (T1490), weakened antivirus (T1562.001), hidden PowerShell, shown decoded (T1059.001), new scheduled tasks (T1053.005), and copied passwords (T1003). The command rules need Windows to record program starts with their command lines (event 4688). Service account tickets collected for cracking (Kerberoasting, T1558.003) need event 4769 from a domain controller.
 - **AWS:** permission probing (T1580), logging disabled (T1562.008), and root console login (T1078.004).

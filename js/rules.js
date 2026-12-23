@@ -45,6 +45,25 @@ export const dumpsDomain = e => /\bntdsutil(?:\.exe)?\b.*\bifm\b|\bntds\.dit\b|\
 const weakTicket = e => e.type === 'Service ticket requested' && /^0x1[78]$/i.test(e.fields.encryption || '') && /^(?:0x0)?$/i.test(e.fields.status || '') && e.fields.service && !/\$$|^krbtgt$/i.test(e.fields.service) && !/\$$/.test(e.user || '');
 // Commands that put a key on an account's list of SSH keys. Reading the list, or copying it elsewhere, doesn't count.
 const KEY_ADDED = />>?\s*["']?[^\s"'|;&]*authorized_keys2?\b|\btee\b[^|;&]*\bauthorized_keys2?\b|\b(?:cp|mv|install|rsync)\b[^|;&]*\s["']?[^\s"'|;&]*authorized_keys2?["']?\s*(?:$|[|;&])|\b(?:curl|wget)\b[^|;&]*\s(?:-[a-zA-Z]*[oO]|--output(?:-document)?)[\s=]*["']?[^\s"'|;&]*authorized_keys/;
+// Linux timed jobs (cron) that ordinary software doesn't make. A plain download, such as a health check, doesn't count.
+const START = String.raw`(?:^|[;&|({]\s*|\b(?:(?:ba|z|da)?sh|exec|sudo|nohup|nice|python[\d.]*|perl)\s+)["']?`;
+const BAD_JOB = [
+  [/\/dev\/(?:tcp|udp)\/|\b(?:nc|ncat|netcat)\b[^|;&]*\s-\w*[ec]\b/, 'opens a remote shell', 1],
+  [/\b(?:curl|wget)\b[^;&]*\|\s*(?:sudo\s+)?(?:\S*\/)?(?:(?:ba|z|da)?sh|python[\d.]*|perl)\b|\b(?:(?:ba|z|da)?sh|eval|source)\b[^;|]*(?:\$\(|<\(|`)\s*(?:curl|wget)\b/, 'downloads a script and runs it'],
+  [/\bbase64\s+(?:-\w*d\w*|--decode)\b[^;&]*\|\s*(?:\S*\/)?(?:ba|z|da)?sh\b/, 'runs a disguised script'],
+  [new RegExp(START + String.raw`/(?:tmp|var/tmp|dev/shm)/\S`), 'runs a file from a temporary folder'],
+  [new RegExp(START + String.raw`/(?:[^\s/"']+/)*\.[^\s/."'][^\s/"']*(?=["']?(?:[\s;&|)]|$))`), 'runs a hidden file']
+];
+// Risky when typed by a person, normal for a timed job: every Debian computer runs /etc/cron.hourly.
+const EVERYDAY_JOB = /^(?:creates persistence|downloads remote content)$/;
+const badJob = e => e.type === 'Scheduled task ran' ? BAD_JOB.find(([re]) => re.test(e.fields.command)) : undefined;
+/** How often a job ran, from the middle gap between runs. Null when there are too few to tell. */
+export function jobEvery(runs) {
+  const t = runs.filter(e => e.time).map(e => e.time.time).sort((a, b) => a - b), gaps = t.slice(1).map((x, i) => x - t[i]).sort((a, b) => a - b);
+  if (gaps.length < 2 || new Set(runs.map(e => e.time?.clock)).size > 1) return null;
+  const min = Math.round(gaps[gaps.length >> 1] / 60000);
+  return min < 1 ? null : min === 1 ? 'every minute' : min === 60 ? 'every hour' : min === 1440 ? 'every day' : min % 60 ? `every ${min} min` : `every ${min / 60} hours`;
+}
 const addsKey = e => e.outcome !== 'failure' && KEY_ADDED.test(e.fields?.command || '');
 /** Whose keys they are: /home/deploy/.ssh is deploy's. "~" is whoever ran the command. */
 function keyOwner(e) {
@@ -350,8 +369,8 @@ export const RULES = [
     next: ['Confirm with the user that they ran the command', 'Correlate with the login that started the session'],
     run(evs) {
       const out = [];
-      for (const [user, items] of Object.entries(group(evs.filter(e => (e.category === 'priv' || e.category === 'process') && e.fields?.command), e => e.user || e.host || 'unknown'))) {
-        const risky = items.map(e => ({ e, why: RISKY_COMMANDS.find(([re]) => re.test(e.fields.command))?.[1] })).filter(x => x.why)
+      for (const [user, items] of Object.entries(group(evs.filter(e => (e.category === 'priv' || e.category === 'process') && e.fields?.command && !badJob(e)), e => e.user || e.host || 'unknown'))) {
+        const risky = items.map(e => ({ e, why: RISKY_COMMANDS.find(([re]) => re.test(e.fields.command))?.[1] })).filter(x => x.why && !(x.e.type === 'Scheduled task ran' && EVERYDAY_JOB.test(x.why)))
           .map(x => ({ ...x, why: x.e.category === 'priv' ? x.why : x.why.replace('a root shell', 'a shell') }));
         if (risky.length) out.push({ key: user, title: `High-risk commands by ${user}`, evidence: risky.map(x => x.e),
           summary: risky.slice(0, 4).map(x => `"${x.e.fields.command.slice(0, 60)}" ${x.why}`).join('; ') + (risky.length > 4 ? ` (+${risky.length - 4} more)` : '') + '.',
@@ -410,6 +429,22 @@ export const RULES = [
           summary: `Logged in from ${uniq(hits.map(e => e.src)).slice(0, 5).join(', ')} after a key was added.`, confidence: 'medium' });
       }
       return out;
+    }
+  },
+  {
+    id: 'cron-job', name: 'Suspicious timed job', severity: 3, entity: 'user',
+    attack: { id: 'T1053.003', name: 'Scheduled Task/Job: Cron', tactic: 'Persistence' },
+    logic: () => 'a cron job runs a script straight from the internet, a disguised script, a hidden file or a file in a temporary folder, or opens a remote shell',
+    benign: ['An installer or updater that fetches its own script', 'A quick job someone set up and forgot'],
+    next: ['Read the script it runs, without running it', 'Find who added the job and when'],
+    run(evs) {
+      return Object.entries(group(evs.filter(badJob), e => e.user)).map(([u, runs]) => {
+        const before = e => runs.some(r => r.time && e.time && r.time.clock === e.time.clock && r.host === e.host && e.time.time <= r.time.time);
+        const jobs = Object.values(group(runs, e => e.fields.command));
+        return { key: u, title: `Suspicious timed job run by ${u}`, evidence: [...evs.filter(e => e.type === 'Timed jobs changed' && e.user === u && before(e)), ...runs],
+          summary: jobs.slice(0, 3).map(j => `"${j[0].fields.command.slice(0, 120)}" ${badJob(j[0])[1]}. It ran ${j.length === 1 ? 'once' : `${j.length} times`}${jobEvery(j) ? `, ${jobEvery(j)}` : ''}.`).join(' ') + (jobs.length > 3 ? ` (+${jobs.length - 3} more)` : ''),
+          confidence: 'high', severityBoost: runs.some(e => badJob(e)[2]) ? 1 : 0 };
+      });
     }
   },
   {
