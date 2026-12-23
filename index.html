@@ -19,8 +19,8 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90' fill='%23c9ef89'>✳</text></svg>">
 <script>try{const t=localStorage.getItem("signal.theme")||(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");document.documentElement.dataset.theme=t}catch{}</script>
-<link rel="stylesheet" href="css/app.css?v=68">
-<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=68", "./js/cases.js": "./js/cases.js?v=68", "./js/collect.js": "./js/collect.js?v=68", "./js/commands.js": "./js/commands.js?v=68", "./js/desktop.js": "./js/desktop.js?v=68", "./js/evidence.js": "./js/evidence.js?v=68", "./js/hunts.js": "./js/hunts.js?v=68", "./js/lab.js": "./js/lab.js?v=68", "./js/narrative.js": "./js/narrative.js?v=68", "./js/navigator.js": "./js/navigator.js?v=68", "./js/parse.js": "./js/parse.js?v=68", "./js/path.js": "./js/path.js?v=68", "./js/plain.js": "./js/plain.js?v=68", "./js/practice.js": "./js/practice.js?v=68", "./js/query.js": "./js/query.js?v=68", "./js/replay.js": "./js/replay.js?v=68", "./js/report.js": "./js/report.js?v=68", "./js/route.js": "./js/route.js?v=68", "./js/rules.js": "./js/rules.js?v=68", "./js/samples.js": "./js/samples.js?v=68", "./js/sigma.js": "./js/sigma.js?v=68"}}</script>
+<link rel="stylesheet" href="css/app.css?v=69">
+<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=69", "./js/cases.js": "./js/cases.js?v=69", "./js/collect.js": "./js/collect.js?v=69", "./js/commands.js": "./js/commands.js?v=69", "./js/desktop.js": "./js/desktop.js?v=69", "./js/evidence.js": "./js/evidence.js?v=69", "./js/hunts.js": "./js/hunts.js?v=69", "./js/lab.js": "./js/lab.js?v=69", "./js/narrative.js": "./js/narrative.js?v=69", "./js/navigator.js": "./js/navigator.js?v=69", "./js/parse.js": "./js/parse.js?v=69", "./js/path.js": "./js/path.js?v=69", "./js/plain.js": "./js/plain.js?v=69", "./js/practice.js": "./js/practice.js?v=69", "./js/query.js": "./js/query.js?v=69", "./js/replay.js": "./js/replay.js?v=69", "./js/report.js": "./js/report.js?v=69", "./js/route.js": "./js/route.js?v=69", "./js/rules.js": "./js/rules.js?v=69", "./js/samples.js": "./js/samples.js?v=69", "./js/sigma.js": "./js/sigma.js?v=69"}}</script>
 </head>
 <body class="simple">
 <a class="skip" href="#main">Skip to content</a>
@@ -196,7 +196,7 @@
   <p class="muted small" id="collectNote"></p>
   <div class="row"><label class="btn primary">Choose the file<input id="ownFile" type="file" multiple accept=".xml,.txt,.log,.evtx,.gz,text/plain,application/gzip" class="sr-only"></label><form method="dialog"><button class="secondary">Close</button></form></div>
   <p class="muted small">🔒 The file stays in this browser. Signal doesn't upload it.</p>
-  <p class="small">Don't want to do this by hand? <a href="https://github.com/x4b4/signal-log-investigator#let-it-read-your-logs-for-you" target="_blank" rel="noopener">Get the desktop version</a>. It asks first, then reads your logs for you.</p></dialog>
+  <p class="small">Don't want to do this by hand? <a href="https://github.com/x4b4/signal-log-investigator#check-your-own-computer" target="_blank" rel="noopener">Get the desktop version</a>. It asks first, then reads your logs for you.</p></dialog>
 <dialog id="glossary" aria-labelledby="glossaryTitle"><h2 id="glossaryTitle">What do these words mean?</h2><dl class="gloss" id="glossaryList"></dl><form method="dialog"><button class="secondary">Close</button></form></dialog>
 <dialog id="replay" aria-labelledby="replayTitle">
   <div class="replay-top"><h2 id="replayTitle">How it happened</h2><button type="button" class="ghost" data-r="close" aria-label="Close the replay">✕</button></div>
@@ -224,22 +224,23 @@
   <pre class="sigma-out" id="sigmaOut"></pre>
   <div class="row"><button class="primary" id="sigmaCopy">Copy</button><button class="secondary" id="sigmaDl">Download .yml</button><button class="ghost" id="sigmaClose">Close</button></div>
 </dialog>
-<dialog id="exportDlg">
-  <h2>Export case</h2>
+<dialog id="exportDlg" aria-labelledby="exportTitle">
+  <h2 id="exportTitle">Export case</h2>
   <form method="dialog" id="exportForm">
     <fieldset><legend>Format</legend>
-      <label class="check"><input type="radio" name="fmt" value="md" checked> Markdown report: readable, for tickets and write-ups</label>
-      <label class="check"><input type="radio" name="fmt" value="print"> Printable report: opens your browser's print dialog, where you can save a PDF</label>
-      <label class="check"><input type="radio" name="fmt" value="json"> JSON case file: re-open later in Signal or feed other tools</label>
-      <label class="check"><input type="radio" name="fmt" value="csv"> Event timeline (.csv): every event, the findings it supports, and your verdicts, for Excel or a SIEM</label>
-      <label class="check" id="exportMatchesOption" hidden><input type="radio" name="fmt" value="matches" id="exportMatches" disabled> <span>Matching events (.csv): <span id="exportMatchesCount"></span> lines across all pages</span></label>
-      <label class="check"><input type="radio" name="fmt" value="nav"> ATT&amp;CK Navigator layer (.json): your findings on MITRE's free map of attack techniques</label>
-      <label class="check"><input type="radio" name="fmt" value="ioc"> Indicator list (.txt): addresses, URLs, files, accounts</label>
+      <label class="check"><input type="radio" name="fmt" value="print" checked> <span>Report <small>Print it or save a PDF</small></span></label>
+      <label class="check"><input type="radio" name="fmt" value="md"> <span>Text report <small>Markdown, for tickets</small></span></label>
+      <label class="check"><input type="radio" name="fmt" value="csv"> <span>Spreadsheet <small>Every event, as .csv</small></span></label>
+      <label class="check" id="exportMatchesOption" hidden><input type="radio" name="fmt" value="matches" id="exportMatches" disabled> <span>Only these <span id="exportMatchesCount"></span> lines <small>Your filtered events, as .csv</small></span></label>
+      <label class="check"><input type="radio" name="fmt" value="json"> <span>Case file <small>Open it in Signal again, as .json</small></span></label>
+      <details id="exportMore"><summary>More formats</summary>
+      <label class="check"><input type="radio" name="fmt" value="ioc"> <span>Indicator list <small>Addresses, URLs, files and accounts</small></span></label>
+      <label class="check"><input type="radio" name="fmt" value="nav"> <span>ATT&amp;CK map <small>For MITRE's ATT&amp;CK Navigator</small></span></label>
+      </details>
     </fieldset>
-    <label class="check"><input type="checkbox" name="redact"> <span>Redact identifiers (IP addresses, accounts, and hosts become stable pseudonyms like <code>ip-1</code>). Matching is text-based, so a path such as <code>/admin</code> is also replaced when an account has that name: it over-redacts rather than leaks.</span></label>
-    <label class="check"><input type="checkbox" name="benign"> Include findings marked benign</label>
-    <p class="muted small" id="exportNote"></p>
-    <div class="row"><button class="primary" value="go">Download</button><button class="ghost" value="cancel">Cancel</button></div>
+    <label class="check"><input type="checkbox" name="redact"> <span>Hide names and addresses <small>Accounts, computers and IPs become labels like <code>ip-1</code>. Matching words can change too.</small></span></label>
+    <label class="check" id="exportBenign" hidden><input type="checkbox" name="benign"> <span id="exportBenignText"></span></label>
+    <div class="row"><button class="primary" value="go" id="exportGo">Print or save PDF</button><button class="ghost" value="cancel">Cancel</button></div>
   </form>
 </dialog>
 

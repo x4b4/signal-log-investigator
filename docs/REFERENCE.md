@@ -152,7 +152,7 @@ Every rule (built-in, custom, Sigma) runs against all training scenarios, shown 
 
 ### Exports
 
-Markdown case report, JSON case file (re-open it later by dropping it back in), and an indicator list. Optional **redaction** replaces every IP, account, and host with a stable pseudonym (`ip-1`, `user-2`) so a report can be shared safely. A CSV event timeline has one row per event with the findings and verdicts it supports. From filtered Events, Export also offers a CSV of just the matches across all pages. Real UTC times and unzoned or yearless local times have separate columns and clock groups, each sorted independently; unknown times come last. It defuses spreadsheet formulas, because log text is attacker-controlled. A printable report opens the print dialog, so you can save it as a PDF. Redaction applies to every format.
+A printable report, a Markdown report, a JSON case file (re-open it later by dropping it back in), and an indicator list. Optional **redaction** replaces every IP, account, and host with a stable pseudonym (`ip-1`, `user-2`) so a report can be shared safely. A CSV event timeline has one row per event with the findings and verdicts it supports. From filtered Events, Export also offers a CSV of just the matches across all pages. Real UTC times and unzoned or yearless local times have separate columns and clock groups, each sorted independently; unknown times come last. It defuses spreadsheet formulas, because log text is attacker-controlled. A printable report opens the print dialog, so you can save it as a PDF. Redaction applies to every format.
 
 ### Indicators
 

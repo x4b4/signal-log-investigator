@@ -893,6 +893,12 @@ const indicators = (includeBenign = false) => extractIndicators(state.findings, 
 const iocText = ioc => Object.entries(ioc).filter(([, v]) => v.length).map(([k, v]) => `# ${k}\n${v.join('\n')}`).join('\n\n') + '\n';
 
 let filteredExport = null;
+const syncExport = () => {
+  const picked = $('exportForm').querySelector('[name="fmt"]:checked');
+  $('exportGo').textContent = picked.value === 'print' ? 'Print or save PDF' : 'Download';
+  if ($('exportMore').contains(picked)) $('exportMore').open = true;
+};
+$('exportForm').addEventListener('change', syncExport);
 $('exportBtn').onclick = () => {
   // Finish any pending input debounce before capturing the visible selection.
   const inEvents = !$('view-events').hidden;
@@ -904,7 +910,7 @@ $('exportBtn').onclick = () => {
   const option = $('exportMatchesOption');
   option.hidden = !available; $('exportMatches').disabled = !available;
   $('exportMatchesCount').textContent = rows.length.toLocaleString();
-  if (!available && $('exportMatches').checked) $('exportForm').querySelector('[value="md"]').checked = true;
+  if (!available && $('exportMatches').checked) $('exportForm').querySelector('[value="print"]').checked = true;
   // Snapshot the selected rows and their findings at dialog open; a desktop rescan
   // must not silently change the set of lines being exported.
   filteredExport = available ? {
@@ -912,7 +918,10 @@ $('exportBtn').onclick = () => {
     events: [...state.events, ...(state.baselineParsed?.events || [])],
     lines: [...state.lines, ...(state.baselineParsed?.lines || [])]
   } : null;
-  $('exportNote').textContent = `${state.findings.filter(f => state.verdicts[f.id] === 'benign').length} finding(s) are marked benign.`;
+  const harmless = state.findings.filter(f => state.verdicts[f.id] === 'benign').length;
+  $('exportBenign').hidden = !harmless;
+  $('exportBenignText').textContent = `Include the ${harmless} you marked ${simple ? 'harmless' : 'benign'}`;
+  syncExport();
   $('exportDlg').returnValue = '';
   $('exportDlg').showModal();
 };
