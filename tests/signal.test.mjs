@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, customRule, DEFAULTS } from '../js/rules.js';
-import { compile, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence } from '../js/query.js';
+import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence } from '../js/query.js';
 import { makeRedactor, extractIndicators, copyRawLine } from '../js/evidence.js';
 import { toMarkdown, toJSON, findingEvidenceText, numberedLogText } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
@@ -878,6 +878,22 @@ test('event pages expose every match and jump to physical evidence line numbers'
   assert.equal(pageForLine(rows, 500), null);
   assert.equal(pageEvents(rows.slice(0, 20), last.index).index, 0);
   assert.deepEqual(pageEvents([], 9), { count: 1, index: 0, start: 0, end: 0, rows: [] });
+});
+
+test('reverse log order is independent of clocks and preserves every filtered line', () => {
+  const rows = Array.from({ length: 501 }, (_, i) => ({
+    n: i * 2 + 1, time: i % 3 ? { clock: 'local', time: i % 10 } : null
+  }));
+  const filtered = rows.filter((_, i) => i !== 200);
+  const ordered = orderEventRows(filtered, true);
+  assert.equal(ordered[0].n, 1001);
+  assert.equal(ordered.at(-1).n, 1);
+  assert.equal(pageForLine(ordered, 1), 1);
+  assert.equal(pageForLine(ordered, 401), null);
+  assert.deepEqual([0, 1].flatMap(i => pageEvents(ordered, i).rows), filtered.slice().reverse());
+  assert.equal(filtered[0].n, 1);
+  assert.equal(orderEventRows(filtered), filtered);
+  assert.deepEqual(orderEventRows([], true), []);
 });
 
 test('ATT&CK Navigator layers show what was found, checked and not checked', () => {

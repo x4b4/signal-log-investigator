@@ -144,7 +144,9 @@ section > h2.section:first-child { margin-top: 0; }
 .event-tools .query-row input { min-width: 0; }
 .line-jump { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; }
 .line-jump input { width: 7rem; min-width: 0; font: 13px var(--mono); padding: 10px 12px; }
-.line-jump button { min-height: 40px; }
+.line-jump button, .order-toggle { min-height: 40px; }
+.order-toggle { white-space: nowrap; }
+.order-toggle[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 @media (max-width: 600px) { .line-jump input { font-size: 16px; } }
 @media print { .event-tools { display: none !important; } }
 .event-pager { margin: 0 0 12px; }

@@ -4,7 +4,7 @@ import { SCENARIOS } from './samples.js';
 import { toMarkdown, toMessage, toJSON, download, toHTML, toCSV, findingEvidenceText, numberedLogText } from './report.js';
 import { HUNTS } from './hunts.js';
 import { labData, labRow, labVerdict } from './lab.js';
-import { compile, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, stepFinding, findingNavigation, selectEvents, entityTimeline, exactEntityQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence } from './query.js';
+import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, stepFinding, findingNavigation, selectEvents, entityTimeline, exactEntityQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence } from './query.js';
 import { narrate, responsePlan, PHASES, attackSteps, stagesSeen } from './narrative.js';
 import { compileSigma, toSigma } from './sigma.js';
 import { attackPath, shortName } from './path.js';
@@ -25,7 +25,7 @@ const SETTINGS_KEY = 'signal.settings.v1';
 const state = {
   cfg: { ...DEFAULTS }, enabled: {}, anchorYear: null,
   events: [], unparsed: [], lines: [], findings: [], storylines: [],
-  verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, evidenceFinding: null, eventPage: 0, blindPage: 0, blindQuery: '', findingFilter: 'all', findingSearch: '', entitySearch: '', custom: [], caseId: null
+  verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, evidenceFinding: null, eventPage: 0, lastFirst: false, blindPage: 0, blindQuery: '', findingFilter: 'all', findingSearch: '', entitySearch: '', custom: [], caseId: null
 };
 
 // ---------- simple / expert view ----------
@@ -167,7 +167,7 @@ function analyze({ keepView = false, stay = false, link = false } = {}) {
   state.storylines = buildStorylines(state.findings, events, state.cfg);
   state.near = nearMisses(events, { ...state.cfg, baseline: null }, enabledNow(), state.findings);
   state.ms = performance.now() - t0;
-  if (!keepView) { state.caseId = null; state.triage = { seen: {}, saved: false, near: false }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); state.query = ''; state.timeRange = null; state.evidenceFinding = null; state.eventPage = 0; state.blindPage = 0; state.blindQuery = ''; state.findingFilter = 'all'; state.findingSearch = ''; state.entitySearch = ''; $('query').value = ''; }
+  if (!keepView) { state.caseId = null; state.triage = { seen: {}, saved: false, near: false }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); state.query = ''; state.timeRange = null; state.evidenceFinding = null; state.eventPage = 0; state.lastFirst = false; state.blindPage = 0; state.blindQuery = ''; state.findingFilter = 'all'; state.findingSearch = ''; state.entitySearch = ''; $('query').value = ''; }
   if (!keepView || !$('intake').hidden) {
     if (!$('intake').hidden) startScroll = scrollY;
     state.linked = link ? state.scenario.id : null; state.routeId = routes.opened(state.linked, !$('intake').hidden);
@@ -545,7 +545,8 @@ function renderEvents() {
   if (finding) $('clearFindingEvidence').onclick = () => { state.evidenceFinding = null; state.eventPage = 0; renderEvents(); resetTableScroll(); $('tab-events').focus({ preventScroll: true }); };
   if (tr) $('clearTime').onclick = () => { state.timeRange = null; state.eventPage = 0; renderEvents(); $('query').focus(); };
   const flagged = new Map(); for (const f of state.findings) for (const e of f.evidence) if (!flagged.has(e.n) || flagged.get(e.n).severity < f.severity) flagged.set(e.n, f);
-  const page = pageEvents(rows, state.eventPage);
+  const page = pageEvents(orderEventRows(rows, state.lastFirst), state.eventPage);
+  $('lastFirst').setAttribute('aria-pressed', String(state.lastFirst));
   state.eventPage = page.index;
   $('eventPager').hidden = page.count < 2;
   $('eventPrev').disabled = page.index === 0;
@@ -575,6 +576,11 @@ function moveEventPage(delta) {
   state.eventPage += delta; renderEvents(); resetTableScroll();
   if (focused?.disabled) (delta > 0 ? $('eventPrev') : $('eventNext')).focus({ preventScroll: true });
 }
+$('lastFirst').onclick = () => {
+  clearTimeout(qTimer); state.query = $('query').value;
+  state.lastFirst = !state.lastFirst; state.eventPage = 0;
+  renderEvents(); resetTableScroll();
+};
 $('eventPrev').onclick = () => moveEventPage(-1);
 $('eventNext').onclick = () => moveEventPage(1);
 function clearLineJumpStatus() {
@@ -601,7 +607,7 @@ function showFindingEvents(id) {
 function jumpToLine(n) {
   // Evidence is a physical log line, not its filtered-table index. Bring it
   // into view even if it was past the first page or outside a time slice.
-  const page = pageForLine(state.events, n);
+  const page = pageForLine(orderEventRows(state.events, state.lastFirst), n);
   if (page === null) { if (state.lines.some(l => l.n === n)) inspectLine(n); return; }
   clearTimeout(qTimer); state.query = ''; state.timeRange = null; state.evidenceFinding = null; state.eventPage = page; $('query').value = '';
   selectTab('events'); renderEvents(); resetTableScroll();
