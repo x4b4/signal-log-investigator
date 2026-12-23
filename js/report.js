@@ -109,15 +109,27 @@ export function csvCell(v) {
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
+/** Export clock groups separately. A yearless syslog date is a sorting aid, not a UTC date. */
+function exportTime(e) {
+  const t = e.time;
+  if (!t || !Number.isFinite(t.time) || !Number.isFinite(new Date(t.time).getTime()))
+    return { group: 3, sort: 0, utc: '', local: '', clock: 'unknown' };
+  const date = new Date(t.time).toISOString();
+  if (t.clock === 'abs') return { group: 0, sort: t.time, utc: date, local: '', clock: 'utc' };
+  const yearless = t.label?.includes('no year');
+  return { group: yearless ? 2 : 1, sort: t.time, utc: '', local: date.slice(yearless ? 5 : 0, -1), clock: yearless ? 'local (no year/zone)' : 'local (no zone)' };
+}
+
 /** Event timeline, one row per parsed event, with the findings each event supports. `fn` redacts. */
 export function toCSV(c, fn = s => s) {
   const by = new Map();
   for (const f of c.findings) for (const e of f.evidence) (by.get(e.n) ?? by.set(e.n, []).get(e.n)).push(f);
-  const cols = ['line', 'time_utc', 'clock', 'host', 'source', 'account', 'category', 'type', 'outcome', 'severity', 'findings', 'verdicts', 'attack', 'raw'];
+  const cols = ['line', 'time_utc', 'clock', 'time_local', 'host', 'source', 'account', 'category', 'type', 'outcome', 'severity', 'findings', 'verdicts', 'attack', 'raw'];
   const sev = ['info', 'low', 'medium', 'high', 'critical'];
-  const rows = [...c.events].sort((a, b) => (a.time?.time ?? Infinity) - (b.time?.time ?? Infinity) || a.n - b.n).map(e => {
+  const rows = c.events.map(e => ({ e, time: exportTime(e) }))
+    .sort((a, b) => a.time.group - b.time.group || a.time.sort - b.time.sort || a.e.n - b.e.n).map(({ e, time }) => {
     const fs = by.get(e.n) || [];
-    return [e.n, e.time ? new Date(e.time.time).toISOString() : '', e.time?.clock === 'local' ? 'no year (local)' : e.time ? 'utc' : '', e.host, e.src, e.user, e.category, e.type, e.outcome,
+    return [e.n, time.utc, time.clock, time.local, e.host, e.src, e.user, e.category, e.type, e.outcome,
       fs.length ? sev[Math.max(...fs.map(f => f.severity))] : '', fs.map(f => f.title).join(' | '), fs.map(f => c.verdicts[f.id] || 'undecided').join(' | '),
       [...new Set(fs.map(f => f.rule.attack.id))].join(' '), e.raw];
   });

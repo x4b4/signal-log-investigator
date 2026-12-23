@@ -328,6 +328,33 @@ test('CSV timeline: one row per event, findings attached, formulas defused, reda
   assert.doesNotMatch(toCSV(c, red), /203\.0\.113\.42|\bdeploy\b/);
 });
 
+test('CSV keeps UTC, unzoned, yearless and unknown times in separate clock groups', () => {
+  const log = [
+    'Nov 30 08:15:03 h sshd[1]: Failed password for a from 203.0.113.1 port 1 ssh2',
+    '2026-11-30T08:15:04Z h sshd[1]: Accepted password for a from 203.0.113.1 port 1 ssh2',
+    '2026-11-30 08:15:00 h sshd[1]: Failed password for a from 203.0.113.1 port 1 ssh2',
+    '{"event":"login","outcome":"success","user":"alice"}',
+    '2026-11-30T08:15:02Z h sshd[1]: Failed password for a from 203.0.113.1 port 1 ssh2',
+    'Nov 30 08:15:01 h sshd[1]: Failed password for a from 203.0.113.1 port 1 ssh2',
+    '2026-11-29 08:15:00 h sshd[1]: Failed password for a from 203.0.113.1 port 1 ssh2',
+  ].join('\n');
+  const rows = cfg => toCSV({ events: parseLogs(log, cfg).events, findings: [], verdicts: {} }).trim().split('\r\n').slice(1).map(row => row.split(',').slice(0, 4));
+  assert.deepEqual(rows({}), [
+    ['5', '2026-11-30T08:15:02.000Z', 'utc', ''],
+    ['2', '2026-11-30T08:15:04.000Z', 'utc', ''],
+    ['7', '', 'local (no zone)', '2026-11-29T08:15:00.000'],
+    ['3', '', 'local (no zone)', '2026-11-30T08:15:00.000'],
+    ['6', '', 'local (no year/zone)', '11-30T08:15:01.000'],
+    ['1', '', 'local (no year/zone)', '11-30T08:15:03.000'],
+    ['4', '', 'unknown', ''],
+  ]);
+  const anchored = rows({ syslogYear: 2026 });
+  assert.deepEqual(anchored[0], ['6', '2026-11-30T08:15:01.000Z', 'utc', '']);
+  assert.deepEqual(anchored[2], ['1', '2026-11-30T08:15:03.000Z', 'utc', '']);
+  const invalid = toCSV({ events: [{ n: 1, time: { time: 1e30, clock: 'abs' } }], findings: [], verdicts: {} });
+  assert.equal(invalid.trim().split('\r\n')[1].split(',').slice(0, 4).join(','), '1,,unknown,');
+});
+
 import { labRow, labVerdict } from '../js/lab.js';
 test('detection lab: rows per scenario, false-positive column, draft rules', () => {
   const by = id => labRow(RULES.find(r => r.id === id));
