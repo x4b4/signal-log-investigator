@@ -1010,3 +1010,20 @@ test('hijacked email case: one story, safe commands and nothing private left aft
   assert.ok(!/accounts\.maplecourt@|maria\.lopez@/.test(text));
   assert.ok(extractIndicators(c.findings, {}).accounts.includes('accounts.maplecourt@mailbox.example'));
 });
+
+import { upsertSavedCase } from '../js/cases.js';
+test('new cases never replace an existing saved investigation, even with the same time', () => {
+  const first = upsertSavedCase([], null, { name: 'First', raw: 'synthetic one', verdicts: { a: 'confirmed' } }, 1000);
+  const second = upsertSavedCase(first.cases, null, { name: 'Second', raw: 'synthetic two' }, 1000);
+  const third = upsertSavedCase(second.cases, null, { name: 'Third', raw: 'synthetic three' }, 1000);
+  assert.equal(new Set(third.cases.map(c => c.id)).size, 3);
+  assert.deepEqual(third.cases.map(c => c.name), ['Third', 'Second', 'First']);
+  assert.deepEqual(third.cases[2], first.cases[0]);
+  const updated = upsertSavedCase(third.cases, first.id, { name: 'First revised', raw: 'synthetic one', verdicts: { a: 'benign' } }, 2000);
+  assert.equal(updated.cases.length, 3);
+  assert.equal(updated.cases[2].id, first.id);
+  assert.equal(updated.cases[2].name, 'First revised');
+  assert.equal(updated.cases[2].saved, 2000);
+  assert.deepEqual(updated.cases[2].verdicts, { a: 'benign' });
+  assert.equal(third.cases[2].name, 'First');
+});

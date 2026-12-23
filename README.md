@@ -76,7 +76,7 @@ Signal opens in the **Simple** view. It shows the answer, what happened in order
 | **Exports** | Markdown case report, JSON case file (re-open it later by dropping it back in), and an indicator list. Optional **redaction** replaces every IP, account, and host with a stable pseudonym (`ip-1`, `user-2`) so a report can be shared safely. A CSV event timeline has one row per event with the findings and verdicts it supports. From filtered Events, Export also offers a CSV of just the matches across all pages. Real UTC times and unzoned or yearless local times have separate columns and clock groups, each sorted independently; unknown times come last. It defuses spreadsheet formulas, because log text is attacker-controlled. A printable report opens the print dialog, so you can save it as a PDF. Redaction applies to every format |
 | **ATT&CK Navigator** | Export a case as a layer for [MITRE's ATT&CK Navigator](https://mitre-attack.github.io/attack-navigator/), a free map of attack techniques. Each technique Signal found is colored by severity, with the log lines and your verdicts in its comment. **Download this map** in Coverage adds what Signal checked without finding and what it didn't check. Layers use ATT&CK 18 names |
 | **Links to examples** | Each example has its own address, like [`#example=breach`](https://x4b4.github.io/signal-log-investigator/#example=breach), and a Copy link button. Add `&replay` to [play the attack](https://x4b4.github.io/signal-log-investigator/#example=breach&replay) as soon as it opens, or press **Copy step link** in a replay to share one exact moment. The browser's Back and Forward buttons move between the start page and the open case. Links only name an example and a step in it, never anything from your own logs |
-| **Saved cases** | Opt-in. Save a case with its verdicts and notes to this browser and resume it from the start screen |
+| **Saved cases** | Opt-in. Save a case with its verdicts and notes to this browser and resume it from the start screen. Starting a new investigation saves separately; reopening a saved case lets you update it |
 | **Blind spots** | Search all unread lines by literal text or exact physical line number (`line:123`), page through them, and click any line to confirm why it was not evaluated. No unread lines are treated as findings automatically |
 | **Timeline** | Click any bar in the activity histogram to filter the event table to that time slice. Page through all matching events, 250 at a time. Evidence links jump directly to the right page and clear filters so the selected line and nearby events can be seen |
 | **Tuning** | Every threshold is adjustable, rules can be switched off, and yearless syslog can be anchored to a year/UTC so it correlates with other sources. Settings persist locally |
@@ -151,6 +151,7 @@ js/query.js       query language (shared by the event filter and custom rules)
 js/commands.js    commands to copy for response-plan steps
 js/evidence.js    redaction and indicator extraction
 js/report.js      Markdown / JSON export
+js/cases.js       local case saving
 js/navigator.js   ATT&CK Navigator layer export
 js/route.js       links to examples and the Back button
 js/practice.js    questions answered in the examples (kept in this browser)

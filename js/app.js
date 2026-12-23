@@ -15,6 +15,7 @@ import { startPractice, inOrder, isRight } from './practice.js';
 import { startReplay } from './replay.js';
 import { toNavigator, NAVIGATOR_URL } from './navigator.js';
 import { makeRedactor, redactDeep, extractIndicators, checkCitations } from './evidence.js';
+import { upsertSavedCase } from './cases.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -77,7 +78,7 @@ function rerunIfOpen() { if (!$('workspace').hidden) analyze({ keepView: true })
 // ---------- intake ----------
 const logs = $('logs');
 const updateCount = () => { const n = logs.value ? logs.value.split(/\r?\n/).filter(l => l.trim()).length : 0; $('count').textContent = `${n.toLocaleString()} line${n === 1 ? '' : 's'}`; };
-logs.addEventListener('input', () => { state.scenario = null; state.desk = false; updateCount(); });
+logs.addEventListener('input', () => { state.scenario = null; state.own = state.desk = false; updateCount(); });
 const updateBaselineCount = () => { const n = $('baselineLogs').value.split(/\r?\n/).filter(l => l.trim()).length; $('baselineCount').textContent = n ? `· ${n.toLocaleString()} lines` : ''; };
 $('baselineLogs').addEventListener('input', updateBaselineCount);
 $('clear').onclick = () => { logs.value = ''; $('baselineLogs').value = ''; updateBaselineCount(); state.scenario = null; state.own = state.desk = false; intakeNote(''); updateCount(); logs.focus(); };
@@ -116,7 +117,7 @@ async function addFiles(files) {
     if (/\.json$/i.test(f.name)) { try { const c = JSON.parse(text); if (c.tool === 'Signal' && typeof c.log === 'string') { openCase({ name: c.case, raw: c.log, verdicts: Object.fromEntries(c.findings.filter(x => x.verdict).map(x => [x.id, x.verdict])), notes: Object.fromEntries(c.findings.filter(x => x.reasoning).map(x => [x.id, x.reasoning])), caseNotes: c.notes || '' }); return false; } } catch {} }
     parts.push(text.trimEnd());
   }
-  if (parts.length) { logs.value = [logs.value.trimEnd(), ...parts].filter(Boolean).join('\n'); state.scenario = null; state.desk = false; updateCount(); }
+  if (parts.length) { logs.value = [logs.value.trimEnd(), ...parts].filter(Boolean).join('\n'); state.scenario = null; state.own = state.desk = false; updateCount(); }
   return parts.length > 0;
 }
 $('file').onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };
@@ -151,11 +152,11 @@ function openExample(id, step = null) {
 // Evenings and weekends are normal on your own computer, so the work-hours check stays off there.
 const enabledNow = () => state.own ? { 'off-hours': false, ...state.enabled } : state.enabled;
 function analyze({ keepView = false, stay = false, link = false } = {}) {
-  if (!logs.value.trim()) { logs.focus(); logs.placeholder = 'Paste some log lines here first, or press "Show me an example".'; return; }
+  if (!logs.value.trim()) { logs.focus(); logs.placeholder = 'Paste some log lines here first, or press "Show me an example".'; return false; }
   const ready = prepare(logs.value); if (ready.text !== logs.value) { logs.value = ready.text; updateCount(); } if (ready.note) intakeNote(ready.note);
   const t0 = performance.now();
   const { events, unparsed, lines } = parseLogs(logs.value, { syslogYear: state.anchorYear ?? undefined });
-  if (lines.length > 100000) { alert('Signal handles up to 100,000 lines per case in the browser.'); return; }
+  if (lines.length > 100000) { alert('Signal handles up to 100,000 lines per case in the browser.'); return false; }
   Object.assign(state, { events, unparsed, lines });
   const baseRaw = prepare($('baselineLogs').value).text.trim();
   state.baselineParsed = baseRaw ? parseLogs(baseRaw, { syslogYear: state.anchorYear ?? undefined }) : null;
@@ -164,7 +165,7 @@ function analyze({ keepView = false, stay = false, link = false } = {}) {
   state.storylines = buildStorylines(state.findings, events, state.cfg);
   state.near = nearMisses(events, { ...state.cfg, baseline: null }, enabledNow(), state.findings);
   state.ms = performance.now() - t0;
-  if (!keepView) { state.triage = { seen: {}, saved: false, near: false }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); state.query = ''; state.timeRange = null; state.evidenceFinding = null; state.eventPage = 0; state.blindPage = 0; state.blindQuery = ''; state.findingFilter = 'all'; $('query').value = ''; }
+  if (!keepView) { state.caseId = null; state.triage = { seen: {}, saved: false, near: false }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); state.query = ''; state.timeRange = null; state.evidenceFinding = null; state.eventPage = 0; state.blindPage = 0; state.blindQuery = ''; state.findingFilter = 'all'; $('query').value = ''; }
   if (!keepView || !$('intake').hidden) {
     if (!$('intake').hidden) startScroll = scrollY;
     state.linked = link ? state.scenario.id : null; state.routeId = routes.opened(state.linked, !$('intake').hidden);
@@ -175,6 +176,7 @@ function analyze({ keepView = false, stay = false, link = false } = {}) {
   if (!keepView) selectTab('overview');
   $('deskBar').hidden = !state.desk;
   if (!stay) window.scrollTo({ top: 0 });
+  return true;
 }
 $('analyze').onclick = () => analyze();
 // The start page and the open case each get a place in the browser's history, so Back works.
@@ -863,19 +865,20 @@ function printHTML(html) {
 // ---------- saved cases (opt-in, this browser only) ----------
 const CASES_KEY = 'signal.cases.v1';
 const loadCases = () => { try { return JSON.parse(localStorage.getItem(CASES_KEY) || '[]'); } catch { return []; } };
-function saveCase() { if (state.triage) state.triage.saved = true;
-  const cases = loadCases(); state.caseId ??= Date.now().toString(36);
-  const c = { id: state.caseId, name: $('caseName').value || 'Untitled case', saved: Date.now(), raw: logs.value, baseline: $('baselineLogs').value, verdicts: state.verdicts, notes: state.notes, plan: state.plan, caseNotes: state.caseNotes, scenario: state.scenario?.id || null, lines: state.lines.length, findings: state.findings.length };
-  const i = cases.findIndex(x => x.id === c.id); if (i >= 0) cases[i] = c; else cases.unshift(c);
-  try { localStorage.setItem(CASES_KEY, JSON.stringify(cases)); flash($('saveCase'), 'Saved ✓'); }
+function saveCase() {
+  const data = { name: $('caseName').value || 'Untitled case', raw: logs.value, baseline: $('baselineLogs').value, verdicts: state.verdicts, notes: state.notes, plan: state.plan, caseNotes: state.caseNotes, scenario: state.scenario?.id || null, own: Boolean(state.own), lines: state.lines.length, findings: state.findings.length };
+  const { id, cases } = upsertSavedCase(loadCases(), state.caseId, data);
+  try { localStorage.setItem(CASES_KEY, JSON.stringify(cases)); state.caseId = id; if (state.triage) state.triage.saved = true; renderTriage(); flash($('saveCase'), 'Saved ✓'); }
   catch { alert('This case is too large for browser storage. Export it as JSON instead.'); }
   renderSaved();
 }
 function flash(btn, text) { const o = btn.textContent; btn.textContent = text; btn.disabled = true; setTimeout(() => { btn.textContent = o; btn.disabled = false; }, 1400); }
 function openCase(c) {
-  state.desk = false;
+  if (!c) return;
+  state.desk = false; state.own = c.own === true;
   logs.value = c.raw; $('baselineLogs').value = c.baseline || ''; updateBaselineCount(); updateCount(); state.scenario = SCENARIOS.find(s => s.id === c.scenario) || null; $('caseName').value = c.name || 'Untitled case';
-  analyze(); state.caseId = c.id || null; state.verdicts = c.verdicts || {}; state.notes = c.notes || {}; state.plan = c.plan || {}; state.caseNotes = c.caseNotes || ''; renderAll();
+  if (!analyze()) return;
+  state.caseId = c.id || null; state.verdicts = c.verdicts || {}; state.notes = c.notes || {}; state.plan = c.plan || {}; state.caseNotes = c.caseNotes || ''; renderAll();
 }
 function renderSaved() {
   const cases = loadCases(); $('savedCases').hidden = !cases.length;
