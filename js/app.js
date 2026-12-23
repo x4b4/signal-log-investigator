@@ -128,7 +128,7 @@ drop.addEventListener('drop', e => addFiles([...e.dataTransfer.files]));
 const practice = startPractice(SCENARIOS), typed = {}; // typed: unfinished answers, kept until you leave the page
 function renderPractice() {
   const n = practice.total();
-  $('practiceNote').textContent = n === SCENARIOS.length ? 'You solved all ten. Nice work.' : n ? `You've solved ${n} of ${SCENARIOS.length}.` : '';
+  $('practiceNote').textContent = n === SCENARIOS.length ? 'You solved them all. Nice work.' : n ? `You've solved ${n} of ${SCENARIOS.length}.` : '';
   $('practiceReset').hidden = !practice.started();
   $('scenarioList').innerHTML = inOrder(SCENARIOS).map(s => {
     const total = s.questions.length, got = practice.count(s);
@@ -723,7 +723,7 @@ function renderQuiz() {
     $('quizScore').textContent = `${practice.count(s)} of ${s.questions.length} answered`;
     if (!practice.solved(s) || $('quizDone').innerHTML) return;
     const next = practice.next(s);
-    $('quizDone').innerHTML = next ? `<b>Case solved.</b> Next: <button class="link" data-next-case="${next.id}">${esc(next.title)} →</button>` : '<b>Case solved.</b> That\'s all ten. Nice work.';
+    $('quizDone').innerHTML = next ? `<b>Case solved.</b> Next: <button class="link" data-next-case="${next.id}">${esc(next.title)} →</button>` : '<b>Case solved.</b> That\'s all of them. Nice work.';
   };
   s.questions.forEach((q, i) => { if (given(i)) check(i, true); }); score();
   box.querySelectorAll('input[data-q]').forEach(inp => {

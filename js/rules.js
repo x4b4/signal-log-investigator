@@ -31,6 +31,25 @@ const RISKY_COMMANDS = [
   [/\bauditctl\s+(-D|-e\s*0)|\b(systemctl|service)\s+stop\s+auditd/, 'turns off the audit system']
 ];
 
+// Windows commands. A hidden PowerShell script is decoded first, so its contents are checked too.
+const ENCODED = /\b(?:powershell|pwsh)(?:\.exe)?\b.*?\s[-\/]e(?:c|nc|nco[a-z]*)?\s+["']?([A-Za-z0-9+\/]{16,}={0,2})/i;
+const CRADLE = /\b(?:powershell|pwsh)(?:\.exe)?\b(?=.*(?:\bIEX\b|Invoke-Expression))(?=.*(?:DownloadString|DownloadData|Invoke-WebRequest|Invoke-RestMethod|\bi[wr][rm]\b))/i;
+const RECOVERY = /\bvssadmin(?:\.exe)?\s+delete\s+shadows|\bwmic(?:\.exe)?\s+shadowcopy\s.*\bdelete|\bwbadmin(?:\.exe)?\s+delete\s|\bbcdedit(?:\.exe)?\s.*\brecoveryenabled\s+(?:no|off|0)\b|Win32_ShadowCopy\b.*(?:\.Delete\(|Remove-)/i;
+const DEFENDER = /\b(?:Set|Add)-MpPreference\s.*-(?:Disable\w+\s+(?:\$?true|1)\b|Exclusion\w+\s)|\b(?:sc|net)(?:\.exe)?\s+(?:stop|delete)\s+"?WinDefend\b|\bsc(?:\.exe)?\s+config\s+"?WinDefend\b.*\bdisabled|\bDisableAntiSpyware\b.*\s1\b/i;
+const NEW_TASK = /\bschtasks(?:\.exe)?\s.*\/create\b|\b(?:Register|New)-ScheduledTask\s/i;
+/** What an encoded PowerShell command really says, or null. The result is attacker-written text. */
+export function decodePowerShell(command) {
+  const m = String(command || '').match(ENCODED); if (!m) return null;
+  try {
+    const bytes = Uint8Array.from(atob(m[1].slice(0, 40000)), c => c.charCodeAt(0));
+    const text = new TextDecoder('utf-16le', { fatal: true }).decode(bytes).replace(/\s+/g, ' ').trim();
+    return /^[\x20-\x7e]+$/.test(text) ? text : null;
+  } catch { return null; }
+}
+const winCommand = e => { const c = e.fields?.command; if (!c) return ''; const hidden = decodePowerShell(c); return hidden ? `${c}\n${hidden}` : c; };
+const quoteCmds = items => uniq(items.map(e => `"${(decodePowerShell(e.fields.command) || e.fields.command).slice(0, 120)}"`)).slice(0, 3).join('; ') + '.';
+const byWho = (evs, re) => Object.entries(group(evs.filter(e => re.test(winCommand(e))), e => e.user || e.host || 'unknown'));
+
 /** Sliding window over time-sorted events; returns the first cluster that satisfies test(). */
 /**
  * Largest window of at most `ms` (per clock) holding ≥ min events, or ≥ min distinct keys when key is given.
@@ -544,6 +563,44 @@ export const RULES = [
     logic: () => 'Windows event 1102 (security log cleared)',
     benign: ['Rare, documented maintenance'], next: ['Recover logs from a central collector', 'Treat the host as suspicious'],
     run(evs) { return Object.entries(group(evs.filter(e => e.type === 'Audit log cleared'), e => e.user || e.host || 'unknown')).map(([k, items]) => ({ key: k, title: `Security log cleared (${k})`, evidence: items, summary: `${items.length} log-clear event(s).`, confidence: 'high' })); }
+  },
+  {
+    id: 'recovery-off', name: 'Backups or recovery deleted', severity: 4, entity: 'user',
+    attack: { id: 'T1490', name: 'Inhibit System Recovery', tactic: 'Impact' },
+    logic: () => 'a command deletes Windows restore copies or backups (vssadmin, wmic, wbadmin, PowerShell) or turns off recovery (bcdedit)',
+    benign: ['Backup software making room for a new copy', 'An administrator freeing disk space'],
+    next: ['Disconnect the computer from the network now: this often comes minutes before files are locked', 'Check that you have a backup kept somewhere else'],
+    run(evs) { return byWho(evs, RECOVERY).map(([u, items]) => ({ key: u, title: `Backups or recovery deleted by ${u}`, evidence: items, summary: quoteCmds(items), confidence: 'high' })); }
+  },
+  {
+    id: 'defender-off', name: 'Antivirus weakened', severity: 3, entity: 'user',
+    attack: { id: 'T1562.001', name: 'Impair Defenses: Disable or Modify Tools', tactic: 'Defense Evasion' },
+    logic: () => 'a command turns off part of Microsoft Defender, stops it, or tells it to skip a folder, file type or program',
+    benign: ['Moving to a different antivirus', 'A developer excluding a build folder'],
+    next: ['Turn protection back on and run a full scan', 'Look inside any folder that was excluded'],
+    run(evs) { return byWho(evs, DEFENDER).map(([u, items]) => ({ key: u, title: `Microsoft Defender weakened by ${u}`, evidence: items, summary: quoteCmds(items), confidence: 'high' })); }
+  },
+  {
+    id: 'hidden-powershell', name: 'Hidden PowerShell command', severity: 3, entity: 'user',
+    attack: { id: 'T1059.001', name: 'Command and Scripting Interpreter: PowerShell', tactic: 'Execution' },
+    logic: () => 'PowerShell was started with an encoded command, or downloads code and runs it straight away',
+    benign: ['Management software, which often encodes its commands', 'An installer script copied from a website'],
+    next: ['Read the decoded command', 'Check the address it downloads from'],
+    run(evs) {
+      return Object.entries(group(evs.filter(e => { const c = e.fields?.command; return c && (ENCODED.test(c) || CRADLE.test(c)); }), e => e.user || e.host || 'unknown')).map(([u, items]) => {
+        const hidden = items.some(e => ENCODED.test(e.fields.command));
+        return { key: u, title: `${hidden ? 'Hidden PowerShell command' : 'PowerShell download'} run by ${u}`, evidence: items,
+          summary: `${items.some(e => decodePowerShell(e.fields.command)) ? 'Decoded: ' : ''}${quoteCmds(items)}`, confidence: items.some(e => CRADLE.test(`powershell ${winCommand(e)}`)) ? 'high' : 'medium' };
+      });
+    }
+  },
+  {
+    id: 'new-task', name: 'Scheduled task created', severity: 2, entity: 'user',
+    attack: { id: 'T1053.005', name: 'Scheduled Task/Job: Scheduled Task', tactic: 'Persistence' },
+    logic: () => 'a command creates a Windows scheduled task (schtasks /create or Register-ScheduledTask)',
+    benign: ['Installers and updaters add tasks all the time', 'A script an administrator scheduled'],
+    next: ['Check which program the task starts and when'],
+    run(evs) { return byWho(evs, NEW_TASK).map(([u, items]) => ({ key: u, title: `Scheduled task created by ${u}`, evidence: items, summary: quoteCmds(items), confidence: 'medium' })); }
   }
 ];
 

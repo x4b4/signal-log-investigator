@@ -43,15 +43,17 @@ const COMMANDS = {
     }
   },
   cron: { Linux: user => `sudo crontab -l -u ${user}` },
-  audit: { Linux: () => 'sudo auditctl -e 1' }
+  audit: { Linux: () => 'sudo auditctl -e 1' },
+  task: { Windows: name => `Unregister-ScheduledTask -TaskName ${name}` },
+  defender: { Windows: () => 'Set-MpPreference -DisableRealtimeMonitoring $false\nStart-MpScan -ScanType FullScan' }
 };
-const LABEL = { Linux: { block: 'Linux with ufw' }, Windows: { block: 'Windows PowerShell' } };
+const LABEL = { Linux: { block: 'Linux with ufw' }, Windows: { block: 'Windows PowerShell', task: 'Windows PowerShell', defender: 'Windows PowerShell' } };
 
 /** [{ system, text }] for one step. `target` is the address or account it acts on. */
 export function commandsFor(action, target, events) {
   return [...systemsOf(events)].flatMap(system => {
     const make = COMMANDS[action][system]; if (!make) return [];
-    const safe = action === 'audit' || (typeof target === 'string' && (action === 'block' ? IPV4.test(target) || IPV6.test(target) : system === 'Kubernetes' || NAME.test(target)));
+    const safe = action === 'audit' || action === 'defender' || (typeof target === 'string' && (action === 'block' ? IPV4.test(target) || IPV6.test(target) : system === 'Kubernetes' || NAME.test(target)));
     const text = safe && make(target, events);
     return text ? [{ system: LABEL[system]?.[action] || system, text }] : [];
   });
