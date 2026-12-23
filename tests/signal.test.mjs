@@ -9,7 +9,7 @@ import { parseLogs, parseTimestamp, ipContext } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, customRule, DEFAULTS } from '../js/rules.js';
 import { compile, pageEvents, pageForLine, filterEvidenceEvents, selectEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, entityStats, adjacentLogLines, eventFieldFilter, allFindingEvidence } from '../js/query.js';
 import { makeRedactor, extractIndicators, copyRawLine } from '../js/evidence.js';
-import { toMarkdown, toJSON, findingEvidenceText } from '../js/report.js';
+import { toMarkdown, toJSON, findingEvidenceText, numberedLogText } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
 import { attackSteps, stepTime } from '../js/narrative.js';
 import { replayFrames, pickLines, holdFor } from '../js/replay.js';
@@ -1340,4 +1340,20 @@ test('copy inspected lines sends exact text to clipboard only and handles blocke
   assert.equal(await copyRawLine(raw, { writeText: () => { throw new Error('denied'); } }), false);
   assert.equal(await copyRawLine(null, { writeText: async text => received.push(text) }), false);
   assert.deepEqual(received, [raw]);
+});
+
+test('unread export includes all filtered physical lines, not only the current page', () => {
+  const lines = Array.from({ length: 1001 }, (_, i) => ({
+    n: i + 2,
+    raw: i % 2 === 0 ? `  marker <tag> & "quote" ${i}  ` : 'exclude'
+  }));
+  const matches = filterBlindSpots(lines, 'marker');
+  assert.equal(matches.length, 501);
+  const text = numberedLogText(matches);
+  assert.equal(text.split('\n').length, matches.length + 1);
+  assert.equal(text.split('\n')[0], 'L2\t  marker <tag> & "quote" 0  ');
+  assert.equal(text.split('\n').at(-2), 'L1002\t  marker <tag> & "quote" 1000  ');
+  assert.equal(text.includes('exclude'), false);
+  assert.equal(numberedLogText(filterBlindSpots(lines, 'line:502')), 'L502\t  marker <tag> & "quote" 500  \n');
+  assert.equal(numberedLogText(filterBlindSpots(lines, 'nonexistent')), '');
 });

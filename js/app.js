@@ -1,7 +1,7 @@
 import { parseLogs, PARSERS, ipContext } from './parse.js';
 import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, buildStorylines, fmtSpan, isPrivate, customRule, minOf, maxOf, buildBaseline, nearMisses } from './rules.js';
 import { SCENARIOS } from './samples.js';
-import { toMarkdown, toMessage, toJSON, download, toHTML, toCSV, findingEvidenceText } from './report.js';
+import { toMarkdown, toMessage, toJSON, download, toHTML, toCSV, findingEvidenceText, numberedLogText } from './report.js';
 import { HUNTS } from './hunts.js';
 import { labData, labRow, labVerdict } from './lab.js';
 import { compile, pageEvents, pageForLine, filterBlindSpots, filterFindings, stepFinding, findingNavigation, selectEvents, entityTimeline, exactEntityQuery, entityStats, adjacentLogLines, eventFieldFilter, allFindingEvidence } from './query.js';
@@ -735,7 +735,7 @@ function renderCoverage() {
       <section><h2 class="section">Blind spots <span class="pill">${state.unparsed.length}</span></h2><div class="panel">
         ${state.unparsed.length ? `<p class="muted">These lines matched no parser, so no rule saw them. An attacker's activity could be here.</p><label class="small" for="blindQuery">Search unread lines (or enter line:123)</label>
         <input class="blind-query" id="blindQuery" type="search" autocomplete="off" spellcheck="false" value="${esc(state.blindQuery)}">
-        <div class="row event-pager"><button class="secondary small" id="blindPrev">Previous</button><button class="secondary small" id="blindNext">Next</button><span class="small muted" id="blindStatus" role="status"></span></div>
+        <div class="row event-pager"><button class="secondary small" id="blindPrev">Previous</button><button class="secondary small" id="blindNext">Next</button><button class="secondary small" id="blindSave" type="button" aria-describedby="blindStatus blindSaveHint">Save raw matches (.txt)</button><span class="small muted" id="blindStatus" role="status"></span><span class="sr-only" id="blindSaveHint">Raw logs may contain private details. Saves all matches, not only this page.</span></div>
         <div class="blind-lines" id="blindRows"></div>` : '<p>Every line was recognized.</p>'}
         <details class="ran"><summary><strong>Rules that ran</strong> <span class="muted">· ${RULES.filter(r => state.enabled[r.id] !== false && (!r.needsBaseline || state.baseline)).length} of ${RULES.length} built-in, ${state.custom.length} custom</span></summary><ul class="small">${RULES.filter(r => state.enabled[r.id] !== false && (!r.needsBaseline || state.baseline)).map(r => `<li><strong>${esc(r.name)}</strong> · ${esc(r.logic(state.cfg))}</li>`).join('')}</ul></details>
       </div></section>
@@ -750,6 +750,11 @@ function renderCoverage() {
       if (focused?.disabled) (delta > 0 ? $('blindPrev') : $('blindNext')).focus({ preventScroll: true });
     };
     $('blindPrev').onclick = () => move(-1); $('blindNext').onclick = () => move(1);
+    $('blindSave').onclick = () => {
+      const matches = filterBlindSpots(state.unparsed, state.blindQuery);
+      if (!matches.length) return;
+      download(`${slug()}-unread-matches.txt`, numberedLogText(matches), 'text/plain;charset=utf-8');
+    };
     renderBlindSpots();
   }
   $('navMap').onclick = () => download(`${slug()}-attack-coverage.json`, JSON.stringify(toNavigator({ ...caseData(), rules: coverageRules().map(({ r, on }) => ({ rule: r, on })) }), null, 2), 'application/json');
@@ -759,6 +764,7 @@ function renderBlindSpots() {
   const matches = filterBlindSpots(state.unparsed, state.blindQuery), page = pageEvents(matches, state.blindPage);
   state.blindPage = page.index;
   $('blindPrev').disabled = page.index === 0; $('blindNext').disabled = page.index + 1 >= page.count;
+  $('blindSave').disabled = matches.length === 0;
   $('blindStatus').textContent = matches.length
     ? `Showing ${(page.start + 1).toLocaleString()}–${page.end.toLocaleString()} of ${matches.length.toLocaleString()} matches · ${state.unparsed.length.toLocaleString()} unread total`
     : `No matches · ${state.unparsed.length.toLocaleString()} unread total`;
