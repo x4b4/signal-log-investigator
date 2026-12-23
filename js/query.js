@@ -99,6 +99,10 @@ export function entityTimeline(events, limit = 200) {
 
 // Keep the DOM small without hiding matching evidence in big cases. Pages are
 // indexed by the rows in log order, never by the physical line number itself.
+// Reverse imported line order for display only, not timestamp order.
+export function orderEventRows(rows, lastFirst = false) {
+  return lastFirst ? rows.slice().reverse() : rows;
+}
 export const EVENTS_PER_PAGE = 250;
 export function pageEvents(rows, requested = 0) {
   const count = Math.max(1, Math.ceil(rows.length / EVENTS_PER_PAGE));
