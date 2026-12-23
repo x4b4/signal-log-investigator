@@ -157,7 +157,12 @@ td { padding: 6px 10px; border-top: 1px solid var(--line); vertical-align: top; 
 /* coverage */
 .cov-meter { height: 10px; background: var(--bg2); border-radius: 5px; overflow: hidden; }
 .cov-meter i { display: block; height: 100%; background: var(--accent); }
-pre.unparsed { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 var(--mono); max-height: 360px; overflow: auto; background: var(--bg2); padding: 12px; border-radius: 6px; }
+.blind-query { display: block; width: 100%; min-width: 0; margin-top: 6px; }
+.blind-lines { font: 12px/1.6 var(--mono); max-height: 360px; overflow: auto; background: var(--bg2); padding: 12px; border-radius: 6px; }
+.blind-line { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: start; gap: 8px; padding: 5px 0; }
+.blind-line + .blind-line { border-top: 1px solid var(--line); }
+.blind-line span { white-space: pre-wrap; overflow-wrap: anywhere; }
+.blind-line button { text-align: left; }
 
 /* quiz */
 .quiz { margin-bottom: 12px; border-color: #3d5a2f; background: linear-gradient(180deg, #1a2a1c, var(--panel)); }

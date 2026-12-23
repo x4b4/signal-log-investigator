@@ -4,7 +4,7 @@ import { SCENARIOS } from './samples.js';
 import { toMarkdown, toJSON, download, toHTML, toCSV } from './report.js';
 import { HUNTS } from './hunts.js';
 import { labData, labRow, labVerdict } from './lab.js';
-import { compile, pageEvents, pageForLine } from './query.js';
+import { compile, pageEvents, pageForLine, filterBlindSpots } from './query.js';
 import { narrate, responsePlan, PHASES, attackSteps } from './narrative.js';
 import { compileSigma, toSigma } from './sigma.js';
 import { STAGES, URGENCY, GLOSSARY, QUICK_FILTERS, meaning, describeEvent, shortAnswer } from './plain.js';
@@ -23,7 +23,7 @@ const SETTINGS_KEY = 'signal.settings.v1';
 const state = {
   cfg: { ...DEFAULTS }, enabled: {}, anchorYear: null,
   events: [], unparsed: [], lines: [], findings: [], storylines: [],
-  verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, eventPage: 0, custom: [], caseId: null
+  verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, eventPage: 0, blindPage: 0, blindQuery: '', custom: [], caseId: null
 };
 
 // ---------- simple / expert view ----------
@@ -164,7 +164,7 @@ function analyze({ keepView = false, stay = false, link = false } = {}) {
   state.storylines = buildStorylines(state.findings, events, state.cfg);
   state.near = nearMisses(events, { ...state.cfg, baseline: null }, enabledNow(), state.findings);
   state.ms = performance.now() - t0;
-  if (!keepView) { state.triage = { seen: {}, saved: false, near: false }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); state.query = ''; state.timeRange = null; state.eventPage = 0; $('query').value = ''; }
+  if (!keepView) { state.triage = { seen: {}, saved: false, near: false }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); state.query = ''; state.timeRange = null; state.eventPage = 0; state.blindPage = 0; state.blindQuery = ''; $('query').value = ''; }
   if (!keepView || !$('intake').hidden) {
     if (!$('intake').hidden) startScroll = scrollY;
     state.linked = link ? state.scenario.id : null; state.routeId = routes.opened(state.linked, !$('intake').hidden);
@@ -625,14 +625,37 @@ function renderCoverage() {
         <p class="muted small">Events are only correlated when their clocks match. Yearless syslog stays on its own clock unless you anchor it in Detection settings.</p>
       </div></section>
       <section><h2 class="section">Blind spots <span class="pill">${state.unparsed.length}</span></h2><div class="panel">
-        ${state.unparsed.length ? `<p class="muted">These lines matched no parser, so no rule saw them. An attacker's activity could be here.</p><pre class="unparsed">${state.unparsed.slice(0, 500).map(l => `L${l.n}  ${esc(l.raw)}`).join('\n')}</pre>` : '<p>Every line was recognized.</p>'}
+        ${state.unparsed.length ? `<p class="muted">These lines matched no parser, so no rule saw them. An attacker's activity could be here.</p><label class="small" for="blindQuery">Search unread lines (or enter line:123)</label>
+        <input class="blind-query" id="blindQuery" type="search" autocomplete="off" spellcheck="false" value="${esc(state.blindQuery)}">
+        <div class="row event-pager"><button class="secondary small" id="blindPrev">Previous</button><button class="secondary small" id="blindNext">Next</button><span class="small muted" id="blindStatus" role="status"></span></div>
+        <div class="blind-lines" id="blindRows"></div>` : '<p>Every line was recognized.</p>'}
         <details class="ran"><summary><strong>Rules that ran</strong> <span class="muted">· ${RULES.filter(r => state.enabled[r.id] !== false && (!r.needsBaseline || state.baseline)).length} of ${RULES.length} built-in, ${state.custom.length} custom</span></summary><ul class="small">${RULES.filter(r => state.enabled[r.id] !== false && (!r.needsBaseline || state.baseline)).map(r => `<li><strong>${esc(r.name)}</strong> · ${esc(r.logic(state.cfg))}</li>`).join('')}</ul></details>
       </div></section>
     </div>
     <h2 class="section">ATT&amp;CK coverage <span class="muted small" style="text-transform:none;letter-spacing:0">what this setup can see, and what fired</span></h2>
     <div class="panel">${attackMatrix()}
       <div class="row nav-row"><button class="secondary small" id="navMap">Download this map</button><span class="muted small">Opens in <a href="${NAVIGATOR_URL}" target="_blank" rel="noopener">MITRE's ATT&amp;CK Navigator</a>: choose <b>Open Existing Layer</b>. It names the accounts and addresses in this case. For a redacted copy, use Export.</span></div></div>`;
+  if ($('blindQuery')) {
+    $('blindQuery').oninput = e => { state.blindQuery = e.target.value; state.blindPage = 0; renderBlindSpots(); };
+    const move = delta => {
+      const focused = document.activeElement; state.blindPage += delta; renderBlindSpots();
+      if (focused?.disabled) (delta > 0 ? $('blindPrev') : $('blindNext')).focus({ preventScroll: true });
+    };
+    $('blindPrev').onclick = () => move(-1); $('blindNext').onclick = () => move(1);
+    renderBlindSpots();
+  }
   $('navMap').onclick = () => download(`${slug()}-attack-coverage.json`, JSON.stringify(toNavigator({ ...caseData(), rules: coverageRules().map(({ r, on }) => ({ rule: r, on })) }), null, 2), 'application/json');
+}
+
+function renderBlindSpots() {
+  const matches = filterBlindSpots(state.unparsed, state.blindQuery), page = pageEvents(matches, state.blindPage);
+  state.blindPage = page.index;
+  $('blindPrev').disabled = page.index === 0; $('blindNext').disabled = page.index + 1 >= page.count;
+  $('blindStatus').textContent = matches.length
+    ? `Showing ${(page.start + 1).toLocaleString()}–${page.end.toLocaleString()} of ${matches.length.toLocaleString()} matches · ${state.unparsed.length.toLocaleString()} unread total`
+    : `No matches · ${state.unparsed.length.toLocaleString()} unread total`;
+  $('blindRows').innerHTML = page.rows.map(l => `<div class="blind-line"><button class="link" data-inspect="${l.n}" aria-label="Inspect unread line ${l.n}">L${l.n}</button><span>${esc(l.raw)}</span></div>`).join('') || '<p class="muted small">No unread lines match this search.</p>';
+  $('blindRows').scrollTop = 0;
 }
 
 /** Every rule with whether it ran, as the coverage map and its download both show it. */

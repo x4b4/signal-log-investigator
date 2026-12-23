@@ -45,3 +45,11 @@ export function pageForLine(rows, n) {
   const i = rows.findIndex(e => e.n === n);
   return i < 0 ? null : Math.floor(i / EVENTS_PER_PAGE);
 }
+
+// Unparsed lines have no normalized fields. Only literal raw text or an exact
+// physical line number is searched, not the parsed event query language.
+export function filterBlindSpots(lines, query = '') {
+  const term = String(query).trim().toLowerCase();
+  const line = /^line:(\d+)$/.exec(term);
+  return !term ? lines : line ? lines.filter(l => l.n === Number(line[1])) : lines.filter(l => l.raw.toLowerCase().includes(term));
+}

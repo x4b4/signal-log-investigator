@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, customRule, DEFAULTS } from '../js/rules.js';
-import { compile, pageEvents, pageForLine, EVENTS_PER_PAGE } from '../js/query.js';
+import { compile, pageEvents, pageForLine, EVENTS_PER_PAGE, filterBlindSpots } from '../js/query.js';
 import { makeRedactor, extractIndicators } from '../js/evidence.js';
 import { toMarkdown, toJSON } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
@@ -794,4 +794,15 @@ test('ATT&CK Navigator layers count findings with no technique, and redact witho
   assert.ok(layer.techniques.every(t => /^T\d{4}(\.\d{3})?$/.test(t.techniqueID)));
   assert.doesNotMatch(JSON.stringify(layer), /203\.0\.113\.42|\bdeploy\b|web-01/);
   assert.deepEqual(toNavigator({ name: 'Quiet', findings: [] }).techniques, []);
+});
+
+test('blind spot review searches literal text and reaches unread lines beyond the old cap', () => {
+  const rows = Array.from({ length: 751 }, (_, j) => ({ n: 2 * j + 1, raw: j === 750 ? '<script> Unique Marker [1]' : 'unknown' }));
+  assert.deepEqual(filterBlindSpots(rows), rows);
+  assert.deepEqual(filterBlindSpots(rows, 'unique marker [1]'), [rows.at(-1)]);
+  assert.deepEqual(filterBlindSpots(rows, 'line:1501'), [rows.at(-1)]);
+  assert.deepEqual(filterBlindSpots(rows, 'line:1500'), []);
+  assert.deepEqual(filterBlindSpots(rows, '<script>'), [rows.at(-1)]);
+  assert.deepEqual(filterBlindSpots(rows, 'missing'), []);
+  assert.equal(pageEvents(filterBlindSpots(rows), 3).rows.at(-1).n, 1501);
 });
