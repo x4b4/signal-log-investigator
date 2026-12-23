@@ -96,6 +96,16 @@ export function pageForLine(rows, n) {
   return i < 0 ? null : Math.floor(i / EVENTS_PER_PAGE);
 }
 
+// Nearby nonblank lines in the original imported log order, including lines
+// that no parser recognized. Do not imply chronological order or evidence.
+export function adjacentLogLines(lines, n) {
+  const i = lines.findIndex(line => line.n === n);
+  return i < 0 ? { previous: null, next: null } : {
+    previous: lines[i - 1]?.n ?? null,
+    next: lines[i + 1]?.n ?? null
+  };
+}
+
 // A finding is an exact set of physical log line numbers, never a substring
 // query. Keep original event order, and never pull unrelated rows into proof.
 export function filterEvidenceEvents(events, finding) {
