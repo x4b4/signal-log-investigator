@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, customRule, DEFAULTS } from '../js/rules.js';
-import { compile, pageEvents, pageForLine, filterEvidenceEvents, selectEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, entityStats, adjacentLogLines, eventFieldFilter, allFindingEvidence } from '../js/query.js';
+import { compile, pageEvents, pageForLine, filterEvidenceEvents, selectEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence } from '../js/query.js';
 import { makeRedactor, extractIndicators, copyRawLine } from '../js/evidence.js';
 import { toMarkdown, toJSON, findingEvidenceText, numberedLogText } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
@@ -1397,4 +1397,20 @@ test('links to the README land on a real heading', () => {
   const slugs = [...readme.matchAll(/^#+ (.+)$/gm)].map(m => m[1].toLowerCase().replace(/[^\w\s-]/g, '').replace(/\s/g, '-'));
   const links = [...html.matchAll(/signal-log-investigator#([\w-]+)"/g)].map(m => m[1]);
   assert.ok(links.length); for (const l of links) assert.ok(slugs.includes(l), l);
+});
+
+
+test('entity search finds accounts, sources and hosts before a display cap', () => {
+  const entries = [
+    ...Array.from({ length: 250 }, (_, n) => ({ kind: 'user', key: 'account-' + n, risk: 250 - n })),
+    { kind: 'src', key: '192.0.2.42', risk: 0 },
+    { kind: 'host', key: 'LAB-042', risk: 0 },
+    { kind: 'user', key: 'Lab-042 "<tag>"', risk: 0 }
+  ];
+  assert.equal(filterEntities(entries, '  ACCOUNT-249  ')[0], entries[249]);
+  assert.deepEqual(filterEntities(entries, 'lab-042'), entries.slice(-2));
+  assert.deepEqual(filterEntities(entries, '192.0.2.42'), [entries[250]]);
+  assert.deepEqual(filterEntities(entries, '"<tag>"'), [entries.at(-1)]);
+  assert.deepEqual(filterEntities(entries, 'not there'), []);
+  assert.equal(filterEntities(entries, ' '), entries);
 });
