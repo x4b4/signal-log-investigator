@@ -141,12 +141,17 @@ export function filterBlindSpots(lines, query = '') {
   return !term ? lines : line ? lines.filter(l => l.n === Number(line[1])) : lines.filter(l => l.raw.toLowerCase().includes(term));
 }
 
-// Review status changes never modify the findings or their evidence.
-export function filterFindings(findings, verdicts, filter = 'all') {
-  return filter === 'all' ? findings : findings.filter(f => filter === 'pending' ? !verdicts[f.id] : verdicts[f.id] === filter);
+// Review status and literal metadata search never modify findings or evidence.
+export function filterFindings(findings, verdicts, filter = 'all', search = '') {
+  const term = String(search).trim().toLowerCase();
+  const reviewed = filter === 'all' ? findings : findings.filter(f => filter === 'pending' ? !verdicts[f.id] : verdicts[f.id] === filter);
+  const contains = value => String(value ?? '').toLowerCase().includes(term);
+  return !term ? reviewed : reviewed.filter(f =>
+    [f.title, f.summary, f.key, f.rule?.name, f.rule?.attack?.id, f.rule?.attack?.name].some(contains) ||
+    f.evidence?.some(e => [e.src, e.user, e.host].some(contains)));
 }
-export function stepFinding(findings, verdicts, filter, currentId, direction) {
-  const visible = filterFindings(findings, verdicts, filter);
+export function stepFinding(findings, verdicts, filter, currentId, direction, search = '') {
+  const visible = filterFindings(findings, verdicts, filter, search);
   if (!visible.length) return null;
   const i = findings.findIndex(f => f.id === currentId);
   if (i < 0) return direction > 0 ? visible[0] : visible.at(-1);

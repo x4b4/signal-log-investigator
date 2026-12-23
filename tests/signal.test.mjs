@@ -1203,3 +1203,27 @@ test('combined finding evidence filters exact physical lines without duplicates'
   assert.deepEqual(selection.rows.map(e => e.n), [1, 8]);
   assert.deepEqual(selectEvents(events, '', null, allFindingEvidence([])).rows, []);
 });
+
+test('finding metadata search combines with verdict filters and keyboard stepping', () => {
+  const findings = [
+    { id: 'a', title: 'Password guessing from 203.0.113.4', key: '203.0.113.4', rule: { attack: { id: 'T1110' } }, evidence: [{ n: 2 }] },
+    { id: 'b', title: 'Account locked', summary: 'Several failed attempts', key: 'alice', rule: { attack: { id: 'T1110.001', name: 'Password Guessing' } }, evidence: [{ n: 8 }] },
+    { id: 'c', title: 'PowerShell ran', key: 'host-2', rule: { name: 'Encoded command' }, evidence: [{ n: 10, user: 'dave', host: 'pc-7', src: '192.0.2.7', raw: 'not-searched' }] },
+    { id: 'd', title: 'Account changed', key: 'alice', rule: { attack: { id: 'T1098' } }, evidence: [{ n: 11 }] },
+  ];
+  const verdicts = { b: 'benign', c: 'confirmed' };
+  const original = JSON.stringify(findings);
+  assert.deepEqual(filterFindings(findings, verdicts, 'all', '  ALICE ').map(f => f.id), ['b', 'd']);
+  assert.deepEqual(filterFindings(findings, verdicts, 'pending', 'alice').map(f => f.id), ['d']);
+  assert.deepEqual(filterFindings(findings, verdicts, 'all', 'T1110').map(f => f.id), ['a','b']);
+  assert.deepEqual(filterFindings(findings, verdicts, 'confirmed', 'encoded command').map(f => f.id), ['c']);
+  assert.deepEqual(filterFindings(findings, verdicts, 'all', '<script>'), []);
+  for (const term of ['dave', 'pc-7', '192.0.2.7']) assert.deepEqual(filterFindings(findings, verdicts, 'all', term).map(f => f.id), ['c']);
+  assert.deepEqual(filterFindings(findings, verdicts, 'all', 'not-searched'), []);
+  assert.equal(stepFinding(findings, verdicts, 'all', 'a', 1, 'alice').id, 'b');
+  assert.equal(stepFinding(findings, verdicts, 'all', 'b', 1, 'alice').id, 'd');
+  assert.equal(stepFinding(findings, verdicts, 'all', 'd', 1, 'alice').id, 'b');
+  assert.equal(stepFinding(findings, verdicts, 'pending', 'b', -1, 'alice').id, 'd');
+  assert.equal(stepFinding(findings, verdicts, 'confirmed', 'b', 1, 'alice'), null);
+  assert.equal(JSON.stringify(findings), original);
+});
