@@ -121,7 +121,7 @@ Use **Last lines first** to reverse imported line order without mixing timestamp
 
 ### Timeline
 
-Click any bar in the activity histogram to filter the event table to that time slice. Page through all matching events, 250 at a time. Evidence links jump directly to the right page and clear filters so the selected line and nearby events can be seen.
+Click any bar in the activity histogram to filter the event table to that time slice. **Clear filters** removes text, time and evidence filters together, keeping the chosen line order. Page through all matching events, 250 at a time. Evidence links jump directly to the right page and clear filters so the selected line and nearby events can be seen.
 
 ### Triage checklist
 
