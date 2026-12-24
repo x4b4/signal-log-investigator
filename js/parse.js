@@ -221,6 +221,40 @@ function auditd(line, ctx) {
   return { ...base, type: 'Audit record', category: 'system', outcome: null, user: who(f.AUID) || who(f.auid) };
 }
 
+/** Some tools wrap each log line in JSON. Returns the line inside, so the usual parsers can read it, or null. */
+function unwrap(raw) {
+  if (!/^\s*\{/.test(raw)) return null;
+  let o; try { o = JSON.parse(raw); } catch { return null; }
+  const flat = s => s.replace(/\s*[\r\n]+\s*/g, ' ').trimEnd();
+  // systemd's journal: journalctl -o json. A message that isn't plain text is stored as a list of bytes.
+  if (o.__REALTIME_TIMESTAMP && 'MESSAGE' in o) {
+    const at = Number(o.__REALTIME_TIMESTAMP) / 1000, says = Array.isArray(o.MESSAGE) ? new TextDecoder().decode(Uint8Array.from(o.MESSAGE)) : String(o.MESSAGE ?? '');
+    const host = String(o._HOSTNAME || 'unknown'), program = String(o.SYSLOG_IDENTIFIER || o._COMM || 'unknown'), pid = o.SYSLOG_PID || o._PID;
+    if (!(at > 0 && at < 8.64e15)) return null;
+    return { text: `${new Date(at).toISOString()} ${host} ${program}${pid ? `[${pid}]` : ''}: ${flat(says)}`, host: o._HOSTNAME && host };
+  }
+  // Docker's own log files.
+  if (typeof o.log === 'string' && /^std(out|err)$/.test(o.stream) && o.time) return { text: flat(o.log), time: parseTimestamp(String(o.time)) };
+  return null;
+}
+
+/** Web server access logs written as JSON: Caddy, Traefik, and Nginx with a JSON format. Null for anything else. */
+function webJson(o, f, time) {
+  const first = v => Array.isArray(v) ? v[0] : v, header = n => first(f[`request.headers.${n}`]);
+  let w;
+  if (f['request.method'] && f['request.uri']) w = { src: f['request.client_ip'] || f['request.remote_ip'], user: f.user_id, method: f['request.method'], path: f['request.uri'], status: f.status, bytes: f.size, agent: header('user-agent'), referrer: header('referer') };
+  else if (f.requestmethod && f.requestpath) w = { src: f.clienthost, user: f.clientusername, method: f.requestmethod, path: f.requestpath, status: f.downstreamstatus, bytes: f.downstreamcontentsize, agent: f['request_user-agent'], referrer: f.request_referer };
+  else if (f.remote_addr && (f.request || f.request_uri)) {
+    const [method, path] = String(f.request || '').split(' ');
+    w = { src: f.remote_addr, user: f.remote_user, method: f.request_method || method, path: f.request_uri || path, status: f.status, bytes: f.body_bytes_sent ?? f.bytes_sent, agent: f.http_user_agent, referrer: f.http_referer };
+    time ??= parseTimestamp(String(f.time_iso8601 || '')) || webTime(String(f.time_local || '')) || (Number(f.msec) ? { time: Number(f.msec) * 1000, clock: 'abs', label: 'JSON epoch' } : null);
+  }
+  const status = Number(w?.status); if (!w?.src || !w.path || !status) return null;
+  const text = v => v && v !== '-' ? String(v) : undefined;
+  return { time, type: 'Web request', category: 'web', outcome: status >= 400 ? 'failure' : 'success', src: String(w.src), user: text(w.user),
+    fields: { method: text(w.method), path: String(w.path), status, bytes: Number(w.bytes) || 0, referrer: text(w.referrer), agent: text(w.agent) } };
+}
+
 const parsers = [
   { id: 'auditd', name: 'Linux auditd', parse: (line, ts, cfg, ctx) => auditd(line, ctx) },
   {
@@ -242,6 +276,7 @@ const parsers = [
       if (o.eventType && o.published && o.actor) return okta(o, flat, parseTimestamp(String(o.published), cfg));
       if (flat.eventsource && flat.eventname) return cloudTrail(o, flat, time);
       if (String(flat.apiversion || '').startsWith('audit.k8s.io')) return k8sAudit(o, flat, time ?? parseTimestamp(String(flat.requestreceivedtimestamp || flat.stagetimestamp || ''), cfg));
+      const web = webJson(o, flat, time); if (web) return web;
       let type = 'Other', category = 'system';
       if (/login|logon|auth|signin|sign-in|ssh/.test(action)) { category = 'auth'; type = outcome === 'failure' ? 'Failed login' : outcome === 'success' ? 'Successful login' : 'Authentication'; }
       else if (/request|http|get|post/.test(action) || pick(flat, 'http.request.method', 'method')) { category = 'web'; type = 'Web request'; }
@@ -256,10 +291,12 @@ const parsers = [
   {
     id: 'web', name: 'Web access (Common/Combined)',
     parse(line) {
-      const m = line.match(/^(\S+) \S+ (\S+) \[([^\]]+)\] "(\S+) (\S+)(?: (HTTP\/[\d.]+))?" (\d{3}) (\S+)(?: "([^"]*)" "([^"]*)")?/);
+      // A server with several sites can put the site's name first: "shop.example:443 203.0.113.5 - - [...".
+      const site = line.match(/^([\w.-]+(?::\d+)?) (?=[\da-fA-F.:]+ \S+ \S+ \[)/)?.[1];
+      const m = (site ? line.slice(site.length + 1) : line).match(/^(\S+) \S+ (\S+) \[([^\]]+)\] "(\S+) (\S+)(?: (HTTP\/[\d.]+))?" (\d{3}) (\S+)(?: "([^"]*)" "([^"]*)")?/);
       if (!m) return null;
       return { time: webTime(m[3]), type: 'Web request', category: 'web', outcome: Number(m[7]) >= 400 ? 'failure' : 'success', src: m[1], user: m[2] !== '-' ? m[2] : undefined,
-        fields: { method: m[4], path: m[5], status: Number(m[7]), bytes: m[8] === '-' ? 0 : Number(m[8]), referrer: m[9], agent: m[10] } };
+        fields: { method: m[4], path: m[5], status: Number(m[7]), bytes: m[8] === '-' ? 0 : Number(m[8]), referrer: m[9], agent: m[10], ...(site && { site }) } };
     }
   },
   {
@@ -373,12 +410,13 @@ export function parseLogs(text, cfg = {}) {
   const lines = text.split(/\r?\n/).map((raw, i) => ({ n: i + 1, raw })).filter(l => l.raw.trim());
   const events = [], unparsed = [], ctx = {};
   for (const l of lines) {
-    const ts = parseTimestamp(l.raw, cfg);
+    const inside = unwrap(l.raw), text = inside ? inside.text : l.raw, ts = parseTimestamp(text, cfg);
     let ev = null, parser = null;
-    for (const p of parsers) { ev = p.parse(l.raw, ts, cfg, ctx); if (ev) { parser = p; break; } }
+    for (const p of parsers) { ev = p.parse(text, ts, cfg, ctx); if (ev) { parser = p; break; } }
     if (!ev) { unparsed.push(l); continue; }
-    const time = ev.time !== undefined && ev.time !== null ? ev.time : ts;
-    const host = ts?.len ? (l.raw.slice(ts.len).trim().match(/^([A-Za-z][\w.-]*)\s/)?.[1]) : undefined;
+    // The wrapper's time has a zone, so it beats a line that only says "Nov 30 08:12:04".
+    const time = ev.time ?? (ts?.clock === 'local' && inside?.time || ts || inside?.time);
+    const host = inside?.host || (ts?.len ? (text.slice(ts.len).trim().match(/^([A-Za-z][\w.-]*)\s/)?.[1]) : undefined);
     events.push({ n: l.n, raw: l.raw, parser: parser.id, host, ...ev, time: time ? { time: time.time, clock: time.clock, label: time.label } : null, id: `e${l.n}` });
   }
   return { events, unparsed, lines };

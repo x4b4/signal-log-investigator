@@ -7,7 +7,8 @@ Everything Signal reads, detects and exports. New here? Start with the [README](
 ### Parsers
 
 - **Linux:** OpenSSH, sudo, account changes (useradd, usermod, passwd, cron, crontab) and iptables/UFW firewall. Also auditd, raw or enriched: the account comes from the SYSCALL record, EXECVE arguments are decoded from hex, plus logins and audit-rule changes.
-- **Web servers:** Apache and Nginx, Common and Combined formats.
+- **Web servers:** Apache and Nginx, Common and Combined formats, with or without the site's name first. Also JSON access logs from Caddy, Traefik and Nginx.
+- **Wrapped lines:** the systemd journal as JSON (`journalctl -o json`) and Docker's log files. Signal reads the line inside.
 - **Windows Security events:** 4624, 4625, 4672, 4688, 4697, 4720, 4728, 4732, 4740, 4769 and 1102, and new services (7045) from the System log, as XML from Event Viewer or PowerShell, or in key=value form. Windows logging itself in is kept apart from people logging in.
 - **JSON lines:** ECS-style and flat keys.
 - **AWS CloudTrail:** console logins, access denials, IAM changes, logging changes, S3 and Secrets reads, and files, snapshots or ports opened to everyone.

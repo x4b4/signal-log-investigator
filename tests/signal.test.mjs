@@ -1541,3 +1541,45 @@ test('files opened during an attack are part of the break-in, with a command to 
   assert.ok(responsePlan(c.storylines[0]).some(p => p.commands.some(x => x.text.startsWith('aws s3api put-public-access-block --bucket files '))));
   for (const bad of ['a;b', '$(id)', '-x', 'a b']) assert.deepEqual(commandsFor('unshare', bad, [{ parser: 'json', fields: { arn: 'x' } }]), [], bad);
 });
+
+// The same break-in, saved the way other tools save it, must give the same answer.
+const rewrap = (text, journal, web) => text.split('\n').map(line => {
+  const j = line.match(/^(\S+T\S+) (\S+) ([\w-]+)(?:\[(\d+)\])?: ?(.*)$/), w = line.match(/^(\S+) \S+ \S+ \[/);
+  return j && journal ? journal(j) : w && web ? web(line, parseLogs(line).events[0]) : line;
+}).join('\n');
+const journalLine = ([, at, host, program, pid, says]) => JSON.stringify({ __REALTIME_TIMESTAMP: String(Date.parse(at) * 1000), _HOSTNAME: host, SYSLOG_IDENTIFIER: program, _PID: pid, MESSAGE: says });
+const story = r => r.findings.map(f => [f.rule.id, f.key, f.evidence.map(e => e.n)]);
+
+test('logs wrapped in JSON give the same findings as plain ones', () => {
+  const plain = SCENARIOS.find(s => s.id === 'breach').text, want = story(analyze(plain));
+  const caddy = (line, e) => JSON.stringify({ level: 'info', ts: e.time.time / 1000, logger: 'http.log.access', msg: 'handled request', request: { remote_ip: e.src, client_ip: e.src, method: e.fields.method, host: 'shop.example', uri: e.fields.path, headers: { 'User-Agent': [e.fields.agent] } }, status: e.fields.status, size: e.fields.bytes });
+  const docker = (line, e) => JSON.stringify({ log: line + '\n', stream: 'stdout', time: new Date(e.time.time).toISOString() });
+  const site = line => `shop.example:443 ${line}`;
+  for (const web of [caddy, docker, site]) {
+    const text = rewrap(plain, journalLine, web); assert.notEqual(text, plain);
+    assert.deepEqual(story(analyze(text)), want, web.name);
+  }
+  const quiet = SCENARIOS.find(s => s.id === 'benign').text;
+  assert.deepEqual(story(analyze(rewrap(quiet, journalLine, caddy))), story(analyze(quiet)));
+});
+
+test('wrapped lines Signal cannot read are listed as unread', () => {
+  const p = parseLogs(['{"log":"hello\\n","stream":"stdout","time":"2026-11-30T08:07:00Z"}',
+    '{"__REALTIME_TIMESTAMP":"1764491524000000","_HOSTNAME":"web-01","SYSLOG_IDENTIFIER":"demo","MESSAGE":null}'].join('\n'));
+  assert.equal(p.events.length, 0); assert.deepEqual(p.unparsed.map(l => l.n), [1, 2]);
+});
+
+test('journal messages stored as bytes, and Docker lines without a year, keep their details', () => {
+  const says = 'Failed password for root from 203.0.113.42 port 50122 ssh2';
+  const e = one(JSON.stringify({ __REALTIME_TIMESTAMP: '1764491524000000', _HOSTNAME: 'web-01', SYSLOG_IDENTIFIER: 'sshd-session', MESSAGE: [...Buffer.from(says)] }));
+  assert.deepEqual([e.type, e.user, e.src, e.host, e.time.time, e.time.clock], ['Failed login', 'root', '203.0.113.42', 'web-01', 1764491524000, 'abs']);
+  const d = one(JSON.stringify({ log: `Nov 30 08:12:04 web-01 sshd[1]: ${says}\n`, stream: 'stdout', time: '2026-11-30T08:12:04.5Z' }));
+  assert.deepEqual([d.host, d.time.clock, d.time.time], ['web-01', 'abs', Date.UTC(2026, 10, 30, 8, 12, 4, 500)]);
+});
+
+test('JSON access logs from Traefik and Nginx keep the address, path and status', () => {
+  const lines = [{ ClientHost: '203.0.113.42', ClientUsername: '-', DownstreamStatus: 404, DownstreamContentSize: 19, RequestMethod: 'GET', RequestPath: '/.env', time: '2026-11-30T08:12:04Z' },
+    { time_local: '30/Nov/2026:08:12:04 +0000', remote_addr: '203.0.113.42', remote_user: '', request: 'GET /.env HTTP/1.1', status: '404', body_bytes_sent: '19' }];
+  for (const l of lines) { const e = one(JSON.stringify(l)); assert.deepEqual([e.type, e.src, e.user, e.fields.path, e.fields.status, e.fields.bytes, e.time.time], ['Web request', '203.0.113.42', undefined, '/.env', 404, 19, Date.UTC(2026, 10, 30, 8, 12, 4)]); }
+  assert.equal(parseLogs('203.0.113.42 - John Smith [30/Nov/2026:08:07:00 +0000] "GET / HTTP/1.1" 200 12').unparsed.length, 1);
+});
