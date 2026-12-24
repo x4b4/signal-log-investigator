@@ -173,7 +173,7 @@ Each example has its own address, like [`#example=breach`](https://x4b4.github.i
 
 ### Saved cases
 
-Opt-in. Save a case with its verdicts and notes to this browser and resume it from the start screen. Starting a new investigation saves separately; reopening a saved case lets you update it. Choose **Save copy** to save your current notes and decisions in a separate case, keep the original unchanged, and continue working on the copy.
+Opt-in. Save a case with its verdicts and notes to this browser and resume it from the start screen. Starting a new investigation saves separately; reopening a saved case lets you update it. Choose **Save copy** to save your current notes and decisions in a separate case, keep the original unchanged, and continue working on the copy. Rechecking after a settings change keeps decisions only when their exact evidence and finding details still match. Newly saved cases also check this on reopening; older case files have no saved proof record. Changed or removed findings no longer count as reviewed, but your reasoning is kept.
 
 ### Themes
 

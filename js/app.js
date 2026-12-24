@@ -16,7 +16,7 @@ import { startPractice, LEVELS, isRight } from './practice.js';
 import { startReplay } from './replay.js';
 import { toNavigator, NAVIGATOR_URL } from './navigator.js';
 import { makeRedactor, redactDeep, extractIndicators, checkCitations, copyRawLine } from './evidence.js';
-import { upsertSavedCase, copySavedCase } from './cases.js';
+import { upsertSavedCase, copySavedCase, reviewProofs, recheckVerdicts } from './cases.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -162,6 +162,7 @@ function analyze({ keepView = false, stay = false, link = false } = {}) {
   if (!logs.value.trim()) { logs.focus(); logs.placeholder = 'Paste some log lines here first, or press "Show me an example".'; return false; }
   const ready = prepare(logs.value); if (ready.text !== logs.value) { logs.value = ready.text; updateCount(); } if (ready.note) intakeNote(ready.note);
   const t0 = performance.now();
+  const prior = keepView ? reviewProofs(state.findings, state.verdicts, true) : null;
   const { events, unparsed, lines } = parseLogs(logs.value, { syslogYear: state.anchorYear ?? undefined });
   if (lines.length > 100000) { alert('Signal handles up to 100,000 lines per case in the browser.'); return false; }
   Object.assign(state, { events, unparsed, lines });
@@ -170,6 +171,11 @@ function analyze({ keepView = false, stay = false, link = false } = {}) {
   state.baselineParsed = baseRaw ? parseLogs(baseRaw, { syslogYear: state.anchorYear ?? undefined }) : null;
   state.baseline = state.baselineParsed ? buildBaseline(state.baselineParsed.events) : null;
   state.findings = runRules(events, { ...state.cfg, baseline: state.baseline }, enabledNow(), state.custom.filter(r => state.enabled['custom-' + r.id] !== false));
+  if (prior) {
+    const checked = recheckVerdicts(state.findings, state.verdicts, prior, true);
+    state.verdicts = checked.verdicts;
+    if (checked.cleared) state.reviewNotice = checked.cleared;
+  } else state.reviewNotice = 0;
   state.storylines = buildStorylines(state.findings, events, state.cfg);
   state.near = nearMisses(events, { ...state.cfg, baseline: null }, enabledNow(), state.findings);
   state.ms = performance.now() - t0;
@@ -181,6 +187,9 @@ function analyze({ keepView = false, stay = false, link = false } = {}) {
   }
   $('intake').hidden = true; $('workspace').hidden = false;
   renderAll();
+  if (keepView && state.openFinding) {
+    if (state.findings.some(f => f.id === state.openFinding)) openFinding(state.openFinding); else closeDrawer();
+  }
   if (!keepView) selectTab('overview');
   $('deskBar').hidden = !state.desk;
   if (!stay) window.scrollTo({ top: 0 });
@@ -217,6 +226,8 @@ function renderAll() {
   const { events, findings, lines, unparsed } = state;
   const reviewed = findings.filter(f => state.verdicts[f.id]).length;
   $('saveCaseCopy').hidden = state.caseId === null;
+  $('reviewNotice').hidden = !state.reviewNotice;
+  $('reviewNotice').textContent = state.reviewNotice ? `${state.reviewNotice} earlier decision${state.reviewNotice === 1 ? '' : 's'} cleared because the proof changed or disappeared. Your notes are kept.` : '';
   $('caseMeta').textContent = `${lines.length.toLocaleString()} lines · analyzed in ${state.ms.toFixed(0)} ms${state.own ? ' · work-hours check off' : ''}`;
   const srcs = new Set(events.map(e => e.src).filter(Boolean)), users = new Set(events.map(e => e.user).filter(Boolean));
   const top = findings[0]?.severity ?? -1;
@@ -1139,7 +1150,7 @@ function printHTML(html) {
 const CASES_KEY = 'signal.cases.v1';
 const loadCases = () => { try { return JSON.parse(localStorage.getItem(CASES_KEY) || '[]'); } catch { return []; } };
 function saveCase(copy = false) {
-  const data = { name: $('caseName').value || 'Untitled case', raw: logs.value, baseline: $('baselineLogs').value, verdicts: state.verdicts, notes: state.notes, plan: state.plan, caseNotes: state.caseNotes, scenario: state.scenario?.id || null, own: Boolean(state.own), lines: state.lines.length, findings: state.findings.length };
+  const data = { name: $('caseName').value || 'Untitled case', raw: logs.value, baseline: $('baselineLogs').value, verdicts: state.verdicts, notes: state.notes, plan: state.plan, caseNotes: state.caseNotes, reviewProofs: reviewProofs(state.findings, state.verdicts, false, logs.value), scenario: state.scenario?.id || null, own: Boolean(state.own), lines: state.lines.length, findings: state.findings.length };
   const existing = loadCases();
   const { id, cases } = copy ? copySavedCase(existing, data) : upsertSavedCase(existing, state.caseId, data);
   try {
@@ -1159,7 +1170,12 @@ function openCase(c) {
   state.desk = false; state.own = c.own === true;
   logs.value = c.raw; $('baselineLogs').value = c.baseline || ''; updateBaselineCount(); updateCount(); state.scenario = SCENARIOS.find(s => s.id === c.scenario) || null; $('caseName').value = c.name || 'Untitled case';
   if (!analyze()) return;
-  state.caseId = c.id || null; state.verdicts = c.verdicts || {}; state.notes = c.notes || {}; state.plan = c.plan || {}; state.caseNotes = c.caseNotes || ''; renderAll();
+  state.caseId = c.id || null; state.verdicts = c.verdicts || {}; state.notes = c.notes || {}; state.plan = c.plan || {}; state.caseNotes = c.caseNotes || '';
+  if (c.reviewProofs && typeof c.reviewProofs === 'object') {
+    const checked = recheckVerdicts(state.findings, state.verdicts, c.reviewProofs);
+    state.verdicts = checked.verdicts; state.reviewNotice = checked.cleared;
+  }
+  renderAll();
 }
 function renderSaved() {
   const cases = loadCases(); $('savedCases').hidden = !cases.length;
