@@ -36,6 +36,11 @@ export function exactEntityQuery(field, value) {
   return field + ':="' + String(value).replaceAll('\\', '\\\\').replaceAll('"', '\\"') + '"';
 }
 
+// Narrow an entity's events by exact activity type as well as its identity.
+export function entityTypeQuery(kind, key, type) {
+  return `${exactEntityQuery(kind, key)} ${exactEntityQuery('type', type)}`;
+}
+
 // Offer exact pivots only for inspector fields backed by the query language.
 export function eventFieldFilter(event, field, value) {
   const kinds = { source: 'src', account: 'user', host: 'host', type: 'type', category: 'cat',
