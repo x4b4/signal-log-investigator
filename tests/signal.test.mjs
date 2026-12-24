@@ -229,6 +229,28 @@ test('entity timeline separates UTC, unzoned, yearless and untimed rows', () => 
   assert.deepEqual(evs.map(e => e.n), [1,2,3,4,5,6], 'original order unchanged');
 });
 
+test('entity timeline can show the last rows within each separate clock', () => {
+  const make = (n, time, clock, label) => ({ n, time: time === null ? null : { time, clock, label } });
+  const evs = [
+    make(1, 2000, 'abs', 'UTC'), make(2, 2000, 'abs', 'UTC'),
+    make(3, 1000, 'abs', 'UTC'), make(4, 9000, 'local', 'no zone'),
+    make(5, 8000, 'local', 'no zone'), make(6, 4000, 'local', 'no year/zone'),
+    make(7, 5000, 'local', 'no year/zone'), make(8, null), make(9, null)
+  ];
+  const oldest = entityTimeline(evs, 4);
+  const recent = entityTimeline(evs, 4, true);
+  assert.deepEqual(oldest.map(g => g.rows.map(e => e.n)), [[3], [5], [6], [8]]);
+  assert.deepEqual(recent.map(g => g.rows.map(e => e.n)), [[2], [4], [7], [9]]);
+  assert.deepEqual(recent.map(g => g.label), oldest.map(g => g.label));
+  assert.deepEqual(recent.map(g => g.count), oldest.map(g => g.count));
+  assert.equal(recent[0].first.n, 3);
+  assert.equal(recent[0].last.n, 2);
+  assert.equal(recent[3].first, null);
+  assert.equal(recent[3].last, null);
+  assert.deepEqual(entityTimeline(evs, 200, true)[0].rows.map(e => e.n), [2, 1, 3]);
+  assert.deepEqual(evs.map(e => e.n), [1,2,3,4,5,6,7,8,9], 'original order unchanged');
+});
+
 test('entity filters use an exact literal with protected special characters', () => {
   const value = 'Svc "Ops" ' + String.fromCharCode(92) + 'team';
   const evs = [value, value + '2', 'Svc Ops team'].map(user => ({ user, raw: user }));
