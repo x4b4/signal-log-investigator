@@ -10,6 +10,7 @@ const DID = {
   'defender-off': 'Antivirus weakened', 'recovery-off': 'Backups deleted', 'log-cleared': 'Logs cleared', 'traces-erased': 'Logs erased', 'audit-disabled': 'Audit switched off',
   'cloud-logging-off': 'Logging switched off', cryptominer: 'Miner started', 'archive-staging': 'Files packed', 'exfil-tool': 'Files sent out',
   'exfil-web': 'Large download', 'sensitive-data': 'Sensitive data opened', 'mail-forward': 'Email sent on', 'app-consent': 'App given access', 'mail-hide': 'Email hidden',
+  'repo-copied': 'Code copied', 'repo-public': 'Code made public', 'repo-guard-off': 'Protection removed', 'repo-key': 'Key added',
   'storage-public': 'Files made public', 'cloud-firewall': 'Firewall opened',
   'k8s-exec': 'Commands run', 'k8s-priv-pod': 'Risky pod started', 'c2-port': 'Called out'
 };
@@ -29,7 +30,7 @@ export function attackPath(story) {
   for (const f of attackSteps(story)) {
     if (TRIES.has(f.rule.id)) continue;
     const lines = f.rule.id === 'success-after-fail' ? f.evidence.slice(-1) : f.evidence;
-    for (const e of lines) if (e.time && e.outcome !== 'failure') seen.push({ e, f });
+    for (const e of lines) if (e.time && e.outcome !== 'failure' && e.type !== 'Repository made private') seen.push({ e, f });
   }
   if (new Set(seen.map(x => x.e.time.clock)).size !== 1) return [];
   seen.sort((a, b) => a.e.time.time - b.e.time.time);

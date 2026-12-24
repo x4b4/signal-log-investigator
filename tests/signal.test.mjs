@@ -1354,6 +1354,43 @@ test('the app that stayed: the plan removes the app, not only the password', () 
   const hidden = makeRedactor(c.events, c.lines); assert.ok(!/theo\.marsh|Theo Marsh|it\.admin@/.test(c.lines.map(l => hidden(l.raw)).join('\n')));
 });
 
+// GitHub organization audit records, as the JSON export writes them.
+const hub = (action, extra = {}, minute = 0) => ({ '@timestamp': Date.UTC(2026, 11, 22, 3, minute), action, actor: 'pat', actor_ip: '203.0.113.9', created_at: Date.UTC(2026, 11, 22, 3, minute), org: 'corp', repo: 'corp/app', ...extra });
+const clones = (n, extra = {}, gap = 1) => Array.from({ length: n }, (_, i) => hub('git.clone', { repo: `corp/r${i}`, repository_public: false, ...extra }, i * gap));
+const hubRules = list => analyze(list.map(x => J(x)).join('\n')).findings.map(f => f.rule.id);
+test('GitHub records: read with or without an address, and other JSON is left alone', () => {
+  const kind = (...a) => one(J(hub(...a))).type;
+  assert.equal(kind('repo.access', { visibility: 'public' }), 'Repository made public'); assert.equal(kind('repo.access', { visibility: 'internal' }), 'Repository made private');
+  assert.equal(kind('repo.download_zip'), 'Repository copied'); assert.equal(kind('protected_branch.destroy'), 'GitHub protection removed'); assert.equal(kind('issues.opened'), 'GitHub activity');
+  assert.equal(kind('public_key.create', { read_only: 'true' }), 'Repository key added'); assert.equal(kind('public_key.create', { repo: undefined }), 'GitHub activity', 'a key on a person\'s own account');
+  const e = one(J(hub('git.clone', { actor_ip: undefined }))); assert.deepEqual([e.src, e.user, e.time.clock, e.time.time], [undefined, 'pat', 'abs', Date.UTC(2026, 11, 22, 3)]);
+  const file = prepare(J([hub('repo.create'), hub('git.clone')])); assert.equal(file.converted, 2);
+  assert.notEqual(one(J({ '@timestamp': '2026-12-22T03:00:00Z', action: 'user.login', user: 'pat', outcome: 'success' })).type, 'GitHub activity');
+  for (const odd of [{ actor: null }, { repo: null }, { actor: {} }, { visibility: {} }, { '@timestamp': 'never', created_at: null }, { name: [] }]) for (const a of ['repo.access', 'git.clone', 'protected_branch.destroy', 'public_key.create', 'org.update_member']) {
+    const x = one(J(hub(a, odd))); assert.ok(describeEvent(x).length > 15); assert.doesNotThrow(() => hubRules([hub(a, odd)]));
+  }
+});
+test('GitHub: copying many private repositories fires; a robot, public code, a few or a slow day do not', () => {
+  assert.ok(hubRules(clones(5)).includes('repo-copied'));
+  for (const quiet of [clones(4), clones(9, { actor: 'build[bot]' }), clones(9, { actor_is_bot: true }), clones(9, { repository_public: true }), clones(9, { repo: 'corp/app' }), clones(9, {}, 6)]) assert.ok(!hubRules(quiet).includes('repo-copied'));
+});
+test('GitHub: public code, removed protection, new keys and new owners fire; the harmless direction does not', () => {
+  assert.deepEqual(hubRules([hub('repo.access', { visibility: 'public' })]), ['repo-public']); assert.deepEqual(hubRules([hub('repo.access', { visibility: 'private' })]), []);
+  assert.deepEqual(hubRules([hub('repository_ruleset.destroy')]), ['repo-guard-off']); assert.deepEqual(hubRules([hub('protected_branch.create')]), []);
+  assert.deepEqual(hubRules([hub('public_key.create')]), ['repo-key']); assert.deepEqual(hubRules([hub('public_key.delete')]), []);
+  assert.deepEqual(hubRules([hub('org.update_member', { user: 'kim', permission: 'admin', old_permission: 'read' })]), ['account-change']); assert.deepEqual(hubRules([hub('org.update_member', { user: 'kim', permission: 'read', old_permission: 'admin' })]), []);
+  const open = analyze([hub('repo.access', { visibility: 'public' }), hub('protected_branch.destroy', {}, 1)].map(x => J(x)).join('\n'));
+  assert.doesNotMatch(shortAnswer(open).title, /break-in/, 'sharing a project on purpose looks like this too');
+});
+test('the leaked token: one story, and the plan covers what canceling the token leaves behind', () => {
+  const c = caseOf('github'), s = c.storylines[0], a = shortAnswer(c), plan = responsePlan(s).map(p => p.text).join('\n');
+  assert.equal(c.storylines.length, 1); assert.equal(s.src, '203.0.113.140'); assert.match(a.title, /break-in/); assert.match(a.next[1], /Delete the key "ci-mirror"/);
+  assert.deepEqual(c.findings.map(f => f.rule.id).sort(), ['repo-copied', 'repo-guard-off', 'repo-key', 'repo-public'], 'the build robot is left alone');
+  assert.match(c.findings.find(f => f.rule.id === 'repo-copied').title, /6 private/); assert.match(c.findings.find(f => f.rule.id === 'repo-public').summary, /6\.5 h/);
+  assert.doesNotMatch(plan, /Make .* private again|firewall/, 'it was already closed, and an address block does nothing here');
+  const hidden = makeRedactor(c.events, c.lines); assert.ok(!/noor-h|ann-lead/.test(c.lines.map(l => hidden(l.raw)).join('\n')));
+});
+
 // A sign-in at a place on the map. `where` is [address, city, country, latitude, longitude].
 const DENVER = ['192.0.2.40', 'Denver', 'US', 39.74, -104.98], CHICAGO = ['198.51.100.23', 'Chicago', 'US', 41.88, -87.63], PUEBLO = ['198.51.100.90', 'Pueblo', 'US', 38.25, -104.61], OSLO = ['203.0.113.88', 'Oslo', 'NO', 59.91, 10.75];
 const signAt = (clock, [ipAddress, city, countryOrRegion, latitude, longitude], user = 'pat', extra = {}) => J(entraSign(0, { createdDateTime: `2026-12-22T${clock}:00Z`, userPrincipalName: `${user}@corp.example`, ipAddress, location: { city, countryOrRegion, geoCoordinates: { latitude, longitude } }, ...extra }));

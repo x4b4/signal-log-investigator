@@ -17,6 +17,7 @@ Everything Signal reads, detects and exports. New here? Start with the [README](
 - **Okta System Log:** sign-ins, prompts sent, refused and approved, new devices, accounts and admin roles.
 - **Microsoft 365 audit:** sign-ins, new security info, inbox rules, mail forwarding and file access.
 - **Microsoft Entra:** sign-ins and audit events as JSON from the admin center, Microsoft Graph or Azure Monitor: refused prompts, blocked sign-ins, apps given access, new security info, users and roles. Sign-ins by apps themselves aren't read. Tested with made-up events, not real files yet.
+- **GitHub audit log:** the JSON export from an organization: code copied, made public or private, protections removed, keys and owners added. Addresses are only there if the organization records them. GitHub keeps copy (`git.clone`) records for seven days. Tested with made-up events, not real files yet.
 
 ### Files
 
@@ -51,6 +52,7 @@ Every ATT&CK tactic in the matrix has at least one rule.
 - **Okta:** sign-in prompt bombing (T1621), and a sign-in approved after refusals.
 - **Two places at once:** one account signs in from places at least 500 km apart, faster than a plane could fly (T1078.004). Needs the map positions that Okta, Microsoft Entra and ECS-style JSON record. An address three or more accounts use counts for less: it may be a VPN.
 - **Microsoft Entra:** an app given access to email, files or accounts (T1528), and the prompt checks listed under Okta.
+- **GitHub:** five or more private repositories copied quickly (T1213.003), private code made public (T1567.001), protections removed (T1562.001), and keys added to a repository (T1098.004).
 - **Microsoft 365:** email sent on to an outside address (T1114.003), and inbox rules that hide email (T1564.008).
 
 ### Correlation
