@@ -1742,3 +1742,11 @@ test('wiped logs case: the erasing is part of the break-in', () => {
   assert.ok(responsePlan(s).some(p => /Turn logging back on for files-01/.test(p.text)));
   assert.ok(attackPath(s).some(x => x.items.some(i => i.did.some(d => d.text === 'Logs erased'))));
 });
+
+test('every shared function a module calls is imported there', () => {
+  const dir = new URL('../js/', import.meta.url), code = Object.fromEntries(readdirSync(dir).filter(f => f.endsWith('.js')).map(f => [f, readFileSync(new URL(f, dir), 'utf8')]));
+  const shared = new Set(Object.values(code).flatMap(c => [...c.matchAll(/^export (?:async )?(?:function\*?|const|let|class) ([\w$]+)/gm)].map(m => m[1])));
+  const missing = (c, name) => new RegExp(`(?<![\\w$.'"\`-])${name}\\(`).test(c) && !new RegExp(`import \\{[^}]*\\b${name}\\b[^}]*\\}|(?:function\\*?|const|let|class) ${name}\\b|[,(]\\s*${name}\\s*(?:=|,|\\)\\s*=>)`).test(c);
+  assert.ok(shared.has('minOf') && missing('x = minOf([1]);', 'minOf') && !missing("import { minOf } from './rules.js'; x = minOf([1]);", 'minOf'));
+  for (const [file, c] of Object.entries(code)) assert.deepEqual([...shared].filter(name => missing(c, name)), [], file);
+});
