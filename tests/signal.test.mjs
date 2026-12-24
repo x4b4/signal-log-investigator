@@ -1422,7 +1422,7 @@ test('sign-in prompts case: one story across both addresses, and no names left a
   assert.doesNotMatch(c.lines.map(l => hidden(l.raw)).join('\n'), /okoro|duarte|lind|helpdesk/i);
 });
 
-import { upsertSavedCase } from '../js/cases.js';
+import { upsertSavedCase, copySavedCase } from '../js/cases.js';
 test('new cases never replace an existing saved investigation, even with the same time', () => {
   const first = upsertSavedCase([], null, { name: 'First', raw: 'synthetic one', verdicts: { a: 'confirmed' } }, 1000);
   const second = upsertSavedCase(first.cases, null, { name: 'Second', raw: 'synthetic two' }, 1000);
@@ -1437,6 +1437,23 @@ test('new cases never replace an existing saved investigation, even with the sam
   assert.equal(updated.cases[2].saved, 2000);
   assert.deepEqual(updated.cases[2].verdicts, { a: 'benign' });
   assert.equal(third.cases[2].name, 'First');
+});
+
+test('save copy keeps old case and gives the current work a separate name and ID', () => {
+  const data = { name: 'Example', raw: 'synthetic log', baseline: 'synthetic baseline', verdicts: { a: 'confirmed' }, notes: { a: 'old note' }, plan: { x: true }, caseNotes: 'old' };
+  const original = upsertSavedCase([], null, data, 1000);
+  const newData = { ...data, verdicts: { a: 'benign' }, notes: { a: 'revised note' }, caseNotes: 'revised' };
+  const fork = copySavedCase(original.cases, newData, 1000);
+  assert.notEqual(fork.id, original.id);
+  assert.deepEqual(fork.cases[1], original.cases[0]);
+  assert.deepEqual(fork.cases[0], { ...newData, name: 'Example (copy)', id: fork.id, saved: 1000 });
+  const next = copySavedCase(fork.cases, newData, 1000);
+  assert.equal(next.cases[0].name, 'Example (copy 2)');
+  assert.equal(new Set(next.cases.map(c => c.id)).size, 3);
+  const edited = upsertSavedCase(next.cases, fork.id, { ...newData, name: 'Renamed copy' }, 2000);
+  assert.equal(edited.cases.length, 3);
+  assert.deepEqual(edited.cases.find(c => c.id === original.id), original.cases[0]);
+  assert.equal(copySavedCase(edited.cases, { ...newData, name: 'New investigation' }).cases[0].name, 'New investigation');
 });
 
 import { toMessage } from '../js/report.js';

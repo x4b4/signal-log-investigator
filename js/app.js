@@ -16,7 +16,7 @@ import { startPractice, LEVELS, isRight } from './practice.js';
 import { startReplay } from './replay.js';
 import { toNavigator, NAVIGATOR_URL } from './navigator.js';
 import { makeRedactor, redactDeep, extractIndicators, checkCitations, copyRawLine } from './evidence.js';
-import { upsertSavedCase } from './cases.js';
+import { upsertSavedCase, copySavedCase } from './cases.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -216,6 +216,7 @@ $('copyLink').onclick = e => copyLink(e.target);
 function renderAll() {
   const { events, findings, lines, unparsed } = state;
   const reviewed = findings.filter(f => state.verdicts[f.id]).length;
+  $('saveCaseCopy').hidden = state.caseId === null;
   $('caseMeta').textContent = `${lines.length.toLocaleString()} lines · analyzed in ${state.ms.toFixed(0)} ms${state.own ? ' · work-hours check off' : ''}`;
   const srcs = new Set(events.map(e => e.src).filter(Boolean)), users = new Set(events.map(e => e.user).filter(Boolean));
   const top = findings[0]?.severity ?? -1;
@@ -1137,10 +1138,18 @@ function printHTML(html) {
 // ---------- saved cases (opt-in, this browser only) ----------
 const CASES_KEY = 'signal.cases.v1';
 const loadCases = () => { try { return JSON.parse(localStorage.getItem(CASES_KEY) || '[]'); } catch { return []; } };
-function saveCase() {
+function saveCase(copy = false) {
   const data = { name: $('caseName').value || 'Untitled case', raw: logs.value, baseline: $('baselineLogs').value, verdicts: state.verdicts, notes: state.notes, plan: state.plan, caseNotes: state.caseNotes, scenario: state.scenario?.id || null, own: Boolean(state.own), lines: state.lines.length, findings: state.findings.length };
-  const { id, cases } = upsertSavedCase(loadCases(), state.caseId, data);
-  try { localStorage.setItem(CASES_KEY, JSON.stringify(cases)); state.caseId = id; if (state.triage) state.triage.saved = true; renderTriage(); flash($('saveCase'), 'Saved ✓'); }
+  const existing = loadCases();
+  const { id, cases } = copy ? copySavedCase(existing, data) : upsertSavedCase(existing, state.caseId, data);
+  try {
+    localStorage.setItem(CASES_KEY, JSON.stringify(cases));
+    state.caseId = id;
+    if (copy) $('caseName').value = cases.find(c => c.id === id).name;
+    $('saveCaseCopy').hidden = false;
+    if (state.triage) state.triage.saved = true;
+    renderTriage(); flash($(copy ? 'saveCaseCopy' : 'saveCase'), 'Saved ✓');
+  }
   catch { alert('This case is too large for browser storage. Export it as JSON instead.'); }
   renderSaved();
 }
@@ -1157,7 +1166,8 @@ function renderSaved() {
   $('savedCases').innerHTML = `<h2>Saved cases</h2><p class="muted">Stored only in this browser. Clearing site data removes them.</p><div class="saved-list">${cases.map(c => `
     <div class="saved-case"><button class="link" data-open-case="${esc(c.id)}"><strong>${esc(c.name)}</strong></button><span class="muted small">${new Date(c.saved).toLocaleString()} · ${c.lines} lines · ${Object.keys(c.verdicts || {}).length}/${c.findings} reviewed</span><button class="ghost small" data-delete-case="${esc(c.id)}" aria-label="Delete ${esc(c.name)}">Delete</button></div>`).join('')}</div>`;
 }
-$('saveCase').onclick = saveCase;
+$('saveCase').onclick = () => saveCase();
+$('saveCaseCopy').onclick = () => saveCase(true);
 $('savedCases').addEventListener('click', e => {
   const o = e.target.closest('[data-open-case]'), d = e.target.closest('[data-delete-case]');
   if (o) openCase(loadCases().find(c => c.id === o.dataset.openCase));

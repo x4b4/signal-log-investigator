@@ -173,7 +173,7 @@ Each example has its own address, like [`#example=breach`](https://x4b4.github.i
 
 ### Saved cases
 
-Opt-in. Save a case with its verdicts and notes to this browser and resume it from the start screen. Starting a new investigation saves separately; reopening a saved case lets you update it.
+Opt-in. Save a case with its verdicts and notes to this browser and resume it from the start screen. Starting a new investigation saves separately; reopening a saved case lets you update it. Choose **Save copy** to save your current notes and decisions in a separate case, keep the original unchanged, and continue working on the copy.
 
 ### Themes
 
