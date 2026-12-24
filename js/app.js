@@ -912,15 +912,26 @@ function coverageRules() {
 
 function attackMatrix() {
   const rules = coverageRules();
-  const fired = new Set(state.findings.map(f => f.rule.attack.id));
+  const fired = new Map();
+  for (const f of state.findings) {
+    const id = f.rule.attack.id.toLowerCase();
+    fired.set(id, (fired.get(id) || 0) + 1);
+  }
   const cols = TACTICS.map(t => {
     const techs = {};
     for (const { r, on } of rules) if (r.attack?.tactic === t) { const x = techs[r.attack.id] ??= { id: r.attack.id, name: r.attack.name, rules: [], on: false }; x.rules.push(r.name); x.on ||= on; }
     return { t, techs: Object.values(techs).sort((a, b) => a.id.localeCompare(b.id)) };
   });
   const gaps = cols.filter(c => !c.techs.length).map(c => c.t);
-  return `<div class="matrix">${cols.map(c => `<div class="mcol"><h4>${esc(c.t)}</h4>${c.techs.map(x => `<a class="mcell ${fired.has(x.id) ? 'fired' : x.on ? 'on' : 'off'}" href="https://attack.mitre.org/techniques/${x.id.replace('.', '/')}/" target="_blank" rel="noopener" title="${esc(x.rules.join(', '))}${fired.has(x.id) ? ' · fired in this case' : x.on ? '' : ' · disabled or needs a baseline'}"><b>${esc(x.id)}</b>${esc(x.name.replace(/^[^:]+: /, ''))}</a>`).join('') || '<p class="mgap">No rules</p>'}</div>`).join('')}</div>
-    <div class="legend"><span><i class="lg-fired"></i>fired in this case</span><span><i class="lg-on"></i>rule active</span><span><i class="lg-off"></i>disabled or waiting for a baseline</span></div>
+  const cell = x => {
+    const count = fired.get(x.id.toLowerCase());
+    const label = `<b>${esc(x.id)}</b>${esc(x.name.replace(/^[^:]+: /, ''))}`;
+    return count
+      ? `<button type="button" class="mcell fired" data-technique="${esc(x.id)}" aria-label="${esc(x.id)}: view ${count} finding${count === 1 ? '' : 's'}" title="${esc(x.rules.join(', '))} · view findings">${label}<small>${count} finding${count === 1 ? '' : 's'} →</small></button>`
+      : `<a class="mcell ${x.on ? 'on' : 'off'}" href="https://attack.mitre.org/techniques/${esc(x.id.replace('.', '/'))}/" target="_blank" rel="noopener" title="${esc(x.rules.join(', '))}${x.on ? '' : ' · disabled or needs a baseline'}">${label}</a>`;
+  };
+  return `<div class="matrix">${cols.map(c => `<div class="mcol"><h4>${esc(c.t)}</h4>${c.techs.map(cell).join('') || '<p class="mgap">No rules</p>'}</div>`).join('')}</div>
+    <div class="legend"><span><i class="lg-fired"></i>fired · select to view findings</span><span><i class="lg-on"></i>rule active</span><span><i class="lg-off"></i>disabled or waiting for a baseline</span></div>
     ${gaps.length ? `<p class="note small">No rule covers ${gaps.join(', ')}. Activity in those tactics would only show up through other findings or a custom rule.</p>` : ''}`;
 }
 
@@ -985,6 +996,13 @@ document.addEventListener('click', e => {
     if (!range) return;
     state.timeRange = range; clearTimeout(qTimer); state.query = ''; state.evidenceFinding = null; state.eventPage = 0; $('query').value = '';
     selectTab('events'); renderEvents(); resetTableScroll(); $('tab-events').focus({ preventScroll: true }); return;
+  }
+  const technique = e.target.closest('[data-technique]');
+  if (technique) {
+    state.findingFilter = 'all';
+    state.findingSearch = 'technique:=' + technique.dataset.technique;
+    selectTab('findings'); renderFindings();
+    $('tab-findings').focus(); return;
   }
   if (e.target.closest('[data-priority-review]')) {
     state.findingFilter = 'priority'; state.findingSearch = '';

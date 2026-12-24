@@ -83,7 +83,7 @@ Eight guided hunts for when no rule fired: rare user agents, accounts used from 
 
 ### ATT&CK coverage
 
-A matrix of every technique the active rules (built-in, custom, Sigma) can detect, grouped by tactic. Techniques that fired are highlighted, and tactics with no rule are named as gaps.
+A matrix of every technique the active rules (built-in, custom, Sigma) can detect, grouped by tactic. Techniques that fired are highlighted with their finding count. Select one to review just its findings; the search uses an exact technique ID (for example, `technique:=T1110.001`). Official technique links remain inside the findings. Tactics with no rule are named as gaps.
 
 ### Tuning
 
