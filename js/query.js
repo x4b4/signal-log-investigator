@@ -283,6 +283,8 @@ export function filterFindings(findings, verdicts, filter = 'all', search = '') 
     if (filter === 'priority') return f.severity >= 3 && !verdicts[f.id];
     return filter === 'pending' ? !verdicts[f.id] : verdicts[f.id] === filter;
   });
+  const technique = /^technique:=(.+)$/.exec(term);
+  if (technique) return reviewed.filter(f => String(f.rule?.attack?.id ?? '').toLowerCase() === technique[1]);
   const contains = value => String(value ?? '').toLowerCase().includes(term);
   return !term ? reviewed : reviewed.filter(f =>
     [f.title, f.summary, f.key, f.rule?.name, f.rule?.attack?.id, f.rule?.attack?.name].some(contains) ||
