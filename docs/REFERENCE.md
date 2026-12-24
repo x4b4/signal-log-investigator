@@ -90,7 +90,7 @@ Every threshold is adjustable, rules can be switched off, and yearless syslog ca
 
 ### Workspace
 
-Overview (storylines, activity histogram, top findings, case notes). Switch the activity chart between UTC, local dated and yearless timestamps when present; select a bar to see exactly its events. Select the count without a known timestamp to review those recognized events separately; unread lines remain under Coverage. The other views: Findings by severity and review status, with literal search by title, entity or technique, Events table with a query language, Sources, accounts and hosts ranked by risk, with linked entities and exact event filters (timelines keep UTC, unzoned, yearless and untimed logs separate), Coverage.
+Overview (storylines, activity histogram, top findings, case notes). Switch the activity chart between UTC, local dated and yearless timestamps when present; select a bar to see exactly its events. Select the count without a known timestamp to review those recognized events separately; unread lines remain under Coverage. Select a parser or timestamp group there to see its exact events. The other views: Findings by severity and review status, with literal search by title, entity or technique, Events table with a query language, Sources, accounts and hosts ranked by risk, with linked entities and exact event filters (timelines keep UTC, unzoned, yearless and untimed logs separate), Coverage.
 
 ### Pivots
 
@@ -126,7 +126,7 @@ Six steps on the Overview that check themselves off as you work: read the blind 
 
 ### Query language
 
-`src:203.0.113.42 user:=deploy cat:auth -type:web status:>=400 "free text"`: `field:` substring, `field:=` exact, `>`/`<` numeric, `-` negates. Fields: `src` `user` `type` `cat` `outcome` `host` `parser` `status` `path` `port` `cmd` `agent` `method` `event` `line` `dst` `action` `service`
+`src:203.0.113.42 user:=deploy cat:auth -type:web status:>=400 "free text"`: `field:` substring, `field:=` exact, `>`/`<` numeric, `-` negates. Fields: `src` `user` `type` `cat` `outcome` `host` `parser` `status` `path` `port` `cmd` `agent` `method` `event` `line` `dst` `action` `service` `clock` (one of `abs`, `dated-local`, `yearless`, `untimed`)
 
 ### Keyboard
 

@@ -107,6 +107,26 @@ test('untimed activity filter keeps recognized events separate from timed events
   assert.deepEqual(activityClocks(untimed), { groups: [], untimed: untimed.length });
 });
 
+test('coverage queries match exactly the chart clock groups and parser', () => {
+  const time = Date.UTC(2026, 11, 24);
+  const events = [
+    { n: 1, raw: 'one', parser: 'json', time: { clock: 'abs', time, label: 'ISO 8601' } },
+    { n: 2, raw: 'two', parser: 'sshd', time: { clock: 'local', time, label: 'ISO 8601 (no zone)' } },
+    { n: 3, raw: 'three', parser: 'sshd', time: { clock: 'local', time, label: 'syslog (no year/zone)' } },
+    { n: 4, raw: 'four', parser: 'json', time: null },
+    { n: 5, raw: 'five', parser: 'sudo', time: { clock: 'unknown', time } },
+    { n: 6, raw: 'six', parser: 'json', time: { clock: 'abs', time: Infinity } },
+  ];
+  const { groups, untimed } = activityClocks(events);
+  for (const group of groups) {
+    assert.deepEqual(events.filter(compile(exactEntityQuery('clock', group.id))), group.events);
+  }
+  assert.deepEqual(events.filter(compile('clock:=untimed')).map(e => e.n), [4, 5, 6]);
+  assert.equal(events.filter(compile('clock:=untimed')).length, untimed);
+  assert.deepEqual(events.filter(compile('parser:=json clock:=untimed')).map(e => e.n), [4, 6]);
+  assert.deepEqual(events.filter(compile(exactEntityQuery('parser', 'sshd'))).map(e => e.n), [2, 3]);
+});
+
 test('activity chart bins never overlap, even with widely spaced fractional steps', () => {
   const events = [0, 10000, 100000, 100001].map((time, i) => ({ n: i + 1, raw: 'test', time: { time, clock: 'abs' } }));
   const chart = activityHistogram(activityClocks(events).groups[0]);
