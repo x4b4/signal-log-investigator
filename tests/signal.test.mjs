@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, customRule, DEFAULTS, kmApart } from '../js/rules.js';
-import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview } from '../js/query.js';
+import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview } from '../js/query.js';
 import { makeRedactor, extractIndicators, copyRawLine } from '../js/evidence.js';
 import { toMarkdown, toJSON, findingEvidenceText, numberedLogText } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
@@ -46,6 +46,27 @@ test('the next recorded event follows all evidence on a comparable clock', () =>
   assert.deepEqual(nextEvidenceEvent([abs(1, 1000), { n: 2, time: null }], events), { status: 'untimed' });
   assert.deepEqual(nextEvidenceEvent([abs(1, Infinity)], events), { status: 'untimed' });
   assert.deepEqual(nextEvidenceEvent([], events), { status: 'untimed' });
+});
+
+test('finding context includes all evidence and five minutes of same-clock events around it', () => {
+  const base = Date.UTC(2026, 11, 24, 8), pad = 300000;
+  const event = (n, offset, clock = 'abs', label = '') => ({ n, raw: 'test', time: { time: base + offset, clock, label } });
+  const evidence = [event(5, 3000), event(4, 0)]; // disordered input
+  const range = findingContextRange(evidence);
+  assert.deepEqual(range, { from: base - pad, to: base + 3000 + pad, group: 'abs' });
+  const events = [event(1, -pad - 1), event(2, -pad), event(3, -1), ...evidence,
+    event(6, 3001), event(7, 3000 + pad - 1), event(8, 3000 + pad), event(9, 0, 'local'), { n: 10, raw: 'test', time: null }];
+  assert.deepEqual(selectEvents(events, '', range).rows.map(e => e.n), [2, 3, 5, 4, 6, 7]);
+  assert.deepEqual(evidence.map(e => e.n), [5, 4], 'evidence is not changed');
+  const yearless = event(1, 0, 'local', 'syslog (no year/zone)');
+  const dated = event(2, 0, 'local', 'ISO 8601 (no zone)');
+  assert.equal(findingContextRange([yearless]).group, 'yearless');
+  assert.equal(findingContextRange([dated]).group, 'dated-local');
+  assert.equal(findingContextRange([yearless, dated]), null);
+  assert.equal(findingContextRange([evidence[0], dated]), null);
+  assert.equal(findingContextRange([evidence[0], events.at(-1)]), null);
+  assert.equal(findingContextRange([event(1, Infinity)]), null);
+  assert.equal(findingContextRange([]), null);
 });
 
 test('activity chart keeps dated, yearless, UTC and unknown clocks separate', () => {
