@@ -1,21 +1,58 @@
 import { SEVERITY } from './rules.js';
 import { narrate, responsePlan, attackSteps, stepTime, PHASES } from './narrative.js';
 import { shortAnswer, meaning } from './plain.js';
+import { clockGroup } from './query.js';
 
-const iso = t => (t === Infinity || t === -Infinity || t == null) ? 'n/a' : new Date(t).toISOString().replace('.000', '');
+const CLOCK_LABELS = { abs: 'UTC', 'dated-local': 'Local (no time zone)', yearless: 'Local (no year or zone)' };
+// Placeholder years and local times are sorting aids, not actual UTC times.
+function clockTime(ms, group) {
+  const t = new Date(ms).toISOString().replace('.000', '');
+  return group === 'abs' ? t : t.slice(group === 'yearless' ? 5 : 0, -1);
+}
+function evidenceTimes(evidence) {
+  const groups = new Map(), untimed = evidence.reduce((n, e) => {
+    const group = clockGroup(e.time);
+    if (!group) return n + 1;
+    const w = groups.get(group) || { first: Infinity, last: -Infinity, lines: 0 };
+    w.first = Math.min(w.first, e.time.time); w.last = Math.max(w.last, e.time.time); w.lines++;
+    groups.set(group, w); return n;
+  }, 0);
+  const windows = Object.keys(CLOCK_LABELS).filter(k => groups.has(k)).map(group => {
+    const w = groups.get(group);
+    return { clockGroup: group, first: clockTime(w.first, group), last: clockTime(w.last, group), lines: w.lines };
+  });
+  return { windows, untimed };
+}
+function timeWindowText(evidence) {
+  const { windows, untimed } = evidenceTimes(evidence);
+  return [...windows.map(w => `${CLOCK_LABELS[w.clockGroup]}: ${w.first}${w.first === w.last ? '' : ' → ' + w.last}`),
+    ...(untimed ? [`${untimed} line${untimed === 1 ? '' : 's'} without a known time`] : [])].join('; ') || 'No known time';
+}
+function comparableStoryClock(s) {
+  const { windows, untimed } = evidenceTimes(s.findings.flatMap(f => f.evidence));
+  return windows.length === 1 && !untimed ? windows[0].clockGroup : null;
+}
+function reportAnswer(c) {
+  const a = shortAnswer(c);
+  if (a.story && !comparableStoryClock(a.story)) {
+    const unread = c.unparsed.length ? ` Signal couldn't read ${c.unparsed.length} line(s); check them yourself.` : '';
+    return { ...a, text: `Signal flagged ${attackSteps(a.story).length} suspicious things linked to ${a.story.src}. Their times cannot be put in one order. Check the evidence before drawing a sequence.${unread}` };
+  }
+  return a;
+}
 const fence = s => s.replace(/`/g, 'ˋ');
 
 const MESSAGE_STEPS = 10;
 /** The short answer as plain text, to paste into an email, chat or ticket. Web addresses are broken on purpose
  *  (hxxp), so nobody opens an attacker's link by accident. Log text can't add lines of its own. */
 export function toMessage(c) {
-  const a = shortAnswer(c), safe = s => String(s).replace(/\s+/g, ' ').replace(/`/g, '').replace(/\bhttp(s?):\/\//gi, 'hxxp$1://').trim();
-  const open = c.findings.filter(f => c.verdicts[f.id] !== 'benign'), steps = a.story ? narrate(a.story).filter(p => p.ids.length).map(p => p.text.replace(/^At (?:(an unknown time)|((?:\d\d-\d\d )?\d\d:\d\d)): /, (_, no, time) => no ? '' : `${time} `)) : open.map(f => f.title);
-  const time = a.story && attackSteps(a.story).flatMap(f => f.evidence.map(e => e.time).filter(t => t && t.time === stepTime(f))).sort((x, y) => x.time - y.time)[0];
+  const a = reportAnswer(c), chronological = a.story && comparableStoryClock(a.story), safe = s => String(s).replace(/\s+/g, ' ').replace(/`/g, '').replace(/\bhttp(s?):\/\//gi, 'hxxp$1://').trim();
+  const open = c.findings.filter(f => c.verdicts[f.id] !== 'benign'), steps = chronological ? narrate(a.story).filter(p => p.ids.length).map(p => p.text.replace(/^At (?:(an unknown time)|((?:\d\d-\d\d )?\d\d:\d\d)): /, (_, no, time) => no ? '' : `${time} `)) : open.map(f => f.title);
+  const time = chronological && attackSteps(a.story).flatMap(f => f.evidence.map(e => e.time).filter(t => t && t.time === stepTime(f))).sort((x, y) => x.time - y.time)[0];
   const dated = steps.some(s => /^\d\d-\d\d /.test(s)); // over several days, each step has its own date
   const day = time ? ` (${dated ? '' : `${new Date(time.time).toISOString().slice(time.label?.includes('no year') ? 5 : 0, 10)}, `}${time.clock === 'abs' ? 'UTC' : 'time zone not in the logs'})` : '';
   return [`${c.name && c.name !== 'Untitled case' ? `${safe(c.name)}: ` : ''}${a.title}`, safe(a.text),
-    ...(steps.length ? ['', `${a.story ? 'What happened' : 'What was flagged'}${day}`, ...steps.slice(0, MESSAGE_STEPS).map(s => `- ${safe(s)}`), ...(steps.length > MESSAGE_STEPS ? [`- and ${steps.length - MESSAGE_STEPS} more`] : [])] : []),
+    ...(steps.length ? ['', `${chronological ? 'What happened' : 'What was flagged'}${day}${a.story && !chronological ? ' (time order not established)' : ''}`, ...steps.slice(0, MESSAGE_STEPS).map(s => `- ${safe(s)}`), ...(steps.length > MESSAGE_STEPS ? [`- and ${steps.length - MESSAGE_STEPS} more`] : [])] : []),
     ...(a.next.length ? ['', 'Do this first', ...a.next.map((x, i) => `${i + 1}. ${safe(x)}`)] : []),
     '', 'From Signal, which can be wrong. Check the log lines before you act.'].join('\n');
 }
@@ -25,7 +62,7 @@ export function toMarkdown(c) {
   for (const f of c.findings) counts[v[f.id] || 'open']++;
   const out = [];
   out.push(`# ${c.name}`, '', `_Generated by Signal on ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC. Detections are heuristics; verdicts are the analyst's._`, '');
-  const a = shortAnswer(c);
+  const a = reportAnswer(c);
   out.push('## The short answer', '', `**${a.title}.** ${a.text}`, '', ...(a.next.length ? ['Do this first:', '', ...a.next.map((x, i) => `${i + 1}. ${x}`), ''] : []));
   out.push('## Summary', '', `| | |`, `|---|---|`,
     `| Lines reviewed | ${c.lines.length} |`, `| Events parsed | ${c.events.length} (${Math.round(c.events.length / Math.max(1, c.lines.length) * 100)}%) |`,
@@ -35,9 +72,11 @@ export function toMarkdown(c) {
   if (c.storylines.length) {
     out.push('## Attack storylines', '');
     for (const s of c.storylines) {
-      out.push(`### ${s.src}`, '', `Stages: ${s.stages.join(' → ')}`, '');
-      for (const f of s.findings) out.push(`1. **${f.rule.attack.tactic}** — ${f.title} (${f.rule.attack.id}, ${iso(f.first)})`);
-      out.push('', '#### What happened', '', ...narrate(s).map(p => p.caveat ? `_${p.text}_` : p.text).flatMap(t => [t, '']));
+      const clock = comparableStoryClock(s);
+      out.push(`### ${s.src}`, '', `Stages: ${s.stages.join(clock ? ' → ' : ', ')}`, '');
+      for (const f of s.findings) out.push(`${clock ? '1.' : '-'} **${f.rule.attack.tactic}** — ${f.title} (${f.rule.attack.id}, ${timeWindowText(f.evidence)})`);
+      if (clock) out.push('', `#### What happened (${CLOCK_LABELS[clock]})`, '', ...narrate(s).map(p => p.caveat ? `_${p.text}_` : p.text).flatMap(t => [t, '']));
+      else out.push('', '_Times cannot be put in one order across these findings. Check each finding’s evidence below._', '');
       const plan = responsePlan(s);
       out.push('#### Response plan', '');
       for (const [ph, label] of Object.entries(PHASES)) { const items = plan.map((p, i) => ({ ...p, i })).filter(p => p.phase === ph); if (items.length) out.push(`**${label}**`, '', ...items.map(p => `- [${c.plan?.[`${s.src}:${p.i}`] ? 'x' : ' '}] ${p.text}`), ''); }
@@ -53,7 +92,7 @@ export function toMarkdown(c) {
     out.push(`### [${SEVERITY[f.severity].toUpperCase()}] ${f.title}`, '',
       `- **Verdict:** ${v[f.id] || 'undecided'}`, `- **Rule:** ${f.rule.name} — ${f.rule.logic(c.cfg)}`,
       `- **ATT&CK:** [${f.rule.attack.id} ${f.rule.attack.name}](https://attack.mitre.org/techniques/${f.rule.attack.id.replace('.', '/')}/) (${f.rule.attack.tactic})`,
-      `- **Confidence:** ${f.confidence}`, `- **Window:** ${iso(f.first)} → ${iso(f.last)}`, '', f.summary, '', `**In plain English:** ${meaning(f).join(' ')}`, '');
+      `- **Confidence:** ${f.confidence}`, `- **Window:** ${timeWindowText(f.evidence)}`, '', f.summary, '', `**In plain English:** ${meaning(f).join(' ')}`, '');
     if (c.notes[f.id]?.trim()) out.push(`> **Analyst reasoning:** ${c.notes[f.id].trim().replace(/\n/g, '\n> ')}`, '');
     out.push('```', ...f.evidence.slice(0, 50).map(e => `L${e.n}  ${fence(e.raw)}`), ...(f.evidence.length > 50 ? [`… ${f.evidence.length - 50} more lines`] : []), '```', '');
   }
@@ -67,10 +106,18 @@ export function toJSON(c) {
   return JSON.stringify({
     tool: 'Signal', schema: 1, log: c.log, generated: new Date().toISOString(), case: c.name, settings: c.cfg, notes: c.caseNotes,
     stats: { lines: c.lines.length, events: c.events.length, unparsed: c.unparsed.length },
-    findings: c.findings.map(f => ({ id: f.id, title: f.title, rule: f.rule.id, attack: f.rule.attack, severity: SEVERITY[f.severity], confidence: f.confidence,
-      verdict: c.verdicts[f.id] || null, reasoning: c.notes[f.id] || null, first: iso(f.first), last: iso(f.last), summary: f.summary, evidenceLines: f.evidence.map(e => e.n) })),
-    storylines: c.storylines.map(s => ({ source: s.src, stages: s.stages, findings: s.findings.map(f => f.id) })),
-    events: c.events.map(({ n, type, category, outcome, src, user, host, parser, time, fields }) => ({ line: n, type, category, outcome, src, user, host, parser, time: time ? iso(time.time) : null, clock: time?.clock, fields }))
+    findings: c.findings.map(f => {
+      const { windows, untimed } = evidenceTimes(f.evidence);
+      const single = windows.length === 1 && !untimed ? windows[0] : null;
+      return { id: f.id, title: f.title, rule: f.rule.id, attack: f.rule.attack, severity: SEVERITY[f.severity], confidence: f.confidence,
+        verdict: c.verdicts[f.id] || null, reasoning: c.notes[f.id] || null, first: single?.first ?? 'n/a', last: single?.last ?? 'n/a',
+        clockGroup: single?.clockGroup ?? null, windows, untimedEvidence: untimed, summary: f.summary, evidenceLines: f.evidence.map(e => e.n) };
+    }),
+    storylines: c.storylines.map(s => ({ source: s.src, stages: s.stages, findings: s.findings.map(f => f.id), clockGroup: comparableStoryClock(s) })),
+    events: c.events.map(({ n, type, category, outcome, src, user, host, parser, time, fields }) => {
+      const group = clockGroup(time);
+      return { line: n, type, category, outcome, src, user, host, parser, time: group ? clockTime(time.time, group) : null, clock: time?.clock, clockGroup: group, fields };
+    })
   }, null, 2);
 }
 
