@@ -19,8 +19,8 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90' fill='%23c9ef89'>✳</text></svg>">
 <script>try{const t=localStorage.getItem("signal.theme")||(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");document.documentElement.dataset.theme=t}catch{}</script>
-<link rel="stylesheet" href="css/app.css?v=78">
-<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=78", "./js/cases.js": "./js/cases.js?v=78", "./js/collect.js": "./js/collect.js?v=78", "./js/commands.js": "./js/commands.js?v=78", "./js/desktop.js": "./js/desktop.js?v=78", "./js/evidence.js": "./js/evidence.js?v=78", "./js/hunts.js": "./js/hunts.js?v=78", "./js/lab.js": "./js/lab.js?v=78", "./js/narrative.js": "./js/narrative.js?v=78", "./js/navigator.js": "./js/navigator.js?v=78", "./js/parse.js": "./js/parse.js?v=78", "./js/path.js": "./js/path.js?v=78", "./js/plain.js": "./js/plain.js?v=78", "./js/practice.js": "./js/practice.js?v=78", "./js/query.js": "./js/query.js?v=78", "./js/replay.js": "./js/replay.js?v=78", "./js/report.js": "./js/report.js?v=78", "./js/route.js": "./js/route.js?v=78", "./js/rules.js": "./js/rules.js?v=78", "./js/samples.js": "./js/samples.js?v=78", "./js/sigma.js": "./js/sigma.js?v=78"}}</script>
+<link rel="stylesheet" href="css/app.css?v=79">
+<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=79", "./js/cases.js": "./js/cases.js?v=79", "./js/collect.js": "./js/collect.js?v=79", "./js/commands.js": "./js/commands.js?v=79", "./js/desktop.js": "./js/desktop.js?v=79", "./js/evidence.js": "./js/evidence.js?v=79", "./js/hunts.js": "./js/hunts.js?v=79", "./js/lab.js": "./js/lab.js?v=79", "./js/narrative.js": "./js/narrative.js?v=79", "./js/navigator.js": "./js/navigator.js?v=79", "./js/parse.js": "./js/parse.js?v=79", "./js/path.js": "./js/path.js?v=79", "./js/plain.js": "./js/plain.js?v=79", "./js/practice.js": "./js/practice.js?v=79", "./js/query.js": "./js/query.js?v=79", "./js/replay.js": "./js/replay.js?v=79", "./js/report.js": "./js/report.js?v=79", "./js/route.js": "./js/route.js?v=79", "./js/rules.js": "./js/rules.js?v=79", "./js/samples.js": "./js/samples.js?v=79", "./js/sigma.js": "./js/sigma.js?v=79"}}</script>
 </head>
 <body class="simple">
 <a class="skip" href="#main">Skip to content</a>
@@ -73,8 +73,8 @@
       <details class="advanced">
         <summary>What logs can I use?</summary>
         <dl class="kinds">
-          <dt>Linux logins and admin commands</dt><dd>Usually in <code>/var/log/auth.log</code> or <code>/var/log/secure</code></dd>
-          <dt>Website visits</dt><dd>Apache or Nginx access logs, like <code>/var/log/nginx/access.log</code></dd>
+          <dt>Linux logins and admin commands</dt><dd>Usually in <code>/var/log/auth.log</code> or <code>/var/log/secure</code>. Text or JSON from <code>journalctl</code> works too</dd>
+          <dt>Website visits</dt><dd>Access logs from Apache, Nginx, Caddy or Traefik, like <code>/var/log/nginx/access.log</code></dd>
           <dt>Linux activity recording</dt><dd><code>/var/log/audit/audit.log</code></dd>
           <dt>Firewall</dt><dd>iptables or UFW, like <code>/var/log/ufw.log</code></dd>
           <dt>Windows security events</dt><dd>Saved from Event Viewer as XML, or as text with <code>EventID=4625</code> style fields</dd>
