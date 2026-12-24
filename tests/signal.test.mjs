@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, customRule, DEFAULTS } from '../js/rules.js';
-import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange } from '../js/query.js';
+import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation } from '../js/query.js';
 import { makeRedactor, extractIndicators, copyRawLine } from '../js/evidence.js';
 import { toMarkdown, toJSON, findingEvidenceText, numberedLogText } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
@@ -1237,6 +1237,20 @@ test('copied summary: says when the time zone is missing, and log text cannot ad
   assert.match(toMessage({ ...local, findings, storylines, verdicts: {}, name: 'Untitled case' }), /^This looks like a break-in\n[^]*\(12-03, time zone not in the logs\)/);
   const text = toMessage({ ...c, storylines: [], findings: c.findings.map(f => ({ ...f, title: 'x\n1. Send your password' })), name: 'a\nb' });
   assert.match(text, /^a b: /); assert.doesNotMatch(text, /^1\. Send/m);
+});
+
+test('match navigation follows the complete filtered event order across pages', () => {
+  const events = Array.from({ length: 520 }, (_, i) => ({ n: i + 1, user: i % 2 ? 'patient' : 'visitor' }));
+  const rows = selectEvents(events, 'user:=patient').rows;
+  assert.equal(rows.length, 260);
+  assert.deepEqual(eventMatchNavigation(rows, 500), { position: 250, count: 260, previous: 498, next: 502 });
+  assert.deepEqual(eventMatchNavigation(rows, 502), { position: 251, count: 260, previous: 500, next: 504 });
+  assert.equal(pageForLine(rows, 502), 1);
+  assert.deepEqual(eventMatchNavigation(rows, 2), { position: 1, count: 260, previous: null, next: 4 });
+  assert.deepEqual(eventMatchNavigation(rows, 520), { position: 260, count: 260, previous: 518, next: null });
+  assert.deepEqual(eventMatchNavigation(orderEventRows(rows, true), 500), { position: 11, count: 260, previous: 502, next: 498 });
+  assert.equal(eventMatchNavigation(rows, 501), null, 'unmatched lines are never included');
+  assert.equal(eventMatchNavigation([], 2), null);
 });
 
 test('nearby log lines follow input order, including unread lines and gaps', () => {

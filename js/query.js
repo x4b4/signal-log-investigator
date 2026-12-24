@@ -196,6 +196,16 @@ export function adjacentLogLines(lines, n) {
   };
 }
 
+// The event inspector follows the table's full filtered order, not the current
+// page, and never skips outside the matching set or imposes a time order.
+export function eventMatchNavigation(rows, n) {
+  const i = rows.findIndex(e => e.n === n);
+  return i < 0 ? null : {
+    position: i + 1, count: rows.length,
+    previous: rows[i - 1]?.n ?? null, next: rows[i + 1]?.n ?? null
+  };
+}
+
 // The combined scope uses the original evidence references from all findings.
 export function allFindingEvidence(findings) {
   return { title: 'All finding evidence', evidence: findings.flatMap(f => f.evidence) };

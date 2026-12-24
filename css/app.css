@@ -202,6 +202,7 @@ td { padding: 6px 10px; border-top: 1px solid var(--line); vertical-align: top; 
 .drawer .finding-nav { gap: 8px; justify-content: space-between; margin-bottom: 12px; }
 .drawer .finding-nav button { min-height: 40px; }
 .drawer .log-neighbors { margin: 10px 0; }
+.drawer .match-position { flex-basis: 100%; }
 .drawer .log-neighbors button { flex: 1; justify-content: center; min-height: 40px; }
 .drawer ul { padding-left: 18px; margin: 0; font-size: 14px; }
 .drawer li { margin: 4px 0; }
