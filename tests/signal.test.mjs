@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, customRule, DEFAULTS } from '../js/rules.js';
-import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, nextEvidenceEvent } from '../js/query.js';
+import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange } from '../js/query.js';
 import { makeRedactor, extractIndicators, copyRawLine } from '../js/evidence.js';
 import { toMarkdown, toJSON, findingEvidenceText, numberedLogText } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
@@ -46,6 +46,50 @@ test('the next recorded event follows all evidence on a comparable clock', () =>
   assert.deepEqual(nextEvidenceEvent([abs(1, 1000), { n: 2, time: null }], events), { status: 'untimed' });
   assert.deepEqual(nextEvidenceEvent([abs(1, Infinity)], events), { status: 'untimed' });
   assert.deepEqual(nextEvidenceEvent([], events), { status: 'untimed' });
+});
+
+test('activity chart keeps dated, yearless, UTC and unknown clocks separate', () => {
+  const base = Date.UTC(2000, 11, 24, 8);
+  const clock = (n, time, clock, label = '') => ({ n, raw: 'test', time: { time, clock, label } });
+  const events = [
+    clock(1, base, 'abs'), clock(2, base, 'local', 'ISO 8601 (no zone)'),
+    clock(3, base, 'local', 'syslog (no year/zone)'),
+    clock(4, base + 999, 'local', 'ISO 8601 (no zone)'),
+    clock(5, base + 1000, 'local', 'ISO 8601 (no zone)'),
+    clock(6, base + 1000, 'abs'), clock(7, base, 'unknown'),
+    clock(8, Infinity, 'abs'), { n: 9, raw: 'test', time: null }
+  ];
+  const { groups, untimed } = activityClocks(events);
+  assert.deepEqual(groups.map(g => [g.id, g.events.map(e => e.n)]), [
+    ['abs', [1, 6]], ['dated-local', [2, 4, 5]], ['yearless', [3]]
+  ]);
+  assert.equal(untimed, 3);
+  assert.deepEqual(activityClocks([]), { groups: [], untimed: 0 });
+  for (const group of groups) {
+    const chart = activityHistogram(group);
+    const all = chart.bins.flat();
+    assert.deepEqual(all, group.events);
+    for (let i = 0; i < chart.bins.length; i++) {
+      const range = activityBinRange(chart, i);
+      assert.deepEqual(selectEvents(events, '', range).rows, chart.bins[i], 'filter matches exactly the visible bar');
+    }
+  }
+  const chart = activityHistogram(groups[1]);
+  assert.equal(chart.step, 1000);
+  assert.deepEqual(chart.bins.map(rows => rows.map(e => e.n)), [[2, 4], [5]]);
+  assert.equal(activityBinRange(chart, 2), null);
+});
+
+test('activity chart bins never overlap, even with widely spaced fractional steps', () => {
+  const events = [0, 10000, 100000, 100001].map((time, i) => ({ n: i + 1, raw: 'test', time: { time, clock: 'abs' } }));
+  const chart = activityHistogram(activityClocks(events).groups[0]);
+  assert.equal(chart.bins.length, 48);
+  assert.equal(chart.bins.flat().length, 4);
+  chart.bins.forEach((rows, i) => {
+    const range = activityBinRange(chart, i);
+    if (!rows.length) assert.equal(range, null);
+    else assert.deepEqual(selectEvents(events, '', range).rows, rows);
+  });
 });
 
 test('web access log converts the zone offset to UTC', () => {

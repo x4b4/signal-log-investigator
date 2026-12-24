@@ -128,8 +128,12 @@ section > h2.section:first-child { margin-top: 0; }
 .step small { color: var(--muted); font-size: 11px; font-weight: 400; }
 .step .sev { margin-top: 2px; }
 /* histogram */
+.chart-clock { display: block; margin: 0 0 8px; }
+.chart-clock select { width: 100%; max-width: 240px; font-size: 12px; }
+.hist .bin:focus-visible .hit { stroke: var(--accent); stroke-width: 2; }
 .hist { width: 100%; height: auto; display: block; }
-.hist .axis { fill: var(--muted); font: 10px var(--mono); }
+.hist-axis { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font: 10px var(--mono); }
+.hist-axis span:last-child { text-align: right; }
 .hist rect { transition: opacity .1s; } .hist rect:hover { opacity: .7; }
 .c-auth { fill: var(--c-auth); background: var(--c-auth); } .c-web { fill: var(--c-web); background: var(--c-web); } .c-network { fill: var(--c-network); background: var(--c-network); }
 .c-priv { fill: var(--c-priv); background: var(--c-priv); } .c-account { fill: var(--c-account); background: var(--c-account); } .c-other { fill: var(--c-other); background: var(--c-other); }

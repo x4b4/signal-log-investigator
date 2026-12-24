@@ -111,6 +111,39 @@ function clockGroup(t) {
   return null;
 }
 
+// The activity chart can show one clock at a time; all timed groups remain
+// available, and unrecognized or missing clocks are counted separately.
+export function activityClocks(events) {
+  const groups = new Map([
+    ['abs', { id: 'abs', label: 'UTC', events: [] }],
+    ['dated-local', { id: 'dated-local', label: 'Local · no zone', events: [] }],
+    ['yearless', { id: 'yearless', label: 'Local · no year or zone', events: [] }]
+  ]);
+  let untimed = 0;
+  for (const event of events) {
+    const group = groups.get(clockGroup(event.time));
+    if (group) group.events.push(event);
+    else untimed++;
+  }
+  return { groups: [...groups.values()].filter(g => g.events.length), untimed };
+}
+
+export function activityHistogram(group, size = 48) {
+  const { id, events } = group;
+  let min = Infinity, max = -Infinity;
+  for (const e of events) { min = Math.min(min, e.time.time); max = Math.max(max, e.time.time); }
+  const step = Math.max(1000, Math.ceil((max - min + 1) / size));
+  const bins = Array.from({ length: Math.min(size, Math.floor((max - min) / step) + 1) }, () => []);
+  for (const e of events) bins[Math.floor((e.time.time - min) / step)].push(e);
+  return { min, max, step, group: id, bins };
+}
+
+// Use precisely the same half-open interval as the chart's bin calculation.
+export function activityBinRange(chart, index) {
+  if (!chart?.bins[index]?.length) return null;
+  return { from: chart.min + index * chart.step, to: chart.min + (index + 1) * chart.step, group: chart.group };
+}
+
 // The next recorded event must follow every evidence line on the same clock.
 // Unread or untimed data cannot establish that no activity took place.
 export function nextEvidenceEvent(evidence, events) {
@@ -180,7 +213,7 @@ export function selectEvents(events, query = '', timeRange = null, finding = nul
   const q = compile(query);
   const scoped = finding ? filterEvidenceEvents(events, finding) : events;
   const rows = scoped.filter(e => q(e) && (!timeRange ||
-    (e.time && e.time.clock === timeRange.clock && e.time.time >= timeRange.from && e.time.time < timeRange.to)));
+    (e.time && (timeRange.group ? clockGroup(e.time) === timeRange.group : e.time.clock === timeRange.clock) && e.time.time >= timeRange.from && e.time.time < timeRange.to)));
   return { q, scoped, rows };
 }
 
