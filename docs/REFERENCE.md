@@ -10,7 +10,7 @@ Everything Signal reads, detects and exports. New here? Start with the [README](
 - **Web servers:** Apache and Nginx, Common and Combined formats.
 - **Windows Security events:** 4624, 4625, 4672, 4688, 4697, 4720, 4728, 4732, 4740, 4769 and 1102, and new services (7045) from the System log, as XML from Event Viewer or PowerShell, or in key=value form. Windows logging itself in is kept apart from people logging in.
 - **JSON lines:** ECS-style and flat keys.
-- **AWS CloudTrail:** console logins, access denials, IAM changes, logging changes, and S3 and Secrets reads.
+- **AWS CloudTrail:** console logins, access denials, IAM changes, logging changes, S3 and Secrets reads, and files, snapshots or ports opened to everyone.
 - **Kubernetes API audit** (`audit.k8s.io`): exec and attach with the command decoded, privileged pods, role bindings, secret reads and denials.
 - **Okta System Log:** sign-ins, prompts sent, refused and approved, new devices, accounts and admin roles.
 - **Microsoft 365 audit:** sign-ins, new security info, inbox rules, mail forwarding and file access.
@@ -43,7 +43,7 @@ Every ATT&CK tactic in the matrix has at least one rule.
 - **Linux and hosts:** high-risk sudo commands, denied sudo, account creation and privilege grants, SSH keys added to an account (T1098.004) and then used from a new address (T1078.003), cron jobs that run downloaded, disguised, hidden or temporary files (T1053.003), sensitive file access, privileged activity outside configurable working hours, cryptocurrency miners (T1496), and audit-system tampering (T1562.012).
 - **Moving and taking data:** one account reaching several hosts from inside the network (T1021), uploads with scp, rsync, rclone, curl or cloud CLIs (T1048), and archive staging (T1560.001).
 - **Windows:** audit log clearing, deleted backups or recovery (T1490), weakened antivirus (T1562.001), hidden PowerShell, shown decoded (T1059.001), new scheduled tasks (T1053.005), services that run a script or a program from an odd folder (T1543.003), programs added to startup (T1547.001), and copied passwords (T1003). The command rules need Windows to record program starts with their command lines (event 4688). Service account tickets collected for cracking (Kerberoasting, T1558.003) need event 4769 from a domain controller.
-- **AWS:** permission probing (T1580), logging disabled (T1562.008), and root console login (T1078.004).
+- **AWS:** permission probing (T1580), logging disabled (T1562.008), root console login (T1078.004), S3 buckets and snapshots opened to everyone (T1537), and security groups opened to any address (T1562.007). Downloads only show if S3 data events are on. A bucket policy with a condition isn't judged, and neither is an account-wide setting.
 - **Kubernetes:** commands run in pods (T1609), and privileged pods that can reach the host (T1611).
 - **Okta:** sign-in prompt bombing (T1621), and a sign-in approved after refusals.
 - **Microsoft 365:** email sent on to an outside address (T1114.003), and inbox rules that hide email (T1564.008).

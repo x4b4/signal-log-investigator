@@ -1493,3 +1493,38 @@ test('restart case: one break-in, both ways back in are named, and the printer s
   assert.ok(plan.some(p => /Remove PhotoSync from the startup list/.test(p.text)));
   assert.deepEqual(commandsFor('service', 'a;reboot', [{ parser: 'windows', fields: {} }]), []);
 });
+const aws = (eventName, requestParameters, more = {}) => JSON.stringify({ eventTime: '2026-12-21T10:00:00Z', eventSource: 's3.amazonaws.com', eventName, sourceIPAddress: '192.0.2.31', userIdentity: { type: 'IAMUser', userName: 'ivy.t', arn: 'arn:aws:iam::1:user/ivy.t' }, requestParameters, ...more });
+const bucketPolicy = (Principal, more) => ({ bucketName: 'files', bucketPolicy: { Statement: [{ Effect: 'Allow', Principal, Action: 's3:GetObject', ...more }] } });
+test('cloud files: opening them to everyone is flagged, narrower sharing is not', () => {
+  const hit = (...a) => ids(analyze(aws(...a))).includes('storage-public');
+  const uri = who => ({ bucketName: 'files', AccessControlPolicy: { AccessControlList: { Grant: [{ Grantee: { URI: `http://acs.amazonaws.com/groups/${who}` } }] } } });
+  for (const a of [['PutBucketPolicy', bucketPolicy('*')], ['PutBucketPolicy', bucketPolicy({ AWS: ['*'] })], ['PutBucketPolicy', { bucketName: 'files', bucketPolicy: JSON.stringify(bucketPolicy('*').bucketPolicy) }],
+    ['PutBucketAcl', { bucketName: 'files', 'x-amz-acl': ['public-read'] }], ['PutBucketAcl', uri('global/AllUsers')],
+    ['ModifySnapshotAttribute', { snapshotId: 'snap-0a', createVolumePermission: { add: { items: [{ group: 'all' }] } } }], ['ModifyDBSnapshotAttribute', { dBSnapshotIdentifier: 'nightly', valuesToAdd: ['all'] }]]) assert.ok(hit(...a), JSON.stringify(a));
+  for (const a of [['PutBucketPolicy', bucketPolicy({ AWS: 'arn:aws:iam::1:user/a' })], ['PutBucketPolicy', bucketPolicy({ Service: 'cloudfront.amazonaws.com' })], ['PutBucketPolicy', bucketPolicy('*', { Effect: 'Deny' })],
+    ['PutBucketPolicy', bucketPolicy('*', { Condition: { IpAddress: { 'aws:SourceIp': '192.0.2.0/24' } } })], ['PutBucketPolicy', bucketPolicy('*'), { errorCode: 'AccessDenied' }], ['PutBucketPolicy', { bucketName: 'files', bucketPolicy: '{' }],
+    ['PutBucketPolicy', undefined], ['PutBucketAcl', { bucketName: 'files', 'x-amz-acl': ['private'] }], ['PutBucketAcl', uri('s3/LogDelivery')], ['DeleteBucketPublicAccessBlock', { bucketName: 'files' }],
+    ['ModifySnapshotAttribute', { snapshotId: 'snap-0a', createVolumePermission: { remove: { items: [{ group: 'all' }] } } }], ['ModifySnapshotAttribute', { snapshotId: 'snap-0a', createVolumePermission: { add: { items: [{ userId: '1' }] } } }]]) assert.ok(!hit(...a), JSON.stringify(a));
+});
+test('cloud firewall: ports opened to any address are flagged, websites and known addresses are not', () => {
+  const open = (fromPort, toPort, range = { ipRanges: { items: [{ cidrIp: '0.0.0.0/0' }] } }, ipProtocol = 'tcp') => analyze(aws('AuthorizeSecurityGroupIngress', { groupId: 'sg-0a1', ipPermissions: { items: [{ ipProtocol, fromPort, toPort, ...range }] } }, { eventSource: 'ec2.amazonaws.com' })).findings.find(f => f.rule.id === 'cloud-firewall');
+  assert.equal(open(22, 22).severity, 3); assert.equal(open(8080, 8080).severity, 2); assert.match(open(3380, 3390).title, /ports 3380-3390/);
+  assert.match(open(undefined, undefined, undefined, '-1').title, /every port/);
+  assert.ok(open(3389, 3389, { ipv6Ranges: { items: [{ cidrIpv6: '::/0' }] } }));
+  for (const f of [open(443, 443), open(80, 80), open(22, 22, { ipRanges: { items: [{ cidrIp: '192.0.2.0/24' }] } }), open(-1, -1, undefined, 'icmp'), open(22, 22, {})]) assert.equal(f, undefined);
+});
+test('open files case: a mistake, not a break-in, with who downloaded what and when it closed', () => {
+  const c = caseOf('bucket'), f = c.findings.find(x => x.rule.id === 'storage-public'), a = shortAnswer(c);
+  assert.equal(c.unparsed.length, 0); assert.equal(f.key, 'ivy.t'); assert.equal(f.severity, 4);
+  assert.match(f.summary, /client-orders was open for 4\.7 h\. 6 file download\(s\) without signing in, from 192\.0\.2\.88, 203\.0\.113\.77, 198\.51\.100\.140/);
+  assert.equal(a.title, 'Your files were open to everyone'); assert.match(a.text, /3 addresses downloaded/);
+  const cut = analyze(example('bucket').split('\n').filter(l => !/PutBucketPublicAccessBlock|ANONYMOUS/.test(l)).join('\n')), b = shortAnswer(cut);
+  assert.equal(b.title, 'Your files are open to everyone'); assert.match(b.text, /no downloads by strangers/); assert.match(b.next[0], /Make client-orders private/);
+});
+test('files opened during an attack are part of the break-in, with a command to close them', () => {
+  const denied = ['ListUsers', 'ListRoles', 'ListKeys', 'GetSecretValue', 'ListTrails'].map(n => aws(n, {}, { errorCode: 'AccessDenied' }));
+  const c = analyze([...denied, aws('PutBucketPolicy', bucketPolicy('*'))].join('\n'));
+  assert.equal(shortAnswer(c).title, 'This looks like a break-in');
+  assert.ok(responsePlan(c.storylines[0]).some(p => p.commands.some(x => x.text.startsWith('aws s3api put-public-access-block --bucket files '))));
+  for (const bad of ['a;b', '$(id)', '-x', 'a b']) assert.deepEqual(commandsFor('unshare', bad, [{ parser: 'json', fields: { arn: 'x' } }]), [], bad);
+});

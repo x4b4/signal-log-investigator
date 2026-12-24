@@ -107,6 +107,24 @@ const UNREAD_FOLDER = /^(rss (feeds|subscriptions)|conversation history|sync iss
 const TELLTALE = /invoice|payment|payroll|\bwire\b|\bbank|remittance|passw|phish|hack|suspicious|security|fraud|scam|\bmfa\b/i;
 const hidesMail = e => e.type === 'Inbox rule set' && e.outcome !== 'failure' && Boolean(UNREAD_FOLDER.test(e.fields.moveTo || '') || ((e.fields.deletes || TIDY_FOLDER.test(e.fields.moveTo || '')) && TELLTALE.test(e.fields.words || '')));
 
+// Cloud files and ports opened to everyone. Ports 80 and 443 are how websites work, so they're left alone.
+const REMOTE_PORTS = [21, 22, 23, 445, 1433, 2375, 3306, 3389, 5432, 5900, 5985, 6379, 9200, 11211, 27017];
+const portRange = p => p.split('-').map(Number);
+export const openedPorts = e => e.type === 'Cloud firewall opened' ? e.fields.ports.filter(p => !['80', '443'].includes(p)) : [];
+const riskyPort = p => { const [a, b = a] = portRange(p); return REMOTE_PORTS.some(x => x >= a && x <= b); };
+export const portWords = ports => ports.includes('0-65535') ? 'every port' : `port${ports.length > 1 || /-/.test(ports[0]) ? 's' : ''} ${ports.join(', ')}`;
+/** For each store: when it opened, who read files from it without signing in, and when it was closed. */
+export function openedFiles(evs, items) {
+  return uniq(items.map(e => e.fields.target || '-')).map(name => {
+    const mine = items.filter(e => (e.fields.target || '-') === name), timed = mine.filter(e => e.time), from = minOf(timed.map(e => e.time.time));
+    const same = name === '-' || !timed.length ? [] : evs.filter(e => e.time && e.time.clock === timed[0].time.clock && e.fields?.service === 's3');
+    const closed = same.filter(e => e.type === 'Public access blocked' && e.fields.target === name && e.time.time >= maxOf(timed.map(x => x.time.time))).sort((a, b) => a.time.time - b.time.time)[0];
+    return { name: name === '-' ? '' : name, from, closed,
+      before: same.filter(e => e.type === 'Public access block removed' && e.fields.target === name && e.time.time <= from && from - e.time.time <= 86400000),
+      reads: same.filter(e => e.user === 'anonymous' && e.type === 'File accessed' && e.fields.path.split('/')[0] === name && e.time.time >= from && (!closed || e.time.time <= closed.time.time)) };
+  });
+}
+
 // Someone who has the password sends sign-in prompts until the owner gives in. Prompts and refusals are counted per account.
 function promptStorms(evs, c) {
   const ms = c.windowMin * 2 * 60000, out = [];
@@ -548,6 +566,34 @@ export const RULES = [
     next: ['Turn logging back on first', 'Treat everything this principal did before and after as suspect: logs from the gap are gone'],
     run(evs) { return Object.entries(group(evs.filter(e => e.type === 'Cloud logging disabled'), e => e.user)).map(([u, items]) => ({ key: u, title: `${u} disabled cloud logging`, evidence: items, srcs: uniq(items.map(e => e.src)),
       summary: `${uniq(items.map(e => e.fields.action)).join(', ')}${items[0].fields.target ? ` on ${uniq(items.map(e => e.fields.target)).join(', ')}` : ''}.`, confidence: 'high' })); }
+  },
+  {
+    id: 'storage-public', name: 'Cloud files opened to everyone', severity: 3, entity: 'user',
+    attack: { id: 'T1537', name: 'Transfer Data to Cloud Account', tactic: 'Exfiltration' },
+    logic: () => 'an S3 bucket policy or access list, or a disk or database snapshot, was opened to everyone. Policies with a condition are not judged',
+    benign: ['Files meant for everyone, such as website images', 'A mistake while sharing files with one person'],
+    next: ['Ask if it was meant to be public. If not, turn on Block Public Access', 'Check who opened files. AWS only records that if S3 data events are switched on'],
+    run(evs) {
+      return Object.entries(group(evs.filter(e => e.type === 'Cloud files made public'), e => e.user)).map(([user, items]) => {
+        const all = openedFiles(evs, items), names = uniq(items.map(e => e.fields.target)), readers = uniq(all.flatMap(o => o.reads).map(e => e.src)), reads = all.flatMap(o => o.reads).length;
+        return { key: user, title: `${user} opened ${names.length > 1 ? `${names.length} cloud stores` : names[0] || 'cloud files'} to everyone`, evidence: [...items, ...all.flatMap(o => [...o.before, ...o.reads, ...(o.closed ? [o.closed] : [])])], srcs: uniq(items.map(e => e.src)), focus: items,
+          summary: `${all.map(o => `${o.name || 'It'} ${o.closed ? `was open for ${fmtSpan(o.closed.time.time - o.from)}` : 'was not closed in these logs'}`).join('; ')}. ${reads ? `${reads} file download(s) without signing in, from ${readers.join(', ')}.` : 'No downloads without signing in were recorded.'}`, confidence: 'high', severityBoost: reads ? 1 : 0 };
+      });
+    }
+  },
+  {
+    id: 'cloud-firewall', name: 'Cloud firewall opened to everyone', severity: 2, entity: 'user',
+    attack: { id: 'T1562.007', name: 'Impair Defenses: Disable or Modify Cloud Firewall', tactic: 'Defense Evasion' },
+    logic: () => 'an AWS security group was set to accept any address on a port other than 80 or 443, the normal website ports',
+    benign: ['A service meant for the public on its own port', 'A quick test that was never closed'],
+    next: ['Limit the port to the addresses that need it', 'Look for logins to servers in that group since then'],
+    run(evs) {
+      return Object.entries(group(evs.filter(e => openedPorts(e).length), e => e.user)).map(([user, items]) => {
+        const ports = uniq(items.flatMap(openedPorts));
+        return { key: user, title: `${user} opened ${portWords(ports)} to everyone`, evidence: items, srcs: uniq(items.map(e => e.src)),
+          summary: `Any address can now reach ${portWords(ports)} on ${uniq(items.map(e => e.fields.target)).join(', ') || 'a server'}.`, confidence: 'high', severityBoost: ports.some(riskyPort) ? 1 : 0 };
+      });
+    }
   },
   {
     id: 'cloud-enum', name: 'API permission probing', severity: 3, entity: 'user',

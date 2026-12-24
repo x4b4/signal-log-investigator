@@ -1,6 +1,6 @@
 // Plain-English account of a storyline, and a response plan built from its evidence.
 // Both are drafts for the analyst: every sentence and step names the findings it rests on.
-import { TACTIC_ORDER, jobEvery, isPrivate, fmtSpan, decodePowerShell, outsideMail, dumpsDomain, newService } from './rules.js';
+import { TACTIC_ORDER, jobEvery, isPrivate, fmtSpan, decodePowerShell, outsideMail, dumpsDomain, newService, openedPorts, portWords } from './rules.js';
 import { commandsFor } from './commands.js';
 
 const uniq = a => [...new Set(a.filter(Boolean))];
@@ -17,6 +17,10 @@ const taskNames = f => uniq(f.evidence.map(e => String(e.fields?.command || '').
 
 const startupNames = f => uniq(f.evidence.map(e => String(e.fields?.command || '').match(/(?:\s\/v|-Name)\s+["']?([\w.-]+)/i)?.[1]));
 const installed = f => uniq(f.evidence.map(e => newService(e)?.name));
+
+const publicStores = f => uniq(f.evidence.filter(e => e.type === 'Cloud files made public').map(e => e.fields.target));
+/** Stores nobody closed again in these logs. */
+const stillOpen = f => publicStores(f).filter(s => !f.evidence.some(e => e.type === 'Public access blocked' && e.fields.target === s));
 
 const services = f => uniq(f.evidence.map(e => e.fields?.service));
 
@@ -73,6 +77,8 @@ const SENTENCE = {
   'mail-hide': f => { const w = uniq(f.evidence.map(e => e.fields?.words)); return `A rule on ${f.key} started hiding email${w.length ? ` that mentions ${w.join(', ')}` : ''}, so the owner wouldn't see it.`; },
   'k8s-exec': f => `${f.key} ran commands inside running containers.`,
   'k8s-priv-pod': f => `${f.key} started a privileged pod that can reach the host machine.`,
+  'storage-public': f => { const by = uniq(f.evidence.filter(e => e.user === 'anonymous').map(e => e.src)).length; return `${f.key} opened ${list(clip(publicStores(f), 2)) || 'cloud files'} to everyone on the internet${by ? `, and ${by === 1 ? 'one address' : `${by} addresses`} downloaded files without signing in` : ''}.`; },
+  'cloud-firewall': f => `${f.key} opened ${portWords(uniq(f.evidence.flatMap(openedPorts)))} to the whole internet.`,
   'cloud-enum': f => `${f.key} probed which cloud or cluster permissions it had.`,
 };
 
@@ -117,6 +123,8 @@ export function responsePlan(story) {
   for (const f of by('ssh-key-added')) add(by('ssh-key-used').some(u => u.key === f.key) ? 'contain' : 'eradicate', `Remove the SSH key added to ${f.key}. Changing the password doesn't stop it.`, [f.id], ['keys', f.key]);
   for (const f of by('credential-dump')) add('contain', f.evidence.some(dumpsDomain) ? 'Treat every company password as stolen. Plan to reset them all, and the krbtgt account twice.' : `Reset the password of everyone who has signed in to ${hosts(f).length ? list(hosts(f)) : 'this computer'}.`, [f.id]);
   for (const f of by('kerberoast')) add('contain', `Give ${list(clip(services(f), 6))} long, random new passwords.`, [f.id]);
+  for (const f of by('storage-public')) for (const s of stillOpen(f)) add('contain', `Make ${s} private again.`, [f.id], ['unshare', s]);
+  for (const f of by('cloud-firewall')) for (const g of uniq(f.evidence.map(e => e.fields.target))) add('contain', `Close ${portWords(uniq(f.evidence.filter(e => e.fields.target === g).flatMap(openedPorts)))} on ${g} to everyone who doesn't need it.`, [f.id], ['firewall', g]);
   const accounts = uniq([...by('success-after-fail').map(f => f.evidence.at(-1).user), ...by('mfa-prompts').map(f => f.key), ...by('lateral').map(f => f.key), ...by('cloud-enum').map(f => f.key), ...by('k8s-exec').map(f => f.key), ...by('mfa-registered').map(f => f.key), ...by('kerberoast').map(f => f.key), ...by('credential-dump').map(f => f.key), ...by('mail-forward').map(f => f.key), ...by('mail-hide').map(f => f.key), ...story.handoffs?.filter(h => h.kind !== 'key').map(h => h.via) || []]);
   for (const u of accounts) add('contain', `Reset the password and sessions for ${u}, and anywhere else that password is used.`, fs.filter(f => f.key === u || users(f).includes(u)).map(f => f.id), ['reset', u]);
   for (const f of by('account-change')) add('eradicate', `Disable or remove the account ${f.key} unless it was a planned change.`, [f.id], ['disable', f.key]);

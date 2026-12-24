@@ -4,6 +4,7 @@
 const NAME = /^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/;
 const EMAIL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}@[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/;
 const K8S_NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+const BUCKET = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
 const IPV4 = /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?!$)|$)){4}$/;
 const IPV6 = /^(?=.*:)[0-9A-Fa-f:]{3,39}$/;
 const LINUX = new Set(['sshd', 'sudo', 'accounts', 'auditd', 'web', 'firewall']);
@@ -45,6 +46,9 @@ const COMMANDS = {
       return K8S_NAME.test(ns || '') && K8S_NAME.test(name || '') ? `kubectl delete serviceaccount ${name} -n ${ns}` : null;
     }
   },
+  unshare: { AWS: name => /^snap-[0-9a-f]+$/.test(name) ? `aws ec2 modify-snapshot-attribute --snapshot-id ${name} --attribute createVolumePermission --operation-type remove --group-names all`
+    : BUCKET.test(name) ? `aws s3api put-public-access-block --bucket ${name} --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true` : null },
+  firewall: { AWS: group => /^sg-[0-9a-f]+$/.test(group) ? `aws ec2 describe-security-group-rules --filters Name=group-id,Values=${group}` : null },
   mailrules: { 'Microsoft 365': user => `Get-InboxRule -Mailbox ${user} | Format-List Name,Enabled,ForwardTo,RedirectTo,MoveToFolder,DeleteMessage\nSet-Mailbox ${user} -ForwardingAddress $null -ForwardingSmtpAddress $null` },
   cron: { Linux: user => `sudo crontab -l -u ${user}` },
   keys: { Linux: user => `sudo cat ~${user}/.ssh/authorized_keys` },
@@ -59,7 +63,7 @@ const LABEL = { Linux: { block: 'Linux with ufw' }, Windows: { block: 'Windows P
 export function commandsFor(action, target, events) {
   return [...systemsOf(events)].flatMap(system => {
     const make = COMMANDS[action][system]; if (!make) return [];
-    const safe = action === 'audit' || action === 'defender' || (typeof target === 'string' && (action === 'block' ? IPV4.test(target) || IPV6.test(target) : system === 'Kubernetes' || (system === 'Microsoft 365' ? EMAIL : NAME).test(target)));
+    const safe = action === 'audit' || action === 'defender' || (typeof target === 'string' && (action === 'block' ? IPV4.test(target) || IPV6.test(target) : system === 'Kubernetes' || action === 'unshare' || action === 'firewall' || (system === 'Microsoft 365' ? EMAIL : NAME).test(target)));
     const text = safe && make(target, events);
     return text ? [{ system: LABEL[system]?.[action] || system, text }] : [];
   });

@@ -55,16 +55,45 @@ const CT_IAM = { CreateUser: 'Cloud user created', CreateLoginProfile: 'Console 
   AttachUserPolicy: 'Policy attached', PutUserPolicy: 'Policy attached', AttachRolePolicy: 'Policy attached', PutRolePolicy: 'Policy attached', AddUserToGroup: 'Added to group',
   CreateRole: 'Role created', UpdateAssumeRolePolicy: 'Role trust changed', DeactivateMFADevice: 'MFA removed', DeleteVirtualMFADevice: 'MFA removed' };
 const CT_LOGGING = /^(StopLogging|DeleteTrail|UpdateTrail|PutEventSelectors|DeleteFlowLogs|DeleteDetector|DisableSecurityHub|DeleteConfigurationRecorder|StopConfigurationRecorder)$/;
+const asList = v => Array.isArray(v) ? v : v == null ? [] : [v];
+/** What an AWS call opened to everyone on the internet, or closed again. Null for anything narrower. */
+function cloudExposure(name, req) {
+  const target = String(req.bucketName || req.snapshotId || req.dBSnapshotIdentifier || req.groupId || req.groupName || '');
+  if (name === 'PutBucketPolicy') {
+    let policy = req.bucketPolicy; if (typeof policy === 'string') try { policy = JSON.parse(policy); } catch { return null; }
+    // A condition can limit a "*" rule to a company network, so only rules without one count.
+    return asList(policy?.Statement).some(s => s?.Effect === 'Allow' && !s.Condition && (s.Principal === '*' || asList(s.Principal?.AWS).includes('*'))) ? { type: 'Cloud files made public', target } : null;
+  }
+  if (name === 'PutBucketAcl') {
+    const grants = asList(req.AccessControlPolicy?.AccessControlList?.Grant).map(g => String(g?.Grantee?.URI || ''));
+    return asList(req['x-amz-acl']).some(a => /^public-read/.test(a)) || grants.some(u => u.endsWith('/global/AllUsers')) ? { type: 'Cloud files made public', target } : null;
+  }
+  if (name === 'ModifySnapshotAttribute') return asList(req.createVolumePermission?.add?.items).some(i => i?.group === 'all') ? { type: 'Cloud files made public', target } : null;
+  if (name === 'ModifyDBSnapshotAttribute') return asList(req.valuesToAdd).includes('all') ? { type: 'Cloud files made public', target } : null;
+  if (name === 'DeleteBucketPublicAccessBlock') return { type: 'Public access block removed', target };
+  if (name === 'PutBucketPublicAccessBlock') {
+    const c = req.PublicAccessBlockConfiguration || {}, on = ['BlockPublicAcls', 'IgnorePublicAcls', 'BlockPublicPolicy', 'RestrictPublicBuckets'].filter(k => String(c[k]) === 'true').length;
+    return { type: on === 4 ? 'Public access blocked' : 'Public access block removed', target };
+  }
+  if (name === 'AuthorizeSecurityGroupIngress') {
+    const ports = asList(req.ipPermissions?.items).filter(r => /^(tcp|udp|6|17|-1)$/.test(String(r?.ipProtocol)) && (asList(r.ipRanges?.items).some(x => x?.cidrIp === '0.0.0.0/0') || asList(r.ipv6Ranges?.items).some(x => x?.cidrIpv6 === '::/0')))
+      .map(r => String(r.ipProtocol) === '-1' || r.fromPort == null ? '0-65535' : r.fromPort === (r.toPort ?? r.fromPort) ? String(r.fromPort) : `${r.fromPort}-${r.toPort}`);
+    return ports.length ? { type: 'Cloud firewall opened', target, ports } : null;
+  }
+  return null;
+}
 /** AWS CloudTrail record (one JSON object per line, e.g. from `jq -c '.Records[]'`). */
-function cloudTrail(f, time) {
+function cloudTrail(o, f, time) {
   const name = String(f.eventname), err = f.errorcode ? String(f.errorcode) : '';
-  const actor = f['useridentity.type'] === 'Root' ? 'root' : String(f['useridentity.username'] || f['useridentity.sessioncontext.sessionissuer.username'] || String(f['useridentity.arn'] || '').split(/[/:]/).pop() || 'unknown');
+  const actor = f['useridentity.type'] === 'Root' ? 'root' : /^anonymous/i.test(String(f['useridentity.accountid'] || '')) ? 'anonymous' : String(f['useridentity.username'] || f['useridentity.sessioncontext.sessionissuer.username'] || String(f['useridentity.arn'] || '').split(/[/:]/).pop() || 'unknown');
   const fields = { action: name, service: String(f.eventsource).replace('.amazonaws.com', ''), region: f.awsregion, error: err || undefined, agent: f.useragent, arn: f['useridentity.arn'], keyId: f['useridentity.accesskeyid'] };
   const base = { time, src: f.sourceipaddress && String(f.sourceipaddress), user: actor, fields };
   if (name === 'ConsoleLogin') { const ok = String(f['responseelements.consolelogin'] || '') === 'Success' && !err;
     return { ...base, category: 'auth', outcome: ok ? 'success' : 'failure', type: ok ? 'Successful login' : 'Failed login', fields: { ...fields, mfa: f['additionaleventdata.mfaused'] } }; }
   if (err && /AccessDenied|Unauthorized|Forbidden/i.test(err)) return { ...base, category: 'cloud', outcome: 'failure', type: 'Cloud API denied' };
   if (CT_LOGGING.test(name)) return { ...base, category: 'defense', outcome: 'success', type: 'Cloud logging disabled', fields: { ...fields, target: f['requestparameters.name'] } };
+  const opened = err ? null : cloudExposure(name, o.requestParameters || {});
+  if (opened) return { ...base, category: 'cloud', outcome: 'success', type: opened.type, fields: { ...fields, target: opened.target || undefined, ports: opened.ports } };
   if (CT_IAM[name]) return { ...base, category: 'account', outcome: err ? 'failure' : 'success', type: CT_IAM[name],
     fields: { ...fields, target: String(f['requestparameters.username'] || f['requestparameters.rolename'] || actor), group: f['requestparameters.policyarn'] ? String(f['requestparameters.policyarn']).split('/').pop() : f['requestparameters.groupname'] } };
   if (/^(GetObject|GetSecretValue|GetParameter|CopyObject|CreateSnapshot|ModifySnapshotAttribute)$/.test(name)) return { ...base, category: 'data', outcome: 'success', type: 'File accessed',
@@ -211,7 +240,7 @@ const parsers = [
       const user = pick(flat, 'user.name', 'user', 'username', 'usr', 'account', 'useridentity.username');
       if (o.Workload && o.Operation && o.CreationTime) return microsoft365(o, flat, cfg);
       if (o.eventType && o.published && o.actor) return okta(o, flat, parseTimestamp(String(o.published), cfg));
-      if (flat.eventsource && flat.eventname) return cloudTrail(flat, time);
+      if (flat.eventsource && flat.eventname) return cloudTrail(o, flat, time);
       if (String(flat.apiversion || '').startsWith('audit.k8s.io')) return k8sAudit(o, flat, time ?? parseTimestamp(String(flat.requestreceivedtimestamp || flat.stagetimestamp || ''), cfg));
       let type = 'Other', category = 'system';
       if (/login|logon|auth|signin|sign-in|ssh/.test(action)) { category = 'auth'; type = outcome === 'failure' ? 'Failed login' : outcome === 'success' ? 'Successful login' : 'Authentication'; }
