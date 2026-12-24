@@ -4,7 +4,7 @@ import { SCENARIOS } from './samples.js';
 import { toMarkdown, toMessage, toJSON, download, toHTML, toCSV, findingEvidenceText, numberedLogText } from './report.js';
 import { HUNTS } from './hunts.js';
 import { labData, labRow, labVerdict } from './lab.js';
-import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, stepFinding, findingNavigation, selectEvents, entityTimeline, exactEntityQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
+import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, stepFinding, findingNavigation, selectEvents, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
 import { narrate, responsePlan, PHASES, attackSteps, stagesSeen } from './narrative.js';
 import { compileSigma, toSigma } from './sigma.js';
 import { attackPath, shortName } from './path.js';
@@ -789,14 +789,19 @@ function inspectLine(n, direction = null, inMatches = false) {
   const e = state.events.find(x => x.n === n), raw = state.lines.find(l => l.n === n)?.raw;
   const used = state.findings.filter(f => f.evidence.some(x => x.n === n));
   const fields = e ? Object.entries({ type: e.type, category: e.category, outcome: e.outcome, source: e.src, account: e.user, host: e.host, time: clockGroup(e.time) ? `${clockGroup(e.time) === 'abs' ? new Date(e.time.time).toISOString() : fmtTime(e)} (${e.time.label}${e.time.clock === 'local' ? ', not comparable with zoned clocks' : ''})` : 'none found', parser: PARSERS.find(p => p.id === e.parser)?.name, ...Object.fromEntries(Object.entries(e.fields || {}).filter(([, v]) => v !== undefined && v !== '' && v !== false)) }).filter(([, v]) => v !== undefined && v !== null) : [];
+  const scoped = Boolean(inMatches && (state.query.trim() || state.timeRange || state.evidenceFinding));
+  const matches = inMatches && (scoped || state.lastFirst)
+    ? eventMatchNavigation(orderEventRows(eventSelection().rows, state.lastFirst), n) : null;
   const fieldCell = (k, v) => {
     const value = esc(typeof v === 'object' ? JSON.stringify(v) : v);
     const filter = eventFieldFilter(e, k, v);
-    return filter ? `<button class="link" data-filter="${esc(filter)}" aria-label="Filter events by ${k}: ${value}" title="Show all events for this ${k}">${value}</button>` : value;
+    if (!filter) return value;
+    const narrow = scoped && matches;
+    // Never replace an active scope merely because a query is incomplete.
+    if (narrow && narrowEventQuery(state.query, filter) === null) return value;
+    return `<button class="link" ${narrow ? 'data-narrow-filter' : 'data-filter'}="${esc(filter)}" aria-label="${narrow ? 'Narrow matches' : 'Filter events'} by ${esc(k)}: ${value}" title="${narrow ? 'Narrow current matches by' : 'Show all events for'} this ${esc(k)}">${value}</button>`;
   };
   const neighbors = adjacentLogLines(state.lines, n);
-  const matches = inMatches && (state.query.trim() || state.timeRange || state.evidenceFinding || state.lastFirst)
-    ? eventMatchNavigation(orderEventRows(eventSelection().rows, state.lastFirst), n) : null;
   const matchSource = inMatches ? ' data-match-inspect' : '';
   const matchButton = (key, label) => `<button type="button" class="secondary small" data-match-neighbor="${key}" aria-describedby="matchPosition" ${matches[key] === null ? 'disabled' : `data-inspect="${matches[key]}" data-match-inspect aria-label="${label}, line ${matches[key]}"`}>${label}</button>`;
   const matchNav = matches ? `<nav class="row log-neighbors" aria-label="Matching events"><span class="small muted match-position" id="matchPosition">Match ${matches.position.toLocaleString()} of ${matches.count.toLocaleString()}</span>${matchButton('previous', '← Previous match')}${matchButton('next', 'Next match →')}</nav>` : '';
@@ -808,6 +813,7 @@ function inspectLine(n, direction = null, inMatches = false) {
     ${e ? `<div class="plain-box panel"><h3>In plain English</h3><p>${esc(describeEvent(e))}</p></div>` : ''}
     ${typeof raw === 'string' ? '<div class="row rawline-actions"><button type="button" class="secondary small" id="copyRawLine">Copy line</button><span class="muted small" id="copyRawStatus" role="status"></span></div>' : ''}
     <pre class="rawline" id="inspectedRaw">${esc(raw)}</pre>
+    ${scoped && matches ? '<p class="muted small">Field links narrow your current matches.</p>' : ''}
     ${e ? `<table class="ents kv"><tbody>${fields.map(([k, v]) => `<tr><th scope="row">${esc(k)}</th><td class="mono">${fieldCell(k, v)}</td></tr>`).join('')}</tbody></table>` : '<p class="note">No parser recognized this line, so no rule evaluated it. It appears under Coverage → Blind spots.</p>'}
     <h3>Used as evidence by</h3><div class="list">${used.map(findingRow).join('') || '<p class="muted">No finding uses this line.</p>'}</div>
     ${e ? `<button class="secondary" data-line="${n}"${matches ? ' data-show-match' : ''}>${matches ? 'Show in matches' : 'Show in event table'}</button>` : ''}`;
@@ -1012,7 +1018,7 @@ document.addEventListener('click', e => {
     if (first) openFinding(first.id);
     return;
   }
-  const t = e.target.closest('[data-to-sigma],[data-finding],[data-entity],[data-line],[data-raw],[data-verdict],[data-filter],[data-filter-q],[data-entity-type-filter],[data-inspect],[data-relax],[data-tab]'); if (!t) return;
+  const t = e.target.closest('[data-to-sigma],[data-finding],[data-entity],[data-line],[data-raw],[data-verdict],[data-filter],[data-narrow-filter],[data-filter-q],[data-entity-type-filter],[data-inspect],[data-relax],[data-tab]'); if (!t) return;
   if (t.dataset.toSigma) { showSigma(state.custom.find(d => d.id === t.dataset.toSigma)); return; }
   if (t.dataset.tab) { selectTab(t.dataset.tab); $('tab-' + t.dataset.tab).focus(); if (t.dataset.tab === 'findings') document.querySelector('details.near')?.scrollIntoView({ block: 'start' }); return; }
   if (t.dataset.relax) { const [k, v] = t.dataset.relax.split(':'); state.cfg[k] = Number(v); saveSettings(); const inp = document.querySelector(`[data-cfg="${k}"]`); if (inp) inp.value = v; analyze({ keepView: true }); return; }
@@ -1022,6 +1028,11 @@ document.addEventListener('click', e => {
   else if (t.dataset.line || t.dataset.raw) { closeDrawer(); jumpToLine(Number(t.dataset.line || t.dataset.raw), t.hasAttribute('data-show-match')); }
   else if (t.dataset.verdict !== undefined) setVerdict(t.dataset.verdict);
   else if (t.dataset.entityTypeFilter !== undefined) { closeDrawer(); state.timeRange = null; filterEvents(t.dataset.entityTypeFilter); $('tab-events').focus({ preventScroll: true }); }
+  else if (t.dataset.narrowFilter !== undefined) {
+    const q = narrowEventQuery(state.query, t.dataset.narrowFilter);
+    if (q === null) return;
+    closeDrawer(); filterEvents(q, true); $('tab-events').focus({ preventScroll: true });
+  }
   else if (t.dataset.filterQ !== undefined) { closeDrawer(); filterEvents(t.dataset.filterQ, Boolean(t.closest('#quickFilters'))); }
   else if (t.dataset.filter) { closeDrawer(); state.timeRange = null; const [k, ...v] = t.dataset.filter.split(':'); filterEvents(exactEntityQuery(k, v.join(':'))); $('tab-events').focus({ preventScroll: true }); }
 });

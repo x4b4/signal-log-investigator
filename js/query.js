@@ -37,6 +37,22 @@ export function exactEntityQuery(field, value) {
   return field + ':="' + String(value).replaceAll('\\', '\\\\').replaceAll('"', '\\"') + '"';
 }
 
+// Append an inspector pivot without reinterpreting any existing query terms.
+// An incomplete quote can consume later text; in that case do not narrow.
+export function narrowEventQuery(query, ref) {
+  const [field, ...value] = ref.split(':');
+  if (!Object.hasOwn(FIELDS, field) || !value.length) return null;
+  const exact = exactEntityQuery(field, value.join(':'));
+  const before = compile(query).terms;
+  const term = compile(exact).terms[0];
+  const same = (a, b) => a.neg === b.neg && a.field === b.field && a.op === b.op && a.value === b.value;
+  if (before.some(t => same(t, term))) return query;
+  const combined = [String(query).trim(), exact].filter(Boolean).join(' ');
+  const after = compile(combined).terms;
+  return after.length === before.length + 1 && before.every((t, i) => same(t, after[i])) &&
+    same(term, after.at(-1)) ? combined : null;
+}
+
 // Narrow an entity's events by exact activity type as well as its identity.
 export function entityTypeQuery(kind, key, type) {
   return `${exactEntityQuery(kind, key)} ${exactEntityQuery('type', type)}`;
