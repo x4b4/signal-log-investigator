@@ -1,7 +1,7 @@
 // Plain-English layer: a short answer for the whole case, what each finding means,
 // what a single log line says, and a glossary. Pure functions, no DOM.
 import { attackSteps, responsePlan } from './narrative.js';
-import { isPrivate } from './rules.js';
+import { isPrivate, openedPorts, portWords } from './rules.js';
 
 /** Everyday names for the ATT&CK tactics, used by the Simple view. */
 export const STAGES = {
@@ -58,6 +58,8 @@ export const MEANING = {
   'startup-entry': ['A program was set to open each time someone signs in to Windows.', 'Plenty of normal programs do this. Attackers use it so theirs comes back too.'],
   'credential-dump': ['Someone copied the passwords Windows keeps stored.', 'With that copy, an attacker can sign in as other people. If it came from a domain controller, that means everyone.'],
   kerberoast: ['One account asked for sign-in tickets to several service accounts, the accounts programs use to sign in.', 'Attackers take the tickets away and guess the passwords from them, where nobody sees the failures.'],
+  'storage-public': ['Files kept in the cloud were opened to everyone on the internet.', 'Anyone who finds the address can download them, with no password. It\'s often a mistake.'],
+  'cloud-firewall': ['A cloud firewall was set to let any address in.', 'Programs scan the whole internet for open ports, so strangers usually find one within hours.'],
   'mail-forward': ['Email from this account is being sent on to an address outside the company.', 'Attackers do this to keep reading someone\'s email, even after the password is changed.'],
   'mail-hide': ['A rule is hiding some of this person\'s email from them.', 'Attackers do this so the owner misses replies and warnings while they pretend to be them.'],
   'log-cleared': ['A log was wiped.', 'There\'s rarely a good reason to do this, and it hides what happened before it.']
@@ -106,8 +108,12 @@ export function describeEvent(e) {
     case 'Sign-in prompt approved': return `${who} approved a sign-in${from}.`;
     case 'Okta activity': return f.app ? `${who} opened ${f.app}${from}.` : `Okta recorded "${f.message || f.action}" for ${who}${from}.`;
     case 'MFA device registered': return `A new sign-in approval device was added for ${who}${from}.`;
-    case 'File accessed': return `${who} opened or downloaded ${f.path || 'a file'}${from}.`;
+    case 'File accessed': return `${e.user === 'anonymous' ? 'Someone who wasn\'t signed in' : who} opened or downloaded ${f.path || 'a file'}${from}.`;
     case 'Cloud logging disabled': return `${who} turned off cloud activity logging${from}.`;
+    case 'Cloud files made public': return `${who} opened ${f.target || 'cloud files'} to everyone on the internet${from}.`;
+    case 'Public access block removed': return `${who} removed the protection that keeps ${f.target || 'cloud files'} private${from}.`;
+    case 'Public access blocked': return `${who} blocked public access to ${f.target || 'cloud files'}${from}.`;
+    case 'Cloud firewall opened': return `${who} opened ${portWords(f.ports)} on ${f.target || 'a cloud firewall'} to everyone${from}.`;
     case 'Cloud user created': return `${who} created a new cloud user${from}.`;
     case 'Policy attached': return `${who} gave an account more cloud permissions${from}.`;
     case 'Access key created': return `${who} made a new cloud access key${from}.`;
@@ -126,6 +132,9 @@ export function describeEvent(e) {
 
 // Findings that mean someone was already inside, not only trying.
 const INSIDE = new Set(['success-after-fail', 'mfa-worn-down', 'web-shell', 'c2-port', 'mfa-registered', 'risky-sudo', 'account-change', 'cron-job', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared', 'recovery-off', 'defender-off', 'hidden-powershell', 'win-service', 'credential-dump', 'kerberoast', 'mail-forward', 'mail-hide']);
+// Opening something to everyone is usually a mistake, unless other steps around it look like an attack.
+const OPENED = new Set(['storage-public', 'cloud-firewall']);
+const attacked = story => attackSteps(story).some(f => !OPENED.has(f.rule.id) && f.rule.id !== 'sensitive-data');
 const n = (c, one, many = one + 's') => `${c.toLocaleString('en-US')} ${c === 1 ? one : many}`;
 
 /**
@@ -136,7 +145,7 @@ const n = (c, one, many = one + 's') => `${c.toLocaleString('en-US')} ${c === 1 
 export function shortAnswer({ findings, storylines, events, lines, unparsed, verdicts = {} }) {
   const open = findings.filter(f => verdicts[f.id] !== 'benign'), ids = new Set(open.map(f => f.id));
   const story = storylines.map(s => ({ ...s, findings: s.findings.filter(f => ids.has(f.id)) })).find(s => attackSteps(s).length > 1 && s.findings.some(f => f.severity >= 3));
-  const inside = story?.findings.filter(f => INSIDE.has(f.rule.id) && f.severity >= 3) ?? [];
+  const inside = story?.findings.filter(f => (INSIDE.has(f.rule.id) || (OPENED.has(f.rule.id) && attacked(story))) && f.severity >= 3) ?? [];
   const unread = unparsed.length ? ` Signal couldn't read ${n(unparsed.length, 'line')}, so check ${unparsed.length === 1 ? 'it' : 'those'} yourself.` : '';
   const urgent = open.filter(f => f.severity >= 3);
   if (!events.length) return { level: 'unread', title: 'Signal couldn\'t read these logs', text: `None of the ${n(lines.length, 'line')} matched a format Signal knows. That doesn't mean they're safe.`, next: ['Check "What logs can I use?" on the start screen, or try one of the examples.'], focus: null };
@@ -144,6 +153,13 @@ export function shortAnswer({ findings, storylines, events, lines, unparsed, ver
   const backups = open.find(f => f.rule.id === 'recovery-off'), where = backups?.evidence.find(e => e.host)?.host;
   if (backups && (!story?.findings.includes(backups) || (isPrivate(story.src) && !story.also?.length))) return { level: 'high', title: 'This could be ransomware getting ready', text: `Backups or recovery were switched off${where ? ` on ${where}` : ''}. Ransomware does that just before it locks files. Backup software sometimes does it too.${unread}`,
     next: [`If nobody can explain it right now, disconnect ${where || 'the computer'} from the network, but leave it on.`, 'Check that you have a backup kept somewhere else.'], focus: backups.id };
+  const files = open.find(f => f.rule.id === 'storage-public');
+  if (files && !inside.length) {
+    const is = type => files.evidence.filter(e => e.type === type), names = [...new Set(is('Cloud files made public').map(e => e.fields.target || 'Cloud storage'))], what = names.length > 1 ? `${names[0]} and ${names.length - 1} more` : names[0];
+    const by = new Set(files.evidence.filter(e => e.user === 'anonymous').map(e => e.src)).size, shut = names.every(x => is('Public access blocked').some(e => e.fields.target === x));
+    return { level: by ? 'high' : 'medium', title: shut ? 'Your files were open to everyone' : 'Your files are open to everyone', text: `${files.key} opened ${what} to the whole internet. ${by ? `${n(by, 'address', 'addresses')} downloaded files without signing in.` : 'These logs show no downloads by strangers, but AWS often doesn\'t record them.'}${unread}`,
+      next: [...(shut ? [] : [`Make ${what} private again, unless everyone is meant to see it.`]), `Ask ${files.key} if it was a mistake.`, by ? 'Check which files were taken and who they are about.' : 'Check what was in it.'], focus: files.id };
+  }
   // Guessing from inside the network is often a program with an old saved password, so say so before "break-in".
   if (inside.length && isPrivate(story.src) && !story.also?.length) return { story, level: 'medium', title: 'This could be a break-in, or a simple mistake', text: `The activity came from ${story.src}, a computer inside your own network. A program with an old password saved can look just like this.${unread}`,
     next: [`Find out what ${story.src} is and who looks after it.`, 'Ask if a password was changed recently.', 'If nobody can explain it, treat it as a real break-in.'], focus: inside.sort((a, b) => b.severity - a.severity || a.first - b.first)[0].id };

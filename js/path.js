@@ -10,6 +10,7 @@ const DID = {
   'defender-off': 'Antivirus weakened', 'recovery-off': 'Backups deleted', 'log-cleared': 'Logs cleared', 'audit-disabled': 'Audit switched off',
   'cloud-logging-off': 'Logging switched off', cryptominer: 'Miner started', 'archive-staging': 'Files packed', 'exfil-tool': 'Files sent out',
   'exfil-web': 'Large download', 'sensitive-data': 'Sensitive data opened', 'mail-forward': 'Email sent on', 'mail-hide': 'Email hidden',
+  'storage-public': 'Files made public', 'cloud-firewall': 'Firewall opened',
   'k8s-exec': 'Commands run', 'k8s-priv-pod': 'Risky pod started', 'c2-port': 'Called out'
 };
 /** What happened to the account itself, even when the log names a computer. */
