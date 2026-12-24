@@ -1699,3 +1699,19 @@ test('JSON access logs from Traefik and Nginx keep the address, path and status'
   for (const l of lines) { const e = one(JSON.stringify(l)); assert.deepEqual([e.type, e.src, e.user, e.fields.path, e.fields.status, e.fields.bytes, e.time.time], ['Web request', '203.0.113.42', undefined, '/.env', 404, 19, Date.UTC(2026, 10, 30, 8, 12, 4)]); }
   assert.equal(parseLogs('203.0.113.42 - John Smith [30/Nov/2026:08:07:00 +0000] "GET / HTTP/1.1" 200 12').unparsed.length, 1);
 });
+
+test('erased Linux logs: wiping and stopping fire; housekeeping does not', () => {
+  const hit = c => analyze(sudoLine(c)).findings.find(f => f.rule.id === 'traces-erased');
+  for (const c of ['/usr/bin/rm -rf /var/log/', '/usr/bin/rm -f /var/log/auth.log', '/usr/bin/rm /var/log/auth.log*', '/usr/bin/rm -rf /var/log/*', '/usr/bin/shred -u /var/log/secure', '/usr/bin/truncate -s 0 /var/log/wtmp', '/usr/bin/sed -i /203.0.113.7/d /var/log/auth.log', "/bin/sh -c '> /var/log/syslog'", 'cat /dev/null > /var/log/messages', '/usr/bin/cp /dev/null /var/log/btmp', '/usr/bin/tee /var/log/auth.log', '/usr/bin/rm -rf /var/log/journal/3f2a', '/usr/bin/find /var/log -type f -delete', '/usr/bin/journalctl --vacuum-time=1s', '/usr/bin/journalctl --rotate --vacuum-size=1K',
+    '/usr/bin/rm -f /home/kim/.bash_history', '/usr/bin/ln -sf /dev/null /root/.bash_history', "/bin/bash -c 'history -c'"]) { assert.equal(hit(c)?.severity, 4, c); assert.ok(!ids(analyze(sudoLine(c))).includes('risky-sudo') || !/rm|sed/.test(c), `one command, one finding: ${c}`); }
+  for (const c of ['/usr/bin/systemctl stop rsyslog', '/usr/bin/systemctl disable --now rsyslog.service', '/usr/sbin/service rsyslog stop', '/usr/bin/pkill -9 rsyslogd']) assert.equal(hit(c)?.severity, 3, c);
+  for (const c of ['/usr/bin/rm /var/log/auth.log.4.gz', '/usr/bin/rm /var/log/syslog-20261101', '/usr/bin/rm -f /var/log/nginx/access.log', '/usr/bin/rm /var/log/*.gz', '/usr/bin/find /var/log -name *.gz -delete', '/usr/bin/find /var/log -mtime +30 -delete', '/usr/bin/journalctl --vacuum-time=30d', '/usr/bin/journalctl --vacuum-size=500M', '/usr/bin/tail -f /var/log/auth.log', '/usr/bin/grep x /var/log/syslog > /tmp/x', '/usr/bin/tee -a /var/log/syslog', '/usr/bin/sed -n 1,5p /var/log/syslog', '/usr/bin/systemctl restart rsyslog', '/usr/bin/systemctl status rsyslog', '/usr/bin/docker run --rm -v /var/log:/logs alpine', 'echo hi >> /var/log/messages', '/usr/bin/rm /tmp/x; ls /var/log', '/usr/bin/app 2>/var/log/syslog', '/usr/bin/chmod 640 /var/log/auth.log', '/usr/bin/cp /var/log/auth.log /root/copy.log']) assert.equal(hit(c), undefined, c);
+});
+test('wiped logs case: the erasing is part of the break-in', () => {
+  const c = caseOf('wiped'), [s] = c.storylines;
+  assert.equal(c.unparsed.length, 0); assert.equal(shortAnswer(c).level, 'high'); assert.equal(s.src, '203.0.113.77');
+  assert.ok(!c.findings.some(f => ['hana', 'root'].includes(f.key)), 'the admin and hourly jobs are harmless');
+  assert.match(narrate(s).map(p => p.text).join(' '), /nina erased the system logs and command history and stopped the log service on files-01, to hide what happened\./);
+  assert.ok(responsePlan(s).some(p => /Turn logging back on for files-01/.test(p.text)));
+  assert.ok(attackPath(s).some(x => x.items.some(i => i.did.some(d => d.text === 'Logs erased'))));
+});

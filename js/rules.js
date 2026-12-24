@@ -70,6 +70,22 @@ const BAD_JOB = [
   [new RegExp(START + String.raw`/(?:tmp|var/tmp|dev/shm)/\S`), 'runs a file from a temporary folder'],
   [new RegExp(START + String.raw`/(?:[^\s/"']+/)*\.[^\s/."'][^\s/"']*(?=["']?(?:[\s;&|)]|$))`), 'runs a hidden file']
 ];
+// Wiping Linux logs. Old rotated copies (auth.log.3.gz), an app's own logs and trimming to the last few weeks are housekeeping, so they don't count.
+const LOG = String.raw`["']?(?:/var/log(?:/(?:(?:auth\.log|secure|syslog|messages|wtmp|btmp|lastlog|audit/audit\.log)(?![\w.-])|(?:audit|journal)/?(?![\w/.-])|journal/\S+|\*(?:\.log)?(?![\w.])))?/?\*?(?=["'\s;&|)]|$))`;
+const HISTORY = String.raw`[^\s|;&]*\.(?:bash|zsh|ash|sh)_history\b`;
+const wipes = target => new RegExp(String.raw`(?<![\w-])(?:rm|shred|unlink|truncate|sed\s+(?:-\w+\s+)*(?:-\w*i|--in-place))\b[^|;&]*\s${target}|(?<![>\d&])>\s*${target}|(?<![\w-])(?:cp|ln)\b[^|;&]*\s/dev/null\s+${target}|(?<![\w-])tee\s+(?!-\w*a|--append)${target}`);
+const ERASED = [
+  ['system logs', wipes(LOG), /\bfind\s+\/var\/log\/?\s(?!.*-(?:i?name|\w?time|\w?min)\b)[^|;&]*-delete\b/, /\bjournalctl\b.*--vacuum-(?:time=\d+(?:s|sec|m|min|h)?(?![\w])|size=\d{1,6}K?(?!\w)|files=[01]\b)/],
+  ['command history', wipes(HISTORY), /\bhistory\s+-c\b|\bunset\s+HISTFILE\b|\bHISTFILE=\/dev\/null|\bHIST(?:FILE)?SIZE=0\b/]
+];
+const LOGGER = String.raw`(?:rsyslog|syslog-ng|syslog|systemd-journald)(?:\.service|\.socket)?\b`;
+const LOGGER_OFF = new RegExp(String.raw`\bsystemctl\b[^|;&]*\s(?:stop|disable|mask|kill)\s[^|;&]*${LOGGER}|\bservice\s+${LOGGER}\s+stop\b|\b(?:pkill|killall)\b[^|;&]*\s(?:rsyslogd|syslog-ng|syslogd)\b`);
+/** What a command wiped: { wiped: ['system logs', 'command history'], stopped }, or null. */
+export function erases(e) {
+  const c = e.outcome !== 'failure' && e.fields?.command; if (!c) return null;
+  const wiped = ERASED.filter(([, ...res]) => res.some(re => re.test(c))).map(([what]) => what), stopped = LOGGER_OFF.test(c);
+  return wiped.length || stopped ? { wiped, stopped } : null;
+}
 // Risky when typed by a person, normal for a timed job: every Debian computer runs /etc/cron.hourly.
 const EVERYDAY_JOB = /^(?:creates persistence|downloads remote content)$/;
 const badJob = e => e.type === 'Scheduled task ran' ? BAD_JOB.find(([re]) => re.test(e.fields.command)) : undefined;
@@ -403,7 +419,7 @@ export const RULES = [
     next: ['Confirm with the user that they ran the command', 'Correlate with the login that started the session'],
     run(evs) {
       const out = [];
-      for (const [user, items] of Object.entries(group(evs.filter(e => (e.category === 'priv' || e.category === 'process') && e.fields?.command && !badJob(e)), e => e.user || e.host || 'unknown'))) {
+      for (const [user, items] of Object.entries(group(evs.filter(e => (e.category === 'priv' || e.category === 'process') && e.fields?.command && !badJob(e) && !erases(e)), e => e.user || e.host || 'unknown'))) {
         const risky = items.map(e => ({ e, why: RISKY_COMMANDS.find(([re]) => re.test(e.fields.command))?.[1] })).filter(x => x.why && !(x.e.type === 'Scheduled task ran' && EVERYDAY_JOB.test(x.why)))
           .map(x => ({ ...x, why: x.e.category === 'priv' ? x.why : x.why.replace('a root shell', 'a shell') }));
         if (risky.length) out.push({ key: user, title: `High-risk commands by ${user}`, evidence: risky.map(x => x.e),
@@ -748,6 +764,19 @@ export const RULES = [
     logic: () => 'Windows event 1102 (security log cleared)',
     benign: ['Rare, documented maintenance'], next: ['Recover logs from a central collector', 'Treat the host as suspicious'],
     run(evs) { return Object.entries(group(evs.filter(e => e.type === 'Audit log cleared'), e => e.user || e.host || 'unknown')).map(([k, items]) => ({ key: k, title: `Security log cleared (${k})`, evidence: items, summary: `${items.length} log-clear event(s).`, confidence: 'high' })); }
+  },
+  {
+    id: 'traces-erased', name: 'Linux logs erased', severity: 3, entity: 'user',
+    attack: { id: 'T1070.002', name: 'Indicator Removal: Clear Linux or Mac System Logs', tactic: 'Defense Evasion' },
+    logic: () => 'a command deletes, empties or edits the main system logs or the list of typed commands (rm, truncate, sed -i, >, journalctl --vacuum), or stops the log service',
+    benign: ['Clearing a test computer before making a copy of it', 'An administrator fixing a full disk'],
+    next: ['Look for another copy of these logs: a log server, a backup, or the cloud', 'Treat this computer\'s own logs as incomplete'],
+    run(evs) {
+      return Object.entries(group(evs.filter(erases), e => e.user || e.host || 'unknown')).map(([u, items]) => {
+        const wiped = items.some(e => erases(e).wiped.length);
+        return { key: u, title: `Logs ${wiped ? 'erased' : 'stopped'} by ${u}`, evidence: items, summary: quoteCmds(items), confidence: 'high', severityBoost: wiped ? 1 : 0 };
+      });
+    }
   },
   {
     id: 'recovery-off', name: 'Backups or recovery deleted', severity: 4, entity: 'user',

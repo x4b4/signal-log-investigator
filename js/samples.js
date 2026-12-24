@@ -556,5 +556,43 @@ export const SCENARIOS = [
     "why": "Port 22 is for remote logins. The website's ports, 80 and 443, were opened by the admin."
    }
   ]
+ },
+ {
+  "id": "wiped",
+  "title": "Wiped, but not gone",
+  "level": "Beginner",
+  "system": "Linux",
+  "blurb": "Someone got into a file server, then wiped its logs. Luckily, another computer kept a copy.",
+  "text": "2026-12-23T09:02:11+00:00 files-01 sshd[2011]: Accepted publickey for hana from 192.0.2.31 port 51002 ssh2\n2026-12-23T09:04:40+00:00 files-01 sudo:   hana : TTY=pts/0 ; PWD=/home/hana ; USER=root ; COMMAND=/usr/bin/apt-get upgrade -y\n2026-12-23T09:17:01+00:00 files-01 CRON[2090]: (root) CMD (cd / && run-parts --report /etc/cron.hourly)\n2026-12-23T09:17:01+00:00 web-02 CRON[811]: (root) CMD (cd / && run-parts --report /etc/cron.hourly)\n2026-12-23T10:11:25+00:00 web-02 sshd[840]: Accepted publickey for hana from 192.0.2.31 port 51044 ssh2\n2026-12-23T10:12:03+00:00 web-02 sudo:   hana : TTY=pts/0 ; PWD=/home/hana ; USER=root ; COMMAND=/usr/bin/journalctl --vacuum-time=30d\n2026-12-23T10:17:01+00:00 files-01 CRON[2144]: (root) CMD (cd / && run-parts --report /etc/cron.hourly)\n2026-12-23T10:17:01+00:00 web-02 CRON[862]: (root) CMD (cd / && run-parts --report /etc/cron.hourly)\n2026-12-23T11:17:01+00:00 files-01 CRON[2201]: (root) CMD (cd / && run-parts --report /etc/cron.hourly)\n2026-12-23T11:17:01+00:00 web-02 CRON[901]: (root) CMD (cd / && run-parts --report /etc/cron.hourly)\n2026-12-23T12:01:07+00:00 files-01 sshd[2230]: Failed password for nina from 203.0.113.77 port 52010 ssh2\n2026-12-23T12:01:21+00:00 files-01 sshd[2234]: Failed password for nina from 203.0.113.77 port 52017 ssh2\n2026-12-23T12:01:38+00:00 files-01 sshd[2238]: Failed password for nina from 203.0.113.77 port 52024 ssh2\n2026-12-23T12:01:52+00:00 files-01 sshd[2242]: Failed password for nina from 203.0.113.77 port 52031 ssh2\n2026-12-23T12:02:10+00:00 files-01 sshd[2250]: Accepted password for nina from 203.0.113.77 port 52044 ssh2\n2026-12-23T12:04:30+00:00 files-01 sudo:   nina : TTY=pts/0 ; PWD=/home/nina ; USER=root ; COMMAND=/usr/bin/id\n2026-12-23T12:06:12+00:00 files-01 sudo:   nina : TTY=pts/0 ; PWD=/home/nina ; USER=root ; COMMAND=/usr/sbin/useradd -m svc-print\n2026-12-23T12:06:12+00:00 files-01 useradd[2268]: new user: name=svc-print, UID=1007, GID=1007, home=/home/svc-print, shell=/bin/bash\n2026-12-23T12:06:48+00:00 files-01 sudo:   nina : TTY=pts/0 ; PWD=/home/nina ; USER=root ; COMMAND=/usr/sbin/usermod -aG sudo svc-print\n2026-12-23T12:06:48+00:00 files-01 usermod[2275]: add 'svc-print' to group 'sudo'\n2026-12-23T12:11:02+00:00 files-01 sudo:   nina : TTY=pts/0 ; PWD=/home/nina ; USER=root ; COMMAND=/usr/bin/sed -i /203.0.113.77/d /var/log/auth.log\n2026-12-23T12:11:29+00:00 files-01 sudo:   nina : TTY=pts/0 ; PWD=/home/nina ; USER=root ; COMMAND=/usr/bin/truncate -s 0 /var/log/wtmp\n2026-12-23T12:11:50+00:00 files-01 sudo:   nina : TTY=pts/0 ; PWD=/home/nina ; USER=root ; COMMAND=/usr/bin/rm -f /home/nina/.bash_history\n2026-12-23T12:12:15+00:00 files-01 sudo:   nina : TTY=pts/0 ; PWD=/home/nina ; USER=root ; COMMAND=/usr/bin/systemctl stop rsyslog\n2026-12-23T12:17:01+00:00 web-02 CRON[944]: (root) CMD (cd / && run-parts --report /etc/cron.hourly)\n2026-12-23T13:17:01+00:00 web-02 CRON[988]: (root) CMD (cd / && run-parts --report /etc/cron.hourly)\n2026-12-23T14:17:01+00:00 web-02 CRON[1031]: (root) CMD (cd / && run-parts --report /etc/cron.hourly)\n2026-12-23T14:31:05+00:00 files-01 sshd[2391]: Accepted publickey for hana from 192.0.2.31 port 51190 ssh2\n2026-12-23T14:33:20+00:00 files-01 sudo:   hana : TTY=pts/0 ; PWD=/home/hana ; USER=root ; COMMAND=/usr/bin/systemctl status rsyslog\n2026-12-23T15:17:01+00:00 files-01 CRON[2440]: (root) CMD (cd / && run-parts --report /etc/cron.hourly)\n2026-12-23T15:17:01+00:00 web-02 CRON[1077]: (root) CMD (cd / && run-parts --report /etc/cron.hourly)",
+  "questions": [
+   {
+    "q": "Which address did they log in from?",
+    "a": "203.0.113.77"
+   },
+   {
+    "q": "Which new account did they make, to come back later?",
+    "a": "svc-print"
+   },
+   {
+    "q": "They cut their own address out of one log file. Which one?",
+    "a": "/var/log/auth.log",
+    "also": [
+     "auth.log"
+    ],
+    "why": "On the server those lines are gone. You can read them because each line was also sent to another computer."
+   },
+   {
+    "q": "What did they stop so nothing more was recorded?",
+    "a": "rsyslog",
+    "also": [
+     "rsyslog.service",
+     "the log service",
+     "log service",
+     "logging",
+     "syslog"
+    ],
+    "why": "The server then goes quiet for two hours, while web-02 carries on as usual."
+   }
+  ]
  }
 ];
