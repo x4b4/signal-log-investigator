@@ -202,6 +202,47 @@ function microsoft365(o, f, cfg) {
   return { ...base, category: 'cloud', type: 'Microsoft 365 activity', fields: { ...fields, target } };
 }
 
+/**
+ * Microsoft Entra sign-in or audit record, from the admin center, Microsoft Graph or Azure Monitor
+ * (which wraps the same record in `properties`). Null when it isn't one.
+ */
+// The password was right and Microsoft asked for something more, such as MFA. Not a wrong password.
+const ENTRA_ASKED = new Set([16000, 50058, 50072, 50074, 50076, 50079, 50097, 50125, 50140, 50158, 50203, 65001]);
+function entra(o, cfg) {
+  const p = o.properties && /^(\w*SignInLogs|AuditLogs)$/i.test(String(o.category)) ? o.properties : o;
+  const text = v => v == null || typeof v === 'object' ? undefined : String(v);
+  if (p.createdDateTime && p.userPrincipalName && p.status && typeof p.status === 'object') {
+    const code = Number(p.status.errorCode), why = text(p.status.failureReason);
+    const base = { time: parseTimestamp(String(p.createdDateTime), cfg), src: text(p.ipAddress), user: String(p.userPrincipalName), category: 'auth', outcome: null,
+      fields: { action: 'Sign-in', service: 'microsoft365', app: text(p.appDisplayName), agent: text(p.userAgent), people: [text(p.userDisplayName)].filter(Boolean), error: code ? why : undefined } };
+    if (code === 0) return { ...base, outcome: 'success', type: 'Successful login' };
+    if (code === 500121) return { ...base, type: /declined|denied/i.test(text(p.status.additionalDetails) || '') ? 'Sign-in prompt refused' : 'Authentication' };
+    if (ENTRA_ASKED.has(code)) return { ...base, type: 'Authentication' };
+    if (code === 53003) return { ...base, type: 'Sign-in blocked by policy' }; // Conditional Access steps in after the password
+    return { ...base, outcome: 'failure', type: code === 50053 ? 'Account locked out' : 'Failed login' };
+  }
+  if (!p.activityDisplayName || !p.activityDateTime) return null;
+  const action = String(p.activityDisplayName), by = p.initiatedBy?.user, failed = /^fail/i.test(String(p.result ?? ''));
+  const targets = Array.isArray(p.targetResources) ? p.targetResources.filter(t => t && typeof t === 'object') : [];
+  const person = targets.find(t => t.userPrincipalName), app = targets.find(t => t.type === 'ServicePrincipal');
+  // Entra writes values as JSON inside a string: "\"Global Administrator\"".
+  const changed = name => { for (const t of targets) for (const m of Array.isArray(t.modifiedProperties) ? t.modifiedProperties : []) if (m?.displayName === name) return String(m.newValue ?? '').replace(/^"|"$/g, ''); return ''; };
+  const user = text(by?.userPrincipalName) || text(p.initiatedBy?.app?.displayName), target = text(person?.userPrincipalName) || text(targets[0]?.displayName);
+  const fields = { action, service: 'microsoft365', workload: 'Microsoft Entra', target, people: [by?.displayName, person?.displayName, person?.userPrincipalName].map(text).filter(Boolean) };
+  const base = { time: parseTimestamp(String(p.activityDateTime), cfg), src: text(by?.ipAddress), user, outcome: failed ? 'failure' : 'success', fields };
+  if (!failed) {
+    if (action === 'Consent to application') {
+      const grant = changed('ConsentAction.Permissions').split('=>').pop();
+      return { ...base, category: 'cloud', type: 'App given access', fields: { ...fields, app: text(app?.displayName), scopes: [...new Set([...grant.matchAll(/Scope: ([^,\]]*)/g)].flatMap(m => m[1].trim().split(/\s+/)).filter(Boolean))],
+        everyone: /ConsentType: AllPrincipals/.test(grant) || /^true$/i.test(changed('ConsentContext.OnBehalfOfAll')) || undefined } };
+    }
+    if (/registered (all required )?security info$/i.test(action)) return { ...base, category: 'account', type: 'MFA device registered', user: text(person?.userPrincipalName) || user };
+    if (action === 'Add user') return { ...base, category: 'account', type: 'Cloud user created' };
+    if (/^Add (eligible )?member to role\b/.test(action) && person) return { ...base, category: 'account', type: 'Policy attached', fields: { ...fields, group: changed('Role.DisplayName') || 'administrator' } };
+  }
+  return { ...base, category: 'cloud', type: 'Microsoft 365 activity' };
+}
+
 /** Okta System Log event (one JSON object per line, or the list its API returns). */
 const OKTA = {
   'user.mfa.okta_verify.deny_push': ['auth', 'Sign-in prompt refused'], 'system.push.send_factor_verify_push': ['auth', 'Sign-in prompt sent'],
@@ -299,7 +340,7 @@ function webJson(o, f, time) {
 const parsers = [
   { id: 'auditd', name: 'Linux auditd', parse: (line, ts, cfg, ctx) => auditd(line, ctx) },
   {
-    id: 'json', name: 'JSON lines (incl. CloudTrail, Google Cloud, Microsoft 365, Okta, Kubernetes audit)',
+    id: 'json', name: 'JSON lines (incl. CloudTrail, Google Cloud, Microsoft 365, Microsoft Entra, Okta, Kubernetes audit)',
     parse(line, ts, cfg) {
       const t = line.trim(); if (!t.startsWith('{')) return null;
       let o; try { o = JSON.parse(t); } catch { return null; }
@@ -314,6 +355,7 @@ const parsers = [
       const src = pick(flat, 'source.ip', 'src_ip', 'srcip', 'src', 'client_ip', 'clientip', 'ip', 'remote_addr', 'sourceipaddress');
       const user = pick(flat, 'user.name', 'user', 'username', 'usr', 'account', 'useridentity.username');
       if (o.Workload && o.Operation && o.CreationTime) return microsoft365(o, flat, cfg);
+      const azure = entra(o, cfg); if (azure) return azure;
       if (o.eventType && o.published && o.actor) return okta(o, flat, parseTimestamp(String(o.published), cfg));
       if (flat.eventsource && flat.eventname) return cloudTrail(o, flat, time);
       if (o.protoPayload?.serviceName && o.protoPayload.methodName) return googleCloud(o, time);
