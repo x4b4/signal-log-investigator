@@ -19,8 +19,8 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90' fill='%23c9ef89'>✳</text></svg>">
 <script>try{const t=localStorage.getItem("signal.theme")||(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");document.documentElement.dataset.theme=t}catch{}</script>
-<link rel="stylesheet" href="css/app.css?v=106">
-<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=106", "./js/cases.js": "./js/cases.js?v=106", "./js/collect.js": "./js/collect.js?v=106", "./js/commands.js": "./js/commands.js?v=106", "./js/desktop.js": "./js/desktop.js?v=106", "./js/evidence.js": "./js/evidence.js?v=106", "./js/hunts.js": "./js/hunts.js?v=106", "./js/lab.js": "./js/lab.js?v=106", "./js/narrative.js": "./js/narrative.js?v=106", "./js/navigator.js": "./js/navigator.js?v=106", "./js/parse.js": "./js/parse.js?v=106", "./js/path.js": "./js/path.js?v=106", "./js/plain.js": "./js/plain.js?v=106", "./js/practice.js": "./js/practice.js?v=106", "./js/query.js": "./js/query.js?v=106", "./js/replay.js": "./js/replay.js?v=106", "./js/report.js": "./js/report.js?v=106", "./js/route.js": "./js/route.js?v=106", "./js/rules.js": "./js/rules.js?v=106", "./js/samples.js": "./js/samples.js?v=106", "./js/sigma.js": "./js/sigma.js?v=106"}}</script>
+<link rel="stylesheet" href="css/app.css?v=107">
+<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=107", "./js/cases.js": "./js/cases.js?v=107", "./js/collect.js": "./js/collect.js?v=107", "./js/commands.js": "./js/commands.js?v=107", "./js/desktop.js": "./js/desktop.js?v=107", "./js/evidence.js": "./js/evidence.js?v=107", "./js/hunts.js": "./js/hunts.js?v=107", "./js/lab.js": "./js/lab.js?v=107", "./js/narrative.js": "./js/narrative.js?v=107", "./js/navigator.js": "./js/navigator.js?v=107", "./js/parse.js": "./js/parse.js?v=107", "./js/path.js": "./js/path.js?v=107", "./js/plain.js": "./js/plain.js?v=107", "./js/practice.js": "./js/practice.js?v=107", "./js/query.js": "./js/query.js?v=107", "./js/replay.js": "./js/replay.js?v=107", "./js/report.js": "./js/report.js?v=107", "./js/route.js": "./js/route.js?v=107", "./js/rules.js": "./js/rules.js?v=107", "./js/samples.js": "./js/samples.js?v=107", "./js/sigma.js": "./js/sigma.js?v=107"}}</script>
 </head>
 <body class="simple">
 <a class="skip" href="#main">Skip to content</a>
@@ -96,7 +96,12 @@
         <button class="ghost small" id="resetSettings">Reset to defaults</button>
       </details>
     </div>
-    <div class="saved" id="savedCases" hidden></div>
+    <div class="saved" id="savedCases" hidden>
+      <h2>Saved cases</h2>
+      <p class="muted">Stored only in this browser. Clearing site data removes them.</p>
+      <div class="saved-search" id="savedSearchRow" hidden><input type="search" id="savedSearch" placeholder="Find a saved case" aria-label="Find a saved case" autocomplete="off" spellcheck="false"><span class="muted small" id="savedSearchCount" role="status"></span></div>
+      <div class="saved-list" id="savedList"></div>
+    </div>
     <div class="scenarios">
       <h2>Practice on an example</h2>
       <p class="muted">Made-up cases with questions. <span id="practiceNote" role="status"></span> <button class="link" id="practiceReset" title="Clear which questions you've answered" hidden>Clear progress</button></p>

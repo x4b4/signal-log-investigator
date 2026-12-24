@@ -1422,7 +1422,22 @@ test('sign-in prompts case: one story across both addresses, and no names left a
   assert.doesNotMatch(c.lines.map(l => hidden(l.raw)).join('\n'), /okoro|duarte|lind|helpdesk/i);
 });
 
-import { upsertSavedCase, copySavedCase } from '../js/cases.js';
+import { upsertSavedCase, copySavedCase, filterSavedCases } from '../js/cases.js';
+test('saved case search matches all name words only, in existing order', () => {
+  const cases = [
+    { id: '1', name: 'Branch <North> investigation', raw: 'secret only' },
+    { id: '2', name: 'North branch', caseNotes: 'private note' },
+    { id: '3', name: 'South', raw: 'branch north' },
+    { id: '4' },
+  ];
+  assert.deepEqual(filterSavedCases(cases, '   NORTH   branch ').map(c => c.id), ['1', '2']);
+  assert.deepEqual(filterSavedCases(cases, '<north>').map(c => c.id), ['1']);
+  assert.deepEqual(filterSavedCases(cases, 'secret'), []);
+  assert.deepEqual(filterSavedCases(cases, 'private'), []);
+  assert.deepEqual(filterSavedCases(cases, 'untitled').map(c => c.id), ['4']);
+  assert.deepEqual(filterSavedCases(cases, '  '), cases);
+  assert.equal(cases.length, 4);
+});
 test('new cases never replace an existing saved investigation, even with the same time', () => {
   const first = upsertSavedCase([], null, { name: 'First', raw: 'synthetic one', verdicts: { a: 'confirmed' } }, 1000);
   const second = upsertSavedCase(first.cases, null, { name: 'Second', raw: 'synthetic two' }, 1000);
