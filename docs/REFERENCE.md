@@ -49,6 +49,7 @@ Every ATT&CK tactic in the matrix has at least one rule.
 - **AWS:** permission probing (T1580), logging disabled (T1562.008), root console login (T1078.004), S3 buckets and snapshots opened to everyone (T1537), and security groups opened to any address (T1562.007). Downloads only show if S3 data events are on. A bucket policy with a condition isn't judged, and neither is an account-wide setting.
 - **Kubernetes:** commands run in pods (T1609), and privileged pods that can reach the host (T1611).
 - **Okta:** sign-in prompt bombing (T1621), and a sign-in approved after refusals.
+- **Two places at once:** one account signs in from places at least 500 km apart, faster than a plane could fly (T1078.004). Needs the map positions that Okta, Microsoft Entra and ECS-style JSON record. An address three or more accounts use counts for less: it may be a VPN.
 - **Microsoft Entra:** an app given access to email, files or accounts (T1528), and the prompt checks listed under Okta.
 - **Microsoft 365:** email sent on to an outside address (T1114.003), and inbox rules that hide email (T1564.008).
 

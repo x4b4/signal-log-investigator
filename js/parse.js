@@ -202,6 +202,16 @@ function microsoft365(o, f, cfg) {
   return { ...base, category: 'cloud', type: 'Microsoft 365 activity', fields: { ...fields, target } };
 }
 
+/** Where a sign-in service says an address is: `{ place: 'Lyon, France', at: [lat, lon] }`, leaving out what it doesn't know. */
+const countries = new Intl.DisplayNames(['en'], { type: 'region' });
+function whereabouts(city, country, lat, lon) {
+  const text = v => v == null || typeof v === 'object' ? '' : String(v).trim(), num = v => text(v) === '' ? NaN : Number(v);
+  const land = /^[A-Z]{2}$/.test(text(country)) ? countries.of(text(country)) : text(country), at = [num(lat), num(lon)];
+  return { place: [text(city), land].filter(Boolean).join(', ') || undefined,
+    // 0,0 is open sea: it means "unknown".
+    at: Math.abs(at[0]) <= 90 && Math.abs(at[1]) <= 180 && (at[0] || at[1]) ? at : undefined };
+}
+
 /**
  * Microsoft Entra sign-in or audit record, from the admin center, Microsoft Graph or Azure Monitor
  * (which wraps the same record in `properties`). Null when it isn't one.
@@ -214,7 +224,7 @@ function entra(o, cfg) {
   if (p.createdDateTime && p.userPrincipalName && p.status && typeof p.status === 'object') {
     const code = Number(p.status.errorCode), why = text(p.status.failureReason);
     const base = { time: parseTimestamp(String(p.createdDateTime), cfg), src: text(p.ipAddress), user: String(p.userPrincipalName), category: 'auth', outcome: null,
-      fields: { action: 'Sign-in', service: 'microsoft365', app: text(p.appDisplayName), agent: text(p.userAgent), people: [text(p.userDisplayName)].filter(Boolean), error: code ? why : undefined } };
+      fields: { action: 'Sign-in', service: 'microsoft365', app: text(p.appDisplayName), agent: text(p.userAgent), ...whereabouts(p.location?.city, p.location?.countryOrRegion, p.location?.geoCoordinates?.latitude, p.location?.geoCoordinates?.longitude), people: [text(p.userDisplayName)].filter(Boolean), error: code ? why : undefined } };
     if (code === 0) return { ...base, outcome: 'success', type: 'Successful login' };
     if (code === 500121) return { ...base, type: /declined|denied/i.test(text(p.status.additionalDetails) || '') ? 'Sign-in prompt refused' : 'Authentication' };
     if (ENTRA_ASKED.has(code)) return { ...base, type: 'Authentication' };
@@ -257,6 +267,7 @@ function okta(o, f, time) {
   // Okta itself is the actor in some records. The person is then the target.
   const user = person(o.actor) || targetUser || (f['actor.alternateid'] && String(f['actor.alternateid']));
   const fields = { action, service: 'okta', message: o.displayMessage ? String(o.displayMessage) : undefined, reason: f['outcome.reason'] ? String(f['outcome.reason']) : undefined, factor: f['debugcontext.debugdata.factor'], agent: f['client.useragent.rawuseragent'],
+    ...whereabouts(f['client.geographicalcontext.city'], f['client.geographicalcontext.country'], f['client.geographicalcontext.geolocation.lat'], f['client.geographicalcontext.geolocation.lon']),
     app: targets.find(t => t.type === 'AppInstance')?.displayName, people: [o.actor, ...targets].filter(person).flatMap(x => [x.alternateId, x.displayName]).filter(Boolean).map(String) };
   const base = { time, src, user, outcome: failed ? 'failure' : 'success', fields };
   if (action === 'user.session.start') return { ...base, category: 'auth', type: failed ? 'Failed login' : 'Successful login' };
@@ -369,7 +380,7 @@ const parsers = [
       else if (/user.?creat|account.?creat|useradd/.test(action)) { category = 'account'; type = 'Account created'; }
       else if (/mfa|2fa|authenticator|device.?regist|security.?key/.test(action)) { category = 'account'; type = 'MFA device registered'; }
       else if (/download|export|file.?read|object.?get|exfil/.test(action)) { category = 'data'; type = 'File accessed'; }
-      return { time, type, category, outcome, src: src && String(src), user: user && String(user), fields: { action, path: pick(flat, 'url.path', 'path', 'uri', 'url'), status: Number(pick(flat, 'http.response.status_code', 'status_code', 'status')) || undefined, method: pick(flat, 'http.request.method', 'method'), dport: Number(pick(flat, 'destination.port', 'dst_port', 'dpt', 'dport')) || undefined } };
+      return { time, type, category, outcome, src: src && String(src), user: user && String(user), fields: { action, ...whereabouts(flat['source.geo.city_name'], flat['source.geo.country_name'] || flat['source.geo.country_iso_code'], flat['source.geo.location.lat'], flat['source.geo.location.lon']), path: pick(flat, 'url.path', 'path', 'uri', 'url'), status: Number(pick(flat, 'http.response.status_code', 'status_code', 'status')) || undefined, method: pick(flat, 'http.request.method', 'method'), dport: Number(pick(flat, 'destination.port', 'dst_port', 'dpt', 'dport')) || undefined } };
     }
   },
   {

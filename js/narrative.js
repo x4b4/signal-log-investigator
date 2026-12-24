@@ -1,6 +1,6 @@
 // Plain-English account of a storyline, and a response plan built from its evidence.
 // Both are drafts for the analyst: every sentence and step names the findings it rests on.
-import { TACTIC_ORDER, jobEvery, isPrivate, fmtSpan, decodePowerShell, outsideMail, dumpsDomain, newService, openedPorts, portWords, erases, appPowers } from './rules.js';
+import { TACTIC_ORDER, jobEvery, isPrivate, fmtSpan, decodePowerShell, outsideMail, dumpsDomain, newService, openedPorts, portWords, erases, appPowers, fastTrips, placeOf, kmWords } from './rules.js';
 import { commandsFor } from './commands.js';
 
 const uniq = a => [...new Set(a.filter(Boolean))];
@@ -42,6 +42,7 @@ const SENTENCE = {
   'success-after-fail': f => `The guessing worked: ${f.evidence.at(-1).user} logged in from ${f.key}${f.evidence.at(-1).host ? ` on ${f.evidence.at(-1).host}` : ''}.`,
   'mfa-prompts': f => `Someone kept trying to sign in as ${f.key}, sending prompts to their phone. The owner refused ${f.evidence.filter(e => e.type === 'Sign-in prompt refused').length}.`,
   'mfa-worn-down': f => `Then ${f.key} approved one, which let ${f.srcs?.[0] || 'the attacker'} in.`,
+  'impossible-travel': f => { const { from, to, km } = fastTrips(f.evidence)[0]; return `${f.key} signed in from ${placeOf(from)}, then from ${placeOf(to)} ${fmtSpan(to.time.time - from.time.time)} later. They are ${kmWords(km)} apart, too far to travel in that time.`; },
   'port-sweep': f => `${f.key} tried ${uniq(f.evidence.map(e => e.fields?.dport)).length} different ports to see what was open, and the firewall blocked it.`,
   'web-burst': f => `${f.key} sent a burst of requests to the web server.`,
   'priv-denied': f => `${f.key} tried to use admin rights and was refused.`,
@@ -130,7 +131,7 @@ export function responsePlan(story) {
   for (const f of by('kerberoast')) add('contain', `Give ${list(clip(services(f), 6))} long, random new passwords.`, [f.id]);
   for (const f of by('storage-public')) for (const s of stillOpen(f)) add('contain', `Make ${s} private again.`, [f.id], ['unshare', s]);
   for (const f of by('cloud-firewall')) for (const g of uniq(f.evidence.map(e => e.fields.target))) add('contain', `Close ${portWords(uniq(f.evidence.filter(e => e.fields.target === g).flatMap(openedPorts)))} on ${g} to everyone who doesn't need it.`, [f.id], ['firewall', g]);
-  const accounts = uniq([...by('success-after-fail').map(f => f.evidence.at(-1).user), ...by('mfa-prompts').map(f => f.key), ...by('lateral').map(f => f.key), ...by('cloud-enum').map(f => f.key), ...by('k8s-exec').map(f => f.key), ...by('mfa-registered').map(f => f.key), ...by('kerberoast').map(f => f.key), ...by('credential-dump').map(f => f.key), ...by('mail-forward').map(f => f.key), ...by('mail-hide').map(f => f.key), ...by('app-consent').map(f => f.key), ...story.handoffs?.filter(h => h.kind !== 'key').map(h => h.via) || []]);
+  const accounts = uniq([...by('success-after-fail').map(f => f.evidence.at(-1).user), ...by('mfa-prompts').map(f => f.key), ...by('impossible-travel').map(f => f.key), ...by('lateral').map(f => f.key), ...by('cloud-enum').map(f => f.key), ...by('k8s-exec').map(f => f.key), ...by('mfa-registered').map(f => f.key), ...by('kerberoast').map(f => f.key), ...by('credential-dump').map(f => f.key), ...by('mail-forward').map(f => f.key), ...by('mail-hide').map(f => f.key), ...by('app-consent').map(f => f.key), ...story.handoffs?.filter(h => h.kind !== 'key').map(h => h.via) || []]);
   for (const u of accounts) add('contain', /\.gserviceaccount\.com$/.test(u) ? `Switch off the keys for ${u}, and give the program that uses it a new one.` : `Reset the password and sessions for ${u}, and anywhere else that password is used.`, fs.filter(f => f.key === u || users(f).includes(u)).map(f => f.id), ['reset', u]);
   for (const f of by('app-consent')) add('contain', `Remove the app ${list(appNames(f)) || `${f.key} connected`} in Microsoft Entra, under Enterprise applications. A new password doesn't stop it.`, [f.id], ['apps', f.key]);
   for (const f of by('account-change')) add('eradicate', `Disable or remove the account ${f.key} unless it was a planned change.`, [f.id], ['disable', f.key]);

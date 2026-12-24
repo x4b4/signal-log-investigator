@@ -4,7 +4,7 @@ import { attackSteps } from './narrative.js';
 
 /** What a step did, in two or three words. A rule without words here still adds its places to the path. */
 const DID = {
-  'success-after-fail': 'Login worked', 'mfa-worn-down': 'Approved a prompt', 'mfa-registered': 'New sign-in device', 'ssh-key-added': 'Key added', 'ssh-key-used': 'Used the new key', 'root-login': 'Owner signed in',
+  'success-after-fail': 'Login worked', 'mfa-worn-down': 'Approved a prompt', 'impossible-travel': 'Signed in from far away', 'mfa-registered': 'New sign-in device', 'ssh-key-added': 'Key added', 'ssh-key-used': 'Used the new key', 'root-login': 'Owner signed in',
   'web-exploit': 'Exploit got through', 'web-shell': 'Web shell used', 'account-change': 'Created or changed', kerberoast: 'Tickets collected',
   'credential-dump': 'Passwords copied', 'risky-sudo': 'Admin commands', 'hidden-powershell': 'Hidden command', 'new-task': 'Task scheduled', 'win-service': 'Service installed', 'startup-entry': 'Set to start at sign-in', 'cron-job': 'Timed job added',
   'defender-off': 'Antivirus weakened', 'recovery-off': 'Backups deleted', 'log-cleared': 'Logs cleared', 'traces-erased': 'Logs erased', 'audit-disabled': 'Audit switched off',

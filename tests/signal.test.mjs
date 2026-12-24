@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext } from '../js/parse.js';
-import { RULES, runRules, buildStorylines, customRule, DEFAULTS } from '../js/rules.js';
+import { RULES, runRules, buildStorylines, customRule, DEFAULTS, kmApart } from '../js/rules.js';
 import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview } from '../js/query.js';
 import { makeRedactor, extractIndicators, copyRawLine } from '../js/evidence.js';
 import { toMarkdown, toJSON, findingEvidenceText, numberedLogText } from '../js/report.js';
@@ -1296,6 +1296,43 @@ test('the app that stayed: the plan removes the app, not only the password', () 
   assert.ok(!narrate(s).some(p => p.caveat && /Persistence/.test(p.text)), 'the app is a way back in');
   assert.match(responsePlan(s).flatMap(p => p.commands.map(x => x.text)).join('\n'), /Get-MgUserOauth2PermissionGrant -UserId theo\.marsh@birchwood\.example/);
   const hidden = makeRedactor(c.events, c.lines); assert.ok(!/theo\.marsh|Theo Marsh|it\.admin@/.test(c.lines.map(l => hidden(l.raw)).join('\n')));
+});
+
+// A sign-in at a place on the map. `where` is [address, city, country, latitude, longitude].
+const DENVER = ['192.0.2.40', 'Denver', 'US', 39.74, -104.98], CHICAGO = ['198.51.100.23', 'Chicago', 'US', 41.88, -87.63], PUEBLO = ['198.51.100.90', 'Pueblo', 'US', 38.25, -104.61], OSLO = ['203.0.113.88', 'Oslo', 'NO', 59.91, 10.75];
+const signAt = (clock, [ipAddress, city, countryOrRegion, latitude, longitude], user = 'pat', extra = {}) => J(entraSign(0, { createdDateTime: `2026-12-22T${clock}:00Z`, userPrincipalName: `${user}@corp.example`, ipAddress, location: { city, countryOrRegion, geoCoordinates: { latitude, longitude } }, ...extra }));
+const travel = (...rows) => analyze(rows.join('\n')).findings.filter(f => f.rule.id === 'impossible-travel');
+test('two far-apart sign-ins fire only when nobody could travel that fast', () => {
+  const [hit] = travel(signAt('09:00', DENVER), signAt('10:00', DENVER), signAt('10:45', OSLO));
+  assert.equal(hit.key, 'pat@corp.example'); assert.deepEqual(hit.srcs, ['203.0.113.88'], 'the address used least is the odd one'); assert.equal(hit.confidence, 'medium');
+  assert.match(hit.title, /Denver, United States and Oslo, Norway$/); assert.match(hit.summary, /^7,[56]00 km apart, 45 min between them\.$/); assert.equal(hit.evidence.length, 2);
+  assert.deepEqual(travel(signAt('09:00', OSLO), signAt('09:30', DENVER), signAt('10:00', DENVER))[0].srcs, ['203.0.113.88'], 'the odd one can come first');
+  assert.equal(travel(signAt('09:00', DENVER), signAt('12:00', CHICAGO)).length, 0, 'a normal flight');
+  assert.equal(travel(signAt('09:00', DENVER), signAt('09:05', PUEBLO)).length, 0, 'close enough to be a wrong guess about the address');
+  assert.equal(travel(signAt('09:00', DENVER), signAt('09:05', OSLO, 'kim')).length, 0, 'two people');
+  assert.equal(travel(signAt('09:00', DENVER), signAt('09:05', [DENVER[0], ...OSLO.slice(1)])).length, 0, 'one address whose position was corrected');
+  assert.equal(travel(signAt('09:00', DENVER), signAt('09:05', OSLO, 'pat', { status: { errorCode: 50126 } })).length, 0, 'a wrong password is not a sign-in');
+  for (const [lat, lon] of [[0, 0], [null, null], ['', ''], [undefined, 5], [999, 5], [{}, []]]) assert.equal(travel(signAt('09:00', DENVER), signAt('09:05', [OSLO[0], 'Oslo', 'NO', lat, lon])).length, 0, 'no usable position');
+});
+test('an address several people sign in from may be a VPN, so it counts for less', () => {
+  const [hit] = travel(signAt('09:00', DENVER), signAt('09:30', OSLO), signAt('09:31', OSLO, 'kim'), signAt('09:32', OSLO, 'lee'));
+  assert.equal(hit.confidence, 'low'); assert.match(hit.summary, /2 other accounts use that address too, so it may be a VPN/);
+});
+test('Okta and ECS records say where a sign-in came from too', () => {
+  const o = one(okta('00:00', 'user.session.start', { client: { ipAddress: '203.0.113.9', geographicalContext: { city: 'Oslo', country: 'Norway', geolocation: { lat: 59.91, lon: 10.75 } } } }));
+  assert.deepEqual([o.fields.place, o.fields.at], ['Oslo, Norway', [59.91, 10.75]]); assert.match(describeEvent(o), /from 203\.0\.113\.9 \(Oslo, Norway\)/);
+  const ecs = one(J({ '@timestamp': '2026-12-22T09:00:00Z', event: { action: 'login', outcome: 'success' }, user: { name: 'pat' }, source: { ip: '203.0.113.9', geo: { country_iso_code: 'NO', location: { lat: 59.91, lon: 10.75 } } } }));
+  assert.deepEqual([ecs.type, ecs.fields.place, ecs.fields.at], ['Successful login', 'Norway', [59.91, 10.75]]);
+  const bare = one(okta('00:00', 'user.session.start')); assert.equal(bare.fields.place, undefined); assert.equal(bare.fields.at, undefined);
+  assert.ok(Math.abs(kmApart([59.91, 10.75], [39.74, -104.98]) - 7550) < 100);
+});
+test('two places at once: the far sign-in is the attacker, the flight is not', () => {
+  const c = caseOf('places'), s = c.storylines[0], a = shortAnswer(c);
+  assert.equal(c.unparsed.length, 0); assert.equal(c.storylines.length, 1); assert.equal(s.src, '203.0.113.88');
+  assert.deepEqual(c.findings.filter(f => f.rule.id === 'impossible-travel').map(f => f.key), ['june.park@alderpost.example']);
+  assert.match(a.title, /break-in/); assert.match(narrate(s).map(p => p.text).join(' '), /signed in from Denver, United States, then from Reykjavik, Iceland 45 min later/);
+  assert.match(responsePlan(s).map(p => p.text).join(' '), /Reset the password and sessions for june\.park@alderpost\.example/);
+  const hidden = makeRedactor(c.events, c.lines); assert.ok(!/june\.park|June Park/.test(c.lines.map(l => hidden(l.raw)).join('\n')));
 });
 
 const okta = (at, eventType, extra = {}) => JSON.stringify({ published: `2026-12-21T09:${at}Z`, eventType, displayMessage: 'x', actor: { type: 'User', alternateId: 'pat@corp.example', displayName: 'Pat Doe' }, client: { ipAddress: '203.0.113.9' }, outcome: { result: 'SUCCESS' }, ...extra });

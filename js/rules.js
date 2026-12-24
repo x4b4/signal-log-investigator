@@ -160,6 +160,27 @@ function promptStorms(evs, c) {
   return out;
 }
 
+/** Kilometres between two [latitude, longitude] points, along the ground. */
+export function kmApart([a, b], [c, d]) {
+  const r = Math.PI / 180, h = Math.sin((c - a) * r / 2) ** 2 + Math.cos(a * r) * Math.cos(c * r) * Math.sin((d - b) * r / 2) ** 2;
+  return 12742 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+/** One account's sign-ins in a row that are too far apart for the time between them: [{ from, to, km }]. */
+const FAR_KM = 500, FASTEST_KMH = 1000; // address locations can be a few hundred km out, and an airliner flies at about 900 km/h
+export function fastTrips(signIns) {
+  const out = [];
+  for (const items of Object.values(group(signIns.filter(e => e.type === 'Successful login' && e.src && e.time && e.fields?.at), e => e.time.clock))) {
+    items.sort((a, b) => a.time.time - b.time.time || a.n - b.n);
+    items.slice(1).forEach((to, i) => {
+      const from = items[i], km = kmApart(from.fields.at, to.fields.at);
+      if (from.src !== to.src && km >= FAR_KM && km / FASTEST_KMH > (to.time.time - from.time.time) / 3600000) out.push({ from, to, km });
+    });
+  }
+  return out;
+}
+export const placeOf = e => e.fields?.place || e.src;
+export const kmWords = km => `${(Math.round(km / 100) * 100).toLocaleString('en-US')} km`;
+
 /** Sliding window over time-sorted events; returns the first cluster that satisfies test(). */
 /**
  * Largest window of at most `ms` (per clock) holding ≥ min events, or ≥ min distinct keys when key is given.
@@ -292,6 +313,27 @@ export const RULES = [
     run(evs, c) {
       return promptStorms(evs, c).filter(s => s.win).map(({ user, before, srcs, win }) => ({ key: user, srcs, focus: [win], title: `${user} approved a sign-in after refusing ${before.length}`, evidence: [...before, win],
         summary: `The sign-in${win.src ? ` from ${win.src}` : ''} worked ${fmtSpan(win.time.time - before.at(-1).time.time)} after the last refusal.`, confidence: 'high' }));
+    }
+  },
+  {
+    id: 'impossible-travel', name: 'Signed in from two far-apart places', severity: 3, entity: 'user',
+    attack: { id: 'T1078.004', name: 'Valid Accounts: Cloud Accounts', tactic: 'Initial Access' },
+    logic: () => `one account signs in from places ≥ ${FAR_KM} km apart, faster than a plane could fly (Okta, Microsoft Entra, or JSON logs with map positions)`,
+    benign: ['A VPN or phone network that shows up in another city', 'Two people sharing one account'],
+    next: ['Ask the owner, by phone, where they were', 'Check whether other people sign in from the same address: that points to a VPN'],
+    run(evs) {
+      const wins = evs.filter(e => e.type === 'Successful login' && e.user && e.src), out = [], usersOf = {};
+      for (const e of wins) (usersOf[e.src] ??= new Set()).add(e.user);
+      for (const [user, items] of Object.entries(group(wins, e => e.user))) {
+        const trips = fastTrips(items); if (!trips.length) continue;
+        // The odd one out is the address this account uses least, or the later one.
+        const uses = {}; for (const e of items) uses[e.src] = (uses[e.src] || 0) + 1;
+        const odd = uniq(trips.map(({ from, to }) => uses[from.src] < uses[to.src] ? from.src : to.src));
+        const { from, to, km } = trips[0], others = Math.max(...odd.map(src => usersOf[src].size)) - 1;
+        out.push({ key: user, srcs: odd, focus: trips.flatMap(t => [t.from, t.to]).filter(e => odd.includes(e.src)), title: `${user} signed in from ${placeOf(from)} and ${placeOf(to)}`, evidence: trips.flatMap(t => [t.from, t.to]),
+          summary: `${kmWords(km)} apart, ${fmtSpan(to.time.time - from.time.time)} between them.${others > 1 ? ` ${others} other accounts use that address too, so it may be a VPN.` : ''}`, confidence: others > 1 ? 'low' : 'medium' });
+      }
+      return out;
     }
   },
   {
