@@ -446,6 +446,7 @@ code { font-family: var(--mono); font-size: .92em; }
 .stages { gap: 6px 8px; } .stages span:not(:last-child)::after { content: '→'; margin-left: 8px; color: var(--s3); }
 .plain-steps { list-style: none; margin: 0 0 12px; padding: 0; display: grid; }
 .plain-steps li { display: grid; grid-template-columns: 52px 1fr; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.plain-steps li:first-child { border-top: 0; padding-top: 0; }
 .plain-steps li > .mono { padding-top: 2px; } .proof { font-size: 13px; white-space: nowrap; }
 .quick-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
 .quick { font-weight: 500; cursor: pointer; } .quick:hover, .quick[aria-pressed=true] { border-color: var(--accent); }

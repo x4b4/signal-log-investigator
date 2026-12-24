@@ -19,8 +19,8 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90' fill='%23c9ef89'>✳</text></svg>">
 <script>try{const t=localStorage.getItem("signal.theme")||(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");document.documentElement.dataset.theme=t}catch{}</script>
-<link rel="stylesheet" href="css/app.css?v=90">
-<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=90", "./js/cases.js": "./js/cases.js?v=90", "./js/collect.js": "./js/collect.js?v=90", "./js/commands.js": "./js/commands.js?v=90", "./js/desktop.js": "./js/desktop.js?v=90", "./js/evidence.js": "./js/evidence.js?v=90", "./js/hunts.js": "./js/hunts.js?v=90", "./js/lab.js": "./js/lab.js?v=90", "./js/narrative.js": "./js/narrative.js?v=90", "./js/navigator.js": "./js/navigator.js?v=90", "./js/parse.js": "./js/parse.js?v=90", "./js/path.js": "./js/path.js?v=90", "./js/plain.js": "./js/plain.js?v=90", "./js/practice.js": "./js/practice.js?v=90", "./js/query.js": "./js/query.js?v=90", "./js/replay.js": "./js/replay.js?v=90", "./js/report.js": "./js/report.js?v=90", "./js/route.js": "./js/route.js?v=90", "./js/rules.js": "./js/rules.js?v=90", "./js/samples.js": "./js/samples.js?v=90", "./js/sigma.js": "./js/sigma.js?v=90"}}</script>
+<link rel="stylesheet" href="css/app.css?v=91">
+<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=91", "./js/cases.js": "./js/cases.js?v=91", "./js/collect.js": "./js/collect.js?v=91", "./js/commands.js": "./js/commands.js?v=91", "./js/desktop.js": "./js/desktop.js?v=91", "./js/evidence.js": "./js/evidence.js?v=91", "./js/hunts.js": "./js/hunts.js?v=91", "./js/lab.js": "./js/lab.js?v=91", "./js/narrative.js": "./js/narrative.js?v=91", "./js/navigator.js": "./js/navigator.js?v=91", "./js/parse.js": "./js/parse.js?v=91", "./js/path.js": "./js/path.js?v=91", "./js/plain.js": "./js/plain.js?v=91", "./js/practice.js": "./js/practice.js?v=91", "./js/query.js": "./js/query.js?v=91", "./js/replay.js": "./js/replay.js?v=91", "./js/report.js": "./js/report.js?v=91", "./js/route.js": "./js/route.js?v=91", "./js/rules.js": "./js/rules.js?v=91", "./js/samples.js": "./js/samples.js?v=91", "./js/sigma.js": "./js/sigma.js?v=91"}}</script>
 </head>
 <body class="simple">
 <a class="skip" href="#main">Skip to content</a>
@@ -70,7 +70,7 @@
         <span class="privacy">🔒 Your logs stay in this browser</span>
       </div>
       <p class="note small" id="intakeNote" role="status" hidden></p>
-      <details class="advanced">
+      <details class="advanced" id="logKinds">
         <summary>What logs can I use?</summary>
         <dl class="kinds">
           <dt>Linux logins and admin commands</dt><dd>Usually in <code>/var/log/auth.log</code> or <code>/var/log/secure</code>. Text or JSON from <code>journalctl</code> works too</dd>

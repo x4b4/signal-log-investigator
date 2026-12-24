@@ -28,7 +28,7 @@ Paste logs from a period you trust. Three rules then flag logins (account + sour
 
 ### Blind spots
 
-Search all unread lines by literal text or exact physical line number (`line:123`), page through them, and click any line to confirm why it was not evaluated. No unread lines are treated as findings automatically.
+The Simple view shows the first five lines Signal couldn't read, and says what to add instead when it recognizes the file. Search all unread lines by literal text or exact physical line number (`line:123`), page through them, and click any line to confirm why it was not evaluated. No unread lines are treated as findings automatically.
 
 ### Context
 
