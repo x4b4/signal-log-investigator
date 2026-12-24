@@ -212,6 +212,12 @@ export function allFindingEvidence(findings) {
   return { title: 'All finding evidence', evidence: findings.flatMap(f => f.evidence) };
 }
 
+// Use original log order for a bounded preview without changing the evidence.
+export function evidencePreview(evidence, limit = 40) {
+  const rows = evidence.slice(0, limit);
+  return { rows, remaining: evidence.length - rows.length };
+}
+
 // A finding is an exact set of physical log line numbers, never a substring
 // query. Keep original event order, and never pull unrelated rows into proof.
 export function filterEvidenceEvents(events, finding) {

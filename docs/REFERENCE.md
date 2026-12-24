@@ -74,7 +74,7 @@ When an account whose password was guessed from outside is then used from an int
 
 ### Near misses
 
-Signal reruns the threshold rules one notch lower and lists what would have fired, naming the exact threshold responsible. One click lowers it. In the stolen-credentials scenario this is how you notice the attacker's two failed logins before success.
+Signal reruns the threshold rules one notch lower and lists what would have fired, naming the exact threshold responsible. Expand a near miss to review the original log lines before deciding. Reviewing those lines does not lower the threshold or make it a finding. One click lowers the threshold. In the stolen-credentials scenario this is how you notice the attacker's two failed logins before success.
 
 ### Hunt
 

@@ -4,7 +4,7 @@ import { SCENARIOS } from './samples.js';
 import { toMarkdown, toMessage, toJSON, download, toHTML, toCSV, findingEvidenceText, numberedLogText } from './report.js';
 import { HUNTS } from './hunts.js';
 import { labData, labRow, labVerdict } from './lab.js';
-import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, stepFinding, findingNavigation, selectEvents, entityTimeline, exactEntityQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup } from './query.js';
+import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, stepFinding, findingNavigation, selectEvents, entityTimeline, exactEntityQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
 import { narrate, responsePlan, PHASES, attackSteps, stagesSeen } from './narrative.js';
 import { compileSigma, toSigma } from './sigma.js';
 import { attackPath, shortName } from './path.js';
@@ -455,7 +455,22 @@ function renderFindings() {
   if (near.length) queueMicrotask(() => document.querySelector('details.near')?.addEventListener('toggle', () => { state.triage.near = true; renderTriage(); }, { once: true }));
   if (near.length) $('view-findings').insertAdjacentHTML('beforeend', `<details class="near"${nearOpen ? " open" : ""}><summary><h2 class="section" style="display:inline">Near misses <span class="pill">${near.length}</span></h2> <span class="muted small">would fire with thresholds one notch lower</span></summary>
     <p class="muted small">Not findings. Thresholds trade missed attacks for noise; these show what sits just below yours. Lower a threshold in Detection settings if any of these matter.</p>
-    <div class="panel list">${near.map(f => `<div class="row near-row"><span class="sev s0">near</span><div><strong>${esc(f.title)}</strong><p class="muted small">${esc(f.summary)}${f.near.length ? ` <em>Fires at ${f.near.map(x => `${LABEL[x.k] || x.k} = ${x.to} (yours: ${x.from})`).join(' or ')}.</em>` : ''}</p></div>${f.near.length ? `<button class="secondary small" data-relax="${f.near[0].k}:${f.near[0].to}">Lower to ${f.near[0].to}</button>` : ''}</div>`).join('')}</div></details>`);
+    <div class="panel list">${near.map((f, i) => `<div class="row near-row"><span class="sev s0">near</span><div><strong>${esc(f.title)}</strong><p class="muted small">${esc(f.summary)}${f.near.length ? ` <em>Fires at ${f.near.map(x => `${LABEL[x.k] || x.k} = ${x.to} (yours: ${x.from})`).join(' or ')}.</em>` : ''}</p>${f.evidence.length ? `<details class="near-evidence" data-near-evidence="${i}"><summary class="small">Review ${f.evidence.length.toLocaleString()} log line${f.evidence.length === 1 ? '' : 's'}</summary><div></div></details>` : ''}</div>${f.near.length ? `<button class="secondary small" data-relax="${f.near[0].k}:${f.near[0].to}">Lower to ${f.near[0].to}</button>` : ''}</div>`).join('')}</div></details>`);
+  // Reviewing the lines is separate from applying a threshold change. Render
+  // the raw preview only when opened to keep large lists cheap to display.
+  $('view-findings').querySelectorAll('[data-near-evidence]').forEach(detail => {
+    detail.addEventListener('toggle', () => {
+      if (!detail.open || detail.dataset.loaded) return;
+      const f = near[Number(detail.dataset.nearEvidence)];
+      const { rows, remaining } = evidencePreview(f.evidence);
+      const content = detail.lastElementChild;
+      content.innerHTML = `<div class="evidence">${rows.map(e => `<div class="ev"><button class="link ln" data-inspect="${e.n}" aria-label="Inspect line ${e.n}">L${e.n}</button><code>${esc(e.raw)}</code></div>`).join('')}</div>
+        ${remaining ? `<div class="row"><span class="muted small">+${remaining.toLocaleString()} more lines.</span><button class="secondary small" data-save-near>Save all raw lines (.txt)</button></div><p class="muted small">Original log lines may contain private details.</p>` : ''}`;
+      const save = content.querySelector('[data-save-near]');
+      if (save) save.onclick = () => download(`signal-near-miss-${Number(detail.dataset.nearEvidence) + 1}.txt`, numberedLogText(f.evidence), 'text/plain;charset=utf-8');
+      detail.dataset.loaded = 'true';
+    });
+  });
 }
 
 function findingScope() {

@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, customRule, DEFAULTS } from '../js/rules.js';
-import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation } from '../js/query.js';
+import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview } from '../js/query.js';
 import { makeRedactor, extractIndicators, copyRawLine } from '../js/evidence.js';
 import { toMarkdown, toJSON, findingEvidenceText, numberedLogText } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
@@ -431,6 +431,19 @@ test('near misses show what one notch lower would catch, and why', () => {
   assert.ok(hit, 'attacker\'s 2 failures before success sit just below the threshold');
   assert.deepEqual(hit.near, [{ k: 'failThreshold', from: 3, to: 2 }]);
   assert.ok(!near.some(f => found.some(g => g.id === f.id)), 'never repeats a real finding');
+});
+
+test('near-miss evidence previews original lines without changing the candidate', () => {
+  const events = parseLogs(SCENARIOS.find(s => s.id === 'creds').text).events;
+  const found = runRules(events, DEFAULTS);
+  const near = nearMisses(events, DEFAULTS, null, found);
+  const hit = near.find(f => f.rule.id === 'success-after-fail');
+  const lines = hit.evidence.slice();
+  assert.deepEqual(evidencePreview(lines, 2), { rows: lines.slice(0, 2), remaining: lines.length - 2 });
+  assert.deepEqual(evidencePreview([]), { rows: [], remaining: 0 });
+  assert.deepEqual(hit.evidence, lines);
+  assert.ok(!found.some(f => f.id === hit.id), 'reviewing evidence does not promote a near miss');
+  assert.equal(DEFAULTS.failThreshold, 3);
 });
 
 import { mdToHtml, toHTML } from '../js/report.js';
