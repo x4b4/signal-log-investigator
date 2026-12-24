@@ -82,7 +82,7 @@ const LOGGER = String.raw`(?:rsyslog|syslog-ng|syslog|systemd-journald)(?:\.serv
 const LOGGER_OFF = new RegExp(String.raw`\bsystemctl\b[^|;&]*\s(?:stop|disable|mask|kill)\s[^|;&]*${LOGGER}|\bservice\s+${LOGGER}\s+stop\b|\b(?:pkill|killall)\b[^|;&]*\s(?:rsyslogd|syslog-ng|syslogd)\b`);
 /** What a command wiped: { wiped: ['system logs', 'command history'], stopped }, or null. */
 export function erases(e) {
-  const c = e.outcome !== 'failure' && e.fields?.command; if (!c) return null;
+  const c = e.outcome !== 'failure' && e.fields?.command?.slice(0, 4000); if (!c) return null; // a crafted, very long line must not slow the page
   const wiped = ERASED.filter(([, ...res]) => res.some(re => re.test(c))).map(([what]) => what), stopped = LOGGER_OFF.test(c);
   return wiped.length || stopped ? { wiped, stopped } : null;
 }
