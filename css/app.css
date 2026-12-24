@@ -265,6 +265,9 @@ dialog::backdrop { background: rgba(0, 0, 0, .6); }
 .rule-item { display: flex; flex-direction: column; gap: 2px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .rule-item:last-child { border: 0; } .rule-item .check { margin: 0; }
 .saved { grid-column: 1 / -1; } .saved h2 { margin: 12px 0 2px; font-size: 18px; }
+.saved-search { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.saved-search input { flex: 1 1 180px; max-width: 340px; min-width: 0; }
+.saved-case .link { min-width: 0; overflow-wrap: anywhere; text-align: left; }
 .saved-list { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
 .saved-case { display: grid; grid-template-columns: 1fr auto auto; gap: 14px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 10px 14px; }
 fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 0 0 12px; padding: 8px 12px; } legend { color: var(--muted); font-size: 12px; padding: 0 6px; }

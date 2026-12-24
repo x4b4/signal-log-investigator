@@ -27,6 +27,12 @@ export function copySavedCase(cases, data, now = Date.now()) {
   return upsertSavedCase(cases, null, { ...data, name }, now);
 }
 
+/** Search case names only, without touching the saved log or review content. */
+export function filterSavedCases(cases, query) {
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return cases.filter(c => words.every(word => String(c.name || 'Untitled case').toLowerCase().includes(word)));
+}
+
 // A rule/entity ID can survive a recheck even when its proof changes. Compare
 // exact supporting rows (including the parsed clock) and what the finding says.
 function proofOf(finding, includeRaw) {

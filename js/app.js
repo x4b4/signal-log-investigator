@@ -16,7 +16,7 @@ import { startPractice, LEVELS, isRight } from './practice.js';
 import { startReplay } from './replay.js';
 import { toNavigator, NAVIGATOR_URL } from './navigator.js';
 import { makeRedactor, redactDeep, extractIndicators, checkCitations, copyRawLine, createEvidenceRequestGate } from './evidence.js';
-import { upsertSavedCase, copySavedCase, reviewProofs, recheckVerdicts, importedCase } from './cases.js';
+import { upsertSavedCase, copySavedCase, filterSavedCases, reviewProofs, recheckVerdicts, importedCase } from './cases.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1252,17 +1252,32 @@ function openCase(c) {
   }
   renderAll();
 }
-function renderSaved() {
-  const cases = loadCases(); $('savedCases').hidden = !cases.length;
-  $('savedCases').innerHTML = `<h2>Saved cases</h2><p class="muted">Stored only in this browser. Clearing site data removes them.</p><div class="saved-list">${cases.map(c => `
-    <div class="saved-case"><button class="link" data-open-case="${esc(c.id)}"><strong>${esc(c.name)}</strong></button><span class="muted small">${new Date(c.saved).toLocaleString()} · ${c.lines} lines · ${Object.keys(c.verdicts || {}).length}/${c.findings} reviewed</span><button class="ghost small" data-delete-case="${esc(c.id)}" aria-label="Delete ${esc(c.name)}">Delete</button></div>`).join('')}</div>`;
+let savedSummaries = [];
+function renderSavedMatches() {
+  const query = $('savedSearch').value;
+  const cases = filterSavedCases(savedSummaries, query);
+  const hideSearch = savedSummaries.length < 2 && !query;
+  const wasFocused = document.activeElement === $('savedSearch');
+  $('savedSearchRow').hidden = hideSearch;
+  $('savedSearchCount').textContent = query.trim() ? `${cases.length} of ${savedSummaries.length}` : '';
+  $('savedList').innerHTML = cases.length ? cases.map(c => `
+    <div class="saved-case"><button class="link" data-open-case="${esc(c.id)}"><strong>${esc(c.name || 'Untitled case')}</strong></button><span class="muted small">${new Date(c.saved).toLocaleString()} · ${esc(c.lines)} lines · ${c.reviewed}/${esc(c.findings)} reviewed</span><button class="ghost small" data-delete-case="${esc(c.id)}" aria-label="Delete ${esc(c.name || 'Untitled case')}">Delete</button></div>`).join('') : '<p class="muted small">No matching cases.</p>';
+  if (hideSearch && wasFocused) ($('savedList').querySelector('[data-open-case]') || logs).focus();
 }
+function renderSaved() {
+  // Keep only the small list fields for searching. Do not parse saved logs on every keystroke.
+  savedSummaries = loadCases().map(c => ({ id: c.id, name: c.name, saved: c.saved, lines: c.lines, findings: c.findings, reviewed: Object.keys(c.verdicts || {}).length }));
+  $('savedCases').hidden = !savedSummaries.length;
+  if (!savedSummaries.length) $('savedSearch').value = '';
+  renderSavedMatches();
+}
+$('savedSearch').addEventListener('input', renderSavedMatches);
 $('saveCase').onclick = () => saveCase();
 $('saveCaseCopy').onclick = () => saveCase(true);
 $('savedCases').addEventListener('click', e => {
   const o = e.target.closest('[data-open-case]'), d = e.target.closest('[data-delete-case]');
   if (o) openCase(loadCases().find(c => c.id === o.dataset.openCase));
-  if (d) { const c = loadCases().find(x => x.id === d.dataset.deleteCase); if (c && confirm(`Delete "${c.name}" from this browser? This cannot be undone.`)) { localStorage.setItem(CASES_KEY, JSON.stringify(loadCases().filter(x => x.id !== c.id))); renderSaved(); } }
+  if (d) { const c = loadCases().find(x => x.id === d.dataset.deleteCase); if (c && confirm(`Delete "${c.name}" from this browser? This cannot be undone.`)) { localStorage.setItem(CASES_KEY, JSON.stringify(loadCases().filter(x => x.id !== c.id))); renderSaved(); if (!$('savedSearchRow').hidden && !$('savedCases').hidden) $('savedSearch').focus(); else if (!$('savedCases').hidden) $('savedList').querySelector('[data-open-case]')?.focus(); else logs.focus(); } }
 });
 
 // ---------- rules view ----------
