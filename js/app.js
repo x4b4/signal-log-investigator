@@ -727,10 +727,22 @@ function openEntity(ref) {
     <div class="chips">${types.map(([t, n]) => `<button type="button" class="chip link" data-entity-type-filter="${esc(entityTypeQuery(kind, key, t))}" title="Show these events in the event table" aria-label="Show ${esc(t)} events for ${esc(key)}">${esc(t)} <b>${n}</b></button>`).join('')}</div>
     ${related.map(g => `<h3>${labels[g.kind]}</h3><div class="chips">${g.values.slice(0, 30).map(r => `<button class="chip link" data-entity="${g.kind}:${esc(r)}">${esc(r)}</button>`).join('')}${g.values.length > 30 ? `<span class="muted small">+${g.values.length - 30} more in Events</span>` : ''}</div>`).join('')}
     <h3>Findings</h3><div class="list">${[...x.findings].map(findingRow).join('') || '<p class="muted">No findings involve this entity.</p>'}</div>
-    <h3>Timeline</h3><button class="secondary" data-filter="${kind}:${esc(key)}">Show in event table</button>
-    ${timeline.map(g => `<section class="entity-clock"><h3>${g.label} <span class="muted small">${g.rows.length < g.count ? g.rows.length + ' of ' : ''}${g.count.toLocaleString()} events</span></h3>
-      ${g.first && g.rows.length < g.count ? `<p class="muted small">Last: ${displayTime(g.last)}</p>` : ''}
-      <div class="timeline">${g.rows.map(e => `<div class="tl"><span class="mono small">${g.first ? displayTime(e) : '—'}</span><strong>${esc(e.type)}</strong><button class="link ln" data-line="${e.n}">L${e.n}</button><code>${esc(e.raw)}</code></div>`).join('')}</div></section>`).join('')}`;
+    <h3>Timeline</h3><div class="row"><button class="secondary" data-filter="${kind}:${esc(key)}">Show in event table</button>
+    ${timeline.some(g => g.count > 1) ? '<button class="secondary order-toggle" id="entityReverse" type="button" aria-pressed="false" title="Reverse each clock separately; untimed events follow line order">Last first</button>' : ''}</div>
+    <div id="entityTimeline"></div>`;
+  let reverse = false;
+  const renderTimeline = groups => {
+    $('entityTimeline').innerHTML = groups.map(g => `<section class="entity-clock"><h3>${g.label} <span class="muted small">${g.rows.length < g.count ? g.rows.length + ' of ' : ''}${g.count.toLocaleString()} events</span></h3>
+      ${g.first && g.rows.length < g.count ? `<p class="muted small">${reverse ? 'First: ' + displayTime(g.first) : 'Last: ' + displayTime(g.last)}</p>` : ''}
+      <div class="timeline">${g.rows.map(e => `<div class="tl"><span class="mono small">${g.first ? displayTime(e) : '—'}</span><strong>${esc(e.type)}</strong><button class="link ln" data-line="${e.n}">L${e.n}</button><code>${esc(e.raw)}</code></div>`).join('')}</div></section>`).join('');
+  };
+  renderTimeline(timeline);
+  const order = $('entityReverse');
+  if (order) order.onclick = () => {
+    reverse = !reverse;
+    order.setAttribute('aria-pressed', String(reverse));
+    renderTimeline(entityTimeline(evs, 200, reverse));
+  };
   showDrawer();
 }
 

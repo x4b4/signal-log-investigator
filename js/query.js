@@ -85,7 +85,7 @@ export function filterEntities(entities, search = '') {
 
 // Separate uncertain clocks; never claim a single first/last across them.
 // Cap the preview while showing every available clock group.
-export function entityTimeline(events, limit = 200) {
+export function entityTimeline(events, limit = 200, reverse = false) {
   const groups = [[], [], [], []];
   for (const e of events) {
     const t = e.time;
@@ -98,7 +98,10 @@ export function entityTimeline(events, limit = 200) {
   return groups.flatMap((rows, i) => {
     if (!rows.length) return [];
     rows.sort((a, b) => i === 3 ? a.n - b.n : a.time.time - b.time.time || a.n - b.n);
-    return [{ label: labels[i], count: rows.length, rows: rows.slice(0, cap),
+    // Take the other end of each clock independently, not just the
+    // reverse of the already truncated oldest-first preview.
+    const preview = reverse ? rows.slice(-cap).reverse() : rows.slice(0, cap);
+    return [{ label: labels[i], count: rows.length, rows: preview,
       first: i === 3 ? null : rows[0], last: i === 3 ? null : rows.at(-1) }];
   });
 }

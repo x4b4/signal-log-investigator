@@ -112,7 +112,7 @@ Press **Replay it** on a storyline to watch the attack one step at a time: when 
 
 ### Relationship map
 
-Sources → accounts → hosts, with edges colored by success or failure and sized by volume. Nodes grow with risk; click one to open it. Select an activity count inside an open source, account or host to see only that entity’s exact event type in Events.
+Sources → accounts → hosts, with edges colored by success or failure and sized by volume. Nodes grow with risk; click one to open it. Select an activity count inside an open source, account or host to see only that entity’s exact event type in Events. In its timeline, select **Last first** to see the end of each clock’s events (or latest imported lines when no timestamp is known).
 
 ### Event inspector
 
