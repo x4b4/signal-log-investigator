@@ -645,6 +645,57 @@ export const RULES = [
     }
   },
   {
+    id: 'repo-public', name: 'Private code made public', severity: 3, entity: 'user',
+    attack: { id: 'T1567.001', name: 'Exfiltration to Code Repository', tactic: 'Exfiltration' },
+    logic: () => 'a GitHub repository was changed from private to public',
+    benign: ['A project the team meant to share', 'The wrong setting, picked by mistake'],
+    next: ['Ask if it was meant to be public. If not, make it private again', 'Replace every password and key in it, including in old versions'],
+    run(evs) {
+      return Object.entries(group(evs.filter(e => e.type === 'Repository made public'), e => e.user || 'unknown')).map(([user, items]) => {
+        const all = items.map(e => ({ name: e.fields.target || 'A repository', from: e, closed: evs.find(x => x.type === 'Repository made private' && x.fields.target === e.fields.target && x.time && e.time && x.time.clock === e.time.clock && x.time.time >= e.time.time) }));
+        const names = uniq(all.map(r => r.name));
+        return { key: user, title: `${user} made ${names.length > 1 ? `${names.length} repositories` : names[0]} public`, evidence: [...items, ...all.map(r => r.closed).filter(Boolean)], srcs: uniq(items.map(e => e.src)), focus: items,
+          summary: `${all.map(r => `${r.name} ${r.closed ? `was public for ${fmtSpan(r.closed.time.time - r.from.time.time)}` : 'was not made private again in these logs'}`).join('; ')}. Copies made by strangers aren't recorded.`, confidence: 'high' };
+      });
+    }
+  },
+  {
+    id: 'repo-copied', name: 'Many private repositories copied', severity: 3, entity: 'user',
+    attack: { id: 'T1213.003', name: 'Data from Information Repositories: Code Repositories', tactic: 'Collection' },
+    logic: c => `one GitHub account copies ≥ 5 different private repositories within ${c.windowMin * 3} min. Robot accounts and public repositories are left out`,
+    benign: ['Someone setting up a new computer', 'A backup or build job that uses a person\'s account'],
+    next: ['Ask the owner if it was them', 'If not, revoke their tokens and SSH keys, then replace every password and key kept in that code'],
+    run(evs, c) {
+      return Object.entries(group(evs.filter(e => e.type === 'Repository copied' && !e.fields.open && !e.fields.robot && e.fields.target), e => e.user || 'unknown')).flatMap(([user, items]) => {
+        const hit = slide(items, c.windowMin * 3 * 60000, 5, e => e.fields.target); if (!hit) return [];
+        const names = uniq(hit.map(e => e.fields.target)), access = uniq(hit.map(e => e.fields.access));
+        return [{ key: user, title: `${user} copied ${names.length} private repositories`, evidence: hit, srcs: uniq(hit.map(e => e.src)), summary: `${names.join(', ')}.${access.length ? ` Signed in with: ${access.join(', ')}.` : ''}`, confidence: 'medium' }];
+      });
+    }
+  },
+  {
+    id: 'repo-guard-off', name: 'GitHub protection removed', severity: 2, entity: 'user',
+    attack: { id: 'T1562.001', name: 'Impair Defenses: Disable or Modify Tools', tactic: 'Defense Evasion' },
+    logic: () => 'branch protection, the two-factor sign-in requirement or secret scanning was turned off on GitHub',
+    benign: ['An owner tidying old branches', 'Moving from branch protection to rulesets'],
+    next: ['Turn it back on', 'Read every change made to that code since then'],
+    run(evs) {
+      return Object.entries(group(evs.filter(e => e.type === 'GitHub protection removed'), e => e.user || 'unknown')).map(([user, items]) => ({ key: user, title: `${user} removed a protection on GitHub`, evidence: items, srcs: uniq(items.map(e => e.src)),
+        summary: `Turned off ${uniq(items.map(e => `${e.fields.guard}${e.fields.target ? ` on ${e.fields.target}` : ''}`)).join(', ')}.`, confidence: 'medium' }));
+    }
+  },
+  {
+    id: 'repo-key', name: 'Key added to a repository', severity: 2, entity: 'user',
+    attack: { id: 'T1098.004', name: 'Account Manipulation: SSH Authorized Keys', tactic: 'Persistence' },
+    logic: () => 'a deploy key was added to a GitHub repository. It opens that repository without an account',
+    benign: ['Setting up a server or build job that needs the code'],
+    next: ['Ask what the key is for', 'Delete it if nobody can say'],
+    run(evs) {
+      return Object.entries(group(evs.filter(e => e.type === 'Repository key added'), e => e.user || 'unknown')).map(([user, items]) => ({ key: user, title: `${user} added a key to ${uniq(items.map(e => e.fields.target)).join(', ')}`, evidence: items, srcs: uniq(items.map(e => e.src)),
+        summary: `${items.map(e => `${e.fields.key ? `"${e.fields.key}"` : 'The key'} can ${e.fields.readOnly ? 'read' : 'read and change'} the code`).join('; ')}. It keeps working after a password change.`, confidence: 'medium' }));
+    }
+  },
+  {
     id: 'cloud-firewall', name: 'Cloud firewall opened to everyone', severity: 2, entity: 'user',
     attack: { id: 'T1562.007', name: 'Impair Defenses: Disable or Modify Cloud Firewall', tactic: 'Defense Evasion' },
     logic: () => 'an AWS security group or Google Cloud firewall rule was set to accept any address on a port other than 80 or 443, the normal website ports',

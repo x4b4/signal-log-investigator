@@ -281,6 +281,31 @@ function okta(o, f, time) {
   return { ...base, category: 'cloud', type: 'Okta activity' };
 }
 
+/**
+ * GitHub organization audit record, as exported or read through the API. Null when it isn't one.
+ * The address is only there if the organization chose to record it.
+ */
+const GH_GUARD = { 'protected_branch.destroy': 'branch protection', 'repository_ruleset.destroy': 'a rule that protects branches', 'org.disable_two_factor_requirement': 'the two-factor sign-in requirement',
+  'repository_secret_scanning.disable': 'the check for leaked passwords and keys', 'repository_secret_scanning_push_protection.disable': 'the block on uploading passwords and keys' };
+function github(o, time, cfg) {
+  const text = v => v == null || v === '' || typeof v === 'object' ? undefined : String(v), action = text(o.action);
+  if (!/^[a-z_]+\.[a-z_]+$/.test(action || '') || !('actor' in o || 'user' in o) || !('created_at' in o || '@timestamp' in o) || !(o.org || o.repo || o._document_id)) return null;
+  const at = o['@timestamp'] ?? o.created_at, actor = text(o.actor), repo = text(o.repo) || text(o.repository);
+  const fields = { action, service: 'github', target: repo || text(o.org), agent: text(o.user_agent), access: text(o.programmatic_access_type), people: [actor, text(o.user)].filter(Boolean) };
+  const base = { time: time ?? (typeof at === 'number' ? { time: at, clock: 'abs', label: 'GitHub time' } : parseTimestamp(String(at), cfg)), src: text(o.actor_ip), user: actor, category: 'cloud', outcome: 'success', type: 'GitHub activity', fields };
+  if (action === 'repo.access' && /^public$/i.test(o.visibility)) return { ...base, type: 'Repository made public' };
+  if (action === 'repo.access' && /^(private|internal)$/i.test(o.visibility)) return { ...base, type: 'Repository made private' };
+  if (action === 'git.clone' || action === 'repo.download_zip') {
+    const open = /^public$/i.test(o.visibility ?? o.repository_visibility) || o.repository_public === true || o.public_repo === true;
+    const robot = o.actor_is_bot === true || /\[bot\]$/.test(actor || '');
+    return { ...base, type: 'Repository copied', fields: { ...fields, open, robot } };
+  }
+  if (GH_GUARD[action]) return { ...base, category: 'defense', type: 'GitHub protection removed', fields: { ...fields, guard: GH_GUARD[action], branch: text(o.name) } };
+  if (action === 'public_key.create' && repo) return { ...base, type: 'Repository key added', fields: { ...fields, key: text(o.title), readOnly: String(o.read_only) === 'true' } };
+  if (action === 'org.update_member' && o.permission === 'admin' && o.old_permission !== 'admin') return { ...base, category: 'account', type: 'Organization owner added', fields: { ...fields, target: text(o.user) } };
+  return base;
+}
+
 /** Linux audit (auditd) records. Raw or enriched format; EXECVE args may be hex-encoded. */
 const hexArg = v => /^(?:[0-9A-F]{2})+$/.test(v) && !/^\d+$/.test(v) ? v.match(/../g).map(h => String.fromCharCode(parseInt(h, 16))).join('') : v;
 function auditd(line, ctx) {
@@ -351,7 +376,7 @@ function webJson(o, f, time) {
 const parsers = [
   { id: 'auditd', name: 'Linux auditd', parse: (line, ts, cfg, ctx) => auditd(line, ctx) },
   {
-    id: 'json', name: 'JSON lines (incl. CloudTrail, Google Cloud, Microsoft 365, Microsoft Entra, Okta, Kubernetes audit)',
+    id: 'json', name: 'JSON lines (incl. CloudTrail, Google Cloud, Microsoft 365, Microsoft Entra, Okta, GitHub, Kubernetes audit)',
     parse(line, ts, cfg) {
       const t = line.trim(); if (!t.startsWith('{')) return null;
       let o; try { o = JSON.parse(t); } catch { return null; }
@@ -367,6 +392,7 @@ const parsers = [
       const user = pick(flat, 'user.name', 'user', 'username', 'usr', 'account', 'useridentity.username');
       if (o.Workload && o.Operation && o.CreationTime) return microsoft365(o, flat, cfg);
       const azure = entra(o, cfg); if (azure) return azure;
+      const hub = github(o, time, cfg); if (hub) return hub;
       if (o.eventType && o.published && o.actor) return okta(o, flat, parseTimestamp(String(o.published), cfg));
       if (flat.eventsource && flat.eventname) return cloudTrail(o, flat, time);
       if (o.protoPayload?.serviceName && o.protoPayload.methodName) return googleCloud(o, time);

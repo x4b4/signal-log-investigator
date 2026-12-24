@@ -62,6 +62,10 @@ export const MEANING = {
   'credential-dump': ['Someone copied the passwords Windows keeps stored.', 'With that copy, an attacker can sign in as other people. If it came from a domain controller, that means everyone.'],
   kerberoast: ['One account asked for sign-in tickets to several service accounts, the accounts programs use to sign in.', 'Attackers take the tickets away and guess the passwords from them, where nobody sees the failures.'],
   'storage-public': ['Files kept in the cloud were opened to everyone on the internet.', 'Anyone who finds the address can download them, with no password. It\'s often a mistake.'],
+  'repo-public': ['Private code was opened to everyone on the internet.', 'Programs watch for new public code and copy it within minutes, along with any passwords in it.'],
+  'repo-copied': ['One account copied a lot of private code in a few minutes.', 'People usually copy one project at a time. With a stolen login, attackers take everything they can reach.'],
+  'repo-guard-off': ['Someone turned off a safety check on GitHub.', 'Without it, code can be changed without a review, or passwords can slip in.'],
+  'repo-key': ['A key was added that opens a code repository without an account.', 'Servers use these. Attackers add one so they can come back after the password is changed.'],
   'cloud-firewall': ['A cloud firewall was set to let any address in.', 'Programs scan the whole internet for open ports, so strangers usually find one within hours.'],
   'app-consent': ['Someone let an app into this account\'s email or files.', 'Attackers use fake apps because they don\'t need the password. The app stays connected after the password is changed.'],
   'mail-forward': ['Email from this account is being sent on to an address outside the company.', 'Attackers do this to keep reading someone\'s email, even after the password is changed.'],
@@ -127,6 +131,13 @@ export function describeEvent(e) {
     case 'Microsoft 365 activity': return f.action === 'MailItemsAccessed' ? `${who} opened email${from}.` : `${who} did "${f.action}" in ${f.workload}${from}.`;
     case 'Sign-in blocked by policy': return `${who} was stopped from signing in${from} by a company rule.`;
     case 'App given access': { const can = appPowers(e); return `${who} gave the app "${f.app || 'unknown'}" access${f.everyone ? ' for the whole company' : ''}${from}${can.length ? `, so it can ${can.join(', ').replace(/, (?=[^,]*$)/, ' and ')}` : ''}.`; }
+    case 'Repository made public': return `${who} opened ${f.target || 'a repository'} to everyone on the internet${from}.`;
+    case 'Repository made private': return `${who} made ${f.target || 'a repository'} private${from}.`;
+    case 'Repository copied': return `${who} copied the code in ${f.target || 'a repository'}${from}.`;
+    case 'GitHub protection removed': return `${who} turned off ${f.guard}${f.target ? ` on ${f.target}` : ''}${from}.`;
+    case 'Repository key added': return `${who} added a key${f.key ? ` named "${f.key}"` : ''} that can ${f.readOnly ? 'read' : 'read and change'} the code in ${f.target}${from}.`;
+    case 'Organization owner added': return `${who} made ${f.target ? `"${f.target}"` : 'someone'} an owner on GitHub${from}.`;
+    case 'GitHub activity': return `${who} did "${f.action}"${f.target ? ` on ${f.target}` : ''} in GitHub${from}.`;
     case 'Container exec': return `${who} ran a command inside a container${from}: ${f.command || 'not recorded'}`;
     case 'Privileged pod created': return `${who} started a container that can control its host machine${from}.`;
     case 'Role binding created': return `${who} gave an account more cluster permissions${from}.`;
@@ -137,9 +148,9 @@ export function describeEvent(e) {
 }
 
 // Findings that mean someone was already inside, not only trying.
-const INSIDE = new Set(['success-after-fail', 'mfa-worn-down', 'web-shell', 'c2-port', 'mfa-registered', 'risky-sudo', 'account-change', 'cron-job', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared', 'traces-erased', 'recovery-off', 'defender-off', 'hidden-powershell', 'win-service', 'credential-dump', 'kerberoast', 'app-consent', 'mail-forward', 'mail-hide']);
+const INSIDE = new Set(['success-after-fail', 'mfa-worn-down', 'web-shell', 'c2-port', 'mfa-registered', 'risky-sudo', 'account-change', 'cron-job', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared', 'traces-erased', 'recovery-off', 'defender-off', 'hidden-powershell', 'win-service', 'credential-dump', 'kerberoast', 'app-consent', 'mail-forward', 'mail-hide', 'repo-copied']);
 // Opening something to everyone is usually a mistake, unless other steps around it look like an attack.
-const OPENED = new Set(['storage-public', 'cloud-firewall']);
+const OPENED = new Set(['storage-public', 'cloud-firewall', 'repo-public', 'repo-guard-off', 'repo-key']);
 const attacked = story => attackSteps(story).some(f => !OPENED.has(f.rule.id) && f.rule.id !== 'sensitive-data');
 const n = (c, one, many = one + 's') => `${c.toLocaleString('en-US')} ${c === 1 ? one : many}`;
 

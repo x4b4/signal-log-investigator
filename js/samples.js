@@ -686,5 +686,46 @@ export const SCENARIOS = [
     "why": "With their own device on the account, they can pass the second check again."
    }
   ]
+ },
+ {
+  "id": "github",
+  "title": "The leaked token",
+  "level": "Intermediate",
+  "system": "GitHub",
+  "blurb": "A developer's access token leaked overnight. The team canceled it in the morning, but they missed something.",
+  "text": "{\"@timestamp\":1797901203000,\"action\":\"git.clone\",\"actor\":\"fernhill-build[bot]\",\"actor_ip\":\"192.0.2.80\",\"created_at\":1797901203000,\"org\":\"fernhill\",\"repo\":\"fernhill/web-app\",\"repository_public\":false,\"actor_is_bot\":true,\"transport_protocol_name\":\"http\",\"user_agent\":\"git/2.52.0\"}\n{\"@timestamp\":1797901210000,\"action\":\"git.clone\",\"actor\":\"fernhill-build[bot]\",\"actor_ip\":\"192.0.2.80\",\"created_at\":1797901210000,\"org\":\"fernhill\",\"repo\":\"fernhill/payments-api\",\"repository_public\":false,\"actor_is_bot\":true,\"transport_protocol_name\":\"http\",\"user_agent\":\"git/2.52.0\"}\n{\"@timestamp\":1797901217000,\"action\":\"git.clone\",\"actor\":\"fernhill-build[bot]\",\"actor_ip\":\"192.0.2.80\",\"created_at\":1797901217000,\"org\":\"fernhill\",\"repo\":\"fernhill/design-kit\",\"repository_public\":false,\"actor_is_bot\":true,\"transport_protocol_name\":\"http\",\"user_agent\":\"git/2.52.0\"}\n{\"@timestamp\":1797901224000,\"action\":\"git.clone\",\"actor\":\"fernhill-build[bot]\",\"actor_ip\":\"192.0.2.80\",\"created_at\":1797901224000,\"org\":\"fernhill\",\"repo\":\"fernhill/customer-exports\",\"repository_public\":false,\"actor_is_bot\":true,\"transport_protocol_name\":\"http\",\"user_agent\":\"git/2.52.0\"}\n{\"@timestamp\":1797901231000,\"action\":\"git.clone\",\"actor\":\"fernhill-build[bot]\",\"actor_ip\":\"192.0.2.80\",\"created_at\":1797901231000,\"org\":\"fernhill\",\"repo\":\"fernhill/mobile-app\",\"repository_public\":false,\"actor_is_bot\":true,\"transport_protocol_name\":\"http\",\"user_agent\":\"git/2.52.0\"}\n{\"@timestamp\":1797901238000,\"action\":\"git.clone\",\"actor\":\"fernhill-build[bot]\",\"actor_ip\":\"192.0.2.80\",\"created_at\":1797901238000,\"org\":\"fernhill\",\"repo\":\"fernhill/infra-config\",\"repository_public\":false,\"actor_is_bot\":true,\"transport_protocol_name\":\"http\",\"user_agent\":\"git/2.52.0\"}\n{\"@timestamp\":1797903737000,\"action\":\"pull_request.merge\",\"actor\":\"ann-lead\",\"actor_ip\":\"192.0.2.21\",\"created_at\":1797903737000,\"org\":\"fernhill\",\"repo\":\"fernhill/web-app\"}\n{\"@timestamp\":1797905468000,\"action\":\"git.clone\",\"actor\":\"noor-h\",\"actor_ip\":\"203.0.113.140\",\"created_at\":1797905468000,\"org\":\"fernhill\",\"repo\":\"fernhill/web-app\",\"repository_public\":false,\"transport_protocol_name\":\"http\",\"user_agent\":\"git/2.39.2\",\"programmatic_access_type\":\"Personal access token (classic)\"}\n{\"@timestamp\":1797905491000,\"action\":\"git.clone\",\"actor\":\"noor-h\",\"actor_ip\":\"203.0.113.140\",\"created_at\":1797905491000,\"org\":\"fernhill\",\"repo\":\"fernhill/payments-api\",\"repository_public\":false,\"transport_protocol_name\":\"http\",\"user_agent\":\"git/2.39.2\",\"programmatic_access_type\":\"Personal access token (classic)\"}\n{\"@timestamp\":1797905519000,\"action\":\"git.clone\",\"actor\":\"noor-h\",\"actor_ip\":\"203.0.113.140\",\"created_at\":1797905519000,\"org\":\"fernhill\",\"repo\":\"fernhill/website\",\"repository_public\":true,\"transport_protocol_name\":\"http\",\"user_agent\":\"git/2.39.2\",\"programmatic_access_type\":\"Personal access token (classic)\"}\n{\"@timestamp\":1797905544000,\"action\":\"git.clone\",\"actor\":\"noor-h\",\"actor_ip\":\"203.0.113.140\",\"created_at\":1797905544000,\"org\":\"fernhill\",\"repo\":\"fernhill/customer-exports\",\"repository_public\":false,\"transport_protocol_name\":\"http\",\"user_agent\":\"git/2.39.2\",\"programmatic_access_type\":\"Personal access token (classic)\"}\n{\"@timestamp\":1797905570000,\"action\":\"git.clone\",\"actor\":\"noor-h\",\"actor_ip\":\"203.0.113.140\",\"created_at\":1797905570000,\"org\":\"fernhill\",\"repo\":\"fernhill/infra-config\",\"repository_public\":false,\"transport_protocol_name\":\"http\",\"user_agent\":\"git/2.39.2\",\"programmatic_access_type\":\"Personal access token (classic)\"}\n{\"@timestamp\":1797905602000,\"action\":\"git.clone\",\"actor\":\"noor-h\",\"actor_ip\":\"203.0.113.140\",\"created_at\":1797905602000,\"org\":\"fernhill\",\"repo\":\"fernhill/mobile-app\",\"repository_public\":false,\"transport_protocol_name\":\"http\",\"user_agent\":\"git/2.39.2\",\"programmatic_access_type\":\"Personal access token (classic)\"}\n{\"@timestamp\":1797905629000,\"action\":\"git.clone\",\"actor\":\"noor-h\",\"actor_ip\":\"203.0.113.140\",\"created_at\":1797905629000,\"org\":\"fernhill\",\"repo\":\"fernhill/design-kit\",\"repository_public\":false,\"transport_protocol_name\":\"http\",\"user_agent\":\"git/2.39.2\",\"programmatic_access_type\":\"Personal access token (classic)\"}\n{\"@timestamp\":1797905980000,\"action\":\"protected_branch.destroy\",\"actor\":\"noor-h\",\"actor_ip\":\"203.0.113.140\",\"created_at\":1797905980000,\"org\":\"fernhill\",\"repo\":\"fernhill/payments-api\",\"name\":\"main\",\"user_agent\":\"python-requests/2.32.5\",\"programmatic_access_type\":\"Personal access token (classic)\"}\n{\"@timestamp\":1797906135000,\"action\":\"public_key.create\",\"actor\":\"noor-h\",\"actor_ip\":\"203.0.113.140\",\"created_at\":1797906135000,\"org\":\"fernhill\",\"repo\":\"fernhill/payments-api\",\"title\":\"ci-mirror\",\"read_only\":false,\"user_agent\":\"python-requests/2.32.5\",\"programmatic_access_type\":\"Personal access token (classic)\"}\n{\"@timestamp\":1797906662000,\"action\":\"repo.access\",\"actor\":\"noor-h\",\"actor_ip\":\"203.0.113.140\",\"created_at\":1797906662000,\"org\":\"fernhill\",\"repo\":\"fernhill/customer-exports\",\"visibility\":\"public\",\"previous_visibility\":\"private\",\"user_agent\":\"python-requests/2.32.5\",\"programmatic_access_type\":\"Personal access token (classic)\"}\n{\"@timestamp\":1797928604000,\"action\":\"git.clone\",\"actor\":\"noor-h\",\"actor_ip\":\"192.0.2.24\",\"created_at\":1797928604000,\"org\":\"fernhill\",\"repo\":\"fernhill/web-app\",\"repository_public\":false,\"transport_protocol_name\":\"ssh\",\"user_agent\":\"git/2.52.0\"}\n{\"@timestamp\":1797928870000,\"action\":\"pull_request.create\",\"actor\":\"noor-h\",\"actor_ip\":\"192.0.2.24\",\"created_at\":1797928870000,\"org\":\"fernhill\",\"repo\":\"fernhill/web-app\"}\n{\"@timestamp\":1797929910000,\"action\":\"git.clone\",\"actor\":\"sam-ortega\",\"actor_ip\":\"192.0.2.27\",\"created_at\":1797929910000,\"org\":\"fernhill\",\"repo\":\"fernhill/mobile-app\",\"repository_public\":false,\"transport_protocol_name\":\"ssh\",\"user_agent\":\"git/2.52.0\"}\n{\"@timestamp\":1797930062000,\"action\":\"repo.access\",\"actor\":\"ann-lead\",\"actor_ip\":\"192.0.2.21\",\"created_at\":1797930062000,\"org\":\"fernhill\",\"repo\":\"fernhill/customer-exports\",\"visibility\":\"private\",\"previous_visibility\":\"public\"}\n{\"@timestamp\":1797930387000,\"action\":\"personal_access_token.access_revoked\",\"actor\":\"ann-lead\",\"actor_ip\":\"192.0.2.21\",\"created_at\":1797930387000,\"org\":\"fernhill\",\"user\":\"noor-h\"}\n{\"@timestamp\":1797931812000,\"action\":\"pull_request.merge\",\"actor\":\"ann-lead\",\"actor_ip\":\"192.0.2.21\",\"created_at\":1797931812000,\"org\":\"fernhill\",\"repo\":\"fernhill/web-app\"}",
+  "questions": [
+   {
+    "q": "Whose token was used?",
+    "a": "noor-h",
+    "also": [
+     "noor"
+    ]
+   },
+   {
+    "q": "How many private repositories did they copy?",
+    "a": "6",
+    "also": [
+     "six"
+    ],
+    "why": "They copied seven, but the website was already public. The build robot copies code every night, which is normal."
+   },
+   {
+    "q": "Which repository did they open to everyone?",
+    "a": "customer-exports",
+    "also": [
+     "fernhill/customer-exports"
+    ],
+    "why": "It was public for six and a half hours, so treat anything in it as taken."
+   },
+   {
+    "q": "The token is canceled. What is the name of the key that still lets them in?",
+    "a": "ci-mirror",
+    "also": [
+     "the ci-mirror key"
+    ],
+    "why": "A key added to a repository doesn't belong to anyone's account, so canceling the token leaves it working."
+   }
+  ]
  }
 ];

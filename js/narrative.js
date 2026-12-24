@@ -24,6 +24,11 @@ const publicStores = f => uniq(f.evidence.filter(e => e.type === 'Cloud files ma
 /** Stores nobody closed again in these logs. */
 const stillOpen = f => publicStores(f).filter(s => !f.evidence.some(e => e.type === 'Public access blocked' && e.fields.target === s));
 
+const repos = f => uniq(f.evidence.map(e => e.fields?.target));
+const onGitHub = f => f.evidence.length > 0 && f.evidence.every(e => e.fields?.service === 'github');
+/** Repositories nobody made private again in these logs. */
+const stillPublic = f => uniq(f.evidence.filter(e => e.type === 'Repository made public').map(e => e.fields.target)).filter(r => !f.evidence.some(e => e.type === 'Repository made private' && e.fields.target === r));
+
 const services = f => uniq(f.evidence.map(e => e.fields?.service));
 
 /** When a step happened. A guessed login happened when the login worked, not when the guessing began. */
@@ -83,6 +88,10 @@ const SENTENCE = {
   'k8s-exec': f => `${f.key} ran commands inside running containers.`,
   'k8s-priv-pod': f => `${f.key} started a privileged pod that can reach the host machine.`,
   'storage-public': f => { const by = uniq(f.evidence.filter(e => e.user === 'anonymous').map(e => e.src)).length; return `${f.key} opened ${list(clip(publicStores(f), 2)) || 'cloud files'} to everyone on the internet${by ? `, and ${by === 1 ? 'one address' : `${by} addresses`} downloaded files without signing in` : ''}.`; },
+  'repo-copied': f => `${f.key} copied ${repos(f).length} private repositories: ${list(clip(repos(f)))}.`,
+  'repo-public': f => `${f.key} made ${list(clip(repos(f)))} public, so anyone could copy the code.`,
+  'repo-guard-off': f => `${f.key} turned off ${list(clip(uniq(f.evidence.map(e => `${e.fields.guard} on ${e.fields.target}`))))}.`,
+  'repo-key': f => `${f.key} added a key to ${list(clip(repos(f)))}, which opens it without an account.`,
   'cloud-firewall': f => `${f.key} opened ${portWords(uniq(f.evidence.flatMap(openedPorts)))} to the whole internet.`,
   'cloud-enum': f => `${f.key} probed which cloud or cluster permissions it had.`,
 };
@@ -124,6 +133,7 @@ export function responsePlan(story) {
   for (const f of by('recovery-off')) add('contain', `Disconnect ${hosts(f).length ? list(hosts(f)) : 'the computer'} from the network now, but leave it on.`, [f.id]);
   for (const src of [story.src, ...story.also]) {
     const ids = fs.filter(f => f.key === src || f.evidence.some(e => e.src === src)).map(f => f.id);
+    if (ids.length && fs.filter(f => ids.includes(f.id)).every(onGitHub)) continue; // the access is what to stop there, not the address
     add('contain', isPrivate(src) ? `Find and isolate the internal machine at ${src}: the attacker worked from it.` : fs.filter(f => ids.includes(f.id)).every(f => f.evidence.every(e => e.fields?.service === 'microsoft365')) ? `Block ${src} in Microsoft Entra Conditional Access.` : fs.filter(f => ids.includes(f.id)).every(f => f.evidence.every(e => e.fields?.service === 'okta')) ? `Block ${src} with an Okta network zone.` : `Block ${src} at the firewall or web application firewall.`, ids, isPrivate(src) ? null : ['block', src]);
   }
   for (const f of by('ssh-key-added')) add(by('ssh-key-used').some(u => u.key === f.key) ? 'contain' : 'eradicate', `Remove the SSH key added to ${f.key}. Changing the password doesn't stop it.`, [f.id], ['keys', f.key]);
@@ -131,6 +141,9 @@ export function responsePlan(story) {
   for (const f of by('kerberoast')) add('contain', `Give ${list(clip(services(f), 6))} long, random new passwords.`, [f.id]);
   for (const f of by('storage-public')) for (const s of stillOpen(f)) add('contain', `Make ${s} private again.`, [f.id], ['unshare', s]);
   for (const f of by('cloud-firewall')) for (const g of uniq(f.evidence.map(e => e.fields.target))) add('contain', `Close ${portWords(uniq(f.evidence.filter(e => e.fields.target === g).flatMap(openedPorts)))} on ${g} to everyone who doesn't need it.`, [f.id], ['firewall', g]);
+  for (const u of uniq(fs.filter(onGitHub).map(f => f.evidence.find(e => e.user)?.user))) add('contain', `On GitHub, remove every token, SSH key and session ${u} has, then reset the password.`, fs.filter(f => onGitHub(f) && users(f).includes(u)).map(f => f.id));
+  for (const f of by('repo-key')) add('contain', `Delete ${list(uniq(f.evidence.map(e => e.fields.key)).map(k => `the key "${k}"`)) || 'the new key'} from ${list(repos(f))}.`, [f.id]);
+  for (const f of by('repo-public')) for (const r of stillPublic(f)) add('contain', `Make ${r} private again.`, [f.id]);
   const accounts = uniq([...by('success-after-fail').map(f => f.evidence.at(-1).user), ...by('mfa-prompts').map(f => f.key), ...by('impossible-travel').map(f => f.key), ...by('lateral').map(f => f.key), ...by('cloud-enum').map(f => f.key), ...by('k8s-exec').map(f => f.key), ...by('mfa-registered').map(f => f.key), ...by('kerberoast').map(f => f.key), ...by('credential-dump').map(f => f.key), ...by('mail-forward').map(f => f.key), ...by('mail-hide').map(f => f.key), ...by('app-consent').map(f => f.key), ...story.handoffs?.filter(h => h.kind !== 'key').map(h => h.via) || []]);
   for (const u of accounts) add('contain', /\.gserviceaccount\.com$/.test(u) ? `Switch off the keys for ${u}, and give the program that uses it a new one.` : `Reset the password and sessions for ${u}, and anywhere else that password is used.`, fs.filter(f => f.key === u || users(f).includes(u)).map(f => f.id), ['reset', u]);
   for (const f of by('app-consent')) add('contain', `Remove the app ${list(appNames(f)) || `${f.key} connected`} in Microsoft Entra, under Enterprise applications. A new password doesn't stop it.`, [f.id], ['apps', f.key]);
@@ -150,7 +163,10 @@ export function responsePlan(story) {
   for (const f of [...by('log-cleared'), ...by('traces-erased'), ...by('audit-disabled'), ...by('cloud-logging-off')]) add('recover', `Turn logging back on${hosts(f).length ? ` for ${list(hosts(f))}` : ''} and pull logs from another source (SIEM, EDR, cloud) for the gap.`, [f.id], f.rule.id === 'audit-disabled' ? ['audit', null] : null);
   for (const f of by('defender-off')) add('recover', `Turn Microsoft Defender on again${hosts(f).length ? ` for ${list(hosts(f))}` : ''} and run a full scan.`, [f.id], ['defender', null]);
   for (const f of by('recovery-off')) add('recover', 'Restore from a backup that wasn\'t connected to this computer. Check it opens before you wipe anything.', [f.id]);
-  const exfil = fs.filter(f => f.rule.attack.tactic === 'Exfiltration' || ['sensitive-data', 'archive-staging', 'mail-forward', 'app-consent'].includes(f.rule.id));
+  for (const f of by('repo-guard-off')) add('recover', `Turn ${list(uniq(f.evidence.map(e => `${e.fields.guard} on ${e.fields.target}`)))} back on, and review every change made since.`, [f.id]);
+  const code = [...by('repo-copied'), ...by('repo-public')];
+  if (code.length) add('recover', `Replace every password and key kept in ${list(clip(uniq(code.flatMap(repos)), 6))}, including in old versions.`, code.map(f => f.id));
+  const exfil = fs.filter(f => f.rule.attack.tactic === 'Exfiltration' || ['sensitive-data', 'archive-staging', 'mail-forward', 'app-consent', 'repo-copied'].includes(f.rule.id));
   if (exfil.length) add('recover', 'Work out what data left and who it belongs to; data protection laws may require you to notify people within a deadline.', exfil.map(f => f.id));
   for (const f of by('mail-hide')) add('recover', `Warn people who email ${f.key} about fake messages, and check recent payment requests by phone.`, [f.id]);
   for (const f of by('mfa-prompts')) add('recover', 'Turn on number matching for sign-in prompts, so nobody can approve one with a single tap.', [f.id]);
