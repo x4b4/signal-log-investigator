@@ -634,5 +634,57 @@ export const SCENARIOS = [
     "why": "It stopped the sign-ins, but nobody removed the app, so it could still read Theo's email."
    }
   ]
+ },
+ {
+  "id": "places",
+  "title": "Two places at once",
+  "level": "Beginner",
+  "system": "Microsoft Entra",
+  "blurb": "Every password was right the first time, but one of these sign-ins wasn't the owner. Find it by where it came from.",
+  "text": "{\"createdDateTime\":\"2026-12-22T14:58:03Z\",\"userDisplayName\":\"Reception\",\"userPrincipalName\":\"reception@alderpost.example\",\"appDisplayName\":\"Office 365 Exchange Online\",\"ipAddress\":\"192.0.2.40\",\"clientAppUsed\":\"Browser\",\"status\":{\"errorCode\":0,\"failureReason\":null,\"additionalDetails\":null},\"location\":{\"city\":\"Denver\",\"state\":null,\"countryOrRegion\":\"US\",\"geoCoordinates\":{\"altitude\":null,\"latitude\":39.74,\"longitude\":-104.98}}}\n{\"createdDateTime\":\"2026-12-22T15:02:41Z\",\"userDisplayName\":\"June Park\",\"userPrincipalName\":\"june.park@alderpost.example\",\"appDisplayName\":\"Office 365 Exchange Online\",\"ipAddress\":\"192.0.2.40\",\"clientAppUsed\":\"Browser\",\"status\":{\"errorCode\":0,\"failureReason\":null,\"additionalDetails\":null},\"location\":{\"city\":\"Denver\",\"state\":null,\"countryOrRegion\":\"US\",\"geoCoordinates\":{\"altitude\":null,\"latitude\":39.74,\"longitude\":-104.98}}}\n{\"createdDateTime\":\"2026-12-22T15:04:19Z\",\"userDisplayName\":\"Sam Ortiz\",\"userPrincipalName\":\"sam.ortiz@alderpost.example\",\"appDisplayName\":\"Office 365 Exchange Online\",\"ipAddress\":\"192.0.2.40\",\"clientAppUsed\":\"Browser\",\"status\":{\"errorCode\":0,\"failureReason\":null,\"additionalDetails\":null},\"location\":{\"city\":\"Denver\",\"state\":null,\"countryOrRegion\":\"US\",\"geoCoordinates\":{\"altitude\":null,\"latitude\":39.74,\"longitude\":-104.98}}}\n{\"createdDateTime\":\"2026-12-22T15:10:02Z\",\"userDisplayName\":\"Lee Moss\",\"userPrincipalName\":\"lee.moss@alderpost.example\",\"appDisplayName\":\"Microsoft Teams\",\"ipAddress\":\"198.51.100.90\",\"clientAppUsed\":\"Browser\",\"status\":{\"errorCode\":0,\"failureReason\":null,\"additionalDetails\":null},\"location\":{\"city\":\"Boulder\",\"state\":null,\"countryOrRegion\":\"US\",\"geoCoordinates\":{\"altitude\":null,\"latitude\":40.01,\"longitude\":-105.27}}}\n{\"createdDateTime\":\"2026-12-22T15:31:27Z\",\"userDisplayName\":\"Lee Moss\",\"userPrincipalName\":\"lee.moss@alderpost.example\",\"appDisplayName\":\"Office 365 Exchange Online\",\"ipAddress\":\"192.0.2.40\",\"clientAppUsed\":\"Browser\",\"status\":{\"errorCode\":0,\"failureReason\":null,\"additionalDetails\":null},\"location\":{\"city\":\"Denver\",\"state\":null,\"countryOrRegion\":\"US\",\"geoCoordinates\":{\"altitude\":null,\"latitude\":39.74,\"longitude\":-104.98}}}\n{\"createdDateTime\":\"2026-12-22T16:20:55Z\",\"userDisplayName\":\"June Park\",\"userPrincipalName\":\"june.park@alderpost.example\",\"appDisplayName\":\"Microsoft Teams\",\"ipAddress\":\"192.0.2.40\",\"clientAppUsed\":\"Browser\",\"status\":{\"errorCode\":0,\"failureReason\":null,\"additionalDetails\":null},\"location\":{\"city\":\"Denver\",\"state\":null,\"countryOrRegion\":\"US\",\"geoCoordinates\":{\"altitude\":null,\"latitude\":39.74,\"longitude\":-104.98}}}\n{\"createdDateTime\":\"2026-12-22T17:05:36Z\",\"userDisplayName\":\"June Park\",\"userPrincipalName\":\"june.park@alderpost.example\",\"appDisplayName\":\"Office 365 Exchange Online\",\"ipAddress\":\"203.0.113.88\",\"clientAppUsed\":\"Browser\",\"status\":{\"errorCode\":0,\"failureReason\":null,\"additionalDetails\":null},\"location\":{\"city\":\"Reykjavik\",\"state\":null,\"countryOrRegion\":\"IS\",\"geoCoordinates\":{\"altitude\":null,\"latitude\":64.15,\"longitude\":-21.94}}}\n{\"activityDateTime\":\"2026-12-22T17:09:12Z\",\"activityDisplayName\":\"User registered security info\",\"result\":\"success\",\"initiatedBy\":{\"user\":{\"displayName\":\"June Park\",\"userPrincipalName\":\"june.park@alderpost.example\",\"ipAddress\":\"203.0.113.88\"}},\"targetResources\":[{\"type\":\"User\",\"displayName\":\"June Park\",\"userPrincipalName\":\"june.park@alderpost.example\",\"modifiedProperties\":[]}]}\n{\"createdDateTime\":\"2026-12-22T17:14:48Z\",\"userDisplayName\":\"June Park\",\"userPrincipalName\":\"june.park@alderpost.example\",\"appDisplayName\":\"Office 365 SharePoint Online\",\"ipAddress\":\"203.0.113.88\",\"clientAppUsed\":\"Browser\",\"status\":{\"errorCode\":0,\"failureReason\":null,\"additionalDetails\":null},\"location\":{\"city\":\"Reykjavik\",\"state\":null,\"countryOrRegion\":\"IS\",\"geoCoordinates\":{\"altitude\":null,\"latitude\":64.15,\"longitude\":-21.94}}}\n{\"createdDateTime\":\"2026-12-22T17:40:10Z\",\"userDisplayName\":\"June Park\",\"userPrincipalName\":\"june.park@alderpost.example\",\"appDisplayName\":\"Office 365 Exchange Online\",\"ipAddress\":\"192.0.2.40\",\"clientAppUsed\":\"Browser\",\"status\":{\"errorCode\":0,\"failureReason\":null,\"additionalDetails\":null},\"location\":{\"city\":\"Denver\",\"state\":null,\"countryOrRegion\":\"US\",\"geoCoordinates\":{\"altitude\":null,\"latitude\":39.74,\"longitude\":-104.98}}}\n{\"createdDateTime\":\"2026-12-22T18:02:33Z\",\"userDisplayName\":\"Reception\",\"userPrincipalName\":\"reception@alderpost.example\",\"appDisplayName\":\"Microsoft Teams\",\"ipAddress\":\"192.0.2.40\",\"clientAppUsed\":\"Browser\",\"status\":{\"errorCode\":50126,\"failureReason\":\"Error validating credentials due to invalid username or password.\",\"additionalDetails\":null},\"location\":{\"city\":\"Denver\",\"state\":null,\"countryOrRegion\":\"US\",\"geoCoordinates\":{\"altitude\":null,\"latitude\":39.74,\"longitude\":-104.98}}}\n{\"createdDateTime\":\"2026-12-22T18:02:51Z\",\"userDisplayName\":\"Reception\",\"userPrincipalName\":\"reception@alderpost.example\",\"appDisplayName\":\"Microsoft Teams\",\"ipAddress\":\"192.0.2.40\",\"clientAppUsed\":\"Browser\",\"status\":{\"errorCode\":0,\"failureReason\":null,\"additionalDetails\":null},\"location\":{\"city\":\"Denver\",\"state\":null,\"countryOrRegion\":\"US\",\"geoCoordinates\":{\"altitude\":null,\"latitude\":39.74,\"longitude\":-104.98}}}\n{\"createdDateTime\":\"2026-12-22T20:47:09Z\",\"userDisplayName\":\"Sam Ortiz\",\"userPrincipalName\":\"sam.ortiz@alderpost.example\",\"appDisplayName\":\"Office 365 Exchange Online\",\"ipAddress\":\"198.51.100.23\",\"clientAppUsed\":\"Browser\",\"status\":{\"errorCode\":0,\"failureReason\":null,\"additionalDetails\":null},\"location\":{\"city\":\"Chicago\",\"state\":null,\"countryOrRegion\":\"US\",\"geoCoordinates\":{\"altitude\":null,\"latitude\":41.88,\"longitude\":-87.63}}}\n{\"createdDateTime\":\"2026-12-22T21:15:30Z\",\"userDisplayName\":\"Sam Ortiz\",\"userPrincipalName\":\"sam.ortiz@alderpost.example\",\"appDisplayName\":\"Microsoft Teams\",\"ipAddress\":\"198.51.100.23\",\"clientAppUsed\":\"Browser\",\"status\":{\"errorCode\":0,\"failureReason\":null,\"additionalDetails\":null},\"location\":{\"city\":\"Chicago\",\"state\":null,\"countryOrRegion\":\"US\",\"geoCoordinates\":{\"altitude\":null,\"latitude\":41.88,\"longitude\":-87.63}}}",
+  "questions": [
+   {
+    "q": "Whose account was used in two places at once?",
+    "a": "june.park@alderpost.example",
+    "also": [
+     "june.park",
+     "june park",
+     "june"
+    ]
+   },
+   {
+    "q": "Which city did the attacker sign in from?",
+    "a": "Reykjavik",
+    "also": [
+     "reykjavik, iceland",
+     "iceland"
+    ]
+   },
+   {
+    "q": "Did Sam have enough time to get from Denver to Chicago?",
+    "a": "yes",
+    "also": [
+     "yes, by plane",
+     "y"
+    ],
+    "why": "It's about 1,500 km, and there were more than five hours between the two sign-ins."
+   },
+   {
+    "q": "What did the attacker add to June's account?",
+    "a": "MFA device",
+    "also": [
+     "mfa",
+     "an mfa device",
+     "a new mfa device",
+     "new mfa device",
+     "security info",
+     "a sign-in method",
+     "sign-in method",
+     "a device",
+     "phone"
+    ],
+    "why": "With their own device on the account, they can pass the second check again."
+   }
+  ]
  }
 ];
