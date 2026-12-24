@@ -121,3 +121,10 @@ function safe(s) { try { return decodeURIComponent(s || ''); } catch { return s 
 function fmtGap(ms) { const s = ms / 1000; return s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`; }
 
 export function runHunt(id, events) { const h = HUNTS.find(x => x.id === id); return h ? h.run(events) : { rows: [] }; }
+
+/** Keep empty hunts visible when the filter cannot distinguish any leads. */
+export function huntLeadMode(results, requested = false) {
+  const count = results.filter(({ r }) => r.rows.length > 0).length;
+  const canFilter = count > 0 && count < results.length;
+  return { count, canFilter, onlyLeads: canFilter && requested };
+}
