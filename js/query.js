@@ -279,7 +279,10 @@ export function filterBlindSpots(lines, query = '') {
 // Review status and literal metadata search never modify findings or evidence.
 export function filterFindings(findings, verdicts, filter = 'all', search = '') {
   const term = String(search).trim().toLowerCase();
-  const reviewed = filter === 'all' ? findings : findings.filter(f => filter === 'pending' ? !verdicts[f.id] : verdicts[f.id] === filter);
+  const reviewed = filter === 'all' ? findings : findings.filter(f => {
+    if (filter === 'priority') return f.severity >= 3 && !verdicts[f.id];
+    return filter === 'pending' ? !verdicts[f.id] : verdicts[f.id] === filter;
+  });
   const contains = value => String(value ?? '').toLowerCase().includes(term);
   return !term ? reviewed : reviewed.filter(f =>
     [f.title, f.summary, f.key, f.rule?.name, f.rule?.attack?.id, f.rule?.attack?.name].some(contains) ||
