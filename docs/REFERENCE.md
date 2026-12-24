@@ -90,7 +90,7 @@ Every threshold is adjustable, rules can be switched off, and yearless syslog ca
 
 ### Workspace
 
-Overview (storylines, activity histogram, top findings, case notes). Switch the activity chart between UTC, local dated and yearless timestamps when present; select a bar to see exactly its events. Lines without known timestamps are counted separately. The other views: Findings by severity and review status, with literal search by title, entity or technique, Events table with a query language, Sources, accounts and hosts ranked by risk, with linked entities and exact event filters (timelines keep UTC, unzoned, yearless and untimed logs separate), Coverage.
+Overview (storylines, activity histogram, top findings, case notes). Switch the activity chart between UTC, local dated and yearless timestamps when present; select a bar to see exactly its events. Select the count without a known timestamp to review those recognized events separately; unread lines remain under Coverage. The other views: Findings by severity and review status, with literal search by title, entity or technique, Events table with a query language, Sources, accounts and hosts ranked by risk, with linked entities and exact event filters (timelines keep UTC, unzoned, yearless and untimed logs separate), Coverage.
 
 ### Pivots
 

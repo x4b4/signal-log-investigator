@@ -4,7 +4,7 @@ import { SCENARIOS } from './samples.js';
 import { toMarkdown, toMessage, toJSON, download, toHTML, toCSV, findingEvidenceText, numberedLogText } from './report.js';
 import { HUNTS } from './hunts.js';
 import { labData, labRow, labVerdict } from './lab.js';
-import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, stepFinding, findingNavigation, selectEvents, entityTimeline, exactEntityQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation } from './query.js';
+import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, stepFinding, findingNavigation, selectEvents, entityTimeline, exactEntityQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup } from './query.js';
 import { narrate, responsePlan, PHASES, attackSteps, stagesSeen } from './narrative.js';
 import { compileSigma, toSigma } from './sigma.js';
 import { attackPath, shortName } from './path.js';
@@ -229,7 +229,10 @@ function renderAll() {
 
 // ---------- overview ----------
 function sevBadge(s) { return `<span class="sev sev-${s}">${simple ? URGENCY[s] : SEVERITY[s]}</span>`; }
-const fmtTime = e => e?.time ? new Date(e.time.time).toISOString().replace('T', ' ').slice(e.time.clock === 'local' ? 5 : 0, 19) + (e.time.clock === 'local' ? ' ?' : '') : '—';
+const fmtTime = e => {
+  const group = clockGroup(e?.time);
+  return group ? new Date(e.time.time).toISOString().replace('T', ' ').slice(group === 'yearless' ? 5 : 0, 19) + (group === 'abs' ? 'Z' : ' ?') : '—';
+};
 
 function storyBrief(s, si) {
   const cite = ids => ids.map(id => `<button class="link cite" data-finding="${esc(id)}" title="Open the finding">${esc(state.findings.find(f => f.id === id)?.rule.attack.id || 'evidence')}</button>`).join(' ');
@@ -343,7 +346,7 @@ function findingRow(f) {
 }
 
 const CATEGORY_WORDS = { auth: 'logins', web: 'website visits', network: 'network', priv: 'admin commands', account: 'account changes', data: 'files and data', cloud: 'cloud activity', defense: 'security settings', other: 'other' };
-const CLOCK_NAMES = { abs: 'UTC', 'dated-local': 'Local · no zone', yearless: 'Local · no year or zone' };
+const CLOCK_NAMES = { abs: 'UTC', 'dated-local': 'Local · no zone', yearless: 'Local · no year or zone', untimed: 'No known timestamp' };
 const chartTime = (time, group) => new Date(time).toISOString().slice(group === 'yearless' ? 5 : 0, time % 1000 ? 23 : 19).replace('T', ' ');
 const chartRangeLabel = range => {
   const from = chartTime(range.from, range.group), to = chartTime(range.to, range.group);
@@ -351,7 +354,8 @@ const chartRangeLabel = range => {
 };
 function histogram() {
   const { groups, untimed } = activityClocks(state.events);
-  if (!groups.length) { state.hist = null; return '<p class="muted">No timestamps to chart.</p>'; }
+  const untimedButton = untimed ? `<button type="button" class="secondary small" id="untimedEvents">${untimed.toLocaleString()} without a known timestamp</button>` : '';
+  if (!groups.length) { state.hist = null; return '<p class="muted">No timestamps to chart.</p>' + untimedButton; }
   const group = groups.find(g => g.id === state.chartClock) ||
     groups.reduce((largest, g) => g.events.length > largest.events.length ? g : largest);
   state.chartClock = group.id;
@@ -380,7 +384,7 @@ function histogram() {
     : `<p class="muted small chart-clock">${group.label} · ${group.events.length.toLocaleString()} events</p>`;
   return `${clockControl}<svg viewBox="0 0 ${W} ${H}" class="hist" role="group" aria-label="Events over time by category. Select a bar to see its events.">${bars}</svg><div class="hist-axis"><span>${startLabel}</span><span>${endShort}</span></div>
     <div class="legend">${cats.filter(c => bins.some(b => b[c])).map(c => `<span><i class="c-${c}"></i>${simple ? CATEGORY_WORDS[c] : c}</span>`).join('')}${hot.some(Boolean) ? '<span><i class="hotdot-key"></i>flagged</span>' : ''}</div>
-    <p class="muted small">Select a bar to see its events.${untimed ? ` · ${untimed.toLocaleString()} without a known timestamp` : ''}</p>`;
+    <p class="muted small">Select a bar to see its events.</p>${untimedButton}`;
 }
 $('view-overview').addEventListener('change', e => {
   if (e.target.id !== 'chartClock') return;
@@ -573,13 +577,13 @@ function eventSelection() {
   return { tr, finding, ...selectEvents(state.events, state.query, tr, finding) };
 }
 function renderEvents() {
-  const { q, tr, finding, scoped, rows } = eventSelection();
+  const { q, tr, finding, scoped, timeScoped, rows } = eventSelection();
   const allEvidence = state.evidenceFinding === ALL_EVIDENCE;
   $('queryHint').innerHTML = (q.unknownFields.length ? `Unknown field${q.unknownFields.length > 1 ? 's' : ''}: ${esc(q.unknownFields.join(', '))} (matched as text). ` : '')
-    + (tr ? `<span class="chip">${CLOCK_NAMES[tr.group] || "Time"} · ${chartRangeLabel(tr)} <button class="link" id="clearTime" aria-label="Clear time filter">✕</button></span>` : '')
+    + (tr ? `<span class="chip">${CLOCK_NAMES[tr.group] || "Time"}${tr.group === 'untimed' ? '' : ' · ' + chartRangeLabel(tr)} <button class="link" id="clearTime" aria-label="Clear time filter">✕</button></span>` : '')
     + (finding ? `<span class="chip" title="${esc(finding.title)}">${allEvidence ? 'All finding evidence' : 'Finding evidence'} · ${scoped.length.toLocaleString()} lines <button class="link" id="clearFindingEvidence" aria-label="Clear finding evidence filter">✕</button></span>` : '');
   if (finding) $('clearFindingEvidence').onclick = () => { state.evidenceFinding = null; state.eventPage = 0; renderEvents(); resetTableScroll(); $('tab-events').focus({ preventScroll: true }); };
-  if (tr) $('clearTime').onclick = () => { state.timeRange = null; state.eventPage = 0; renderEvents(); $('query').focus(); };
+  if (tr) $('clearTime').onclick = () => { state.timeRange = null; state.eventPage = 0; renderEvents(); resetTableScroll(); $('query').focus(); };
   const flagged = new Map(); for (const f of state.findings) for (const e of f.evidence) if (!flagged.has(e.n) || flagged.get(e.n).severity < f.severity) flagged.set(e.n, f);
   const page = pageEvents(orderEventRows(rows, state.lastFirst), state.eventPage);
   $('lastFirst').setAttribute('aria-pressed', String(state.lastFirst));
@@ -589,10 +593,10 @@ function renderEvents() {
   $('eventNext').disabled = page.index + 1 >= page.count;
   $('eventPageStatus').textContent = rows.length ? `Showing ${(page.start + 1).toLocaleString()}–${page.end.toLocaleString()} of ${rows.length.toLocaleString()} matches · Page ${page.index + 1} of ${page.count}` : 'No matches';
   // Evidence is a scope, not a finding verdict or a text query.
-  const evidenceCount = allEvidence ? scoped.length : state.events.filter(e => flagged.has(e.n)).length;
+  const evidenceCount = allEvidence ? timeScoped.length : timeScoped.filter(e => flagged.has(e.n)).length;
   const evidenceToggle = (!finding || allEvidence) && (evidenceCount || allEvidence)
     ? `<button class="chip quick" id="allEvidenceToggle" aria-pressed="${allEvidence}">Evidence only <b>${evidenceCount.toLocaleString()}</b></button>` : '';
-  $('quickFilters').innerHTML = evidenceToggle + [[finding ? 'All evidence' : 'Everything', ''], ...QUICK_FILTERS].map(([label, fq]) => [label, fq, fq ? scoped.filter(compile(fq)).length : scoped.length]).filter(x => x[2]).map(([label, fq, c]) => `<button class="chip quick" data-filter-q="${esc(fq)}" aria-pressed="${state.query === fq && !tr}">${label} <b>${c.toLocaleString()}</b></button>`).join('');
+  $('quickFilters').innerHTML = evidenceToggle + [[finding ? 'All evidence' : 'Everything', ''], ...QUICK_FILTERS].map(([label, fq]) => [label, fq, fq ? timeScoped.filter(compile(fq)).length : timeScoped.length]).filter(x => x[2]).map(([label, fq, c]) => `<button class="chip quick" data-filter-q="${esc(fq)}" aria-pressed="${state.query === fq}">${label} <b>${c.toLocaleString()}</b></button>`).join('');
   const toggle = $('allEvidenceToggle');
   if (toggle) toggle.onclick = () => {
     clearTimeout(qTimer); state.query = $('query').value; state.eventPage = 0;
@@ -737,7 +741,7 @@ function relationMap(all) {
 function inspectLine(n, direction = null, inMatches = false) {
   const e = state.events.find(x => x.n === n), raw = state.lines.find(l => l.n === n)?.raw;
   const used = state.findings.filter(f => f.evidence.some(x => x.n === n));
-  const fields = e ? Object.entries({ type: e.type, category: e.category, outcome: e.outcome, source: e.src, account: e.user, host: e.host, time: e.time ? `${new Date(e.time.time).toISOString()} (${e.time.label}${e.time.clock === 'local' ? ', not comparable with zoned clocks' : ''})` : 'none found', parser: PARSERS.find(p => p.id === e.parser)?.name, ...Object.fromEntries(Object.entries(e.fields || {}).filter(([, v]) => v !== undefined && v !== '' && v !== false)) }).filter(([, v]) => v !== undefined && v !== null) : [];
+  const fields = e ? Object.entries({ type: e.type, category: e.category, outcome: e.outcome, source: e.src, account: e.user, host: e.host, time: clockGroup(e.time) ? `${clockGroup(e.time) === 'abs' ? new Date(e.time.time).toISOString() : fmtTime(e)} (${e.time.label}${e.time.clock === 'local' ? ', not comparable with zoned clocks' : ''})` : 'none found', parser: PARSERS.find(p => p.id === e.parser)?.name, ...Object.fromEntries(Object.entries(e.fields || {}).filter(([, v]) => v !== undefined && v !== '' && v !== false)) }).filter(([, v]) => v !== undefined && v !== null) : [];
   const fieldCell = (k, v) => {
     const value = esc(typeof v === 'object' ? JSON.stringify(v) : v);
     const filter = eventFieldFilter(e, k, v);
@@ -924,7 +928,12 @@ document.addEventListener('click', e => {
   if (e.target.id === 'copySummary') { const button = e.target; (navigator.clipboard?.writeText(toMessage(caseData())) ?? Promise.reject()).then(() => flash(button, 'Copied ✓'), () => alert('Couldn\'t copy. Use Export instead.')); return; }
   if (e.target.id === 'copyIoc') { navigator.clipboard?.writeText(iocText(indicators())).then(() => flash(e.target, 'Copied ✓'), () => alert('Clipboard unavailable. Use Export → Indicator list.')); return; }
   const bin = e.target.closest('[data-bin]');
-  if (bin && state.hist) { const range = activityBinRange(state.hist, Number(bin.dataset.bin)); if (!range) return; state.timeRange = range; clearTimeout(qTimer); state.query = ''; state.evidenceFinding = null; state.eventPage = 0; $('query').value = ''; selectTab('events'); renderEvents(); resetTableScroll(); $('tab-events').focus({ preventScroll: true }); return; }
+  if (bin || e.target.closest('#untimedEvents')) {
+    const range = bin ? activityBinRange(state.hist, Number(bin.dataset.bin)) : { group: 'untimed' };
+    if (!range) return;
+    state.timeRange = range; clearTimeout(qTimer); state.query = ''; state.evidenceFinding = null; state.eventPage = 0; $('query').value = '';
+    selectTab('events'); renderEvents(); resetTableScroll(); $('tab-events').focus({ preventScroll: true }); return;
+  }
   const t = e.target.closest('[data-to-sigma],[data-finding],[data-entity],[data-line],[data-raw],[data-verdict],[data-filter],[data-filter-q],[data-entity-type-filter],[data-inspect],[data-relax],[data-tab]'); if (!t) return;
   if (t.dataset.toSigma) { showSigma(state.custom.find(d => d.id === t.dataset.toSigma)); return; }
   if (t.dataset.tab) { selectTab(t.dataset.tab); $('tab-' + t.dataset.tab).focus(); if (t.dataset.tab === 'findings') document.querySelector('details.near')?.scrollIntoView({ block: 'start' }); return; }

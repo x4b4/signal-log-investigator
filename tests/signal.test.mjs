@@ -80,6 +80,33 @@ test('activity chart keeps dated, yearless, UTC and unknown clocks separate', ()
   assert.equal(activityBinRange(chart, 2), null);
 });
 
+test('untimed activity filter keeps recognized events separate from timed events and unread lines', () => {
+  const base = Date.UTC(2026, 11, 24, 8);
+  const events = [
+    { n: 1, raw: 'alpha', time: { time: base, clock: 'abs' } },
+    { n: 2, raw: 'alpha', time: null },
+    { n: 4, raw: 'alpha', time: { time: base, clock: 'local', label: 'syslog (no year/zone)' } },
+    { n: 5, raw: 'beta', time: { time: Infinity, clock: 'abs' } },
+    { n: 6, raw: 'alpha', time: { time: base, clock: 'unknown' } },
+    { n: 8, raw: 'beta', time: { time: base, clock: 'local' } },
+    { n: 9, raw: 'alpha' }
+  ];
+  const range = { group: 'untimed' };
+  const selected = selectEvents(events, '', range);
+  assert.deepEqual(selected.rows.map(e => e.n), [2, 5, 6, 9]);
+  assert.equal(selected.rows.length, activityClocks(events).untimed);
+  assert.deepEqual(selectEvents(events, 'alpha', range).rows.map(e => e.n), [2, 6, 9]);
+  const finding = { evidence: [events[0], events[1], events[3]] };
+  const filtered = selectEvents(events, 'alpha', range, finding);
+  assert.deepEqual(filtered.timeScoped.map(e => e.n), [2, 5], 'quick-filter counts use the time and evidence scope');
+  assert.deepEqual(filtered.rows.map(e => e.n), [2]);
+  assert.equal(numberedLogText(selected.rows), 'L2\talpha\nL5\tbeta\nL6\talpha\nL9\talpha\n');
+  assert.equal(selectEvents(events, '', null).rows.length, events.length);
+  assert.equal(selectEvents([], '', range).rows.length, 0);
+  const untimed = events.filter(e => selected.rows.includes(e));
+  assert.deepEqual(activityClocks(untimed), { groups: [], untimed: untimed.length });
+});
+
 test('activity chart bins never overlap, even with widely spaced fractional steps', () => {
   const events = [0, 10000, 100000, 100001].map((time, i) => ({ n: i + 1, raw: 'test', time: { time, clock: 'abs' } }));
   const chart = activityHistogram(activityClocks(events).groups[0]);

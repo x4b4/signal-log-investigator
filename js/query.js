@@ -104,7 +104,7 @@ export function entityTimeline(events, limit = 200) {
 
 // A yearless local timestamp uses a placeholder year; do not compare it with
 // dated local timestamps even though both have an unknown time zone.
-function clockGroup(t) {
+export function clockGroup(t) {
   if (!t || typeof t.time !== 'number' || !Number.isFinite(new Date(t.time).getTime())) return null;
   if (t.clock === 'abs') return 'abs';
   if (t.clock === 'local') return t.label?.includes('no year') ? 'yearless' : 'dated-local';
@@ -222,9 +222,11 @@ export function filterEvidenceEvents(events, finding) {
 export function selectEvents(events, query = '', timeRange = null, finding = null) {
   const q = compile(query);
   const scoped = finding ? filterEvidenceEvents(events, finding) : events;
-  const rows = scoped.filter(e => q(e) && (!timeRange ||
-    (e.time && (timeRange.group ? clockGroup(e.time) === timeRange.group : e.time.clock === timeRange.clock) && e.time.time >= timeRange.from && e.time.time < timeRange.to)));
-  return { q, scoped, rows };
+  const timeScoped = !timeRange ? scoped : scoped.filter(e => timeRange.group === 'untimed'
+    ? !clockGroup(e.time)
+    : e.time && (timeRange.group ? clockGroup(e.time) === timeRange.group : e.time.clock === timeRange.clock) && e.time.time >= timeRange.from && e.time.time < timeRange.to);
+  const rows = timeScoped.filter(q);
+  return { q, scoped, timeScoped, rows };
 }
 
 // Unparsed lines have no normalized fields. Only literal raw text or an exact
