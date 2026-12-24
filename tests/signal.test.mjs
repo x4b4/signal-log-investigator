@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, customRule, DEFAULTS } from '../js/rules.js';
-import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence } from '../js/query.js';
+import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence } from '../js/query.js';
 import { makeRedactor, extractIndicators, copyRawLine } from '../js/evidence.js';
 import { toMarkdown, toJSON, findingEvidenceText, numberedLogText } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
@@ -128,6 +128,19 @@ test('entity filters use an exact literal with protected special characters', ()
   assert.deepEqual(compile('constructor:x toString:x').unknownFields, ['constructor', 'tostring']);
   assert.doesNotThrow(() => compile('constructor:x')(evs[0]));
   assert.equal(compile(exactEntityQuery('src', '2001:db8::1'))({src:'2001:db8::10', raw:''}), false);
+});
+
+test('activity-type pivots combine exact entity and type rather than unrelated matches', () => {
+  const key = 'Svc "Ops" \u005cteam', type = 'Login "verified"';
+  const events = [
+    { user: key, type, raw: 'match' },
+    { user: key + '2', type, raw: 'similar account' },
+    { user: key, type: type + ' later', raw: 'similar type' },
+    { user: 'other', type, raw: 'other account' },
+  ];
+  assert.deepEqual(events.filter(compile(entityTypeQuery('user', key, type))), [events[0]]);
+  assert.equal(compile(entityTypeQuery('src', '2001:db8::1', type))({ src: '2001:db8::10', type, raw: '' }), false);
+  assert.equal(compile(entityTypeQuery('host', 'web: east', type))({ host: 'web: east', type, raw: '' }), true);
 });
 
 test('host investigation ranks observed evidence once and keeps unrelated hosts separate', () => {
