@@ -577,7 +577,7 @@ test('redaction catches addresses quoted outside the event list (baseline summar
   assert.equal(onlyMain.reverse(onlyMain('seen 203.0.113.250')), 'seen 203.0.113.250', 'backstop pseudonyms reverse too');
 });
 
-import { HUNTS, runHunt } from '../js/hunts.js';
+import { HUNTS, runHunt, huntLeadMode } from '../js/hunts.js';
 test('hunts: beacon timing, long tails, and every pivot query is valid', () => {
   const shell = parseLogs(SCENARIOS.find(s => s.id === 'webshell').text).events;
   const b = runHunt('beacons', shell).rows[0];
@@ -2255,4 +2255,13 @@ test('clearing event filters restores all rows without changing chosen line orde
   assert.deepEqual(orderEventRows(rows, state.lastFirst).map(e => e.n), [3, 2, 1]);
   assert.equal(state.events, events);
   assert.deepEqual(state.verdicts, {a: 'confirmed'});
+});
+
+test('hunt lead filter preserves access to empty and unavailable hunts', () => {
+  const rows = [{ r: { rows: [{ label: 'lead' }] } }, { r: { rows: [], note: 'Needs cloud records.' } }, { r: { rows: [] } }];
+  assert.deepEqual(huntLeadMode(rows), { count: 1, canFilter: true, onlyLeads: false });
+  assert.deepEqual(huntLeadMode(rows, true), { count: 1, canFilter: true, onlyLeads: true });
+  assert.deepEqual(huntLeadMode(rows.slice(1), true), { count: 0, canFilter: false, onlyLeads: false });
+  assert.deepEqual(huntLeadMode(rows.slice(0, 1), true), { count: 1, canFilter: false, onlyLeads: false });
+  assert.equal(rows[1].r.note, 'Needs cloud records.');
 });

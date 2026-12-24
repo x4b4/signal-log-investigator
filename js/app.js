@@ -2,7 +2,7 @@ import { parseLogs, PARSERS, ipContext } from './parse.js';
 import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, buildStorylines, fmtSpan, isPrivate, customRule, minOf, maxOf, buildBaseline, nearMisses } from './rules.js';
 import { SCENARIOS } from './samples.js';
 import { toMarkdown, toMessage, toJSON, download, toHTML, toCSV, findingEvidenceText, numberedLogText } from './report.js';
-import { HUNTS } from './hunts.js';
+import { HUNTS, huntLeadMode } from './hunts.js';
 import { labData, labRow, labVerdict } from './lab.js';
 import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
 import { narrate, responsePlan, PHASES, attackSteps, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
@@ -25,7 +25,7 @@ const SETTINGS_KEY = 'signal.settings.v1';
 const state = {
   cfg: { ...DEFAULTS }, enabled: {}, anchorYear: null,
   events: [], unparsed: [], lines: [], findings: [], storylines: [],
-  verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, evidenceFinding: null, eventPage: 0, lastFirst: false, blindPage: 0, blindQuery: '', findingFilter: 'all', findingSearch: '', entitySearch: '', custom: [], caseId: null
+  verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, evidenceFinding: null, eventPage: 0, lastFirst: false, blindPage: 0, blindQuery: '', findingFilter: 'all', findingSearch: '', entitySearch: '', huntLeadsOnly: false, custom: [], caseId: null
 };
 
 const aiGate = createEvidenceRequestGate();
@@ -189,7 +189,7 @@ function analyze({ keepView = false, stay = false, link = false } = {}) {
   } else state.planNotice = 0;
   state.near = nearMisses(events, { ...state.cfg, baseline: null }, enabledNow(), state.findings);
   state.ms = performance.now() - t0;
-  if (!keepView) { state.caseId = null; state.triage = { seen: {}, saved: false, near: false }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); state.chartClock = null; state.lastFirst = false; state.blindPage = 0; state.blindQuery = ''; state.findingFilter = 'all'; state.findingSearch = ''; state.entitySearch = ''; $('query').value = ''; }
+  if (!keepView) { state.caseId = null; state.triage = { seen: {}, saved: false, near: false }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); state.chartClock = null; state.lastFirst = false; state.blindPage = 0; state.blindQuery = ''; state.findingFilter = 'all'; state.findingSearch = ''; state.entitySearch = ''; state.huntLeadsOnly = false; $('query').value = ''; }
   if (!keepView || !$('intake').hidden) {
     if (!$('intake').hidden) startScroll = scrollY;
     state.linked = link ? state.scenario.id : null; state.routeId = routes.opened(state.linked, !$('intake').hidden);
@@ -898,14 +898,28 @@ function inspectLine(n, direction = null, inMatches = false) {
 // ---------- hunting ----------
 function renderHunt() {
   const results = HUNTS.map(h => { let r; try { r = h.run(state.events); } catch { r = { rows: [], note: 'This hunt could not run on these events.' }; } return { h, r }; });
-  $('huntCount').textContent = results.filter(x => x.r.rows.length).length;
-  $('view-hunt').innerHTML = `<p class="muted hunt-intro">Rules catch what someone already wrote down. Hunts ask open questions of the data instead: stack it, look at the long tail, and decide for yourself. A result here is a lead, not a finding.</p>
+  const mode = huntLeadMode(results, state.huntLeadsOnly);
+  state.huntLeadsOnly = mode.onlyLeads;
+  $('huntCount').textContent = mode.count;
+  $('view-hunt').innerHTML = `<p class="muted hunt-intro">Hunts look for patterns beyond the rules. A result is a lead, not a finding.</p>
+    <div class="row" style="margin-bottom:12px"><span class="muted small" id="huntLeadCount" role="status"></span>${mode.canFilter ? '<button type="button" class="secondary small" id="huntLeadsOnly" aria-pressed="false">Only leads</button>' : ''}</div>
     <div class="hunts">${results.map(({ h, r }) => `<details class="hunt panel"${r.rows.length ? '' : ' data-empty'}>
       <summary><span class="hunt-n ${r.rows.length ? 'has' : ''}">${r.rows.length}</span><span><strong>${esc(h.title)}</strong><small>${esc(h.tactic)}</small></span></summary>
       <dl class="hunt-why"><dt>Hypothesis</dt><dd>${esc(h.hypothesis)}</dd><dt>Method</dt><dd>${esc(h.method)}</dd><dt>Innocent explanations</dt><dd>${esc(h.innocent)}</dd></dl>
       ${r.rows.length ? `<table class="ents"><tbody>${r.rows.map(x => `<tr><td class="mono">${esc(x.label)}</td><td class="small">${esc(x.detail)}</td><td><button class="link small" data-filter-q="${esc(x.q)}">Events →</button></td></tr>`).join('')}</tbody></table>`
         : `<p class="muted small">${esc(r.note || 'Nothing stood out for this question in these logs.')}</p>`}
     </details>`).join('')}</div>`;
+  const sync = () => {
+    for (const detail of $('view-hunt').querySelectorAll('.hunt[data-empty]')) detail.hidden = state.huntLeadsOnly;
+    const toggle = $('huntLeadsOnly');
+    if (toggle) toggle.setAttribute('aria-pressed', String(state.huntLeadsOnly));
+    $('huntLeadCount').textContent = state.huntLeadsOnly
+      ? `${mode.count} of ${results.length} hunts shown`
+      : `${mode.count} of ${results.length} hunts have leads`;
+  };
+  const toggle = $('huntLeadsOnly');
+  if (toggle) toggle.onclick = () => { state.huntLeadsOnly = !state.huntLeadsOnly; sync(); };
+  sync();
 }
 
 // ---------- coverage ----------
