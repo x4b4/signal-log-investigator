@@ -2017,3 +2017,43 @@ test('rechecking retains reviews only when the complete proof and parsed clock m
   assert.deepEqual(reviewProofs([a,b], verdicts, false, 'first'), saved);
   assert.deepEqual(reviewProofs([a,b], verdicts, false, 'changed'), {}, 'do not stamp a review for changed intake text');
 });
+
+test('reports preserve clock groups without inventing a year, zone or chronology', () => {
+  const c = { ...caseOf('breach'), name: 'Clock-safe case', cfg: DEFAULTS, caseNotes: '', notes: {} };
+  const original = c.findings.find(f => f.evidence.length >= 4 && c.storylines.some(s => s.findings.includes(f)));
+  assert.ok(original);
+  const clocks = [
+    { time: Date.UTC(2026, 11, 24, 8), clock: 'abs', label: 'UTC' },
+    { time: Date.UTC(2026, 11, 24, 9), clock: 'local', label: 'no zone' },
+    { time: Date.UTC(2000, 11, 24, 10), clock: 'local', label: 'no year or zone' },
+    null,
+  ];
+  const evidence = original.evidence.slice(0, 4).map((e, i) => ({ ...e, time: clocks[i] }));
+  const changed = { ...original, evidence };
+  const mixed = { ...c, log: 'original log', events: evidence, findings: c.findings.map(f => f === original ? changed : f),
+    storylines: c.storylines.map(s => ({ ...s, findings: s.findings.map(f => f === original ? changed : f) })),
+    unparsed: [{ n: 1000, raw: 'unknown line' }] };
+  const j = JSON.parse(toJSON(mixed)), f = j.findings.find(f => f.id === original.id);
+  assert.deepEqual(j.events.map(e => [e.time, e.clockGroup]), [
+    ['2026-12-24T08:00:00Z', 'abs'], ['2026-12-24T09:00:00', 'dated-local'], ['12-24T10:00:00', 'yearless'], [null, null]
+  ]);
+  assert.equal(f.first, 'n/a'); assert.equal(f.last, 'n/a'); assert.equal(f.clockGroup, null); assert.equal(f.untimedEvidence, 1);
+  assert.deepEqual(f.windows.map(w => [w.clockGroup, w.first, w.last, w.lines]), j.events.slice(0, 3).map(e => [e.clockGroup, e.time, e.time, 1]));
+  assert.deepEqual(f.evidenceLines, evidence.map(e => e.n)); assert.equal(j.log, 'original log');
+  assert.equal(j.storylines.find(s => s.findings.includes(original.id)).clockGroup, null);
+  const md = toMarkdown(mixed), html = toHTML(mixed), message = toMessage(mixed);
+  for (const report of [md, html]) {
+    assert.match(report, /UTC: 2026-12-24T08:00:00Z/);
+    assert.match(report, /Local \(no time zone\): 2026-12-24T09:00:00/);
+    assert.match(report, /Local \(no year or zone\): 12-24T10:00:00/);
+    assert.match(report, /1 line without a known time/);
+    assert.doesNotMatch(report, /2000-12-24T10:00:00|2026-12-24T09:00:00Z/);
+    assert.match(report, /Times cannot be put in one order/);
+  }
+  assert.match(message, /time order not established/); assert.match(message, /couldn't read 1 line/);
+  assert.doesNotMatch(message, /What happened|happened after getting in/);
+  const dated = { ...c, findings: [{ ...original, evidence: [evidence[1]] }] };
+  const single = JSON.parse(toJSON(dated)).findings[0];
+  assert.equal(single.first, '2026-12-24T09:00:00'); assert.equal(single.last, single.first);
+  assert.equal(single.clockGroup, 'dated-local');
+});
