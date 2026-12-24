@@ -95,7 +95,7 @@ export const HUNTS = [
     innocent: 'New automation, a one-time setup task.',
     run(evs) {
       const cloud = evs.filter(e => e.fields?.service && e.fields?.action);
-      if (!cloud.length) return { rows: [], note: 'Needs cloud records, such as AWS CloudTrail or Microsoft 365.' };
+      if (!cloud.length) return { rows: [], note: 'Needs cloud records, such as AWS, Google Cloud or Microsoft 365.' };
       const c = count(cloud, e => `${e.user}|${e.fields.service}:${e.fields.action}`);
       return { rows: [...c].filter(([, n]) => n === 1).slice(0, 15).map(([k]) => { const [user, call] = k.split('|'); return { label: `${user} · ${call}`, detail: 'made once', n: 1, q: `user:=${q(user)} action:=${q(call.split(':')[1])}` }; }) };
     }

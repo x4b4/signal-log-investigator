@@ -17,11 +17,14 @@ function systemsOf(events) {
     else if (e.parser === 'windows') out.add('Windows');
     else if (e.parser === 'json' && e.fields?.service === 'kubernetes') out.add('Kubernetes');
     else if (e.parser === 'json' && e.fields?.service === 'microsoft365') out.add('Microsoft 365');
+    else if (e.parser === 'json' && e.fields?.cloud) out.add(e.fields.cloud);
     else if (e.parser === 'json' && e.fields?.arn) out.add('AWS');
   }
   return out;
 }
 
+// People's Google passwords are reset by their admin. Only service accounts, used by programs, have commands.
+const robot = make => user => /\.gserviceaccount\.com$/.test(user) ? make(user) : null;
 const COMMANDS = {
   block: {
     Linux: ip => `sudo ufw prepend deny from ${ip}`,
@@ -30,6 +33,7 @@ const COMMANDS = {
   reset: {
     Linux: user => `sudo passwd ${user}\nsudo loginctl terminate-user ${user}`,
     Windows: user => `net user ${user} *`,
+    'Google Cloud': robot(user => `gcloud iam service-accounts keys list --iam-account=${user}\ngcloud iam service-accounts disable ${user}`),
     'Microsoft 365': user => `Revoke-MgUserSignInSession -UserId ${user}`,
     AWS: (user, events) => {
       const keys = [...new Set(events.filter(e => e.user === user).map(e => e.fields?.keyId).filter(k => /^AKIA[A-Z0-9]{16}$/.test(k)))];
@@ -41,14 +45,16 @@ const COMMANDS = {
     Linux: user => user === 'root' ? null : `sudo usermod --lock --expiredate 1 ${user}`,
     Windows: user => /^administrator$/i.test(user) ? null : `net user ${user} /active:no`,
     AWS: user => `aws iam delete-login-profile --user-name ${user}\naws iam list-access-keys --user-name ${user}`,
+    'Google Cloud': robot(user => `gcloud iam service-accounts disable ${user}`),
     Kubernetes: user => {
       const [, ns, name] = user.match(/^system:serviceaccount:([^:]+):([^:]+)$/) || [];
       return K8S_NAME.test(ns || '') && K8S_NAME.test(name || '') ? `kubectl delete serviceaccount ${name} -n ${ns}` : null;
     }
   },
   unshare: { AWS: name => /^snap-[0-9a-f]+$/.test(name) ? `aws ec2 modify-snapshot-attribute --snapshot-id ${name} --attribute createVolumePermission --operation-type remove --group-names all`
-    : BUCKET.test(name) ? `aws s3api put-public-access-block --bucket ${name} --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true` : null },
-  firewall: { AWS: group => /^sg-[0-9a-f]+$/.test(group) ? `aws ec2 describe-security-group-rules --filters Name=group-id,Values=${group}` : null },
+    : BUCKET.test(name) ? `aws s3api put-public-access-block --bucket ${name} --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true` : null,
+    'Google Cloud': name => BUCKET.test(name) ? `gcloud storage buckets update gs://${name} --public-access-prevention` : null },
+  firewall: { AWS: group => /^sg-[0-9a-f]+$/.test(group) ? `aws ec2 describe-security-group-rules --filters Name=group-id,Values=${group}` : null, 'Google Cloud': name => K8S_NAME.test(name) ? `gcloud compute firewall-rules describe ${name}` : null },
   mailrules: { 'Microsoft 365': user => `Get-InboxRule -Mailbox ${user} | Format-List Name,Enabled,ForwardTo,RedirectTo,MoveToFolder,DeleteMessage\nSet-Mailbox ${user} -ForwardingAddress $null -ForwardingSmtpAddress $null` },
   cron: { Linux: user => `sudo crontab -l -u ${user}` },
   keys: { Linux: user => `sudo cat ~${user}/.ssh/authorized_keys` },
@@ -63,7 +69,7 @@ const LABEL = { Linux: { block: 'Linux with ufw' }, Windows: { block: 'Windows P
 export function commandsFor(action, target, events) {
   return [...systemsOf(events)].flatMap(system => {
     const make = COMMANDS[action][system]; if (!make) return [];
-    const safe = action === 'audit' || action === 'defender' || (typeof target === 'string' && (action === 'block' ? IPV4.test(target) || IPV6.test(target) : system === 'Kubernetes' || action === 'unshare' || action === 'firewall' || (system === 'Microsoft 365' ? EMAIL : NAME).test(target)));
+    const safe = action === 'audit' || action === 'defender' || (typeof target === 'string' && (action === 'block' ? IPV4.test(target) || IPV6.test(target) : system === 'Kubernetes' || action === 'unshare' || action === 'firewall' || (/^(Microsoft 365|Google Cloud)$/.test(system) ? EMAIL : NAME).test(target)));
     const text = safe && make(target, events);
     return text ? [{ system: LABEL[system]?.[action] || system, text }] : [];
   });

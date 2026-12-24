@@ -1603,6 +1603,47 @@ test('files opened during an attack are part of the break-in, with a command to 
   for (const bad of ['a;b', '$(id)', '-x', 'a b']) assert.deepEqual(commandsFor('unshare', bad, [{ parser: 'json', fields: { arn: 'x' } }]), [], bad);
 });
 
+const gcloud = (service, methodName, resourceName, payload = {}) => JSON.stringify({ timestamp: '2026-12-21T10:00:00Z', logName: 'projects/p/logs/cloudaudit.googleapis.com%2Factivity', protoPayload: { serviceName: `${service}.googleapis.com`, methodName, resourceName, authenticationInfo: { principalEmail: 'ivy@shop.example' }, requestMetadata: { callerIp: '192.0.2.31' }, ...payload } });
+const grants = (...bindingDeltas) => ({ serviceData: { policyDelta: { bindingDeltas } } });
+test('Google Cloud: files opened to everyone are flagged, narrower sharing is not', () => {
+  const share = (d, more, service = 'storage') => analyze(gcloud(service, 'storage.setIamPermissions', 'projects/_/buckets/files', { ...grants({ action: 'ADD', role: 'roles/storage.objectViewer', ...d }), ...more }));
+  const open = share({ member: 'allUsers' }), a = shortAnswer(open);
+  assert.ok(ids(open).includes('storage-public')); assert.match(a.text, /ivy@shop\.example opened files .*Google Cloud doesn't record them/);
+  assert.ok(ids(share({ member: 'allAuthenticatedUsers' })).includes('storage-public'));
+  for (const r of [share({ member: 'user:bo@shop.example' }), share({ member: 'allUsers', action: 'REMOVE' }), share({ member: 'allUsers', condition: { title: 'x' } }), share({ member: 'allUsers' }, { status: { code: 7 } })]) assert.ok(!ids(r).includes('storage-public'));
+  const shut = analyze([gcloud('storage', 'storage.setIamPermissions', 'projects/_/buckets/files', grants({ action: 'ADD', member: 'allUsers' })), gcloud('storage', 'storage.setIamPermissions', 'projects/_/buckets/files', grants({ action: 'REMOVE', member: 'allUsers' })).replace('T10:', 'T12:')].join('\n'));
+  assert.match(shut.findings[0].summary, /files was open for 2\.0 h/); assert.equal(shortAnswer(shut).title, 'Your files were open to everyone');
+});
+test('Google Cloud: firewall, logging and account changes', () => {
+  const wall = (request, method = 'v1.compute.firewalls.insert') => ids(analyze(gcloud('compute', method, 'projects/p/global/firewalls/a', { request: { name: 'a', sourceRanges: ['0.0.0.0/0'], alloweds: [{ IPProtocol: 'tcp', ports: ['22'] }], ...request } }))).includes('cloud-firewall');
+  assert.ok(wall({})); assert.ok(wall({ alloweds: [{ IPProtocol: 'all' }] }, 'beta.compute.firewalls.patch')); assert.ok(wall({ sourceRanges: ['::/0'] }));
+  for (const r of [{ sourceRanges: ['192.0.2.0/24'] }, { direction: 'EGRESS' }, { disabled: true }, { alloweds: [{ IPProtocol: 'tcp', ports: ['443'] }] }, { alloweds: [{ IPProtocol: 'icmp' }] }, { alloweds: undefined }]) assert.ok(!wall(r), JSON.stringify(r));
+  const sink = (call, more) => one(gcloud('logging', `google.logging.v2.ConfigServiceV2.${call}`, 'projects/p/sinks/s', more)).type;
+  assert.equal(sink('DeleteSink'), 'Cloud logging disabled'); assert.equal(sink('CreateSink'), 'Cloud API call');
+  assert.equal(sink('UpdateSink', { request: { sink: { disabled: true } } }), 'Cloud logging disabled'); assert.equal(sink('UpdateSink'), 'Cloud API call');
+  assert.equal(one(gcloud('cloudresourcemanager', 'SetIamPolicy', 'projects/p', { serviceData: { policyDelta: { auditConfigDeltas: [{ action: 'REMOVE' }] } } })).type, 'Cloud logging disabled');
+  const owner = one(gcloud('cloudresourcemanager', 'SetIamPolicy', 'projects/p', grants({ action: 'ADD', role: 'roles/owner', member: 'user:bo@shop.example' })));
+  assert.deepEqual([owner.type, owner.fields.target, owner.fields.group], ['Policy attached', 'bo@shop.example', 'roles/owner']);
+  assert.equal(one(gcloud('login', 'google.login.LoginService.loginFailure', 'x')).type, 'Failed login');
+  assert.equal(one(gcloud('storage', 'storage.objects.get', 'projects/_/buckets/b/objects/a/c.csv')).fields.path, 'b/a/c.csv');
+});
+test('Google Cloud: internal callers are not addresses, and odd records do not break it', () => {
+  for (const callerIp of ['private', 'gce-internal-ip', undefined]) assert.equal(one(gcloud('storage', 'x', 'y', { requestMetadata: { callerIp } })).src, undefined);
+  assert.equal(one(gcloud('storage', 'x', 'y', { requestMetadata: { callerIp: '2001:db8::1' } })).src, '2001:db8::1');
+  assert.equal(one(gcloud('storage', 'x', 'y', { authenticationInfo: null, requestMetadata: null, request: null, serviceData: null })).user, 'unknown');
+});
+test('backup robot case: one break-in, with commands for the accounts and nothing for the admin', () => {
+  const c = caseOf('robot'), plan = responsePlan(c.storylines[0]), cmds = plan.flatMap(p => p.commands.map(x => x.text)), at = '@northwind-demo.iam.gserviceaccount.com';
+  assert.equal(c.unparsed.length, 0); assert.equal(c.storylines.length, 1); assert.equal(shortAnswer(c).title, 'This looks like a break-in');
+  assert.ok(!c.findings.some(f => /rosa/.test(f.key)));
+  assert.deepEqual(pathOf(example('robot')), [['203.0.113.91'], ['backup-bot' + at], ['billing-sync' + at]]); assert.equal(shortName('billing-sync' + at), 'billing-sync@northwind-demo');
+  assert.ok(cmds.includes(`gcloud iam service-accounts disable billing-sync${at}`)); assert.ok(plan.some(p => p.text.startsWith('Switch off the keys for backup-bot')));
+  assert.ok(!/billing-sync|backup-bot|rosa/.test(makeRedactor(c.events, c.lines)(example('robot'))), 'every account is hidden');
+  const google = [{ parser: 'json', fields: { cloud: 'Google Cloud' } }];
+  assert.equal(commandsFor('unshare', 'files', google)[0].text, 'gcloud storage buckets update gs://files --public-access-prevention');
+  for (const [a, t] of [['unshare', 'a;b'], ['unshare', 'projects/p/global/images/x'], ['firewall', '$(id)'], ['reset', 'ivy@shop.example'], ['disable', 'a;b@p.iam.gserviceaccount.com']]) assert.deepEqual(commandsFor(a, t, google), [], t);
+});
+
 // The same break-in, saved the way other tools save it, must give the same answer.
 const rewrap = (text, journal, web) => text.split('\n').map(line => {
   const j = line.match(/^(\S+T\S+) (\S+) ([\w-]+)(?:\[(\d+)\])?: ?(.*)$/), w = line.match(/^(\S+) \S+ \S+ \[/);

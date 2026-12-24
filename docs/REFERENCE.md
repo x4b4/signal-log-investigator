@@ -12,6 +12,7 @@ Everything Signal reads, detects and exports. New here? Start with the [README](
 - **Windows Security events:** 4624, 4625, 4672, 4688, 4697, 4720, 4728, 4732, 4740, 4769 and 1102, and new services (7045) from the System log, as XML from Event Viewer or PowerShell, or in key=value form. Windows logging itself in is kept apart from people logging in.
 - **JSON lines:** ECS-style and flat keys.
 - **AWS CloudTrail:** console logins, access denials, IAM changes, logging changes, S3 and Secrets reads, and files, snapshots or ports opened to everyone.
+- **Google Cloud audit logs:** denials, roles and service account keys, logging changes, secret and file reads, and files or ports opened to everyone. A list from `gcloud logging read --format=json` works as it is. Google never logs downloads of public files. Tested with made-up events, not real files yet.
 - **Kubernetes API audit** (`audit.k8s.io`): exec and attach with the command decoded, privileged pods, role bindings, secret reads and denials.
 - **Okta System Log:** sign-ins, prompts sent, refused and approved, new devices, accounts and admin roles.
 - **Microsoft 365 audit:** sign-ins, new security info, inbox rules, mail forwarding and file access.

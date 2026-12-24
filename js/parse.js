@@ -101,6 +101,47 @@ function cloudTrail(o, f, time) {
   return { ...base, category: 'cloud', outcome: err ? 'failure' : 'success', type: 'Cloud API call' };
 }
 
+/**
+ * Google Cloud audit record (a Cloud Logging entry with an AuditLog inside).
+ * Google writes some callers as words such as "private" instead of an address, so those get no source.
+ */
+const GC_FILES = /^(storage|compute|bigquery)$/, GC_ANYONE = /^all(Authenticated)?Users$/;
+function googleCloud(o, time) {
+  const p = o.protoPayload, req = p.request || {}, who = p.authenticationInfo || {}, code = Number(p.status?.code) || 0;
+  const service = String(p.serviceName).replace('.googleapis.com', ''), method = String(p.methodName), call = method.split('.').pop();
+  const action = /^google\./.test(method) ? call : method.replace(/^(v\d\w*|alpha|beta)\./, ''), resource = String(p.resourceName || '');
+  const [, bucket, object] = resource.match(/^projects\/_\/buckets\/([^/]+)(?:\/objects\/(.+))?$/) || [], store = bucket || resource || undefined;
+  const ip = String(p.requestMetadata?.callerIp || '');
+  const fields = { action, service, cloud: 'Google Cloud', project: o.resource?.labels?.project_id, target: store, error: code ? p.status.message || String(code) : undefined, agent: p.requestMetadata?.callerSuppliedUserAgent, keyId: who.serviceAccountKeyName ? String(who.serviceAccountKeyName).split('/').pop() : undefined,
+    // Every account named in the record, so exports can hide them all.
+    people: [...new Set([...(JSON.stringify(p).match(EMAIL) || []), req.account_id].filter(Boolean).map(String))] };
+  const base = { time, src: new RegExp(`^(?:${IPV4}|[0-9a-fA-F]*:[0-9a-fA-F:.]+)$`).test(ip) ? ip : undefined, user: String(who.principalEmail || who.principalSubject || 'unknown'), outcome: code ? 'failure' : 'success', fields };
+  const event = (category, type, more) => ({ ...base, category, type, fields: { ...fields, ...more } });
+  if (service === 'login' && /^login(Success|Failure)$/.test(call)) return { ...event('auth', call === 'loginSuccess' ? 'Successful login' : 'Failed login'), outcome: call === 'loginSuccess' ? 'success' : 'failure' };
+  if (code) return event('cloud', code === 7 || code === 16 ? 'Cloud API denied' : 'Cloud API call');
+  const delta = p.serviceData?.policyDelta || {}, changes = asList(delta.bindingDeltas).filter(d => d?.member);
+  if ((service === 'logging' && (/^(DeleteSink|CreateExclusion|DeleteBucket)$/.test(call) || (call === 'UpdateSink' && req.sink?.disabled === true))) || asList(delta.auditConfigDeltas).some(d => d?.action === 'REMOVE'))
+    return event('defense', 'Cloud logging disabled', { target: resource.split('/').pop() || undefined });
+  if (changes.length) {
+    // A condition can limit who "everyone" is, so only grants without one count.
+    const anyone = act => changes.some(d => d.action === act && GC_ANYONE.test(d.member) && !d.condition);
+    if (GC_FILES.test(service) && anyone('ADD')) return event('cloud', 'Cloud files made public');
+    if (GC_FILES.test(service) && anyone('REMOVE')) return event('cloud', 'Public access blocked');
+    const given = changes.filter(d => d.action === 'ADD' && !GC_ANYONE.test(d.member));
+    if (given.length) return event('account', 'Policy attached', { target: String(given[0].member).replace(/^\w+:/, ''), group: [...new Set(given.map(d => d.role))].join(', ') });
+  }
+  if (service === 'iam' && /^CreateServiceAccount(Key)?$/.test(call)) {
+    const robot = [p.response?.email, p.response?.name, req.name, resource].map(x => String(x || '').match(/[\w.-]+@[\w.-]+/)?.[0]).find(Boolean) || req.account_id;
+    return event('account', call === 'CreateServiceAccount' ? 'Cloud user created' : 'Access key created', { target: robot || base.user });
+  }
+  if (service === 'compute' && /\.firewalls\.(insert|patch|update)$/.test(method) && !/^egress$/i.test(req.direction || '') && req.disabled !== true && asList(req.sourceRanges).some(r => r === '0.0.0.0/0' || r === '::/0')) {
+    const ports = asList(req.alloweds || req.allowed).filter(a => /^(tcp|udp|all|6|17)$/i.test(String(a?.IPProtocol))).flatMap(a => a.ports?.length ? asList(a.ports).map(String) : ['0-65535']);
+    if (ports.length) return event('cloud', 'Cloud firewall opened', { target: req.name || resource.split('/').pop(), ports });
+  }
+  if (method === 'storage.objects.get' || (service === 'secretmanager' && call === 'AccessSecretVersion')) return event('data', 'File accessed', { path: object ? `${bucket}/${object}` : store });
+  return event('cloud', 'Cloud API call');
+}
+
 /** Kubernetes API server audit event (audit.k8s.io, one JSON object per line). */
 function k8sAudit(o, f, time) {
   const verb = String(f.verb || ''), res = String(f['objectref.resource'] || ''), sub = f['objectref.subresource'] ? String(f['objectref.subresource']) : '';
@@ -258,7 +299,7 @@ function webJson(o, f, time) {
 const parsers = [
   { id: 'auditd', name: 'Linux auditd', parse: (line, ts, cfg, ctx) => auditd(line, ctx) },
   {
-    id: 'json', name: 'JSON lines (incl. CloudTrail, Microsoft 365, Okta, Kubernetes audit)',
+    id: 'json', name: 'JSON lines (incl. CloudTrail, Google Cloud, Microsoft 365, Okta, Kubernetes audit)',
     parse(line, ts, cfg) {
       const t = line.trim(); if (!t.startsWith('{')) return null;
       let o; try { o = JSON.parse(t); } catch { return null; }
@@ -275,6 +316,7 @@ const parsers = [
       if (o.Workload && o.Operation && o.CreationTime) return microsoft365(o, flat, cfg);
       if (o.eventType && o.published && o.actor) return okta(o, flat, parseTimestamp(String(o.published), cfg));
       if (flat.eventsource && flat.eventname) return cloudTrail(o, flat, time);
+      if (o.protoPayload?.serviceName && o.protoPayload.methodName) return googleCloud(o, time);
       if (String(flat.apiversion || '').startsWith('audit.k8s.io')) return k8sAudit(o, flat, time ?? parseTimestamp(String(flat.requestreceivedtimestamp || flat.stagetimestamp || ''), cfg));
       const web = webJson(o, flat, time); if (web) return web;
       let type = 'Other', category = 'system';
