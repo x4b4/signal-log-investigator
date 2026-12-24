@@ -1,6 +1,7 @@
 // Plain-English layer: a short answer for the whole case, what each finding means,
 // what a single log line says, and a glossary. Pure functions, no DOM.
 import { attackSteps, responsePlan } from './narrative.js';
+import { whyUnread } from './collect.js';
 import { appPowers, isPrivate, openedPorts, portWords } from './rules.js';
 
 /** Everyday names for the ATT&CK tactics, used by the Simple view. */
@@ -152,7 +153,7 @@ export function shortAnswer({ findings, storylines, events, lines, unparsed, ver
   const inside = story?.findings.filter(f => (INSIDE.has(f.rule.id) || (OPENED.has(f.rule.id) && attacked(story))) && f.severity >= 3) ?? [];
   const unread = unparsed.length ? ` Signal couldn't read ${n(unparsed.length, 'line')}, so check ${unparsed.length === 1 ? 'it' : 'those'} yourself.` : '';
   const urgent = open.filter(f => f.severity >= 3);
-  if (!events.length) return { level: 'unread', title: 'Signal couldn\'t read these logs', text: `None of the ${n(lines.length, 'line')} matched a format Signal knows. That doesn't mean they're safe.`, next: ['Check "What logs can I use?" on the start screen, or try one of the examples.'], focus: null };
+  if (!events.length) return { level: 'unread', title: 'Signal couldn\'t read these logs', text: `None of the ${n(lines.length, 'line')} matched a format Signal knows. That doesn't mean they're safe.`, next: [whyUnread(unparsed.map(l => l.raw)) || 'Compare your lines with the logs Signal can read.'], focus: null };
   // Deleted backups can't wait for the rest of the story, so say so even when nothing shows how someone got in.
   const backups = open.find(f => f.rule.id === 'recovery-off'), where = backups?.evidence.find(e => e.host)?.host;
   if (backups && (!story?.findings.includes(backups) || (isPrivate(story.src) && !story.also?.length))) return { level: 'high', title: 'This could be ransomware getting ready', text: `Backups or recovery were switched off${where ? ` on ${where}` : ''}. Ransomware does that just before it locks files. Backup software sometimes does it too.${unread}`,
@@ -172,7 +173,7 @@ export function shortAnswer({ findings, storylines, events, lines, unparsed, ver
   if (story) return { story, level: 'medium', title: 'Someone tried to get in', text: `${story.src} did ${n(attackSteps(story).length, 'suspicious thing')}, but Signal found no sign that it worked.${unread}`,
     next: [`Block ${story.src} if you don't recognize it.`, 'Open each finding below and decide if it\'s a real problem.'], focus: story.findings.sort((a, b) => b.severity - a.severity)[0].id };
   if (open.length) return { level: urgent.length ? 'medium' : 'low', title: urgent.length ? 'Something here needs a closer look' : 'Probably fine, but worth a quick look',
-    text: `Signal flagged ${n(open.length, 'thing')}, but they don't add up to one clear attack. ${open.length === 1 ? 'It' : 'They'} could have a normal explanation.${unread}`,
+    text: `Signal flagged ${n(open.length, 'thing')}${open.length === 1 ? '. It' : ', but they don\'t add up to one clear attack. They'} could have a normal explanation.${unread}`,
     next: ['Open each finding and compare it with what you know about these computers.', 'Mark it harmless if you can explain it.'], focus: open[0].id };
   if (findings.length) return { level: 'clear', title: 'You explained everything Signal flagged', text: `You marked ${findings.length === 1 ? 'the finding' : `all ${findings.length} findings`} harmless.${unread}`, next: ['Export the case so you have a record of why.'], focus: null };
   return { level: 'clear', title: 'Nothing suspicious found', text: `Signal read ${n(events.length, 'line')} and none of its checks matched. That's a good sign, but it isn't proof that nothing happened.${unread}`, next: ['Make sure the logs cover the time you care about.'], focus: null };

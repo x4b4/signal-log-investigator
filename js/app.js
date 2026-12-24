@@ -194,6 +194,7 @@ const routes = startRoutes({
   showStart() {
     if ($('workspace').hidden) return;
     replay.close(); closeDrawer(); level = SCENARIOS.find(s => s.id === state.linked)?.level ?? level; renderPractice(); $('workspace').hidden = true; $('intake').hidden = false; window.scrollTo({ top: startScroll, behavior: 'instant' });
+    if (wantKinds) { wantKinds = false; $('logKinds').open = true; $('logKinds').scrollIntoView({ block: 'center' }); $('logKinds').querySelector('summary').focus({ preventScroll: true }); return; }
     (document.querySelector(`[data-scenario="${state.linked}"]`) ?? logs).focus({ preventScroll: true });
   },
   showCase(id) {
@@ -204,6 +205,8 @@ const routes = startRoutes({
   missing() { intakeNote('That link is for an example that doesn\'t exist. Pick one from the list below.'); }
 });
 $('backBtn').onclick = () => routes.back();
+let wantKinds = false; // go back to the list of logs Signal can read, not to the box
+$('view-overview').addEventListener('click', e => { if (e.target.closest('[data-log-kinds]')) { wantKinds = true; routes.back(); } });
 async function copyLink(button, step) {
   const link = location.origin + addressFor(location.pathname, state.linked, step);
   try { await navigator.clipboard.writeText(link); flash(button, 'Copied ✓'); } catch { prompt('Copy this link:', link); }
@@ -252,7 +255,7 @@ function answerHtml() {
   const a = answer();
   return `<section class="answer panel lv-${a.level}" aria-label="The short answer"><p class="eyebrow">The short answer</p><h2>${esc(a.title)}</h2><p class="answer-text">${esc(a.text)}</p>
     ${a.next.length ? `<h3>Do this first</h3><ol>${a.next.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}
-    <div class="row">${a.focus ? `<button class="primary" data-finding="${esc(a.focus)}">Show me the proof</button>` : ''}<button class="secondary" id="copySummary" title="Copy a short version to send to someone">Copy summary</button></div></section>`;
+    <div class="row">${a.focus ? `<button class="primary" data-finding="${esc(a.focus)}">Show me the proof</button>` : ''}${a.level === 'unread' ? '<button class="primary" data-log-kinds>What logs can I use?</button>' : '<button class="secondary" id="copySummary" title="Copy a short version to send to someone">Copy summary</button>'}</div></section>`;
 }
 const STOP = { user: ['Account', '<circle cx="8" cy="5" r="3"/><path d="M2.5 14c.6-3 2.8-4.5 5.5-4.5s4.9 1.5 5.5 4.5"/>'], host: ['Computer', '<rect x="1.5" y="2.5" width="13" height="8.5" rx="1.5"/><path d="M5 14h6M8 11v3"/>'], web: ['Website', '<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M1.5 6h13"/>'], src: ['Address', '<circle cx="8" cy="8" r="6.5"/><path d="M1.5 8h13M8 1.5c4 4 4 9 0 13M8 1.5c-4 4-4 9 0 13"/>'] };
 const pathStop = (kind, { name, did }) => {
@@ -278,6 +281,9 @@ function openReplay(id) {
   const i = id ? state.storylines.findIndex(s => attackSteps(s).some(f => f.id === id)) : 0;
   if (state.storylines[i]) { replayed = i; replay.open(state.storylines[i], id); }
 }
+const UNREAD_SHOWN = 5;
+const blindLine = l => `<div class="blind-line"><button class="link" data-inspect="${l.n}" aria-label="Inspect unread line ${l.n}">L${l.n}</button><span>${esc(l.raw)}</span></div>`;
+const unreadHtml = lines => lines.length ? `<h2 class="section">Lines it couldn't read</h2><div class="panel"><div class="blind-lines">${lines.slice(0, UNREAD_SHOWN).map(blindLine).join('')}</div>${lines.length > UNREAD_SHOWN ? `<button class="ghost small" data-tab="coverage">See all ${lines.length.toLocaleString('en-US')}</button>` : ''}</div>` : '';
 function renderSimpleOverview() {
   const { findings, storylines } = state;
   const proof = ids => ids.length ? `<button class="link proof" data-finding="${esc(ids[0])}">See the proof</button>` : '';
@@ -295,8 +301,11 @@ function renderSimpleOverview() {
         ${Object.entries(PHASES).map(([ph, label]) => { const items = plan.map((p, i) => ({ ...p, i })).filter(p => p.phase === ph); return items.length ? `<p class="phase">${label}</p><ul class="plan">${items.map(p => `<li><label><input type="checkbox" data-plan="${esc(s.src)}:${p.i}" ${state.plan[`${s.src}:${p.i}`] ? 'checked' : ''}> <span>${esc(p.text)}</span></label>${commandHtml(p)}</li>`).join('')}</ul>` : ''; }).join('')}
       </details><p class="muted small">This is a draft. Check with whoever runs these computers before you block or remove anything.</p></div></section></div>`;
   }).join('');
+  const flagged = findings.length ? `<h2 class="section">Everything it flagged</h2><div class="panel list">${findings.slice(0, 6).map(findingRow).join('')}${findings.length > 6 ? `<button class="ghost small" data-tab="findings">See all ${findings.length}</button>` : ''}</div>` : '';
+  const { events, unparsed } = state;
+  if (!events.length) { state.hist = null; $('view-overview').innerHTML = answerHtml() + unreadHtml(unparsed); return; }
   $('view-overview').innerHTML = `${answerHtml()}${stories}
-    <div class="grid-2"><section><h2 class="section">Everything it flagged</h2><div class="panel list">${findings.slice(0, 6).map(findingRow).join('') || '<p class="muted">Nothing.</p>'}${findings.length > 6 ? `<button class="ghost small" data-tab="findings">See all ${findings.length}</button>` : ''}</div></section>
+    <div class="grid-2">${flagged || unparsed.length ? `<section>${flagged}${unreadHtml(unparsed)}</section>` : ''}
       <section><h2 class="section">When it happened</h2><div class="panel" id="activityChart">${histogram()}</div>
         <h2 class="section">Your notes</h2><textarea id="caseNotes" class="notes" aria-label="Your notes" placeholder="What do you think happened? What do you still need to check?">${esc(state.caseNotes)}</textarea></section></div>`;
   $('caseNotes').oninput = e => { state.caseNotes = e.target.value; };
@@ -377,7 +386,7 @@ function histogram() {
     const range = activityBinRange(chart, i);
     return `<g class="bin" data-bin="${i}" role="button" tabindex="0" aria-label="${data[i].length} events · ${chartTime(range.from, chart.group)} · ${CLOCK_NAMES[chart.group]}"><rect class="hit" x="${(i * bw).toFixed(1)}" y="0" width="${bw.toFixed(1)}" height="${H}"></rect>` + cats.map(c => { const h = b[c] / peak * (H - 14); y -= h; return h ? `<rect x="${(i * bw + 1).toFixed(1)}" y="${y.toFixed(1)}" width="${(bw - 2).toFixed(1)}" height="${h.toFixed(1)}" class="c-${c}"><title>${b[c]} ${c} · ${chartTime(range.from, chart.group)}</title></rect>` : ''; }).join('') + (hot[i] ? `<circle cx="${(i * bw + bw / 2).toFixed(1)}" cy="6" r="3" class="hotdot"><title>${hot[i]} flagged events</title></circle>` : '') + '</g>';
   }).join('');
-  const startLabel = chartTime(min, chart.group), endLabel = chartTime(min + data.length * chart.step, chart.group);
+  const second = t => chartTime(Math.floor(t / 1000) * 1000, chart.group), startLabel = second(min), endLabel = second(chart.max);
   const endShort = startLabel.split(' ')[0] === endLabel.split(' ')[0] ? endLabel.split(' ')[1] : endLabel;
   const clockControl = groups.length > 1
     ? `<label class="chart-clock"><span class="sr-only">Chart clock</span><select id="chartClock">${groups.map(g => `<option value="${g.id}" ${g.id === group.id ? 'selected' : ''}>${g.label} · ${g.events.length.toLocaleString()}</option>`).join('')}</select></label>`
@@ -868,7 +877,7 @@ function renderBlindSpots() {
   $('blindStatus').textContent = matches.length
     ? `Showing ${(page.start + 1).toLocaleString()}–${page.end.toLocaleString()} of ${matches.length.toLocaleString()} matches · ${state.unparsed.length.toLocaleString()} unread total`
     : `No matches · ${state.unparsed.length.toLocaleString()} unread total`;
-  $('blindRows').innerHTML = page.rows.map(l => `<div class="blind-line"><button class="link" data-inspect="${l.n}" aria-label="Inspect unread line ${l.n}">L${l.n}</button><span>${esc(l.raw)}</span></div>`).join('') || '<p class="muted small">No unread lines match this search.</p>';
+  $('blindRows').innerHTML = page.rows.map(blindLine).join('') || '<p class="muted small">No unread lines match this search.</p>';
   $('blindRows').scrollTop = 0;
 }
 
