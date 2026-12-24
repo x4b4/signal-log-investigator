@@ -159,3 +159,29 @@ export function responsePlan(story) {
 }
 
 export const PHASES = { preserve: 'Preserve evidence', contain: 'Contain', eradicate: 'Remove what the attacker left', recover: 'Recover and follow up' };
+
+// A completion means this specific action was done, not whatever happens to
+// occupy its old list position after the response plan is rebuilt.
+const planIdentity = (story, step) => JSON.stringify([
+  story.src, step.phase, step.text, [...step.ids].sort(),
+  step.commands.map(c => [c.system, c.text])
+]);
+export function planCompletionProofs(stories, checked) {
+  if (!Object.values(checked || {}).some(Boolean)) return {};
+  return Object.fromEntries(stories.flatMap(s => responsePlan(s).flatMap((step, i) => {
+    const key = `${s.src}:${i}`;
+    return checked[key] ? [[key, planIdentity(s, step)]] : [];
+  })));
+}
+
+/** Remap checked actions onto a rebuilt plan. Older positional-only saves cannot be verified. */
+export function recheckPlanCompletions(stories, checked, proofs) {
+  const before = Object.entries(checked || {}).filter(([, v]) => v);
+  if (!before.length) return { plan: {}, cleared: 0 };
+  const known = new Set(before.flatMap(([key]) => typeof proofs?.[key] === 'string' ? [proofs[key]] : []));
+  const plan = {};
+  for (const s of stories) for (const [i, step] of responsePlan(s).entries()) {
+    if (known.delete(planIdentity(s, step))) plan[`${s.src}:${i}`] = true;
+  }
+  return { plan, cleared: before.length - Object.keys(plan).length };
+}

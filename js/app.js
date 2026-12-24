@@ -5,7 +5,7 @@ import { toMarkdown, toMessage, toJSON, download, toHTML, toCSV, findingEvidence
 import { HUNTS } from './hunts.js';
 import { labData, labRow, labVerdict } from './lab.js';
 import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, stepFinding, findingNavigation, selectEvents, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
-import { narrate, responsePlan, PHASES, attackSteps, stagesSeen } from './narrative.js';
+import { narrate, responsePlan, PHASES, attackSteps, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
 import { compileSigma, toSigma } from './sigma.js';
 import { attackPath, shortName } from './path.js';
 import { STAGES, URGENCY, GLOSSARY, QUICK_FILTERS, meaning, describeEvent, shortAnswer } from './plain.js';
@@ -165,6 +165,7 @@ function analyze({ keepView = false, stay = false, link = false } = {}) {
   const ready = prepare(logs.value); if (ready.text !== logs.value) { logs.value = ready.text; updateCount(); } if (ready.note) intakeNote(ready.note);
   const t0 = performance.now();
   const prior = keepView ? reviewProofs(state.findings, state.verdicts, true) : null;
+  const priorPlan = keepView ? planCompletionProofs(state.storylines, state.plan) : null;
   const { events, unparsed, lines } = parseLogs(logs.value, { syslogYear: state.anchorYear ?? undefined });
   if (lines.length > 100000) { alert('Signal handles up to 100,000 lines per case in the browser.'); return false; }
   state.aiDirty = false;
@@ -181,6 +182,11 @@ function analyze({ keepView = false, stay = false, link = false } = {}) {
     if (checked.cleared) state.reviewNotice = checked.cleared;
   } else state.reviewNotice = 0;
   state.storylines = buildStorylines(state.findings, events, state.cfg);
+  if (priorPlan) {
+    const checked = recheckPlanCompletions(state.storylines, state.plan, priorPlan);
+    state.plan = checked.plan;
+    if (checked.cleared) state.planNotice = checked.cleared;
+  } else state.planNotice = 0;
   state.near = nearMisses(events, { ...state.cfg, baseline: null }, enabledNow(), state.findings);
   state.ms = performance.now() - t0;
   if (!keepView) { state.caseId = null; state.triage = { seen: {}, saved: false, near: false }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); state.query = ''; state.timeRange = null; state.chartClock = null; state.evidenceFinding = null; state.eventPage = 0; state.lastFirst = false; state.blindPage = 0; state.blindQuery = ''; state.findingFilter = 'all'; state.findingSearch = ''; state.entitySearch = ''; $('query').value = ''; }
@@ -230,8 +236,10 @@ function renderAll() {
   const { events, findings, lines, unparsed } = state;
   const reviewed = findings.filter(f => state.verdicts[f.id]).length;
   $('saveCaseCopy').hidden = state.caseId === null;
-  $('reviewNotice').hidden = !state.reviewNotice;
-  $('reviewNotice').textContent = state.reviewNotice ? `${state.reviewNotice} earlier decision${state.reviewNotice === 1 ? '' : 's'} cleared because the current proof could not be verified. Your notes are kept.` : '';
+  const notices = [];
+  if (state.reviewNotice) notices.push(`${state.reviewNotice} earlier decision${state.reviewNotice === 1 ? '' : 's'} cleared because the current proof could not be verified. Your notes are kept.`);
+  if (state.planNotice) notices.push(`${state.planNotice} response-plan checkmark${state.planNotice === 1 ? '' : 's'} cleared. Review the updated plan.`);
+  $('reviewNotice').hidden = !notices.length; $('reviewNotice').textContent = notices.join(' ');
   $('caseMeta').textContent = `${lines.length.toLocaleString()} lines · analyzed in ${state.ms.toFixed(0)} ms${state.own ? ' · work-hours check off' : ''}`;
   const srcs = new Set(events.map(e => e.src).filter(Boolean)), users = new Set(events.map(e => e.user).filter(Boolean));
   const top = findings[0]?.severity ?? -1;
@@ -1202,7 +1210,7 @@ function printHTML(html) {
 const CASES_KEY = 'signal.cases.v1';
 const loadCases = () => { try { return JSON.parse(localStorage.getItem(CASES_KEY) || '[]'); } catch { return []; } };
 function saveCase(copy = false) {
-  const data = { name: $('caseName').value || 'Untitled case', raw: logs.value, baseline: $('baselineLogs').value, verdicts: state.verdicts, notes: state.notes, plan: state.plan, caseNotes: state.caseNotes, reviewProofs: reviewProofs(state.findings, state.verdicts, false, logs.value), scenario: state.scenario?.id || null, own: Boolean(state.own), lines: state.lines.length, findings: state.findings.length };
+  const data = { name: $('caseName').value || 'Untitled case', raw: logs.value, baseline: $('baselineLogs').value, verdicts: state.verdicts, notes: state.notes, plan: state.plan, planProofs: planCompletionProofs(state.storylines, state.plan), caseNotes: state.caseNotes, reviewProofs: reviewProofs(state.findings, state.verdicts, false, logs.value), scenario: state.scenario?.id || null, own: Boolean(state.own), lines: state.lines.length, findings: state.findings.length };
   const existing = loadCases();
   const { id, cases } = copy ? copySavedCase(existing, data) : upsertSavedCase(existing, state.caseId, data);
   try {
@@ -1222,7 +1230,9 @@ function openCase(c) {
   state.desk = false; state.own = c.own === true;
   logs.value = c.raw; $('baselineLogs').value = c.baseline || ''; updateBaselineCount(); updateCount(); state.scenario = SCENARIOS.find(s => s.id === c.scenario) || null; $('caseName').value = c.name || 'Untitled case';
   if (!analyze()) return;
-  state.caseId = c.id || null; state.verdicts = c.verdicts || {}; state.notes = c.notes || {}; state.plan = c.plan || {}; state.caseNotes = c.caseNotes || '';
+  state.caseId = c.id || null; state.verdicts = c.verdicts || {}; state.notes = c.notes || {}; state.caseNotes = c.caseNotes || '';
+  const plan = recheckPlanCompletions(state.storylines, c.plan, c.planProofs);
+  state.plan = plan.plan; state.planNotice = plan.cleared;
   if (c.reviewProofs && typeof c.reviewProofs === 'object') {
     const checked = recheckVerdicts(state.findings, state.verdicts, c.reviewProofs, c.reviewRaw === true);
     state.verdicts = checked.verdicts; state.reviewNotice = checked.cleared;

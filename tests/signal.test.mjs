@@ -768,7 +768,7 @@ test('lateral movement and exfiltration: hops, uploads, big web transfer, one st
   }
 });
 
-import { narrate, responsePlan } from '../js/narrative.js';
+import { narrate, responsePlan, planCompletionProofs, recheckPlanCompletions } from '../js/narrative.js';
 test('narrative and response plan: ordered, cited, honest about gaps', () => {
   const r = analyze(SCENARIOS.find(s => s.id === 'lateral').text), s = r.storylines[0];
   const n = narrate(s);
@@ -2164,4 +2164,25 @@ test('AI request gate ignores stale success and stale failure without disturbing
   assert.equal(gate.pending(), false); assert.equal(gate.current(now), false);
   assert.equal(gate.invalidate(), false);
   assert.equal(gate.finish(null), false);
+});
+
+test('response-plan checkmarks follow identical actions, not their former positions', () => {
+  const text = SCENARIOS.find(x => x.id === 'ransomware').text;
+  const p = parseLogs(text);
+  const originalFindings = runRules(p.events, DEFAULTS);
+  const original = buildStorylines(originalFindings, p.events, DEFAULTS);
+  const s = original[0], old = responsePlan(s);
+  const get = (steps, pattern) => steps.findIndex(p => pattern.test(p.text));
+  const block = get(old, /^Block /), disconnect = get(old, /^Disconnect /), reset = get(old, /^Reset the password/), remove = get(old, /^Delete the scheduled task/);
+  const checked = Object.fromEntries([block,disconnect,reset,remove].map(i => [`${s.src}:${i}`, true]));
+  const proofs = planCompletionProofs(original, checked);
+  assert.deepEqual(recheckPlanCompletions(original, checked, proofs), { plan: checked, cleared: 0 });
+  const changedFindings = runRules(p.events, DEFAULTS, { 'recovery-off': false });
+  const changed = buildStorylines(changedFindings, p.events, DEFAULTS), next = responsePlan(changed[0]);
+  assert.notEqual(get(next, /^Block /), block);
+  const result = recheckPlanCompletions(changed, checked, JSON.parse(JSON.stringify(proofs)));
+  assert.deepEqual(result, { plan: { [`${s.src}:${get(next, /^Block /)}`]: true, [`${s.src}:${get(next, /^Delete the scheduled task/)}`]: true }, cleared: 2 });
+  assert.ok(!result.plan[`${s.src}:${get(next, /^Reset the password/)}`], 'changed evidence context requires review');
+  assert.deepEqual(recheckPlanCompletions(changed, checked), { plan: {}, cleared: 4 });
+  assert.deepEqual(recheckPlanCompletions(original, {}, proofs), { plan: {}, cleared: 0 }, 'proof alone is not a checkmark');
 });
