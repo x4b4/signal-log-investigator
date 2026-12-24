@@ -1,6 +1,6 @@
 // Plain-English account of a storyline, and a response plan built from its evidence.
 // Both are drafts for the analyst: every sentence and step names the findings it rests on.
-import { TACTIC_ORDER, jobEvery, isPrivate, fmtSpan, decodePowerShell, outsideMail, dumpsDomain, newService, openedPorts, portWords } from './rules.js';
+import { TACTIC_ORDER, jobEvery, isPrivate, fmtSpan, decodePowerShell, outsideMail, dumpsDomain, newService, openedPorts, portWords, erases } from './rules.js';
 import { commandsFor } from './commands.js';
 
 const uniq = a => [...new Set(a.filter(Boolean))];
@@ -62,6 +62,7 @@ const SENTENCE = {
   'exfil-web': f => `${f.title}, mostly from ${f.summary.match(/Most bytes: ([^ (]+)/)?.[1] || 'the web server'}: data leaving through the website.`,
   'c2-port': f => `${f.key} kept connecting out on a port used by remote-control tools.`,
   'log-cleared': f => `Logs were cleared${hosts(f).length ? ` on ${list(hosts(f))}` : ''}, hiding what came before.`,
+  'traces-erased': f => { const did = f.evidence.map(erases).filter(Boolean), wiped = uniq(did.flatMap(x => x.wiped)), off = did.some(x => x.stopped); return `${f.key} ${[wiped.length && `erased the ${list(wiped)}`, off && 'stopped the log service'].filter(Boolean).join(' and ')}${hosts(f).length ? ` on ${list(clip(hosts(f)))}` : ''}, to hide what happened.`; },
   'audit-disabled': f => `${f.key} switched off the audit system, so later activity may not be recorded.`,
   'cloud-logging-off': f => `Cloud logging was switched off by ${f.key}.`,
   cryptominer: f => `A cryptocurrency miner was started by ${f.key}.`,
@@ -140,7 +141,7 @@ export function responsePlan(story) {
   for (const f of by('k8s-priv-pod')) add('eradicate', `Delete the privileged pod started by ${f.key} and treat its node as compromised.`, [f.id]);
   const touched = uniq(fs.filter(f => ['Execution', 'Privilege Escalation', 'Persistence', 'Defense Evasion', 'Impact', 'Collection'].includes(f.rule.attack.tactic) || f.rule.id === 'credential-dump').flatMap(hosts));
   if (touched.length) add('eradicate', `Image, then rebuild or clean ${list(clip(touched, 6))}: suspicious commands ran there.`, fs.filter(f => hosts(f).some(h => touched.includes(h))).map(f => f.id));
-  for (const f of [...by('log-cleared'), ...by('audit-disabled'), ...by('cloud-logging-off')]) add('recover', `Turn logging back on${hosts(f).length ? ` for ${list(hosts(f))}` : ''} and pull logs from another source (SIEM, EDR, cloud) for the gap.`, [f.id], f.rule.id === 'audit-disabled' ? ['audit', null] : null);
+  for (const f of [...by('log-cleared'), ...by('traces-erased'), ...by('audit-disabled'), ...by('cloud-logging-off')]) add('recover', `Turn logging back on${hosts(f).length ? ` for ${list(hosts(f))}` : ''} and pull logs from another source (SIEM, EDR, cloud) for the gap.`, [f.id], f.rule.id === 'audit-disabled' ? ['audit', null] : null);
   for (const f of by('defender-off')) add('recover', `Turn Microsoft Defender on again${hosts(f).length ? ` for ${list(hosts(f))}` : ''} and run a full scan.`, [f.id], ['defender', null]);
   for (const f of by('recovery-off')) add('recover', 'Restore from a backup that wasn\'t connected to this computer. Check it opens before you wipe anything.', [f.id]);
   const exfil = fs.filter(f => f.rule.attack.tactic === 'Exfiltration' || ['sensitive-data', 'archive-staging', 'mail-forward'].includes(f.rule.id));
