@@ -19,8 +19,8 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90' fill='%23c9ef89'>✳</text></svg>">
 <script>try{const t=localStorage.getItem("signal.theme")||(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");document.documentElement.dataset.theme=t}catch{}</script>
-<link rel="stylesheet" href="css/app.css?v=98">
-<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=98", "./js/cases.js": "./js/cases.js?v=98", "./js/collect.js": "./js/collect.js?v=98", "./js/commands.js": "./js/commands.js?v=98", "./js/desktop.js": "./js/desktop.js?v=98", "./js/evidence.js": "./js/evidence.js?v=98", "./js/hunts.js": "./js/hunts.js?v=98", "./js/lab.js": "./js/lab.js?v=98", "./js/narrative.js": "./js/narrative.js?v=98", "./js/navigator.js": "./js/navigator.js?v=98", "./js/parse.js": "./js/parse.js?v=98", "./js/path.js": "./js/path.js?v=98", "./js/plain.js": "./js/plain.js?v=98", "./js/practice.js": "./js/practice.js?v=98", "./js/query.js": "./js/query.js?v=98", "./js/replay.js": "./js/replay.js?v=98", "./js/report.js": "./js/report.js?v=98", "./js/route.js": "./js/route.js?v=98", "./js/rules.js": "./js/rules.js?v=98", "./js/samples.js": "./js/samples.js?v=98", "./js/sigma.js": "./js/sigma.js?v=98"}}</script>
+<link rel="stylesheet" href="css/app.css?v=99">
+<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=99", "./js/cases.js": "./js/cases.js?v=99", "./js/collect.js": "./js/collect.js?v=99", "./js/commands.js": "./js/commands.js?v=99", "./js/desktop.js": "./js/desktop.js?v=99", "./js/evidence.js": "./js/evidence.js?v=99", "./js/hunts.js": "./js/hunts.js?v=99", "./js/lab.js": "./js/lab.js?v=99", "./js/narrative.js": "./js/narrative.js?v=99", "./js/navigator.js": "./js/navigator.js?v=99", "./js/parse.js": "./js/parse.js?v=99", "./js/path.js": "./js/path.js?v=99", "./js/plain.js": "./js/plain.js?v=99", "./js/practice.js": "./js/practice.js?v=99", "./js/query.js": "./js/query.js?v=99", "./js/replay.js": "./js/replay.js?v=99", "./js/report.js": "./js/report.js?v=99", "./js/route.js": "./js/route.js?v=99", "./js/rules.js": "./js/rules.js?v=99", "./js/samples.js": "./js/samples.js?v=99", "./js/sigma.js": "./js/sigma.js?v=99"}}</script>
 </head>
 <body class="simple">
 <a class="skip" href="#main">Skip to content</a>
@@ -120,6 +120,7 @@
     </div>
     <div class="desk-bar panel" id="deskBar" hidden><span id="deskText" class="small" role="status"></span><button class="link" id="deskNew" hidden></button>
       <span class="desk-actions"><label class="check small"><input type="checkbox" id="deskWatch"> Check every 10 minutes</label><button class="secondary small" id="scanAgain">Scan again</button><button class="ghost small" id="scanStop">Stop</button></span></div>
+    <p class="note small" role="status" id="reviewNotice" hidden></p>
     <div class="metrics" id="metrics"></div>
     <div id="quiz"></div>
     <nav class="tabs" role="tablist" aria-label="Views">

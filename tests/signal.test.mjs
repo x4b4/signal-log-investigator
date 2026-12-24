@@ -1993,3 +1993,27 @@ test('every shared function a module calls is imported there', () => {
   assert.ok(shared.has('minOf') && missing('x = minOf([1]);', 'minOf') && !missing("import { minOf } from './rules.js'; x = minOf([1]);", 'minOf'));
   for (const [file, c] of Object.entries(code)) assert.deepEqual([...shared].filter(name => missing(c, name)), [], file);
 });
+
+import { reviewProofs, recheckVerdicts } from '../js/cases.js';
+test('rechecking retains reviews only when the complete proof and parsed clock match', () => {
+  const e = { n: 1, raw: 'first', time: { time: 1, clock: 'local', label: 'no zone' }, type: 'Login' };
+  const a = { id: 'a', title: 'Finding', summary: 'Exactly this', severity: 2, confidence: 'medium', evidence: [e] };
+  const b = { ...a, id: 'b' };
+  const verdicts = { a: 'confirmed', b: 'benign', gone: 'benign' };
+  const prior = reviewProofs([a,b], verdicts, true);
+  assert.deepEqual(recheckVerdicts([a,b], verdicts, prior, true), { verdicts: {a:'confirmed',b:'benign'}, cleared: 1 });
+  for (const changed of [
+    {...a, evidence: [{...e, raw:'other'}]},
+    {...a, evidence: [{...e, n:2}]},
+    {...a, evidence: [{...e, time:{...e.time, clock:'abs'}}]},
+    {...a, evidence: [e, {...e,n:2}]},
+    {...a, severity:3}, {...a, summary:'Different evidence'}
+  ]) assert.deepEqual(recheckVerdicts([changed,b], verdicts, prior, true), {verdicts:{b:'benign'},cleared:2});
+  assert.deepEqual(verdicts, { a:'confirmed', b:'benign', gone:'benign' });
+  const saved = reviewProofs([a,b], verdicts);
+  assert.deepEqual(recheckVerdicts([a,b], verdicts, JSON.parse(JSON.stringify(saved))), {verdicts:{a:'confirmed',b:'benign'},cleared:1});
+  assert.deepEqual(recheckVerdicts([{...a,evidence:[{...e,time:{...e.time,clock:'abs'}}]},b], verdicts, saved), {verdicts:{b:'benign'},cleared:2});
+  assert.equal(saved.a.includes('"first"'), false, 'saved proof does not duplicate original raw text');
+  assert.deepEqual(reviewProofs([a,b], verdicts, false, 'first'), saved);
+  assert.deepEqual(reviewProofs([a,b], verdicts, false, 'changed'), {}, 'do not stamp a review for changed intake text');
+});
