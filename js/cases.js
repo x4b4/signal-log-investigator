@@ -55,3 +55,16 @@ export function recheckVerdicts(findings, verdicts, proofs, includeRaw = false) 
   const kept = before.filter(([id]) => Object.hasOwn(current, id) && Object.hasOwn(proofs, id) && current[id] === proofs[id]);
   return { verdicts: Object.fromEntries(kept), cleared: before.length - kept.length };
 }
+
+/** Treat a case file as an earlier record, not as proof its decisions still apply. */
+export function importedCase(c) {
+  if (!c || c.tool !== 'Signal' || typeof c.log !== 'string' || !Array.isArray(c.findings)) return null;
+  const rows = c.findings.filter(f => f && typeof f.id === 'string');
+  const verdicts = Object.fromEntries(rows.filter(f => f.verdict === 'confirmed' || f.verdict === 'benign').map(f => [f.id, f.verdict]));
+  const notes = Object.fromEntries(rows.filter(f => typeof f.reasoning === 'string' && f.reasoning.trim()).map(f => [f.id, f.reasoning]));
+  // Earlier exports and redacted copies have no verifiable original proof.
+  const proofs = !c.redacted && c.reviewProofs && typeof c.reviewProofs === 'object' ? c.reviewProofs : {};
+  return { name: typeof c.case === 'string' ? c.case : '', raw: c.log, verdicts, notes,
+    caseNotes: typeof c.notes === 'string' ? c.notes : '', reviewProofs: proofs, reviewRaw: true,
+    importedNotes: rows.filter(f => Object.hasOwn(notes, f.id)).map(f => ({ id: f.id, title: typeof f.title === 'string' ? f.title : 'Earlier finding', note: notes[f.id] })) };
+}

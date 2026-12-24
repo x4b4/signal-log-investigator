@@ -2,6 +2,7 @@ import { SEVERITY } from './rules.js';
 import { narrate, responsePlan, attackSteps, stepTime, PHASES } from './narrative.js';
 import { shortAnswer, meaning } from './plain.js';
 import { clockGroup } from './query.js';
+import { reviewProofs } from './cases.js';
 
 const CLOCK_LABELS = { abs: 'UTC', 'dated-local': 'Local (no time zone)', yearless: 'Local (no year or zone)' };
 // Placeholder years and local times are sorting aids, not actual UTC times.
@@ -102,9 +103,10 @@ export function toMarkdown(c) {
   return out.join('\n');
 }
 
-export function toJSON(c) {
+export function toJSON(c, { redacted = false } = {}) {
   return JSON.stringify({
     tool: 'Signal', schema: 1, log: c.log, generated: new Date().toISOString(), case: c.name, settings: c.cfg, notes: c.caseNotes,
+    ...(redacted ? { redacted: true } : { reviewProofs: reviewProofs(c.findings, c.verdicts, true, c.log) }),
     stats: { lines: c.lines.length, events: c.events.length, unparsed: c.unparsed.length },
     findings: c.findings.map(f => {
       const { windows, untimed } = evidenceTimes(f.evidence);
