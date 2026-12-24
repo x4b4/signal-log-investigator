@@ -801,14 +801,19 @@ function renderHunt() {
 // ---------- coverage ----------
 function renderCoverage() {
   const byParser = state.events.reduce((m, e) => (m[e.parser] = (m[e.parser] || 0) + 1, m), {});
-  const clocks = state.events.reduce((m, e) => { const k = e.time ? e.time.label : 'no timestamp'; m[k] = (m[k] || 0) + 1; return m; }, {});
+  const { groups, untimed } = activityClocks(state.events);
+  const clocks = groups.map(g => ({ id: g.id, count: g.events.length }));
+  if (untimed) clocks.push({ id: 'untimed', count: untimed });
+  const pivot = (field, id, label, count) => count
+    ? `<button type="button" class="link" data-filter="${esc(field + ':' + id)}" aria-label="Show ${count} events: ${esc(label)}">${esc(label)}</button>`
+    : esc(label);
   const pct = Math.round(state.events.length / Math.max(1, state.lines.length) * 100);
   $('view-coverage').innerHTML = `
     <div class="grid-2">
       <section><h2 class="section">What Signal could read</h2><div class="panel">
         <div class="cov-meter"><i style="width:${pct}%"></i></div><p><strong>${pct}%</strong> of ${state.lines.length.toLocaleString()} non-empty lines became events.</p>
-        <table class="ents"><thead><tr><th>Parser</th><th>Lines</th></tr></thead><tbody>${PARSERS.map(p => `<tr><td>${esc(p.name)}</td><td>${byParser[p.id] || 0}</td></tr>`).join('')}</tbody></table>
-        <h3>Timestamps</h3><table class="ents"><tbody>${Object.entries(clocks).map(([k, n]) => `<tr><td>${esc(k)}</td><td>${n}</td></tr>`).join('')}</tbody></table>
+        <table class="ents"><thead><tr><th>Parser</th><th>Lines</th></tr></thead><tbody>${PARSERS.map(p => `<tr><td>${pivot('parser', p.id, p.name, byParser[p.id] || 0)}</td><td>${byParser[p.id] || 0}</td></tr>`).join('')}</tbody></table>
+        <h3>Timestamps</h3><table class="ents"><tbody>${clocks.map(({ id, count }) => `<tr><td>${pivot('clock', id, CLOCK_NAMES[id], count)}</td><td>${count}</td></tr>`).join('')}</tbody></table>
         <h3>Baseline</h3><p class="small">${state.baseline ? `${state.baseline.events} known-good events: ${state.baseline.logins.size} login pairs, ${state.baseline.cmds.size} privileged programs, ${state.baseline.egress.size} outbound destinations. Baseline rules are active.` : 'None. Add known-good logs on the start screen to enable the three baseline rules.'}</p>
         <p class="muted small">Events are only correlated when their clocks match. Yearless syslog stays on its own clock unless you anchor it in Detection settings.</p>
       </div></section>

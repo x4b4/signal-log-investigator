@@ -8,7 +8,8 @@ export const FIELDS = {
   outcome: e => e.outcome, host: e => e.host, parser: e => e.parser, line: e => e.n, status: e => e.fields?.status,
   path: e => e.fields?.path, port: e => e.fields?.dport, cmd: e => e.fields?.command, command: e => e.fields?.command,
   agent: e => e.fields?.agent, method: e => e.fields?.method, event: e => e.fields?.eventId,
-  dst: e => e.fields?.dst, action: e => e.fields?.action, service: e => e.fields?.service
+  dst: e => e.fields?.dst, action: e => e.fields?.action, service: e => e.fields?.service,
+  clock: e => clockGroup(e.time) || "untimed"
 };
 
 export function compile(q) {
