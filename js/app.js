@@ -450,8 +450,8 @@ function renderFindingResults() {
 }
 function renderFindings() {
   const nearOpen = document.querySelector('details.near')?.open;
-  const filters = [['all', 'All'], ['pending', 'Unreviewed'], ['confirmed', simple ? 'Real problem' : 'Confirmed'], ['benign', simple ? 'Harmless' : 'Benign']];
-  const controls = state.findings.length ? `<div class="chips finding-filters" role="group" aria-label="Filter findings by review status">${filters.map(([id, label]) => `<button class="chip quick" data-find-filter="${id}">${label} <b></b></button>`).join('')}</div>
+  const filters = [['all', 'All'], ['pending', 'Unreviewed'], ['priority', 'Priority review'], ['confirmed', simple ? 'Real problem' : 'Confirmed'], ['benign', simple ? 'Harmless' : 'Benign']];
+  const controls = state.findings.length ? `<div class="chips finding-filters" role="group" aria-label="Filter findings by review status">${filters.map(([id, label]) => `<button class="chip quick" data-find-filter="${id}"${id === 'priority' ? ` title="Unreviewed ${simple ? 'important and urgent' : 'high and critical'} findings"` : ''}>${label} <b></b></button>`).join('')}</div>
     <div class="query-row finding-search"><label class="sr-only" for="findingSearch">Search findings</label><input id="findingSearch" type="search" placeholder="Search titles, entities or techniques" value="${esc(state.findingSearch)}"><span id="findingSearchCount" class="muted small" role="status"></span></div>` : '';
   $('view-findings').innerHTML = controls + '<div id="findingResults"></div>';
   $('view-findings').querySelectorAll('[data-find-filter]').forEach(b => { b.onclick = () => {
@@ -551,7 +551,7 @@ function renderTriage() {
   const near = state.near ?? [];
   const steps = [
     { done: T.seen.coverage, label: 'Check what Signal could not read', hint: state.unparsed.length ? `${state.unparsed.length} unparsed line(s) in Coverage` : 'Coverage: every line parsed', go: 'coverage' },
-    { done: urgent.length === decided.length, label: 'Decide every critical and high finding', hint: urgent.length ? `${decided.length} of ${urgent.length} decided · open one and press c or b` : 'none in this case', go: urgent.find(f => !state.verdicts[f.id])?.id, finding: true },
+    { done: urgent.length === decided.length, label: 'Decide every critical and high finding', hint: urgent.length ? `${decided.length} of ${urgent.length} decided · open one and press c or b` : 'none in this case', go: 'priority', priority: true },
     { done: !near.length || T.near, label: 'Look at the near misses', hint: near.length ? `${near.length} just below your thresholds` : 'none', go: 'findings' },
     { done: T.seen.events || T.seen.entities, label: 'Pivot through the raw events', hint: 'check what happened around each finding', go: 'events' },
     { done: state.caseNotes.trim().length >= 20, label: 'Write down what happened', hint: 'case notes, below: your theory in your words' },
@@ -559,7 +559,7 @@ function renderTriage() {
   ];
   const n = steps.filter(x => x.done).length;
   $('triageScore').textContent = `${n}/${steps.length}`;
-  el.innerHTML = `<ol class="triage">${steps.map(x => `<li class="${x.done ? 'done' : ''}"><span class="tick" aria-hidden="true">${x.done ? '✓' : ''}</span><div>${x.go && !x.done ? `<button class="link" ${x.finding ? `data-finding="${esc(x.go)}"` : `data-tab="${x.go}"`}>${esc(x.label)}</button>` : esc(x.label)}<small>${esc(x.hint)}</small></div><span class="sr-only">${x.done ? 'done' : 'to do'}</span></li>`).join('')}</ol>`;
+  el.innerHTML = `<ol class="triage">${steps.map(x => `<li class="${x.done ? 'done' : ''}"><span class="tick" aria-hidden="true">${x.done ? '✓' : ''}</span><div>${x.go && !x.done ? `<button class="link" ${x.priority ? 'data-priority-review' : `data-tab="${x.go}"`}>${esc(x.label)}</button>` : esc(x.label)}<small>${esc(x.hint)}</small></div><span class="sr-only">${x.done ? 'done' : 'to do'}</span></li>`).join('')}</ol>`;
 }
 
 function setVerdict(val) {
@@ -985,6 +985,14 @@ document.addEventListener('click', e => {
     if (!range) return;
     state.timeRange = range; clearTimeout(qTimer); state.query = ''; state.evidenceFinding = null; state.eventPage = 0; $('query').value = '';
     selectTab('events'); renderEvents(); resetTableScroll(); $('tab-events').focus({ preventScroll: true }); return;
+  }
+  if (e.target.closest('[data-priority-review]')) {
+    state.findingFilter = 'priority'; state.findingSearch = '';
+    selectTab('findings'); renderFindings();
+    $('tab-findings').focus({ preventScroll: true });
+    const first = filterFindings(state.findings, state.verdicts, 'priority')[0];
+    if (first) openFinding(first.id);
+    return;
   }
   const t = e.target.closest('[data-to-sigma],[data-finding],[data-entity],[data-line],[data-raw],[data-verdict],[data-filter],[data-filter-q],[data-entity-type-filter],[data-inspect],[data-relax],[data-tab]'); if (!t) return;
   if (t.dataset.toSigma) { showSigma(state.custom.find(d => d.id === t.dataset.toSigma)); return; }

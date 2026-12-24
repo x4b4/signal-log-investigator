@@ -1194,6 +1194,26 @@ test('names an attacker chose never reach a command', () => {
   assert.deepEqual(commandsFor('disable', 'root', linux), [], 'never offers to lock root');
 });
 
+test('priority review lists and navigates only undecided high and critical findings', () => {
+  const findings = [
+    { id: 'a', severity: 4, title: 'Alice' },
+    { id: 'b', severity: 3, title: 'Bob' },
+    { id: 'c', severity: 2, title: 'Alice' },
+    { id: 'd', severity: 4, title: 'Alice' },
+    { id: 'e', severity: 3, title: 'Alice' },
+    { id: 'f', severity: 0, title: 'Alice' }
+  ];
+  const verdicts = { d: 'confirmed', e: 'benign' };
+  assert.deepEqual(filterFindings(findings, verdicts, 'priority').map(f => f.id), ['a', 'b']);
+  assert.deepEqual(filterFindings(findings, verdicts, 'priority', 'Alice').map(f => f.id), ['a']);
+  assert.equal(stepFinding(findings, verdicts, 'priority', 'a', 1).id, 'b');
+  verdicts.a = 'benign';
+  assert.deepEqual(findingNavigation(findings, verdicts, 'priority', 'a'), { count: 1, position: 0, previous: 'b', next: 'b' });
+  verdicts.b = 'confirmed';
+  assert.equal(stepFinding(findings, verdicts, 'priority', 'b', 1), null);
+  assert.equal(filterFindings(findings, verdicts, 'pending').length, 2);
+});
+
 test('finding verdict filters preserve findings and navigate only visible results', () => {
   const findings = ['a','b','c','d'].map(id => ({ id })), verdicts = { b: 'benign', c: 'confirmed' };
   assert.deepEqual(filterFindings(findings, verdicts, 'all'), findings);

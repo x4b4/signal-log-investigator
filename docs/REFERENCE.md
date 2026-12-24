@@ -93,7 +93,7 @@ Every threshold is adjustable, rules can be switched off, and yearless syslog ca
 
 ### Workspace
 
-Overview (storylines, activity histogram, top findings, case notes). Switch the activity chart between UTC, local dated and yearless timestamps when present; select a bar to see exactly its events. Select the count without a known timestamp to review those recognized events separately; unread lines remain under Coverage. Select a parser or timestamp group there to see its exact events. The other views: Findings by severity and review status, with literal search by title, entity or technique, Events table with a query language, Sources, accounts and hosts ranked by risk, with linked entities and exact event filters (timelines keep UTC, unzoned, yearless and untimed logs separate), Coverage.
+Overview (storylines, activity histogram, top findings, case notes). Switch the activity chart between UTC, local dated and yearless timestamps when present; select a bar to see exactly its events. Select the count without a known timestamp to review those recognized events separately; unread lines remain under Coverage. Select a parser or timestamp group there to see its exact events. The other views: Findings by severity and review status, with literal search by title, entity or technique; Events table with a query language; Sources, accounts and hosts ranked by risk, with linked entities and exact event filters (timelines keep UTC, unzoned, yearless and untimed logs separate); Coverage. **Priority review** lists only unreviewed high and critical findings (Important and Urgent in Simple view).
 
 ### Pivots
 
@@ -125,7 +125,7 @@ Click any bar in the activity histogram to filter the event table to that time s
 
 ### Triage checklist
 
-Six steps on the Overview that check themselves off as you work: read the blind spots, decide every critical and high finding, look at near misses, pivot through raw events, write down what happened, save or export. Each open step links to where you do it.
+Six steps on the Overview that check themselves off as you work: read the blind spots, decide every critical and high finding, look at near misses, pivot through raw events, write down what happened, save or export. Each open step links to where you do it. The critical/high step opens Priority review and the first unreviewed finding; Next or j stays in that queue.
 
 ### Query language
 
