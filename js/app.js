@@ -15,7 +15,7 @@ import { startRoutes, addressFor } from './route.js';
 import { startPractice, LEVELS, isRight } from './practice.js';
 import { startReplay } from './replay.js';
 import { toNavigator, NAVIGATOR_URL } from './navigator.js';
-import { makeRedactor, redactDeep, extractIndicators, checkCitations, copyRawLine } from './evidence.js';
+import { makeRedactor, redactDeep, extractIndicators, checkCitations, copyRawLine, createEvidenceRequestGate } from './evidence.js';
 import { upsertSavedCase, copySavedCase, reviewProofs, recheckVerdicts, importedCase } from './cases.js';
 
 const $ = id => document.getElementById(id);
@@ -27,6 +27,8 @@ const state = {
   events: [], unparsed: [], lines: [], findings: [], storylines: [],
   verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, evidenceFinding: null, eventPage: 0, lastFirst: false, blindPage: 0, blindQuery: '', findingFilter: 'all', findingSearch: '', entitySearch: '', custom: [], caseId: null
 };
+
+const aiGate = createEvidenceRequestGate();
 
 // ---------- simple / expert view ----------
 const VIEW_KEY = 'signal.view.v1', EXPERT_TABS = ['entities', 'hunt', 'coverage', 'rules'];
@@ -74,15 +76,15 @@ document.addEventListener('change', e => { const id = e.target.dataset?.rule; if
 const anchorChanged = () => { state.anchorYear = $('anchor').checked ? (parseInt($('anchorYear').value, 10) || 2026) : null; saveSettings(); rerunIfOpen(); };
 $('anchor').onchange = anchorChanged; $('anchorYear').onchange = anchorChanged;
 $('resetSettings').onclick = () => { state.cfg = { ...DEFAULTS }; state.anchorYear = null; saveSettings(); renderSettings(); rerunIfOpen(); };
-function rerunIfOpen() { if (!$('workspace').hidden) analyze({ keepView: true }); }
+function rerunIfOpen() { if (!$('workspace').hidden) analyze({ keepView: true }); else invalidateAi('Checks changed. Investigate again first.', true); }
 
 // ---------- intake ----------
 const logs = $('logs');
 const updateCount = () => { const n = logs.value ? logs.value.split(/\r?\n/).filter(l => l.trim()).length : 0; $('count').textContent = `${n.toLocaleString()} line${n === 1 ? '' : 's'}`; };
-logs.addEventListener('input', () => { state.scenario = null; state.own = state.desk = false; updateCount(); });
+logs.addEventListener('input', () => { state.scenario = null; state.own = state.desk = false; invalidateAi('Logs changed. Investigate again first.', true); updateCount(); });
 const updateBaselineCount = () => { const n = $('baselineLogs').value.split(/\r?\n/).filter(l => l.trim()).length; $('baselineCount').textContent = n ? `· ${n.toLocaleString()} lines` : ''; };
-$('baselineLogs').addEventListener('input', updateBaselineCount);
-$('clear').onclick = () => { logs.value = ''; $('baselineLogs').value = ''; updateBaselineCount(); state.scenario = null; state.own = state.desk = false; intakeNote(''); updateCount(); logs.focus(); };
+$('baselineLogs').addEventListener('input', () => { invalidateAi('Logs changed. Investigate again first.', true); updateBaselineCount(); });
+$('clear').onclick = () => { logs.value = ''; $('baselineLogs').value = ''; invalidateAi('Logs changed. Investigate again first.', true); updateBaselineCount(); state.scenario = null; state.own = state.desk = false; intakeNote(''); updateCount(); logs.focus(); };
 $('example').onclick = () => openExample('breach');
 $('glossaryList').innerHTML = GLOSSARY.map(([t, d]) => `<dt>${esc(t)}</dt><dd>${esc(d)}</dd>`).join('');
 $('glossaryBtn').onclick = () => $('glossary').showModal();
@@ -118,7 +120,7 @@ async function addFiles(files) {
     if (/\.json$/i.test(f.name)) { try { const c = importedCase(JSON.parse(text)); if (c) { openCase(c); return false; } } catch {} }
     parts.push(text.trimEnd());
   }
-  if (parts.length) { logs.value = [logs.value.trimEnd(), ...parts].filter(Boolean).join('\n'); state.scenario = null; state.own = state.desk = false; updateCount(); }
+  if (parts.length) { logs.value = [logs.value.trimEnd(), ...parts].filter(Boolean).join('\n'); state.scenario = null; state.own = state.desk = false; invalidateAi('Logs changed. Investigate again first.', true); updateCount(); }
   return parts.length > 0;
 }
 $('file').onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };
@@ -165,6 +167,8 @@ function analyze({ keepView = false, stay = false, link = false } = {}) {
   const prior = keepView ? reviewProofs(state.findings, state.verdicts, true) : null;
   const { events, unparsed, lines } = parseLogs(logs.value, { syslogYear: state.anchorYear ?? undefined });
   if (lines.length > 100000) { alert('Signal handles up to 100,000 lines per case in the browser.'); return false; }
+  state.aiDirty = false;
+  invalidateAi(keepView ? 'Logs or checks changed. Ask again for a current opinion.' : '');
   Object.assign(state, { events, unparsed, lines });
   $('lineJump').reset(); clearLineJumpStatus();
   const baseRaw = prepare($('baselineLogs').value).text.trim();
@@ -351,8 +355,8 @@ function renderOverview() {
             <label class="check"><input type="radio" name="aiScope" value="flagged" checked> Flagged evidence only (${new Set(state.findings.flatMap(f => f.evidence.map(e => e.n))).size} lines)</label>
             <label class="check"><input type="radio" name="aiScope" value="all"> All lines (${state.lines.length})</label>
           </div>
-          <button class="secondary" id="aiBtn">Ask for a second opinion</button>
-          <div id="aiOut" aria-live="polite">${state.ai ? aiHtml(state.ai) : ''}</div>
+          <button class="secondary" id="aiBtn" ${aiGate.pending() || state.aiDirty ? 'disabled' : ''}>Ask for a second opinion</button>
+          <div id="aiOut" aria-live="polite">${aiPanelHtml()}</div>
         </div>
       </section>
     </div>`;
@@ -419,30 +423,54 @@ const AI_URL = 'http://127.0.0.1:8766/analyze';
 const STATUS = { supported: ['✓', 'Citations check out'], partial: ['◐', 'Names something not in the cited lines'], 'unknown-lines': ['✕', 'Cites lines that were never sent'], uncited: ['○', 'No citation'], heading: ['', ''] };
 function aiHtml(ai) {
   const counts = ai.checks.reduce((m, c) => (m[c.status] = (m[c.status] || 0) + 1, m), {});
-  const linkify = t => esc(t).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/\bL(\d+)\b/g, (m, n) => `<button class="link ln" data-line="${n}">L${n}</button>`);
+  const linkify = c => esc(c.para).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/\bL(\d+)\b/g, (m, n) => c.refs.includes(Number(n)) && !c.unknown.includes(Number(n)) ? `<button class="link ln" data-line="${n}">L${n}</button>` : m);
   return `<p class="small ai-sum">${['supported', 'partial', 'unknown-lines', 'uncited'].filter(k => counts[k]).map(k => `<span class="ai-${k}">${STATUS[k][0]} ${counts[k]} ${k.replace('-', ' ')}</span>`).join(' · ')} <span class="muted">· ${ai.redacted ? 'sent redacted' : 'sent unredacted'}, ${ai.sent} lines · ${new Date(ai.at).toLocaleTimeString()}</span></p>
-    ${ai.checks.map(c => `<div class="ai-para ai-${c.status}">${c.status !== 'heading' ? `<span class="ai-badge" title="${STATUS[c.status][1]}${c.missing.length ? ': ' + esc(c.missing.join(', ')) : ''}${c.unknown.length ? ': L' + c.unknown.join(', L') : ''}">${STATUS[c.status][0]}</span>` : ''}<p>${linkify(c.para)}</p></div>`).join('')}
+    ${ai.checks.map(c => `<div class="ai-para ai-${c.status}">${c.status !== 'heading' ? `<span class="ai-badge" title="${STATUS[c.status][1]}${c.missing.length ? ': ' + esc(c.missing.join(', ')) : ''}${c.unknown.length ? ': L' + c.unknown.join(', L') : ''}">${STATUS[c.status][0]}</span>` : ''}<p>${linkify(c)}</p></div>`).join('')}
     <p class="muted small">✓ means every cited line exists and contains the identifiers the paragraph names. It does not mean the reasoning is right.</p>`;
 }
+function aiPanelHtml() {
+  if (aiGate.pending()) return '<p class="muted">Waiting for the local helper…</p>';
+  if (state.ai) return aiHtml(state.ai);
+  if (state.aiError) return `<p class="note">Helper unavailable: ${esc(state.aiError)}. Install it with <code>pip install anthropic</code>, sign in with <code>ant auth login</code> (or set <code>ANTHROPIC_API_KEY</code>), then run <code>python3 tools/ai_helper.py</code>. See the README.</p>`;
+  return state.aiNotice ? `<p class="muted">${esc(state.aiNotice)}</p>` : '';
+}
+function syncAiPanel() {
+  if ($('aiBtn')) $('aiBtn').disabled = aiGate.pending() || Boolean(state.aiDirty);
+  if ($('aiOut')) $('aiOut').innerHTML = aiPanelHtml();
+}
+function invalidateAi(reason, dirty = false) {
+  const pending = aiGate.invalidate();
+  if (dirty) state.aiDirty = true;
+  const had = pending || Boolean(state.ai) || Boolean(state.aiNotice) || dirty;
+  state.ai = null; state.aiError = '';
+  state.aiNotice = had ? reason : '';
+  syncAiPanel();
+}
 async function askAI() {
-  const btn = $('aiBtn'); const redact = $('aiRedact').checked; const scope = document.querySelector('[name=aiScope]:checked').value;
+  if (aiGate.pending() || state.aiDirty) return;
+  const redact = $('aiRedact').checked; const scope = document.querySelector('[name=aiScope]:checked').value;
   const flagged = new Set(state.findings.flatMap(f => f.evidence.map(e => e.n)));
   const chosen = state.lines.filter(l => scope === 'all' || flagged.has(l.n)).slice(0, 2000);
-  if (!chosen.length) { $('aiOut').innerHTML = '<p class="muted">No flagged lines to send. Choose "All lines" instead.</p>'; return; }
+  state.ai = null; state.aiError = ''; state.aiNotice = '';
+  if (!chosen.length) { state.aiNotice = 'No flagged lines to send. Choose "All lines" instead.'; syncAiPanel(); return; }
   const fn = redact ? redactor() : x => x;
   const context = state.findings.map(f => `- [${SEVERITY[f.severity]}] ${f.title}: ${f.summary} (${f.rule.attack.id}; lines ${f.evidence.slice(0, 30).map(e => 'L' + e.n).join(', ')})${state.verdicts[f.id] ? ' analyst verdict: ' + state.verdicts[f.id] : ''}`).join('\n');
-  btn.disabled = true; $('aiOut').innerHTML = '<p class="muted">Waiting for the local helper…</p>';
+  const ticket = aiGate.begin();
+  syncAiPanel();
   try {
     const sent = chosen.map(l => ({ line: l.n, text: fn(l.raw) }));
-    const res = await fetch(AI_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lines: sent, context: fn(context) }) });
-    const data = await res.json(); if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    const payload = JSON.stringify({ lines: sent, context: fn(context) });
     const ids = redact ? [...fn.map.values()] : [...new Set(state.events.flatMap(e => [e.src, e.user]).filter(x => x && x.length > 2))];
+    const res = await fetch(AI_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload });
+    const data = await res.json(); if (!aiGate.current(ticket)) return;
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
     const checks = checkCitations(data.summary, sent.map(l => ({ n: l.line, text: l.text })), ids, redact ? /\b(?:ip|user|host)-\d+\b/g : null).map(c => ({ ...c, para: redact ? fn.reverse(c.para) : c.para }));
     state.ai = { checks, redacted: redact, sent: sent.length, at: Date.now(), model: data.model, text: redact ? fn.reverse(data.summary) : data.summary };
-    $('aiOut').innerHTML = aiHtml(state.ai);
   } catch (e) {
-    $('aiOut').innerHTML = `<p class="note">Helper unavailable: ${esc(e.message)}. Install it with <code>pip install anthropic</code>, sign in with <code>ant auth login</code> (or set <code>ANTHROPIC_API_KEY</code>), then run <code>python3 tools/ai_helper.py</code>. See the README.</p>`;
-  } finally { btn.disabled = false; }
+    if (aiGate.current(ticket)) state.aiError = e.message;
+  } finally {
+    if (aiGate.finish(ticket)) syncAiPanel();
+  }
 }
 
 // ---------- findings ----------
@@ -576,6 +604,7 @@ function renderTriage() {
 
 function setVerdict(val) {
   if (!state.openFinding) return;
+  if ((state.verdicts[state.openFinding] || '') !== val) invalidateAi('Decisions changed. Ask again for a current opinion.');
   if (val) state.verdicts[state.openFinding] = val; else delete state.verdicts[state.openFinding];
   const id = state.openFinding; renderAll(); openFinding(id);
 }
