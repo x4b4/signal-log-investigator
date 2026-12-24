@@ -123,6 +123,11 @@ const UNREAD_FOLDER = /^(rss (feeds|subscriptions)|conversation history|sync iss
 const TELLTALE = /invoice|payment|payroll|\bwire\b|\bbank|remittance|passw|phish|hack|suspicious|security|fraud|scam|\bmfa\b/i;
 const hidesMail = e => e.type === 'Inbox rule set' && e.outcome !== 'failure' && Boolean(UNREAD_FOLDER.test(e.fields.moveTo || '') || ((e.fields.deletes || TIDY_FOLDER.test(e.fields.moveTo || '')) && TELLTALE.test(e.fields.words || '')));
 
+// What an app may do once someone gives it access. Names, sign-in and calendars are left alone: most apps ask for those.
+const APP_POWERS = [[/^Mail\.Send/i, 'send email'], [/^(Mail\.Read|IMAP\.|POP\.|EWS\.|full_access_as_user)/i, 'read email'], [/^MailboxSettings\.ReadWrite/i, 'change mailbox rules'],
+  [/^(Files|Sites)\.(Read|ReadWrite|Manage|FullControl)(\.All)?$/i, 'open files'], [/^(Directory|User|Group|Application|RoleManagement)\.ReadWrite\S*\.(All|Directory)$/i, 'change company accounts']];
+export const appPowers = e => e.type === 'App given access' ? APP_POWERS.filter(([re]) => e.fields.scopes.some(s => re.test(s))).map(([, words]) => words) : [];
+
 // Cloud files and ports opened to everyone. Ports 80 and 443 are how websites work, so they're left alone.
 const REMOTE_PORTS = [21, 22, 23, 445, 1433, 2375, 3306, 3389, 5432, 5900, 5985, 6379, 9200, 11211, 27017];
 const portRange = p => p.split('-').map(Number);
@@ -270,7 +275,7 @@ export const RULES = [
   {
     id: 'mfa-prompts', name: 'Sign-in prompt bombing', severity: 3, entity: 'user',
     attack: { id: 'T1621', name: 'Multi-Factor Authentication Request Generation', tactic: 'Credential Access' },
-    logic: c => `one account refuses ≥ ${c.failThreshold} sign-in prompts within ${c.windowMin * 2} min (Okta Verify)`,
+    logic: c => `one account refuses ≥ ${c.failThreshold} sign-in prompts within ${c.windowMin * 2} min (Okta Verify or Microsoft Authenticator)`,
     benign: ['A device or app that keeps trying to sign in by itself', 'The owner tapped the wrong button a few times'],
     next: ['Reset the password: prompts are usually sent only after the right one was typed', 'Ask the owner, by phone, whether they were signing in'],
     run(evs, c) {
@@ -859,6 +864,17 @@ export const RULES = [
         return [{ key: u, title: `${names.length} service account tickets collected by ${u}`, evidence: cl, srcs: uniq(cl.map(e => e.src)),
           summary: `Tickets for ${names.slice(0, 5).join(', ')}${names.length > 5 ? ` and ${names.length - 5} more` : ''} in ${fmtSpan(span(cl))}.`, confidence: names.length >= 5 ? 'high' : 'medium' }];
       });
+    }
+  },
+  {
+    id: 'app-consent', name: 'App given access to email or files', severity: 3, entity: 'user',
+    attack: { id: 'T1528', name: 'Steal Application Access Token', tactic: 'Credential Access' },
+    logic: () => 'someone lets an app read or send email, open files, or change accounts (Microsoft Entra). Apps that only ask for a name, sign-in or calendar are left alone',
+    benign: ['A work app the person meant to connect', 'IT connected it for everyone'],
+    next: ['Ask the person, by phone, whether they know this app', 'Look the app up in Microsoft Entra, under Enterprise applications: who made it, and who else uses it?'],
+    run(evs) {
+      return Object.entries(group(evs.filter(e => appPowers(e).length), e => e.user || 'unknown')).map(([user, items]) => { const apps = uniq(items.map(e => e.fields.app)); return { key: user, title: `${apps.length === 1 ? `App "${apps[0]}"` : `${items.length} apps`} given access by ${user}`, evidence: items, srcs: uniq(items.map(e => e.src)),
+        summary: `It can ${uniq(items.flatMap(appPowers)).join(', ')}${items.some(e => e.fields.everyone) ? ', for everyone in the company' : ''}. Permissions: ${uniq(items.flatMap(e => e.fields.scopes)).join(', ')}.`, confidence: 'medium', severityBoost: items.some(e => e.fields.everyone) ? 1 : 0 }; });
     }
   },
   {

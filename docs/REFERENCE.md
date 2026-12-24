@@ -16,6 +16,7 @@ Everything Signal reads, detects and exports. New here? Start with the [README](
 - **Kubernetes API audit** (`audit.k8s.io`): exec and attach with the command decoded, privileged pods, role bindings, secret reads and denials.
 - **Okta System Log:** sign-ins, prompts sent, refused and approved, new devices, accounts and admin roles.
 - **Microsoft 365 audit:** sign-ins, new security info, inbox rules, mail forwarding and file access.
+- **Microsoft Entra:** sign-ins and audit events as JSON from the admin center, Microsoft Graph or Azure Monitor: refused prompts, blocked sign-ins, apps given access, new security info, users and roles. Sign-ins by apps themselves aren't read. Tested with made-up events, not real files yet.
 
 ### Files
 
@@ -48,6 +49,7 @@ Every ATT&CK tactic in the matrix has at least one rule.
 - **AWS:** permission probing (T1580), logging disabled (T1562.008), root console login (T1078.004), S3 buckets and snapshots opened to everyone (T1537), and security groups opened to any address (T1562.007). Downloads only show if S3 data events are on. A bucket policy with a condition isn't judged, and neither is an account-wide setting.
 - **Kubernetes:** commands run in pods (T1609), and privileged pods that can reach the host (T1611).
 - **Okta:** sign-in prompt bombing (T1621), and a sign-in approved after refusals.
+- **Microsoft Entra:** an app given access to email, files or accounts (T1528), and the prompt checks listed under Okta.
 - **Microsoft 365:** email sent on to an outside address (T1114.003), and inbox rules that hide email (T1564.008).
 
 ### Correlation
@@ -98,7 +100,7 @@ Every finding answers the questions an analyst would ask next, straight from the
 
 ### What happened, and what to do
 
-Each storyline gets a plain-English account of the attack, oldest step first, with every sentence linked to the finding behind it and a line naming the stages that were *not* seen. Below it, a draft response plan in four phases (preserve evidence, contain, remove what the attacker left, recover) built from the evidence: which addresses to block or isolate, which accounts to reset, which hosts to rebuild, where logging needs restoring. Steps for Linux, Windows, AWS and Kubernetes have a **Show command** you can copy. Signal never runs anything, and shows no command when a name in the log looks unusual. Checkboxes are saved with the case and exported to the Markdown report.
+Each storyline gets a plain-English account of the attack, oldest step first, with every sentence linked to the finding behind it and a line naming the stages that were *not* seen. Below it, a draft response plan in four phases (preserve evidence, contain, remove what the attacker left, recover) built from the evidence: which addresses to block or isolate, which accounts to reset, which hosts to rebuild, where logging needs restoring. Steps for Linux, Windows, AWS, Microsoft and Kubernetes have a **Show command** you can copy. Signal never runs anything, and shows no command when a name in the log looks unusual. Checkboxes are saved with the case and exported to the Markdown report.
 
 ### The path
 

@@ -56,6 +56,7 @@ const COMMANDS = {
     'Google Cloud': name => BUCKET.test(name) ? `gcloud storage buckets update gs://${name} --public-access-prevention` : null },
   firewall: { AWS: group => /^sg-[0-9a-f]+$/.test(group) ? `aws ec2 describe-security-group-rules --filters Name=group-id,Values=${group}` : null, 'Google Cloud': name => K8S_NAME.test(name) ? `gcloud compute firewall-rules describe ${name}` : null },
   mailrules: { 'Microsoft 365': user => `Get-InboxRule -Mailbox ${user} | Format-List Name,Enabled,ForwardTo,RedirectTo,MoveToFolder,DeleteMessage\nSet-Mailbox ${user} -ForwardingAddress $null -ForwardingSmtpAddress $null` },
+  apps: { 'Microsoft 365': user => `Get-MgUserOauth2PermissionGrant -UserId ${user} | Format-List Id,ClientId,Scope` },
   cron: { Linux: user => `sudo crontab -l -u ${user}` },
   keys: { Linux: user => `sudo cat ~${user}/.ssh/authorized_keys` },
   audit: { Linux: () => 'sudo auditctl -e 1' },
@@ -63,7 +64,7 @@ const COMMANDS = {
   service: { Windows: name => `Stop-Service -Name ${name}\nsc.exe delete ${name}` },
   defender: { Windows: () => 'Set-MpPreference -DisableRealtimeMonitoring $false\nStart-MpScan -ScanType FullScan' }
 };
-const LABEL = { Linux: { block: 'Linux with ufw' }, Windows: { block: 'Windows PowerShell', task: 'Windows PowerShell', service: 'Windows PowerShell', defender: 'Windows PowerShell' }, 'Microsoft 365': { reset: 'Microsoft Graph PowerShell', mailrules: 'Exchange Online PowerShell' } };
+const LABEL = { Linux: { block: 'Linux with ufw' }, Windows: { block: 'Windows PowerShell', task: 'Windows PowerShell', service: 'Windows PowerShell', defender: 'Windows PowerShell' }, 'Microsoft 365': { reset: 'Microsoft Graph PowerShell', apps: 'Microsoft Graph PowerShell', mailrules: 'Exchange Online PowerShell' } };
 
 /** [{ system, text }] for one step. `target` is the address or account it acts on. */
 export function commandsFor(action, target, events) {

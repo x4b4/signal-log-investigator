@@ -1,7 +1,7 @@
 // Plain-English layer: a short answer for the whole case, what each finding means,
 // what a single log line says, and a glossary. Pure functions, no DOM.
 import { attackSteps, responsePlan } from './narrative.js';
-import { isPrivate, openedPorts, portWords } from './rules.js';
+import { appPowers, isPrivate, openedPorts, portWords } from './rules.js';
 
 /** Everyday names for the ATT&CK tactics, used by the Simple view. */
 export const STAGES = {
@@ -61,6 +61,7 @@ export const MEANING = {
   kerberoast: ['One account asked for sign-in tickets to several service accounts, the accounts programs use to sign in.', 'Attackers take the tickets away and guess the passwords from them, where nobody sees the failures.'],
   'storage-public': ['Files kept in the cloud were opened to everyone on the internet.', 'Anyone who finds the address can download them, with no password. It\'s often a mistake.'],
   'cloud-firewall': ['A cloud firewall was set to let any address in.', 'Programs scan the whole internet for open ports, so strangers usually find one within hours.'],
+  'app-consent': ['Someone let an app into this account\'s email or files.', 'Attackers use fake apps because they don\'t need the password. The app stays connected after the password is changed.'],
   'mail-forward': ['Email from this account is being sent on to an address outside the company.', 'Attackers do this to keep reading someone\'s email, even after the password is changed.'],
   'mail-hide': ['A rule is hiding some of this person\'s email from them.', 'Attackers do this so the owner misses replies and warnings while they pretend to be them.'],
   'log-cleared': ['A log was wiped.', 'There\'s rarely a good reason to do this, and it hides what happened before it.']
@@ -122,6 +123,8 @@ export function describeEvent(e) {
     case 'Mail forwarding set': return `${who} ${e.outcome === 'failure' ? 'tried to set' : 'set'} a mailbox${from} to send its email on to ${f.forwardTo.join(', ')}.`;
     case 'Authentication': if (f.service === 'microsoft365') return `${who} signed in${from} and was asked for a second check.`; break;
     case 'Microsoft 365 activity': return f.action === 'MailItemsAccessed' ? `${who} opened email${from}.` : `${who} did "${f.action}" in ${f.workload}${from}.`;
+    case 'Sign-in blocked by policy': return `${who} was stopped from signing in${from} by a company rule.`;
+    case 'App given access': { const can = appPowers(e); return `${who} gave the app "${f.app || 'unknown'}" access${f.everyone ? ' for the whole company' : ''}${from}${can.length ? `, so it can ${can.join(', ').replace(/, (?=[^,]*$)/, ' and ')}` : ''}.`; }
     case 'Container exec': return `${who} ran a command inside a container${from}: ${f.command || 'not recorded'}`;
     case 'Privileged pod created': return `${who} started a container that can control its host machine${from}.`;
     case 'Role binding created': return `${who} gave an account more cluster permissions${from}.`;
@@ -132,7 +135,7 @@ export function describeEvent(e) {
 }
 
 // Findings that mean someone was already inside, not only trying.
-const INSIDE = new Set(['success-after-fail', 'mfa-worn-down', 'web-shell', 'c2-port', 'mfa-registered', 'risky-sudo', 'account-change', 'cron-job', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared', 'traces-erased', 'recovery-off', 'defender-off', 'hidden-powershell', 'win-service', 'credential-dump', 'kerberoast', 'mail-forward', 'mail-hide']);
+const INSIDE = new Set(['success-after-fail', 'mfa-worn-down', 'web-shell', 'c2-port', 'mfa-registered', 'risky-sudo', 'account-change', 'cron-job', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared', 'traces-erased', 'recovery-off', 'defender-off', 'hidden-powershell', 'win-service', 'credential-dump', 'kerberoast', 'app-consent', 'mail-forward', 'mail-hide']);
 // Opening something to everyone is usually a mistake, unless other steps around it look like an attack.
 const OPENED = new Set(['storage-public', 'cloud-firewall']);
 const attacked = story => attackSteps(story).some(f => !OPENED.has(f.rule.id) && f.rule.id !== 'sensitive-data');

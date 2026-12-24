@@ -27,12 +27,12 @@ function eventLine(xml) {
 
 /**
  * A whole-file JSON export, one record per line, or null when it isn't one. AWS saves CloudTrail as
- * {"Records":[...]}; other tools save a plain list. Read as it is, the file would count as one event.
+ * {"Records":[...]}, Microsoft Graph as {"value":[...]}; other tools save a plain list. Read as it is, the file would count as one event.
  */
 function jsonRecords(text) {
-  if (!/^\s*(?:\{\s*"Records"\s*:\s*\[|\[\s*\{)/.test(text)) return null;
+  if (!/^\s*(?:\{\s*(?:"@odata\.\w+"\s*:\s*(?:"[^"]*"|\d+)\s*,\s*)*"(?:Records|value)"\s*:\s*\[|\[\s*\{)/.test(text)) return null;
   let data; try { data = JSON.parse(text); } catch { return null; }
-  const list = Array.isArray(data) ? data : data.Records;
+  const list = Array.isArray(data) ? data : data.Records ?? data.value;
   if (!Array.isArray(list) || !list.length || !list.every(r => r && typeof r === 'object' && !Array.isArray(r))) return null;
   return list.map(r => JSON.stringify(r));
 }

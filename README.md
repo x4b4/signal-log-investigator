@@ -17,7 +17,7 @@ Computers write down what happens on them in logs. Signal reads those logs and a
 
 ## What it can do
 
-- **Read** Linux, Windows, web server and firewall logs, plus AWS, Google Cloud, Kubernetes, Okta and Microsoft 365.
+- **Read** Linux, Windows, web server and firewall logs, plus AWS, Google Cloud, Kubernetes, Okta, Microsoft 365 and Microsoft Entra.
 - **Spot** break-ins from the first password guess to data leaving, each mapped to [MITRE ATT&CK](https://attack.mitre.org/).
 - **Explain** the attack in plain English, replay it step by step, and draft a response plan.
 - **Dig deeper** in the Expert view: guided hunts, relationship maps, your own rules, and Sigma import and export.
@@ -53,4 +53,4 @@ npm test                                       # needs Node 20+ and Python 3
 
 ## Limits
 
-Signal is for learning and first checks, not a replacement for a SIEM, the tool security teams use to watch logs around the clock. It can miss things and be wrong: a finding is a place to look, not proof of a break-in. The Windows, Google Cloud, Microsoft 365 and Okta imports were tested with made-up events in the documented formats, not with real files yet.
+Signal is for learning and first checks, not a replacement for a SIEM, the tool security teams use to watch logs around the clock. It can miss things and be wrong: a finding is a place to look, not proof of a break-in. The Windows, Google Cloud, Microsoft 365, Entra and Okta imports were tested with made-up events in the documented formats, not with real files yet.

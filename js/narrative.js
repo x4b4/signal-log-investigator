@@ -1,6 +1,6 @@
 // Plain-English account of a storyline, and a response plan built from its evidence.
 // Both are drafts for the analyst: every sentence and step names the findings it rests on.
-import { TACTIC_ORDER, jobEvery, isPrivate, fmtSpan, decodePowerShell, outsideMail, dumpsDomain, newService, openedPorts, portWords, erases } from './rules.js';
+import { TACTIC_ORDER, jobEvery, isPrivate, fmtSpan, decodePowerShell, outsideMail, dumpsDomain, newService, openedPorts, portWords, erases, appPowers } from './rules.js';
 import { commandsFor } from './commands.js';
 
 const uniq = a => [...new Set(a.filter(Boolean))];
@@ -17,6 +17,8 @@ const taskNames = f => uniq(f.evidence.map(e => String(e.fields?.command || '').
 
 const startupNames = f => uniq(f.evidence.map(e => String(e.fields?.command || '').match(/(?:\s\/v|-Name)\s+["']?([\w.-]+)/i)?.[1]));
 const installed = f => uniq(f.evidence.map(e => newService(e)?.name));
+
+const appNames = f => uniq(f.evidence.map(e => e.fields?.app)).map(a => `"${a}"`);
 
 const publicStores = f => uniq(f.evidence.filter(e => e.type === 'Cloud files made public').map(e => e.fields.target));
 /** Stores nobody closed again in these logs. */
@@ -74,6 +76,7 @@ const SENTENCE = {
   'startup-entry': f => `${f.key} set a program to start at sign-in${startupNames(f).length ? `, named ${list(clip(startupNames(f), 2))}` : ''}.`,
   'credential-dump': f => `${f.key} copied ${f.evidence.some(dumpsDomain) ? 'the password database for the whole company' : 'stored passwords'}${hosts(f).length ? ` from ${list(hosts(f))}` : ''}.`,
   kerberoast: f => `${f.key} collected sign-in tickets for service accounts (${list(clip(services(f)))}). Their passwords can be guessed from those tickets without any failed logins.`,
+  'app-consent': f => `${f.key} let the app ${list(appNames(f))} ${list(uniq(f.evidence.flatMap(appPowers)))}. It keeps that access after a password change.`,
   'mail-forward': f => `${f.key} was set to send email on to ${list(clip(uniq(f.evidence.flatMap(outsideMail)), 2))}, outside the company.`,
   'mail-hide': f => { const w = uniq(f.evidence.map(e => e.fields?.words)); return `A rule on ${f.key} started hiding email${w.length ? ` that mentions ${w.join(', ')}` : ''}, so the owner wouldn't see it.`; },
   'k8s-exec': f => `${f.key} ran commands inside running containers.`,
@@ -83,8 +86,9 @@ const SENTENCE = {
   'cloud-enum': f => `${f.key} probed which cloud or cluster permissions it had.`,
 };
 
-/** Stages these logs show. Forwarded email has left the company, though ATT&CK files it under Collection. */
-export const stagesSeen = story => new Set([...story.stages, ...(story.findings.some(f => f.rule.id === 'mail-forward') ? ['Exfiltration'] : [])]);
+/** Stages these logs show. ATT&CK files forwarded email under Collection and a connected app under Credential Access, but one has left the company and the other is a way back in. */
+const ALSO = { 'mail-forward': 'Exfiltration', 'app-consent': 'Persistence' };
+export const stagesSeen = story => new Set([...story.stages, ...story.findings.map(f => ALSO[f.rule.id]).filter(Boolean)]);
 
 /** A few paragraphs, oldest first, with the finding ids each sentence rests on. */
 export function narrate(story) {
@@ -126,8 +130,9 @@ export function responsePlan(story) {
   for (const f of by('kerberoast')) add('contain', `Give ${list(clip(services(f), 6))} long, random new passwords.`, [f.id]);
   for (const f of by('storage-public')) for (const s of stillOpen(f)) add('contain', `Make ${s} private again.`, [f.id], ['unshare', s]);
   for (const f of by('cloud-firewall')) for (const g of uniq(f.evidence.map(e => e.fields.target))) add('contain', `Close ${portWords(uniq(f.evidence.filter(e => e.fields.target === g).flatMap(openedPorts)))} on ${g} to everyone who doesn't need it.`, [f.id], ['firewall', g]);
-  const accounts = uniq([...by('success-after-fail').map(f => f.evidence.at(-1).user), ...by('mfa-prompts').map(f => f.key), ...by('lateral').map(f => f.key), ...by('cloud-enum').map(f => f.key), ...by('k8s-exec').map(f => f.key), ...by('mfa-registered').map(f => f.key), ...by('kerberoast').map(f => f.key), ...by('credential-dump').map(f => f.key), ...by('mail-forward').map(f => f.key), ...by('mail-hide').map(f => f.key), ...story.handoffs?.filter(h => h.kind !== 'key').map(h => h.via) || []]);
+  const accounts = uniq([...by('success-after-fail').map(f => f.evidence.at(-1).user), ...by('mfa-prompts').map(f => f.key), ...by('lateral').map(f => f.key), ...by('cloud-enum').map(f => f.key), ...by('k8s-exec').map(f => f.key), ...by('mfa-registered').map(f => f.key), ...by('kerberoast').map(f => f.key), ...by('credential-dump').map(f => f.key), ...by('mail-forward').map(f => f.key), ...by('mail-hide').map(f => f.key), ...by('app-consent').map(f => f.key), ...story.handoffs?.filter(h => h.kind !== 'key').map(h => h.via) || []]);
   for (const u of accounts) add('contain', /\.gserviceaccount\.com$/.test(u) ? `Switch off the keys for ${u}, and give the program that uses it a new one.` : `Reset the password and sessions for ${u}, and anywhere else that password is used.`, fs.filter(f => f.key === u || users(f).includes(u)).map(f => f.id), ['reset', u]);
+  for (const f of by('app-consent')) add('contain', `Remove the app ${list(appNames(f)) || `${f.key} connected`} in Microsoft Entra, under Enterprise applications. A new password doesn't stop it.`, [f.id], ['apps', f.key]);
   for (const f of by('account-change')) add('eradicate', `Disable or remove the account ${f.key} unless it was a planned change.`, [f.id], ['disable', f.key]);
   for (const f of by('mfa-registered')) add('eradicate', `Remove the MFA device added for ${f.key} and confirm with the owner which devices are theirs.`, [f.id]);
   for (const u of uniq([...by('mail-forward'), ...by('mail-hide')].map(f => f.key))) add('eradicate', `Delete the email rules and forwarding on ${u} that the owner didn't make.`, [...by('mail-forward'), ...by('mail-hide')].filter(f => f.key === u).map(f => f.id), ['mailrules', u]);
@@ -144,7 +149,7 @@ export function responsePlan(story) {
   for (const f of [...by('log-cleared'), ...by('traces-erased'), ...by('audit-disabled'), ...by('cloud-logging-off')]) add('recover', `Turn logging back on${hosts(f).length ? ` for ${list(hosts(f))}` : ''} and pull logs from another source (SIEM, EDR, cloud) for the gap.`, [f.id], f.rule.id === 'audit-disabled' ? ['audit', null] : null);
   for (const f of by('defender-off')) add('recover', `Turn Microsoft Defender on again${hosts(f).length ? ` for ${list(hosts(f))}` : ''} and run a full scan.`, [f.id], ['defender', null]);
   for (const f of by('recovery-off')) add('recover', 'Restore from a backup that wasn\'t connected to this computer. Check it opens before you wipe anything.', [f.id]);
-  const exfil = fs.filter(f => f.rule.attack.tactic === 'Exfiltration' || ['sensitive-data', 'archive-staging', 'mail-forward'].includes(f.rule.id));
+  const exfil = fs.filter(f => f.rule.attack.tactic === 'Exfiltration' || ['sensitive-data', 'archive-staging', 'mail-forward', 'app-consent'].includes(f.rule.id));
   if (exfil.length) add('recover', 'Work out what data left and who it belongs to; data protection laws may require you to notify people within a deadline.', exfil.map(f => f.id));
   for (const f of by('mail-hide')) add('recover', `Warn people who email ${f.key} about fake messages, and check recent payment requests by phone.`, [f.id]);
   for (const f of by('mfa-prompts')) add('recover', 'Turn on number matching for sign-in prompts, so nobody can approve one with a single tap.', [f.id]);

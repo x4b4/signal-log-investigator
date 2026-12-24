@@ -1214,6 +1214,45 @@ test('hijacked email case: one story, safe commands and nothing private left aft
   assert.ok(extractIndicators(c.findings, {}).accounts.includes('accounts.maplecourt@mailbox.example'));
 });
 
+// Microsoft Entra: sign-in and audit records as Microsoft Graph lists them.
+const entraSign = (errorCode, extra = {}) => ({ createdDateTime: '2026-12-22T03:15:02Z', userDisplayName: 'Pat Doe', userPrincipalName: 'pat@corp.example', appDisplayName: 'Azure Portal', ipAddress: '203.0.113.9', status: { errorCode, failureReason: 'x', additionalDetails: null }, ...extra });
+const entraAudit = (activityDisplayName, extra = {}) => ({ activityDateTime: '2026-12-22T03:19:48Z', activityDisplayName, result: 'success', initiatedBy: { user: { displayName: 'Pat Doe', userPrincipalName: 'pat@corp.example', ipAddress: '203.0.113.9' } }, targetResources: [], ...extra });
+const consent = (scope, extra = {}, type = 'Principal') => entraAudit('Consent to application', { targetResources: [{ type: 'ServicePrincipal', displayName: 'Some App', modifiedProperties: [{ displayName: 'ConsentAction.Permissions', oldValue: null, newValue: `"[] => [[Id: a, ConsentType: ${type}, Scope: ${scope}, CreatedDateTime: , LastModifiedDateTime ]]; "` }] }], ...extra });
+const J = JSON.stringify;
+test('Microsoft Entra records: only a wrong password counts as a failed login', () => {
+  const kind = (code, details) => { const e = one(J(entraSign(code, details && { status: { errorCode: code, additionalDetails: details } }))); return [e.type, e.outcome]; };
+  assert.deepEqual(kind(0), ['Successful login', 'success']); assert.deepEqual(kind(50126), ['Failed login', 'failure']);
+  assert.deepEqual(kind(50074), ['Authentication', null], 'asked for MFA'); assert.deepEqual(kind(53003), ['Sign-in blocked by policy', null]);
+  assert.deepEqual(kind(500121, 'MFA denied; user declined the authentication'), ['Sign-in prompt refused', null]); assert.deepEqual(kind(500121, 'MFA required'), ['Authentication', null]);
+  const e = one(J(entraSign(0))); assert.deepEqual([e.user, e.src, e.time.clock, e.time.time], ['pat@corp.example', '203.0.113.9', 'abs', Date.UTC(2026, 11, 22, 3, 15, 2)]);
+  assert.equal(one(J({ time: '2026-12-22T03:15:04Z', category: 'SignInLogs', properties: entraSign(50126) })).type, 'Failed login', 'Azure Monitor wraps the same record');
+  const role = one(J(entraAudit('Add member to role', { targetResources: [{ type: 'User', userPrincipalName: 'kim@corp.example', modifiedProperties: [{ displayName: 'Role.DisplayName', newValue: '"Global Administrator"' }] }] })));
+  assert.deepEqual([role.type, role.fields.target, role.fields.group], ['Policy attached', 'kim@corp.example', 'Global Administrator']);
+  assert.equal(one(J(entraAudit('User registered security info'))).type, 'MFA device registered');
+  assert.equal(one(J(entraAudit('Add user', { result: 'failure' }))).type, 'Microsoft 365 activity', 'a refused change is not a change');
+  for (const odd of [{ targetResources: 'x' }, { targetResources: [null, 3, { modifiedProperties: [null] }] }, { initiatedBy: null }, { activityDateTime: 'never' }]) for (const a of ['Consent to application', 'Add member to role', 'Add user']) assert.ok(describeEvent(one(J(entraAudit(a, odd)))).length > 15);
+  for (const odd of [{ status: {} }, { ipAddress: null }, { createdDateTime: 'never' }]) assert.ok(describeEvent(one(J(entraSign(50126, odd)))).length > 15);
+  const graph = prepare(J({ '@odata.context': 'https://graph.example/x', value: [entraSign(0), entraSign(50126)] })); assert.equal(graph.converted, 2); assert.deepEqual(graph.text.split('\n').map(l => one(l).type), ['Successful login', 'Failed login']);
+});
+test('an app given access to email fires; a calendar app, a refused consent and an old grant do not', () => {
+  const hit = c => analyze(J(c)).findings.find(f => f.rule.id === 'app-consent');
+  assert.match(hit(consent('Mail.Read offline_access')).summary, /read email/); assert.equal(hit(consent('User.Read Files.ReadWrite.All')).severity, 3);
+  assert.equal(hit(consent('Mail.Send', {}, 'AllPrincipals')).severity, 4, 'for the whole company');
+  for (const scope of ['User.Read openid profile email offline_access', 'Calendars.Read', 'Files.Read.Selected', 'Directory.Read.All']) assert.ok(!hit(consent(scope)), scope);
+  assert.ok(!hit(consent('Mail.Read', { result: 'failure' })));
+  const removed = consent('User.Read'); removed.targetResources[0].modifiedProperties[0].newValue = '"[[Scope: Mail.Read, CreatedDateTime: ]] => [[Scope: User.Read, CreatedDateTime: ]]; "'; assert.ok(!hit(removed), 'only the new permissions count');
+  const deny = m => entraSign(500121, { createdDateTime: `2026-12-22T03:1${m}:00Z`, status: { errorCode: 500121, additionalDetails: 'MFA denied; user declined the authentication' } });
+  assert.ok(analyze([deny(1), deny(2), deny(3)].map(x => J(x)).join('\n')).findings.some(f => f.rule.id === 'mfa-prompts'), 'refused Microsoft prompts count too');
+});
+test('the app that stayed: the plan removes the app, not only the password', () => {
+  const c = caseOf('app'), s = c.storylines[0], a = shortAnswer(c);
+  assert.equal(c.storylines.length, 1); assert.equal(s.src, '203.0.113.64'); assert.match(a.title, /break-in/); assert.match(a.next[2], /Remove the app "PDF Toolbox Pro"/);
+  assert.deepEqual(c.findings.filter(f => f.rule.id === 'app-consent').map(f => f.key), ['theo.marsh@birchwood.example'], 'the calendar app is left alone');
+  assert.ok(!narrate(s).some(p => p.caveat && /Persistence/.test(p.text)), 'the app is a way back in');
+  assert.match(responsePlan(s).flatMap(p => p.commands.map(x => x.text)).join('\n'), /Get-MgUserOauth2PermissionGrant -UserId theo\.marsh@birchwood\.example/);
+  const hidden = makeRedactor(c.events, c.lines); assert.ok(!/theo\.marsh|Theo Marsh|it\.admin@/.test(c.lines.map(l => hidden(l.raw)).join('\n')));
+});
+
 const okta = (at, eventType, extra = {}) => JSON.stringify({ published: `2026-12-21T09:${at}Z`, eventType, displayMessage: 'x', actor: { type: 'User', alternateId: 'pat@corp.example', displayName: 'Pat Doe' }, client: { ipAddress: '203.0.113.9' }, outcome: { result: 'SUCCESS' }, ...extra });
 const deny = (at, extra) => okta(at, 'user.mfa.okta_verify.deny_push', { outcome: { result: 'FAILURE' }, ...extra });
 const mfaIds = (...rows) => ids(analyze(rows.join('\n'))).filter(id => /^mfa-(prompts|worn)/.test(id)).sort();

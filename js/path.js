@@ -9,12 +9,12 @@ const DID = {
   'credential-dump': 'Passwords copied', 'risky-sudo': 'Admin commands', 'hidden-powershell': 'Hidden command', 'new-task': 'Task scheduled', 'win-service': 'Service installed', 'startup-entry': 'Set to start at sign-in', 'cron-job': 'Timed job added',
   'defender-off': 'Antivirus weakened', 'recovery-off': 'Backups deleted', 'log-cleared': 'Logs cleared', 'traces-erased': 'Logs erased', 'audit-disabled': 'Audit switched off',
   'cloud-logging-off': 'Logging switched off', cryptominer: 'Miner started', 'archive-staging': 'Files packed', 'exfil-tool': 'Files sent out',
-  'exfil-web': 'Large download', 'sensitive-data': 'Sensitive data opened', 'mail-forward': 'Email sent on', 'mail-hide': 'Email hidden',
+  'exfil-web': 'Large download', 'sensitive-data': 'Sensitive data opened', 'mail-forward': 'Email sent on', 'app-consent': 'App given access', 'mail-hide': 'Email hidden',
   'storage-public': 'Files made public', 'cloud-firewall': 'Firewall opened',
   'k8s-exec': 'Commands run', 'k8s-priv-pod': 'Risky pod started', 'c2-port': 'Called out'
 };
 /** What happened to the account itself, even when the log names a computer. */
-const TO_ACCOUNT = new Set(['success-after-fail', 'account-change', 'ssh-key-added', 'kerberoast']);
+const TO_ACCOUNT = new Set(['success-after-fail', 'account-change', 'ssh-key-added', 'kerberoast', 'app-consent']);
 /** Attempts. What worked, if anything, has a finding of its own. */
 const TRIES = new Set(['brute-force', 'spray', 'distributed', 'port-sweep', 'web-scan', 'web-burst', 'mfa-prompts', 'priv-denied', 'cloud-enum']);
 const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
