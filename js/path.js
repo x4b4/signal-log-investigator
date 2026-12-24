@@ -54,4 +54,4 @@ export function attackPath(story) {
 }
 
 /** Long service names lose the part they all share. */
-export const shortName = name => String(name).replace(/^system:serviceaccount:/, '');
+export const shortName = name => String(name).replace(/^system:serviceaccount:|\.iam\.gserviceaccount\.com$/g, '');

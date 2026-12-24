@@ -157,7 +157,7 @@ export function shortAnswer({ findings, storylines, events, lines, unparsed, ver
   if (files && !inside.length) {
     const is = type => files.evidence.filter(e => e.type === type), names = [...new Set(is('Cloud files made public').map(e => e.fields.target || 'Cloud storage'))], what = names.length > 1 ? `${names[0]} and ${names.length - 1} more` : names[0];
     const by = new Set(files.evidence.filter(e => e.user === 'anonymous').map(e => e.src)).size, shut = names.every(x => is('Public access blocked').some(e => e.fields.target === x));
-    return { level: by ? 'high' : 'medium', title: shut ? 'Your files were open to everyone' : 'Your files are open to everyone', text: `${files.key} opened ${what} to the whole internet. ${by ? `${n(by, 'address', 'addresses')} downloaded files without signing in.` : 'These logs show no downloads by strangers, but AWS often doesn\'t record them.'}${unread}`,
+    return { level: by ? 'high' : 'medium', title: shut ? 'Your files were open to everyone' : 'Your files are open to everyone', text: `${files.key} opened ${what} to the whole internet. ${by ? `${n(by, 'address', 'addresses')} downloaded files without signing in.` : `These logs show no downloads by strangers, but ${is('Cloud files made public').some(e => e.fields.cloud) ? 'Google Cloud doesn\'t' : 'AWS often doesn\'t'} record them.`}${unread}`,
       next: [...(shut ? [] : [`Make ${what} private again, unless everyone is meant to see it.`]), `Ask ${files.key} if it was a mistake.`, by ? 'Check which files were taken and who they are about.' : 'Check what was in it.'], focus: files.id };
   }
   // Guessing from inside the network is often a program with an old saved password, so say so before "break-in".

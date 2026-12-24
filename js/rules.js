@@ -117,7 +117,7 @@ export const portWords = ports => ports.includes('0-65535') ? 'every port' : `po
 export function openedFiles(evs, items) {
   return uniq(items.map(e => e.fields.target || '-')).map(name => {
     const mine = items.filter(e => (e.fields.target || '-') === name), timed = mine.filter(e => e.time), from = minOf(timed.map(e => e.time.time));
-    const same = name === '-' || !timed.length ? [] : evs.filter(e => e.time && e.time.clock === timed[0].time.clock && e.fields?.service === 's3');
+    const same = name === '-' || !timed.length ? [] : evs.filter(e => e.time && e.time.clock === timed[0].time.clock && /^(s3|storage)$/.test(e.fields?.service));
     const closed = same.filter(e => e.type === 'Public access blocked' && e.fields.target === name && e.time.time >= maxOf(timed.map(x => x.time.time))).sort((a, b) => a.time.time - b.time.time)[0];
     return { name: name === '-' ? '' : name, from, closed,
       before: same.filter(e => e.type === 'Public access block removed' && e.fields.target === name && e.time.time <= from && from - e.time.time <= 86400000),
@@ -432,7 +432,7 @@ export const RULES = [
     run(evs) {
       return Object.entries(group(evs.filter(e => e.category === 'account' && e.type !== 'MFA device registered'), e => e.fields?.target || e.user)).map(([user, items]) => ({ key: user, title: `Account changes for "${user}"`, evidence: items,
         summary: uniq(items.map(e => e.type + (e.fields?.group ? ` (${e.fields.group})` : ''))).join(', ') + '.' + (items.some(e => e.fields?.target && e.fields.target !== e.user) ? ` Made by ${uniq(items.filter(e => e.fields?.target).map(e => e.user)).join(', ')}.` : ''), confidence: 'medium',
-        severityBoost: items.some(e => /sudo|wheel|admin|root/i.test(e.fields?.group || '')) ? 1 : 0 }));
+        severityBoost: items.some(e => /sudo|wheel|admin|root|roles\/(?:owner|editor)\b/i.test(e.fields?.group || '')) ? 1 : 0 }));
     }
   },
   {
@@ -561,7 +561,7 @@ export const RULES = [
   {
     id: 'cloud-logging-off', name: 'Cloud logging disabled', severity: 4, entity: 'user',
     attack: { id: 'T1562.008', name: 'Impair Defenses: Disable or Modify Cloud Logs', tactic: 'Defense Evasion' },
-    logic: () => 'CloudTrail, flow logs, GuardDuty, Config, or Security Hub was stopped, deleted, or reconfigured',
+    logic: () => 'CloudTrail, flow logs, GuardDuty, Config, or Security Hub was stopped, deleted, or reconfigured. In Google Cloud, a log sink or bucket was removed, or logs were excluded',
     benign: ['A planned change to logging, done by the team that owns it'],
     next: ['Turn logging back on first', 'Treat everything this principal did before and after as suspect: logs from the gap are gone'],
     run(evs) { return Object.entries(group(evs.filter(e => e.type === 'Cloud logging disabled'), e => e.user)).map(([u, items]) => ({ key: u, title: `${u} disabled cloud logging`, evidence: items, srcs: uniq(items.map(e => e.src)),
@@ -570,9 +570,9 @@ export const RULES = [
   {
     id: 'storage-public', name: 'Cloud files opened to everyone', severity: 3, entity: 'user',
     attack: { id: 'T1537', name: 'Transfer Data to Cloud Account', tactic: 'Exfiltration' },
-    logic: () => 'an S3 bucket policy or access list, or a disk or database snapshot, was opened to everyone. Policies with a condition are not judged',
+    logic: () => 'an S3 or Google Cloud bucket, or a disk or database snapshot, was opened to everyone. Policies with a condition are not judged',
     benign: ['Files meant for everyone, such as website images', 'A mistake while sharing files with one person'],
-    next: ['Ask if it was meant to be public. If not, turn on Block Public Access', 'Check who opened files. AWS only records that if S3 data events are switched on'],
+    next: ['Ask if it was meant to be public. If not, turn on Block Public Access (AWS) or public access prevention (Google Cloud)', 'Check who opened files. AWS only records that if S3 data events are on. Google Cloud needs storage usage logs'],
     run(evs) {
       return Object.entries(group(evs.filter(e => e.type === 'Cloud files made public'), e => e.user)).map(([user, items]) => {
         const all = openedFiles(evs, items), names = uniq(items.map(e => e.fields.target)), readers = uniq(all.flatMap(o => o.reads).map(e => e.src)), reads = all.flatMap(o => o.reads).length;
@@ -584,9 +584,9 @@ export const RULES = [
   {
     id: 'cloud-firewall', name: 'Cloud firewall opened to everyone', severity: 2, entity: 'user',
     attack: { id: 'T1562.007', name: 'Impair Defenses: Disable or Modify Cloud Firewall', tactic: 'Defense Evasion' },
-    logic: () => 'an AWS security group was set to accept any address on a port other than 80 or 443, the normal website ports',
+    logic: () => 'an AWS security group or Google Cloud firewall rule was set to accept any address on a port other than 80 or 443, the normal website ports',
     benign: ['A service meant for the public on its own port', 'A quick test that was never closed'],
-    next: ['Limit the port to the addresses that need it', 'Look for logins to servers in that group since then'],
+    next: ['Limit the port to the addresses that need it', 'Look for logins to servers behind it since then'],
     run(evs) {
       return Object.entries(group(evs.filter(e => openedPorts(e).length), e => e.user)).map(([user, items]) => {
         const ports = uniq(items.flatMap(openedPorts));
