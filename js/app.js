@@ -16,7 +16,7 @@ import { startPractice, LEVELS, isRight } from './practice.js';
 import { startReplay } from './replay.js';
 import { toNavigator, NAVIGATOR_URL } from './navigator.js';
 import { makeRedactor, redactDeep, extractIndicators, checkCitations, copyRawLine } from './evidence.js';
-import { upsertSavedCase, copySavedCase, reviewProofs, recheckVerdicts } from './cases.js';
+import { upsertSavedCase, copySavedCase, reviewProofs, recheckVerdicts, importedCase } from './cases.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -115,7 +115,7 @@ async function addFiles(files) {
     const { text: raw, problem } = unpacked.problem ? unpacked : decodeFile(unpacked.buffer);
     if (problem) { say(problem); continue; }
     const { text, note } = prepare(raw); if (note) say(files.length > 1 ? `${f.name}: ${note}` : note);
-    if (/\.json$/i.test(f.name)) { try { const c = JSON.parse(text); if (c.tool === 'Signal' && typeof c.log === 'string') { openCase({ name: c.case, raw: c.log, verdicts: Object.fromEntries(c.findings.filter(x => x.verdict).map(x => [x.id, x.verdict])), notes: Object.fromEntries(c.findings.filter(x => x.reasoning).map(x => [x.id, x.reasoning])), caseNotes: c.notes || '' }); return false; } } catch {} }
+    if (/\.json$/i.test(f.name)) { try { const c = importedCase(JSON.parse(text)); if (c) { openCase(c); return false; } } catch {} }
     parts.push(text.trimEnd());
   }
   if (parts.length) { logs.value = [logs.value.trimEnd(), ...parts].filter(Boolean).join('\n'); state.scenario = null; state.own = state.desk = false; updateCount(); }
@@ -227,7 +227,7 @@ function renderAll() {
   const reviewed = findings.filter(f => state.verdicts[f.id]).length;
   $('saveCaseCopy').hidden = state.caseId === null;
   $('reviewNotice').hidden = !state.reviewNotice;
-  $('reviewNotice').textContent = state.reviewNotice ? `${state.reviewNotice} earlier decision${state.reviewNotice === 1 ? '' : 's'} cleared because the proof changed or disappeared. Your notes are kept.` : '';
+  $('reviewNotice').textContent = state.reviewNotice ? `${state.reviewNotice} earlier decision${state.reviewNotice === 1 ? '' : 's'} cleared because the current proof could not be verified. Your notes are kept.` : '';
   $('caseMeta').textContent = `${lines.length.toLocaleString()} lines · analyzed in ${state.ms.toFixed(0)} ms${state.own ? ' · work-hours check off' : ''}`;
   const srcs = new Set(events.map(e => e.src).filter(Boolean)), users = new Set(events.map(e => e.user).filter(Boolean));
   const top = findings[0]?.severity ?? -1;
@@ -1134,7 +1134,7 @@ $('exportDlg').addEventListener('close', () => {
   const fn = redact ? redactor() : s => s;
   const c = caseData(); if (!keepBenign) c.findings = c.findings.filter(f => c.verdicts[f.id] !== 'benign');
   if (fmt === 'md') download(`${slug()}${sfx}.md`, fn(toMarkdown(c)), 'text/markdown');
-  else if (fmt === 'json') download(`${slug()}${sfx}.json`, JSON.stringify(redactDeep(JSON.parse(toJSON(c)), fn), null, 2), 'application/json');
+  else if (fmt === 'json') download(`${slug()}${sfx}.json`, JSON.stringify(redactDeep(JSON.parse(toJSON(c, { redacted: redact })), fn), null, 2), 'application/json');
   else if (fmt === 'print') printHTML(toHTML(c, fn(toMarkdown(c))));
   else if (fmt === 'nav') download(`${slug()}${sfx}-attack-layer.json`, JSON.stringify(toNavigator(c, fn), null, 2), 'application/json');
   else if (fmt === 'csv') download(`${slug()}${sfx}-timeline.csv`, toCSV(c, fn), 'text/csv');
@@ -1172,8 +1172,13 @@ function openCase(c) {
   if (!analyze()) return;
   state.caseId = c.id || null; state.verdicts = c.verdicts || {}; state.notes = c.notes || {}; state.plan = c.plan || {}; state.caseNotes = c.caseNotes || '';
   if (c.reviewProofs && typeof c.reviewProofs === 'object') {
-    const checked = recheckVerdicts(state.findings, state.verdicts, c.reviewProofs);
+    const checked = recheckVerdicts(state.findings, state.verdicts, c.reviewProofs, c.reviewRaw === true);
     state.verdicts = checked.verdicts; state.reviewNotice = checked.cleared;
+  }
+  if (c.importedNotes?.length) {
+    const current = new Set(state.findings.map(f => f.id));
+    const missing = c.importedNotes.filter(n => !current.has(n.id));
+    if (missing.length) state.caseNotes = [state.caseNotes, 'Notes from earlier findings:', ...missing.map(n => `${n.title}: ${n.note}`)].filter(Boolean).join('\n\n');
   }
   renderAll();
 }

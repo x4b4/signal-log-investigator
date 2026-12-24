@@ -1994,7 +1994,7 @@ test('every shared function a module calls is imported there', () => {
   for (const [file, c] of Object.entries(code)) assert.deepEqual([...shared].filter(name => missing(c, name)), [], file);
 });
 
-import { reviewProofs, recheckVerdicts } from '../js/cases.js';
+import { reviewProofs, recheckVerdicts, importedCase } from '../js/cases.js';
 test('rechecking retains reviews only when the complete proof and parsed clock match', () => {
   const e = { n: 1, raw: 'first', time: { time: 1, clock: 'local', label: 'no zone' }, type: 'Login' };
   const a = { id: 'a', title: 'Finding', summary: 'Exactly this', severity: 2, confidence: 'medium', evidence: [e] };
@@ -2056,4 +2056,30 @@ test('reports preserve clock groups without inventing a year, zone or chronology
   const single = JSON.parse(toJSON(dated)).findings[0];
   assert.equal(single.first, '2026-12-24T09:00:00'); assert.equal(single.last, single.first);
   assert.equal(single.clockGroup, 'dated-local');
+});
+
+test('portable JSON case files verify old verdicts and preserve reasoning', () => {
+  const raw = SCENARIOS.find(s => s.id === 'breach').text;
+  const r = analyze(raw), f = r.findings[0];
+  const verdicts = { [f.id]: 'benign' }, notes = { [f.id]: 'Verified with the administrator' };
+  const c = { ...r, name: 'Case', cfg: DEFAULTS, log: raw, verdicts, notes, caseNotes: 'Follow-up' };
+  const exported = JSON.parse(toJSON(c));
+  const reopened = importedCase(exported);
+  assert.equal(reopened.raw, raw); assert.equal(reopened.caseNotes, 'Follow-up');
+  assert.deepEqual(reopened.notes, notes); assert.deepEqual(reopened.verdicts, verdicts); assert.equal(reopened.reviewRaw, true);
+  assert.deepEqual(recheckVerdicts(analyze(reopened.raw).findings, reopened.verdicts, reopened.reviewProofs, reopened.reviewRaw), { verdicts, cleared: 0 });
+  const changed = r.findings.map(x => x === f ? { ...x, evidence: x.evidence.map((e, i) => i ? e : { ...e, raw: e.raw + ' changed' }) } : x);
+  assert.deepEqual(recheckVerdicts(changed, reopened.verdicts, reopened.reviewProofs, reopened.reviewRaw), { verdicts: {}, cleared: 1 });
+  const stale = importedCase(JSON.parse(toJSON({ ...c, log: 'Different text' })));
+  assert.deepEqual(stale.reviewProofs, {}, 'never stamp a review against edited intake');
+  const legacy = importedCase({ ...exported, reviewProofs: undefined });
+  assert.deepEqual(recheckVerdicts(r.findings, legacy.verdicts, legacy.reviewProofs, legacy.reviewRaw), { verdicts: {}, cleared: 1 });
+  assert.deepEqual(legacy.notes, notes);
+  const redacted = JSON.parse(toJSON(c, { redacted: true }));
+  assert.equal(redacted.redacted, true); assert.ok(!Object.hasOwn(redacted, 'reviewProofs'));
+  const red = importedCase({ ...redacted, reviewProofs: exported.reviewProofs });
+  assert.deepEqual(red.reviewProofs, {}, 'redacted files cannot reuse proof even if supplied');
+  assert.deepEqual(red.notes, notes);
+  assert.deepEqual(red.importedNotes, [{ id: f.id, title: f.title, note: notes[f.id] }]);
+  assert.equal(importedCase({ tool: 'Signal', log: raw, findings: null }), null);
 });
