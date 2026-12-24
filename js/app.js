@@ -522,7 +522,7 @@ function openFinding(id, focusDirection = null) {
       <p><a href="https://attack.mitre.org/techniques/${f.rule.attack.id.replace('.', '/')}/" target="_blank" rel="noopener">${esc(f.rule.attack.id)} · ${esc(f.rule.attack.name)}</a> <span class="muted">(${esc(f.rule.attack.tactic)})</span></p>
     </div>${simple ? '</details>' : ''}
     <h3>Evidence <span class="muted small">${f.evidence.length} line${f.evidence.length === 1 ? '' : 's'}${f.first !== Infinity && f.last > f.first ? ' over ' + fmtSpan(f.last - f.first) : ''}</span></h3>
-    ${f.evidence.length ? `<div class="row"><button class="secondary small" id="showFindingEvidence">View evidence in Events</button>${contextRange ? '<button class="secondary small" id="showFindingContext" title="Show all events on the same clock, from 5 minutes before the evidence to 5 minutes after it">5 min before/after</button>' : ''}<button class="secondary small" id="downloadFindingEvidence" aria-describedby="findingEvidenceHint">Save raw evidence (.txt)</button><span class="muted small" id="findingEvidenceHint">Original log lines may contain private details.</span></div>` : ''}
+    ${f.evidence.length ? `<div class="row"><button class="secondary small" id="showFindingEvidence">View evidence in Events</button>${contextRange ? '<button class="secondary small" id="showFindingContext" title="Show all events on the same clock, from 5 minutes before the evidence to 5 minutes after it">5 min before/after</button>' : ''}<button class="secondary small" id="downloadFindingEvidence" aria-haspopup="dialog">Save evidence…</button></div>` : ''}
     <div class="evidence">${f.evidence.slice(0, 40).map(e => `<div class="ev"><button class="link ln" data-line="${e.n}">L${e.n}</button><code>${highlight(e.raw, f)}</code></div>`).join('')}${f.evidence.length > 40 ? `<p class="muted small">+${f.evidence.length - 40} more lines; view in Events or save the file.</p>` : ''}</div>
     <div class="grid-2 tight">
       <div><h3>${simple ? 'It could be harmless if…' : 'Could be benign if…'}</h3><ul>${f.rule.benign.map(b => `<li>${esc(b)}</li>`).join('')}</ul></div>
@@ -547,7 +547,7 @@ function openFinding(id, focusDirection = null) {
   const viewContext = $('showFindingContext');
   if (viewContext) viewContext.onclick = () => showFindingContext(id, contextRange);
   const saveEvidence = $('downloadFindingEvidence');
-  if (saveEvidence) saveEvidence.onclick = () => download(`signal-finding-${state.findings.indexOf(f) + 1}-evidence.txt`, findingEvidenceText(f), 'text/plain;charset=utf-8');
+  if (saveEvidence) saveEvidence.onclick = () => openEvidenceExport(f);
   showDrawer();
   if (focusDirection) $(focusDirection)?.focus({ preventScroll: true });
 }
@@ -1050,6 +1050,7 @@ document.addEventListener('click', e => {
 });
 
 document.addEventListener('keydown', e => {
+  if ($('findingEvidenceDlg').open) return; // let the dialog handle Escape, and don't change the case behind it
   const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName);
   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); if (!$('intake').hidden) analyze(); return; }
   if (e.key === 'Escape') { if ($('drawer').getAttribute('aria-hidden') === 'false') { closeDrawer(); e.preventDefault(); } return; }
@@ -1076,6 +1077,28 @@ const caseData = () => ({ name: $('caseName').value || 'Untitled case', cfg: sta
 const slug = () => ($('caseName').value || 'signal-case').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'signal-case';
 
 const redactor = () => makeRedactor([...state.events, ...(state.baselineParsed?.events || [])], [...state.lines, ...(state.baselineParsed?.lines || [])]);
+// Snapshot the exact finding and case-wide aliases before showing the chooser.
+let pendingEvidence = null;
+function openEvidenceExport(f) {
+  if (!f.evidence.length) return;
+  pendingEvidence = {
+    name: `signal-finding-${state.findings.indexOf(f) + 1}-evidence`,
+    evidence: [...f.evidence],
+    events: [...state.events, ...(state.baselineParsed?.events || [])],
+    lines: [...state.lines, ...(state.baselineParsed?.lines || [])]
+  };
+  $('findingEvidenceCount').textContent = `${f.evidence.length} supporting log line${f.evidence.length === 1 ? '' : 's'}`;
+  $('findingEvidenceForm').querySelector('[name="redact"]').checked = true;
+  $('findingEvidenceDlg').returnValue = '';
+  $('findingEvidenceDlg').showModal();
+}
+$('findingEvidenceDlg').addEventListener('close', () => {
+  const proof = pendingEvidence; pendingEvidence = null;
+  if (!proof || $('findingEvidenceDlg').returnValue !== 'go') return;
+  const redact = new FormData($('findingEvidenceForm')).has('redact');
+  const fn = redact ? makeRedactor(proof.events, proof.lines) : s => s;
+  download(`${proof.name}${redact ? '-redacted' : ''}.txt`, findingEvidenceText(proof, fn), 'text/plain;charset=utf-8');
+});
 const indicators = (includeBenign = false) => extractIndicators(state.findings, state.verdicts, includeBenign);
 const iocText = ioc => Object.entries(ioc).filter(([, v]) => v.length).map(([k, v]) => `# ${k}\n${v.join('\n')}`).join('\n\n') + '\n';
 
