@@ -102,6 +102,30 @@ export function entityTimeline(events, limit = 200) {
   });
 }
 
+// A yearless local timestamp uses a placeholder year; do not compare it with
+// dated local timestamps even though both have an unknown time zone.
+function clockGroup(t) {
+  if (!t || typeof t.time !== 'number' || !Number.isFinite(new Date(t.time).getTime())) return null;
+  if (t.clock === 'abs') return 'abs';
+  if (t.clock === 'local') return t.label?.includes('no year') ? 'yearless' : 'dated-local';
+  return null;
+}
+
+// The next recorded event must follow every evidence line on the same clock.
+// Unread or untimed data cannot establish that no activity took place.
+export function nextEvidenceEvent(evidence, events) {
+  if (!evidence.length || evidence.some(e => !clockGroup(e.time))) return { status: 'untimed' };
+  const group = clockGroup(evidence[0].time);
+  if (evidence.some(e => clockGroup(e.time) !== group)) return { status: 'mixed' };
+  const end = evidence.reduce((last, e) => Math.max(last, e.time.time), -Infinity);
+  let next = null;
+  for (const e of events) {
+    if (clockGroup(e.time) !== group || e.time.time <= end) continue;
+    if (!next || e.time.time < next.time.time || (e.time.time === next.time.time && e.n < next.n)) next = e;
+  }
+  return next ? { status: 'next', event: next, elapsed: next.time.time - end } : { status: 'none' };
+}
+
 // Keep the DOM small without hiding matching evidence in big cases. Pages are
 // indexed by the rows in log order, never by the physical line number itself.
 // Reverse imported line order for display only, not timestamp order.

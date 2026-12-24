@@ -93,7 +93,7 @@ Overview (storylines, activity histogram, top findings, case notes), Findings by
 
 ### Pivots
 
-Every finding answers the questions an analyst would ask next, straight from the case: *Did this source ever log in? What else did it do? Where else did this account log in from? What did it run as root? Were accounts changed? Do the logs stop right after?* Each answer opens the matching events in one click.
+Every finding answers the questions an analyst would ask next, straight from the case: *Did this source ever log in? What else did it do? Where else did this account log in from? What did it run as root? Were accounts changed? What happened next in the logs?* Open matching events in one click. The next-event question compares only timestamps on the same clock (including whether the year is known) and links to the exact next recorded line. It does not assume that the absence of a later event means activity stopped.
 
 ### What happened, and what to do
 
