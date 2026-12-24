@@ -763,6 +763,16 @@ test('short answer: break-in, harmless noise, nothing found, unreadable', () => 
   assert.notEqual(tries.level, 'high', 'failed guesses alone are not a break-in');
 });
 
+test('unread logs say what to add instead, but only when it is clear', () => {
+  const next = text => { const p = parseLogs(text); assert.equal(p.events.length, 0, text); return shortAnswer({ ...p, findings: [], storylines: [] }).next[0]; };
+  assert.match(next('Level,Date and Time,Source,Event ID,Task Category\nInformation,12/14/2026 2:00:00 AM,Security,4624,Logon'), /choose XML/);
+  assert.match(next('Keywords\tDate and Time\tSource\tEvent ID\tTask Category'), /choose XML/);
+  assert.match(next('<!DOCTYPE html>\n<html>'), /web page/);
+  assert.match(next('2026/12/14 02:00:00 [error] 123#0: *5 open() "/x" failed (2: No such file), client: 203.0.113.5'), /access log/);
+  assert.match(next('[Mon Dec 14 02:00:00.123456 2026] [core:error] [pid 123] [client 203.0.113.5:1234] File does not exist: /x'), /access log/);
+  for (const other of ['hello there\nnot a log', 'Level one done', 'see <html> for help', '2026/12/14 notes']) assert.match(next(other), /Compare your lines/);
+});
+
 test('quick filters are valid queries, and the report leads with the short answer', () => {
   for (const [, q] of QUICK_FILTERS) assert.deepEqual(compile(q).unknownFields, []);
   const md = toMarkdown({ ...caseOf(SCENARIOS.find(s => s.title === 'Linux web server breach').id), name: 'x', notes: {}, caseNotes: '', cfg: DEFAULTS });

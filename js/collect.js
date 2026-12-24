@@ -44,6 +44,16 @@ function auditCsv(text) {
   return rows.filter(r => r.trim()).map(r => r.match(/(?:^|,)"(\{"".*\})"(?=,|$)/)?.[1].replaceAll('""', '"') ?? r);
 }
 
+const EVENT_VIEWER = /^\uFEFF?"?(?:Level|Keywords)"?[,\t]"?Date and Time"?[,\t]"?Source"?[,\t]"?Event ID/im;
+/** What to do about lines Signal can't read, when they look like something people often add by mistake. '' for anything else. */
+export function whyUnread(lines) {
+  const text = lines.slice(0, 20).join('\n');
+  if (EVENT_VIEWER.test(text)) return 'This looks like a list from Event Viewer. Save it again and choose XML as the type, because this one leaves out details Signal needs.';
+  if (/^\s*(?:<!doctype html|<html\b)/i.test(text)) return 'This is a web page, not a log. Download the log file itself.';
+  if (/^\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d \[\w+\] \d+#\d+:/m.test(text) || /^\[\w{3} \w{3} +\d+ [\d:.]+ \d{4}\] \[[\w:]+\] \[pid /m.test(text)) return 'This looks like a web server\'s error log. Add its access log instead, usually access.log in the same folder.';
+  return '';
+}
+
 /** Replace Windows event XML with one line per event, and split JSON exports. Everything else is left exactly as it was. */
 export function prepare(text) {
   let converted = 0, note = '';
@@ -56,7 +66,7 @@ export function prepare(text) {
   // Headings that journalctl and the Mac log tool add. They aren't events.
   text = text.replace(/^-- (?:Logs begin|Journal begins|Boot |Reboot|No entries).*$/gm, '').replace(/^Timestamp\s+\(process\)\[PID\]\s*$/gm, '');
   if (converted) { text = text.split(/\r?\n/).filter(l => l.trim()).join('\n'); note = `Turned ${converted.toLocaleString('en-US')} Windows event${converted === 1 ? '' : 's'} into one line each.`; }
-  else if (/^\uFEFF?"?(?:Level|Keywords)"?,"?Date and Time"?,"?Source"?,"?Event ID/im.test(text)) note = 'This looks like a CSV from Event Viewer. Save it again and choose XML as the type, because the CSV leaves out details Signal needs.';
+  else if (EVENT_VIEWER.test(text)) note = whyUnread([text]);
   return { text, converted, note };
 }
 
