@@ -257,6 +257,8 @@ dialog::backdrop { background: rgba(0, 0, 0, .6); }
 .hist .hit { fill: transparent; } .hist .bin { cursor: pointer; } .hist .bin:hover .hit { fill: #ffffff10; }
 .query-hint:empty { display: none; } .query-hint { margin: -4px 0 10px; }
 .query-hint .chip { display: inline-flex; gap: 6px; align-items: center; color: var(--text); }
+#returnToFinding { margin: 4px 4px; color: var(--text); }
+@media (max-width: 600px) { #returnToFinding { min-height: 44px; } }
 .rule-form { display: flex; flex-direction: column; gap: 12px; }
 .rule-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
 .rule-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }

@@ -165,6 +165,18 @@ export function findingContextRange(evidence) {
   return { from, to, group };
 }
 
+// Keep a route back to the finding that opened an Events scope. A chart
+// selection has no origin, and a changed or removed finding must not be linked
+// to a stale context range after an investigation is rerun.
+export function eventSourceFinding(findings, evidenceId, range) {
+  const direct = findings.find(f => f.id === evidenceId);
+  if (direct) return direct;
+  if (!range?.findingId) return null;
+  const source = findings.find(f => f.id === range.findingId);
+  const current = source && findingContextRange(source.evidence);
+  return current && current.group === range.group && current.from === range.from && current.to === range.to ? source : null;
+}
+
 // The next recorded event must follow every evidence line on the same clock.
 // Unread or untimed data cannot establish that no activity took place.
 export function nextEvidenceEvent(evidence, events) {

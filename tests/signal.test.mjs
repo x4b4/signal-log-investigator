@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, customRule, DEFAULTS, kmApart } from '../js/rules.js';
-import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview } from '../js/query.js';
+import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview } from '../js/query.js';
 import { makeRedactor, extractIndicators, copyRawLine } from '../js/evidence.js';
 import { toMarkdown, toJSON, findingEvidenceText, numberedLogText } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
@@ -29,6 +29,21 @@ test('timestamps carry an honest clock', () => {
   assert.equal(parseTimestamp('Nov 30 08:15:03 web-01', { syslogYear: 2026 }).clock, 'abs');
   assert.equal(parseTimestamp('Feb 30 08:15:03 x'), null, 'impossible dates are rejected');
   assert.equal(parseTimestamp('1764489600 x').time, 1764489600000);
+});
+
+test('return to a finding is limited to an exact evidence or unchanged context scope', () => {
+  const evidence = [{ n: 1, time: { time: 1000, clock: 'abs' } }];
+  const source = { id: 'finding-1', evidence }, other = { id: 'finding-2', evidence: [] };
+  const range = { ...findingContextRange(evidence), findingId: source.id };
+  assert.equal(eventSourceFinding([source, other], source.id, null), source);
+  assert.equal(eventSourceFinding([source, other], null, range), source);
+  assert.equal(eventSourceFinding([source, other], other.id, range), other);
+  assert.equal(eventSourceFinding([source, other], Symbol('all evidence'), range), source);
+  assert.equal(eventSourceFinding([source], Symbol('all evidence'), null), null);
+  assert.equal(eventSourceFinding([source], null, findingContextRange(evidence)), null, 'no origin from a chart');
+  assert.equal(eventSourceFinding([other], null, range), null, 'removed finding');
+  assert.equal(eventSourceFinding([{ ...source, evidence: [{ n: 1, time: { time: 2000, clock: 'abs' } }] }], null, range), null, 'changed context');
+  assert.equal(eventSourceFinding([source], null, null), null);
 });
 
 test('the next recorded event follows all evidence on a comparable clock', () => {
