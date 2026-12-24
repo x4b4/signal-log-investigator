@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, customRule, DEFAULTS, kmApart } from '../js/rules.js';
-import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview } from '../js/query.js';
+import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview } from '../js/query.js';
 import { makeRedactor, extractIndicators, copyRawLine } from '../js/evidence.js';
 import { toMarkdown, toJSON, findingEvidenceText, numberedLogText } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
@@ -1540,6 +1540,28 @@ test('event inspector pivots from exact normalized fields', () => {
   const query = compile(exactEntityQuery(field, value.join(':')));
   assert.equal(query(event), true);
   assert.equal(query({ ...event, user: event.user + '2' }), false);
+});
+
+test('inspector field pivots narrow current text, evidence and clock without widening', () => {
+  const account = 'Domain\\A "B"';
+  const events = [
+    {n:1,user:account,type:'login',raw:'success',time:{clock:'abs',time:10}},
+    {n:2,user:account,type:'logout',raw:'success',time:{clock:'abs',time:20}},
+    {n:3,user:account+'x',type:'login',raw:'success',time:{clock:'abs',time:30}},
+    {n:4,user:account,type:'login',raw:'success',time:{clock:'local',time:10}},
+    {n:5,user:account,type:'login',raw:'success',time:{clock:'abs',time:40}},
+    {n:6,user:account,type:'login',raw:'failure',time:{clock:'abs',time:10}}
+  ];
+  const original = 'type:=login -failure';
+  const narrowed = narrowEventQuery(original, 'user:' + account);
+  assert.equal(narrowed, original + ' ' + exactEntityQuery('user', account));
+  assert.equal(narrowEventQuery(narrowed, 'user:' + account), narrowed);
+  assert.equal(narrowEventQuery('', 'user:' + account), exactEntityQuery('user', account));
+  const finding={ evidence: events.slice(0, 4) };
+  const range={group:'abs',from:0,to:50};
+  assert.deepEqual(selectEvents(events, narrowed, range, finding).rows.map(e=>e.n), [1]);
+  assert.equal(narrowEventQuery('type:"unfinished', 'user:' + account), null);
+  assert.equal(narrowEventQuery(original, 'constructor:x'), null);
 });
 
 test('event inspector pivots cover parsed web and system fields without broadening the search', () => {
