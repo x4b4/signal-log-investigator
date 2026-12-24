@@ -4,7 +4,7 @@ import { SCENARIOS } from './samples.js';
 import { toMarkdown, toMessage, toJSON, download, toHTML, toCSV, findingEvidenceText, numberedLogText } from './report.js';
 import { HUNTS } from './hunts.js';
 import { labData, labRow, labVerdict } from './lab.js';
-import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, stepFinding, findingNavigation, selectEvents, entityTimeline, exactEntityQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence } from './query.js';
+import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, stepFinding, findingNavigation, selectEvents, entityTimeline, exactEntityQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, nextEvidenceEvent } from './query.js';
 import { narrate, responsePlan, PHASES, attackSteps, stagesSeen } from './narrative.js';
 import { compileSigma, toSigma } from './sigma.js';
 import { attackPath, shortName } from './path.js';
@@ -464,7 +464,7 @@ function openFinding(id, focusDirection = null) {
       <div><h3>${simple ? 'What to check' : 'Next steps'}</h3><ul>${f.rule.next.map(b => `<li>${esc(b)}</li>`).join('')}</ul></div>
     </div>
     <h3>${simple ? 'Questions you might have' : 'Pivots'} <span class="muted small">${simple ? 'answered from these logs' : 'questions an analyst would ask next, answered from this case'}</span></h3>
-    <div class="pivots">${pivots(f).map(p => `<div class="pivot"><span class="q">${esc(p.q)}</span><span class="a ${p.n ? '' : 'muted'}">${esc(p.a)}</span>${p.query ? `<button class="ghost small" data-filter-q="${esc(p.query)}">Show ${p.n}</button>` : ''}</div>`).join('')}</div>
+    <div class="pivots">${pivots(f).map(p => `<div class="pivot"><span class="q">${esc(p.q)}</span><span class="a ${p.n ? '' : 'muted'}">${esc(p.a)}</span>${p.line ? `<button class="ghost small" data-line="${p.line}">Show L${p.line}</button>` : p.query ? `<button class="ghost small" data-filter-q="${esc(p.query)}">Show ${p.n}</button>` : ''}</div>`).join('')}</div>
     ${others.length ? `<h3>Related findings</h3><div class="list">${others.map(findingRow).join('')}</div>` : ''}
     <h3>${simple ? 'What do you think?' : 'Your verdict'}</h3>
     <div class="verdicts" role="radiogroup" aria-label="Verdict">
@@ -519,7 +519,6 @@ function pivots(f) {
   const out = []; const count = q => state.events.filter(compile(q));
   const ask = (q, query, describe) => { const hits = count(query); out.push({ q, query, n: hits.length, a: describe(hits) }); };
   const srcs = [...new Set(f.evidence.map(e => e.src).filter(Boolean))].slice(0, 2);
-  const lastT = f.last;
   for (const src of srcs) {
     ask(`Did ${src} ever log in successfully?`, `src:=${quote(src)} type:"Successful login"`, h => h.length ? `Yes: ${[...new Set(h.map(e => e.user))].join(', ')} (first at L${h[0].n})` : 'No successful login in these logs');
     ask(`What else did ${src} do?`, `src:=${quote(src)} -cat:${f.evidence[0].category}`, h => h.length ? Object.entries(h.reduce((m, e) => (m[e.type] = (m[e.type] || 0) + 1, m), {})).map(([t, n]) => `${n} ${t}`).join(', ') : 'Nothing outside this activity');
@@ -530,7 +529,14 @@ function pivots(f) {
     ask(`What did ${user} run as root?`, `user:=${quote(user)} cat:priv`, h => h.length ? h.slice(0, 3).map(e => e.fields?.command?.split(' ')[0] || e.type).join(', ') + (h.length > 3 ? ` +${h.length - 3}` : '') : 'No privileged commands');
   }
   if ((winners.length || f.rule.entity === 'user') && f.rule.id !== 'account-change') ask('Were any accounts created or changed?', 'cat:account', h => h.length ? [...new Set(h.map(e => `${e.user} (${e.type.toLowerCase()})`))].join(', ') : 'None');
-  if (lastT !== -Infinity) ask('Is there a gap in the logs right after this?', '', () => { const after = state.events.filter(e => e.time && e.time.time > lastT).sort((a, b) => a.time.time - b.time.time)[0]; return after ? `Next event ${fmtSpan(after.time.time - lastT)} later (L${after.n})` : 'This is the last event in the logs: activity may continue beyond them'; });
+  if (f.evidence.some(e => e.time)) {
+    const after = nextEvidenceEvent(f.evidence, state.events);
+    const a = after.status === 'next' ? `Next recorded event ${fmtSpan(after.elapsed)} later on the same clock (L${after.event.n})` :
+      after.status === 'mixed' ? 'Evidence uses different clocks; the gap is unknown.' :
+      after.status === 'untimed' ? 'Some evidence has no usable timestamp; the gap is unknown.' :
+      'No later recorded event on this clock. Activity may continue beyond these logs.';
+    out.push({ q: 'What happened next in the logs?', a, n: after.status === 'next' ? 1 : 0, line: after.event?.n });
+  }
   return out;
 }
 

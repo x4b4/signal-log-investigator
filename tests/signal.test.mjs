@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, customRule, DEFAULTS } from '../js/rules.js';
-import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence } from '../js/query.js';
+import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, nextEvidenceEvent } from '../js/query.js';
 import { makeRedactor, extractIndicators, copyRawLine } from '../js/evidence.js';
 import { toMarkdown, toJSON, findingEvidenceText, numberedLogText } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
@@ -29,6 +29,23 @@ test('timestamps carry an honest clock', () => {
   assert.equal(parseTimestamp('Nov 30 08:15:03 web-01', { syslogYear: 2026 }).clock, 'abs');
   assert.equal(parseTimestamp('Feb 30 08:15:03 x'), null, 'impossible dates are rejected');
   assert.equal(parseTimestamp('1764489600 x').time, 1764489600000);
+});
+
+test('the next recorded event follows all evidence on a comparable clock', () => {
+  const abs = (n, time) => ({ n, time: { time, clock: 'abs', label: 'ISO 8601' } });
+  const local = (n, time, yearless = false) => ({ n, time: { time, clock: 'local', label: yearless ? 'syslog (no year/zone)' : 'ISO 8601 (no zone)' } });
+  const evidence = [abs(1, 1000), abs(4, 3000)];
+  const next = abs(8, 8000);
+  const events = [abs(11, 9000), ...evidence, local(7, 4000), next, abs(9, 8000), abs(6, 3000)];
+  assert.deepEqual(nextEvidenceEvent(evidence, events), { status: 'next', event: next, elapsed: 5000 });
+  assert.deepEqual(nextEvidenceEvent(evidence, [local(7, 4000), ...evidence]), { status: 'none' });
+  assert.deepEqual(nextEvidenceEvent([local(1, 1000, true)], [local(2, 2000), local(3, 5000, true)]),
+    { status: 'next', event: local(3, 5000, true), elapsed: 4000 });
+  assert.deepEqual(nextEvidenceEvent([local(1, 1000), local(2, 2000, true)], events), { status: 'mixed' });
+  assert.deepEqual(nextEvidenceEvent([abs(1, 1000), local(2, 2000)], events), { status: 'mixed' });
+  assert.deepEqual(nextEvidenceEvent([abs(1, 1000), { n: 2, time: null }], events), { status: 'untimed' });
+  assert.deepEqual(nextEvidenceEvent([abs(1, Infinity)], events), { status: 'untimed' });
+  assert.deepEqual(nextEvidenceEvent([], events), { status: 'untimed' });
 });
 
 test('web access log converts the zone offset to UTC', () => {
