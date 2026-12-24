@@ -2132,3 +2132,18 @@ test('source handoffs do not connect accounts or keys across unrelated clocks', 
     assert.equal(run('abs','abs',true),false,kind+' earlier than trigger');
   }
 });
+
+test('redacted finding evidence uses case-wide aliases and keeps only exact supporting line numbers', () => {
+  const other = { n: 1, src: '198.51.100.7', user: 'other-user', host: 'other-host', raw: '198.51.100.7 other-user other-host unrelated' };
+  const evidence = Array.from({length: 75}, (_, i) => ({ n: 2 + i * 2, src: '203.0.113.4', user: 'case-user', host: 'case-host',
+    raw: `case-host case-user 203.0.113.4 detail ${i}` }));
+  const f = { evidence, title: 'Not exported', notes: 'Not exported' };
+  const all = [other, ...evidence], fn = makeRedactor(all, all);
+  const red = findingEvidenceText(f, fn);
+  assert.equal(red, numberedLogText(evidence, fn));
+  assert.equal(red.split('\n').filter(Boolean).length, 75);
+  assert.deepEqual(red.split('\n').filter(Boolean).map(line => line.split('\t')[0]), evidence.map(e => `L${e.n}`));
+  assert.match(red, /host-2 user-2 ip-2 detail 74/);
+  assert.doesNotMatch(red, /case-host|case-user|203\.0\.113\.4|unrelated|Not exported/);
+  assert.equal(findingEvidenceText(f), numberedLogText(evidence), 'original text export is unchanged');
+});

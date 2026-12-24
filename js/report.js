@@ -127,8 +127,8 @@ export function toJSON(c, { redacted = false } = {}) {
 export function numberedLogText(lines, redact = s => s) {
   return lines.map(e => `L${e.n}\t${redact(e.raw)}\n`).join('');
 }
-export function findingEvidenceText(f) {
-  return numberedLogText(f.evidence);
+export function findingEvidenceText(f, redact) {
+  return numberedLogText(f.evidence, redact);
 }
 
 export function download(name, text, type) {
