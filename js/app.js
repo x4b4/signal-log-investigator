@@ -4,7 +4,7 @@ import { SCENARIOS } from './samples.js';
 import { toMarkdown, toMessage, toJSON, download, toHTML, toCSV, findingEvidenceText, numberedLogText } from './report.js';
 import { HUNTS } from './hunts.js';
 import { labData, labRow, labVerdict } from './lab.js';
-import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, stepFinding, findingNavigation, selectEvents, entityTimeline, exactEntityQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
+import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, stepFinding, findingNavigation, selectEvents, entityTimeline, exactEntityQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
 import { narrate, responsePlan, PHASES, attackSteps, stagesSeen } from './narrative.js';
 import { compileSigma, toSigma } from './sigma.js';
 import { attackPath, shortName } from './path.js';
@@ -491,6 +491,7 @@ function openFinding(id, focusDirection = null) {
   const v = state.verdicts[id] || '';
   const { filter, search } = findingScope();
   const nav = findingNavigation(state.findings, state.verdicts, filter, id, search);
+  const contextRange = findingContextRange(f.evidence);
   const others = state.findings.filter(x => x !== f && x.evidence.some(e => f.evidence.some(g => g.n === e.n)));
   $('drawerBody').innerHTML = `
     <p class="eyebrow">${sevBadge(f.severity)} <span>confidence: ${f.confidence}</span></p>
@@ -509,7 +510,7 @@ function openFinding(id, focusDirection = null) {
       <p><a href="https://attack.mitre.org/techniques/${f.rule.attack.id.replace('.', '/')}/" target="_blank" rel="noopener">${esc(f.rule.attack.id)} · ${esc(f.rule.attack.name)}</a> <span class="muted">(${esc(f.rule.attack.tactic)})</span></p>
     </div>${simple ? '</details>' : ''}
     <h3>Evidence <span class="muted small">${f.evidence.length} line${f.evidence.length === 1 ? '' : 's'}${f.first !== Infinity && f.last > f.first ? ' over ' + fmtSpan(f.last - f.first) : ''}</span></h3>
-    ${f.evidence.length ? '<div class="row"><button class="secondary small" id="showFindingEvidence">View evidence in Events</button><button class="secondary small" id="downloadFindingEvidence" aria-describedby="findingEvidenceHint">Save raw evidence (.txt)</button><span class="muted small" id="findingEvidenceHint">Original log lines may contain private details.</span></div>' : ''}
+    ${f.evidence.length ? `<div class="row"><button class="secondary small" id="showFindingEvidence">View evidence in Events</button>${contextRange ? '<button class="secondary small" id="showFindingContext" title="Show all events on the same clock, from 5 minutes before the evidence to 5 minutes after it">5 min before/after</button>' : ''}<button class="secondary small" id="downloadFindingEvidence" aria-describedby="findingEvidenceHint">Save raw evidence (.txt)</button><span class="muted small" id="findingEvidenceHint">Original log lines may contain private details.</span></div>` : ''}
     <div class="evidence">${f.evidence.slice(0, 40).map(e => `<div class="ev"><button class="link ln" data-line="${e.n}">L${e.n}</button><code>${highlight(e.raw, f)}</code></div>`).join('')}${f.evidence.length > 40 ? `<p class="muted small">+${f.evidence.length - 40} more lines; view in Events or save the file.</p>` : ''}</div>
     <div class="grid-2 tight">
       <div><h3>${simple ? 'It could be harmless if…' : 'Could be benign if…'}</h3><ul>${f.rule.benign.map(b => `<li>${esc(b)}</li>`).join('')}</ul></div>
@@ -531,6 +532,8 @@ function openFinding(id, focusDirection = null) {
   }
   const viewEvidence = $('showFindingEvidence');
   if (viewEvidence) viewEvidence.onclick = () => showFindingEvents(id);
+  const viewContext = $('showFindingContext');
+  if (viewContext) viewContext.onclick = () => showFindingContext(contextRange);
   const saveEvidence = $('downloadFindingEvidence');
   if (saveEvidence) saveEvidence.onclick = () => download(`signal-finding-${state.findings.indexOf(f) + 1}-evidence.txt`, findingEvidenceText(f), 'text/plain;charset=utf-8');
   showDrawer();
@@ -666,6 +669,11 @@ function filterEvents(q, keepEvidence = false) { clearTimeout(qTimer); if (!keep
 function showFindingEvents(id) {
   closeDrawer(); clearTimeout(qTimer); state.evidenceFinding = id;
   state.query = ''; state.timeRange = null; state.eventPage = 0; $('query').value = '';
+  selectTab('events'); renderEvents(); resetTableScroll(); $('tab-events').focus({ preventScroll: true });
+}
+function showFindingContext(range) {
+  closeDrawer(); clearTimeout(qTimer); state.evidenceFinding = null;
+  state.query = ''; state.timeRange = range; state.eventPage = 0; $('query').value = '';
   selectTab('events'); renderEvents(); resetTableScroll(); $('tab-events').focus({ preventScroll: true });
 }
 function jumpToLine(n, preserveSelection = false) {

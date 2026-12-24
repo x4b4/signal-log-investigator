@@ -148,6 +148,23 @@ export function activityBinRange(chart, index) {
   return { from: chart.min + index * chart.step, to: chart.min + (index + 1) * chart.step, group: chart.group };
 }
 
+// A five-minute context window around every evidence line, only when the
+// timestamps use one comparable clock. Reuse the Events half-open range.
+export function findingContextRange(evidence) {
+  if (!evidence.length) return null;
+  const group = clockGroup(evidence[0].time);
+  if (!group || evidence.some(e => clockGroup(e.time) !== group)) return null;
+  let first = Infinity, last = -Infinity;
+  for (const e of evidence) {
+    first = Math.min(first, e.time.time);
+    last = Math.max(last, e.time.time);
+  }
+  const pad = 5 * 60 * 1000;
+  const from = first - pad, to = last + pad;
+  if (![from, to].every(t => Number.isFinite(new Date(t).getTime()))) return null;
+  return { from, to, group };
+}
+
 // The next recorded event must follow every evidence line on the same clock.
 // Unread or untimed data cannot establish that no activity took place.
 export function nextEvidenceEvent(evidence, events) {
