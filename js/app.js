@@ -4,7 +4,7 @@ import { SCENARIOS } from './samples.js';
 import { toMarkdown, toMessage, toJSON, download, toHTML, toCSV, findingEvidenceText, numberedLogText } from './report.js';
 import { HUNTS } from './hunts.js';
 import { labData, labRow, labVerdict } from './lab.js';
-import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, stepFinding, findingNavigation, selectEvents, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
+import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
 import { narrate, responsePlan, PHASES, attackSteps, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
 import { compileSigma, toSigma } from './sigma.js';
 import { attackPath, shortName } from './path.js';
@@ -189,7 +189,7 @@ function analyze({ keepView = false, stay = false, link = false } = {}) {
   } else state.planNotice = 0;
   state.near = nearMisses(events, { ...state.cfg, baseline: null }, enabledNow(), state.findings);
   state.ms = performance.now() - t0;
-  if (!keepView) { state.caseId = null; state.triage = { seen: {}, saved: false, near: false }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); state.query = ''; state.timeRange = null; state.chartClock = null; state.evidenceFinding = null; state.eventPage = 0; state.lastFirst = false; state.blindPage = 0; state.blindQuery = ''; state.findingFilter = 'all'; state.findingSearch = ''; state.entitySearch = ''; $('query').value = ''; }
+  if (!keepView) { state.caseId = null; state.triage = { seen: {}, saved: false, near: false }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); state.chartClock = null; state.lastFirst = false; state.blindPage = 0; state.blindQuery = ''; state.findingFilter = 'all'; state.findingSearch = ''; state.entitySearch = ''; $('query').value = ''; }
   if (!keepView || !$('intake').hidden) {
     if (!$('intake').hidden) startScroll = scrollY;
     state.linked = link ? state.scenario.id : null; state.routeId = routes.opened(state.linked, !$('intake').hidden);
@@ -652,8 +652,12 @@ function eventSelection() {
   if (!finding) state.evidenceFinding = null;
   return { tr, finding, ...selectEvents(state.events, state.query, tr, finding) };
 }
+function syncClearEventFilters() {
+  $('clearEventFilters').hidden = !eventFiltersActive($('query').value, state.timeRange, state.evidenceFinding);
+}
 function renderEvents() {
   const { q, tr, finding, scoped, timeScoped, rows } = eventSelection();
+  syncClearEventFilters();
   const allEvidence = state.evidenceFinding === ALL_EVIDENCE;
   const source = eventSourceFinding(state.findings, state.evidenceFinding, tr);
   $('queryHint').innerHTML = (q.unknownFields.length ? `Unknown field${q.unknownFields.length > 1 ? 's' : ''}: ${esc(q.unknownFields.join(', '))} (matched as text). ` : '')
@@ -675,7 +679,7 @@ function renderEvents() {
   const evidenceCount = allEvidence ? timeScoped.length : timeScoped.filter(e => flagged.has(e.n)).length;
   const evidenceToggle = (!finding || allEvidence) && (evidenceCount || allEvidence)
     ? `<button class="chip quick" id="allEvidenceToggle" aria-pressed="${allEvidence}">Evidence only <b>${evidenceCount.toLocaleString()}</b></button>` : '';
-  $('quickFilters').innerHTML = evidenceToggle + [[finding ? 'All evidence' : 'Everything', ''], ...QUICK_FILTERS].map(([label, fq]) => [label, fq, fq ? timeScoped.filter(compile(fq)).length : timeScoped.length]).filter(x => x[2]).map(([label, fq, c]) => `<button class="chip quick" data-filter-q="${esc(fq)}" aria-pressed="${state.query === fq}">${label} <b>${c.toLocaleString()}</b></button>`).join('');
+  $('quickFilters').innerHTML = evidenceToggle + [[finding ? 'All evidence' : tr ? 'All in range' : 'Everything', ''], ...QUICK_FILTERS].map(([label, fq]) => [label, fq, fq ? timeScoped.filter(compile(fq)).length : timeScoped.length]).filter(x => x[2]).map(([label, fq, c]) => `<button class="chip quick" data-filter-q="${esc(fq)}" aria-pressed="${state.query === fq}">${label} <b>${c.toLocaleString()}</b></button>`).join('');
   const toggle = $('allEvidenceToggle');
   if (toggle) toggle.onclick = () => {
     clearTimeout(qTimer); state.query = $('query').value; state.eventPage = 0;
@@ -716,7 +720,11 @@ $('lineJump').onsubmit = e => {
   clearLineJumpStatus(); input.value = ''; jumpToLine(n);
 };
 $('lineJumpInput').oninput = clearLineJumpStatus;
-let qTimer; $('query').addEventListener('input', e => { clearTimeout(qTimer); qTimer = setTimeout(() => { state.query = e.target.value; state.eventPage = 0; renderEvents(); resetTableScroll(); }, 120); });
+let qTimer; $('query').addEventListener('input', e => { clearTimeout(qTimer); syncClearEventFilters(); qTimer = setTimeout(() => { state.query = e.target.value; state.eventPage = 0; renderEvents(); resetTableScroll(); }, 120); });
+$('clearEventFilters').onclick = () => {
+  clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); $('query').value = '';
+  renderEvents(); resetTableScroll(); $('query').focus({ preventScroll: true });
+};
 function filterEvents(q, keepEvidence = false) { clearTimeout(qTimer); if (!keepEvidence) state.evidenceFinding = null; state.query = q; state.eventPage = 0; $('query').value = q; selectTab('events'); renderEvents(); resetTableScroll(); }
 function showFindingEvents(id) {
   closeDrawer(); clearTimeout(qTimer); state.evidenceFinding = id;
@@ -734,7 +742,7 @@ function jumpToLine(n, preserveSelection = false) {
   const page = pageForLine(orderEventRows(preserveSelection ? eventSelection().rows : state.events, state.lastFirst), n);
   if (page === null) { if (state.lines.some(l => l.n === n)) inspectLine(n); return; }
   clearTimeout(qTimer);
-  if (!preserveSelection) { state.query = ''; state.timeRange = null; state.evidenceFinding = null; $('query').value = ''; }
+  if (!preserveSelection) { Object.assign(state, emptyEventFilters()); $('query').value = ''; }
   state.eventPage = page;
   selectTab('events'); renderEvents(); resetTableScroll();
   requestAnimationFrame(() => {
@@ -1153,7 +1161,7 @@ $('exportBtn').onclick = () => {
     clearTimeout(qTimer); state.query = $('query').value; state.eventPage = 0; renderEvents(); resetTableScroll();
   }
   const { tr, finding, rows } = inEvents ? eventSelection() : { rows: [] };
-  const available = inEvents && !!(state.query.trim() || tr || finding) && rows.length > 0;
+  const available = inEvents && eventFiltersActive(state.query, tr, finding) && rows.length > 0;
   const option = $('exportMatchesOption');
   option.hidden = !available; $('exportMatches').disabled = !available;
   $('exportRawMatchesOption').hidden = !available; $('exportRawMatches').disabled = !available;

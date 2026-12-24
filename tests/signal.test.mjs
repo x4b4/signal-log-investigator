@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, customRule, DEFAULTS, kmApart } from '../js/rules.js';
-import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview } from '../js/query.js';
+import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview } from '../js/query.js';
 import { makeRedactor, extractIndicators, copyRawLine, createEvidenceRequestGate } from '../js/evidence.js';
 import { toMarkdown, toJSON, findingEvidenceText, numberedLogText } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
@@ -2185,4 +2185,22 @@ test('response-plan checkmarks follow identical actions, not their former positi
   assert.ok(!result.plan[`${s.src}:${get(next, /^Reset the password/)}`], 'changed evidence context requires review');
   assert.deepEqual(recheckPlanCompletions(changed, checked), { plan: {}, cleared: 4 });
   assert.deepEqual(recheckPlanCompletions(original, {}, proofs), { plan: {}, cleared: 0 }, 'proof alone is not a checkmark');
+});
+
+test('clearing event filters restores all rows without changing chosen line order or case data', () => {
+  const events = [{n: 1, raw: 'alpha'}, {n: 2, raw: 'beta'}, {n: 3, raw: 'gamma'}];
+  const finding = {id: 'a', evidence: [events[1]]};
+  const state = {events, query: 'beta', timeRange: {group:'untimed'}, evidenceFinding: finding.id, eventPage: 2, lastFirst: true, verdicts: {a: 'confirmed'}};
+  assert.equal(eventFiltersActive(state.query, state.timeRange, state.evidenceFinding), true);
+  assert.equal(eventFiltersActive(' ', state.timeRange, null), true);
+  assert.equal(eventFiltersActive('', null, Symbol('all')), true);
+  assert.equal(eventFiltersActive('alpha', null, null), true);
+  assert.deepEqual(selectEvents(events, state.query, state.timeRange, finding).rows.map(e => e.n), [2]);
+  Object.assign(state, emptyEventFilters());
+  assert.equal(eventFiltersActive(state.query, state.timeRange, state.evidenceFinding), false);
+  assert.equal(state.eventPage, 0);
+  const rows = selectEvents(state.events, state.query, state.timeRange, state.evidenceFinding).rows;
+  assert.deepEqual(orderEventRows(rows, state.lastFirst).map(e => e.n), [3, 2, 1]);
+  assert.equal(state.events, events);
+  assert.deepEqual(state.verdicts, {a: 'confirmed'});
 });

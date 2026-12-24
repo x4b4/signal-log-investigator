@@ -273,6 +273,15 @@ export function filterEvidenceEvents(events, finding) {
   return events.filter(e => lines.has(e.n));
 }
 
+// A clear action removes every event restriction, but leaves the case and
+// imported-line ordering untouched.
+export function eventFiltersActive(query, timeRange, evidenceFinding) {
+  return Boolean(query.trim() || timeRange || evidenceFinding);
+}
+export function emptyEventFilters() {
+  return { query: '', timeRange: null, evidenceFinding: null, eventPage: 0 };
+}
+
 // The Events view and its filtered CSV use the same selection, before paging.
 export function selectEvents(events, query = '', timeRange = null, finding = null) {
   const q = compile(query);
