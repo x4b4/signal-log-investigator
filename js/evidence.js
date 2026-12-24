@@ -63,3 +63,15 @@ export async function copyRawLine(raw, clipboard) {
   if (typeof raw !== 'string' || typeof clipboard?.writeText !== 'function') return false;
   try { await clipboard.writeText(raw); return true; } catch { return false; }
 }
+
+/** A late model response must never replace the answer for a newer investigation. */
+export function createEvidenceRequestGate() {
+  let token = null;
+  return {
+    begin() { if (token) return null; token = {}; return token; },
+    pending: () => token !== null,
+    current: candidate => token !== null && candidate === token,
+    finish(candidate) { if (!token || candidate !== token) return false; token = null; return true; },
+    invalidate() { const had = token !== null; token = null; return had; }
+  };
+}

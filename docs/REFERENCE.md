@@ -198,7 +198,7 @@ Signal's rules do the detecting. An AI model can act as a second analyst, but Si
 
 - **Redacted by default.** Addresses, accounts, and hosts become pseudonyms before anything leaves the browser, and the answer is mapped back locally.
 - **Least data.** By default only the lines behind findings are sent, along with the rule findings and your verdicts. You can opt into sending every line.
-- **Every paragraph is checked.** ✓ cites lines that were sent and that contain the identifiers it names · ◐ names something the cited lines don't contain (including invented pseudonyms) · ✕ cites lines that were never sent · ○ makes a claim without a citation. Citations are clickable, and the checked answer goes into the Markdown report.
+- **Every paragraph is checked.** ✓ cites lines that were sent and that contain the identifiers it names · ◐ names something the cited lines don't contain (including invented pseudonyms) · ✕ cites lines that were never sent · ○ makes a claim without a citation. Only cited lines actually sent to the helper are clickable. Changing logs, checks or verdicts clears the old opinion and ignores delayed replies, so the Markdown report cannot attach old citations to new evidence.
 
 GitHub Pages is static and can't hold an API key, so the request goes through a small local helper:
 

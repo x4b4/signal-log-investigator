@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, customRule, DEFAULTS, kmApart } from '../js/rules.js';
 import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview } from '../js/query.js';
-import { makeRedactor, extractIndicators, copyRawLine } from '../js/evidence.js';
+import { makeRedactor, extractIndicators, copyRawLine, createEvidenceRequestGate } from '../js/evidence.js';
 import { toMarkdown, toJSON, findingEvidenceText, numberedLogText } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
 import { attackSteps, stepTime } from '../js/narrative.js';
@@ -2146,4 +2146,22 @@ test('redacted finding evidence uses case-wide aliases and keeps only exact supp
   assert.match(red, /host-2 user-2 ip-2 detail 74/);
   assert.doesNotMatch(red, /case-host|case-user|203\.0\.113\.4|unrelated|Not exported/);
   assert.equal(findingEvidenceText(f), numberedLogText(evidence), 'original text export is unchanged');
+});
+
+test('AI request gate ignores stale success and stale failure without disturbing a newer request', () => {
+  const gate = createEvidenceRequestGate();
+  assert.equal(gate.pending(), false);
+  const old = gate.begin();
+  assert.ok(old && gate.pending() && gate.current(old));
+  assert.equal(gate.begin(), null, 'no duplicate request after a harmless rerender');
+  assert.equal(gate.invalidate(), true);
+  assert.equal(gate.current(old), false);
+  const now = gate.begin();
+  assert.notEqual(now, old);
+  assert.equal(gate.finish(old), false, 'late completion cannot enable the new request button');
+  assert.equal(gate.pending(), true); assert.equal(gate.current(now), true);
+  assert.equal(gate.finish(now), true);
+  assert.equal(gate.pending(), false); assert.equal(gate.current(now), false);
+  assert.equal(gate.invalidate(), false);
+  assert.equal(gate.finish(null), false);
 });
