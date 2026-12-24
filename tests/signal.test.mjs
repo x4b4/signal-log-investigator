@@ -2083,3 +2083,52 @@ test('portable JSON case files verify old verdicts and preserve reasoning', () =
   assert.deepEqual(red.importedNotes, [{ id: f.id, title: f.title, note: notes[f.id] }]);
   assert.equal(importedCase({ tool: 'Signal', log: raw, findings: null }), null);
 });
+
+test('inferred follow-on findings only join a source when their whole evidence shares a known clock', () => {
+  const src = '203.0.113.4', ms = Date.UTC(2026, 11, 24, 8);
+  const t = (clock, offset = 0) => clock === 'untimed' ? null : { time: ms + offset, clock: clock === 'abs' ? 'abs' : 'local', label: clock === 'yearless' ? 'local · no year or zone' : clock };
+  const configurations = [
+    ['success-after-fail', 'src', src, 'Initial Access', 'alice', {}],
+    ['web-exploit', 'src', src, 'Initial Access', 'www-data', { status: 200 }],
+    ['lateral', 'user', 'alice', 'Lateral Movement', 'alice', {}],
+    ['kerberoast', 'user', 'requester', 'Credential Access', 'alice', { service: 'alice' }],
+    ['ssh-key-used', 'user', 'alice', 'Initial Access', 'alice', {}],
+  ];
+  for (const [id, entity, key, tactic, user, fields] of configurations) {
+    function run(clockA, clockB, extra = null) {
+      const a = { id: 'a', rule: { id, entity, attack: { tactic } }, key, srcs: [src], first: ms, last: ms, score: 10,
+        evidence: [{ n: 1, time: t(clockA), user, host: 'host', src, raw: 'example', fields }] };
+      const b = { id: 'b', rule: { id: 'risky-sudo', entity: 'user', attack: { tactic: 'Privilege Escalation' } }, key: user,
+        first: ms + 5000, last: ms + 5000, score: 10, evidence: [{ n: 2, time: t(clockB, 5000), user, host: 'host', raw: 'example', fields: {} }] };
+      if (extra) b.evidence.push({ ...b.evidence[0], n: 3, time: t(extra, 6000) });
+      const s = buildStorylines([a,b], [...a.evidence,...b.evidence], DEFAULTS);
+      return { linked: Boolean(b.linkedVia), combined: s.some(x => x.findings.includes(a) && x.findings.includes(b)) };
+    }
+    for (const clock of ['abs', 'dated-local', 'yearless']) assert.deepEqual(run(clock,clock), { linked: true, combined: true }, id + ' same ' + clock);
+    for (const [a,b,extra] of [['abs','dated-local'], ['dated-local','yearless'], ['yearless','dated-local'], ['abs','untimed'], ['untimed','abs'], ['untimed','untimed'], ['abs','abs','yearless']]) {
+      assert.deepEqual(run(a,b,extra), { linked: false, combined: false }, id + ' ' + [a,b,extra]);
+    }
+  }
+});
+
+test('source handoffs do not connect accounts or keys across unrelated clocks', () => {
+  const ms = Date.UTC(2026, 11, 24, 8), A = '203.0.113.4';
+  const t = (clock, offset) => clock === 'untimed' ? null : { time: ms + offset, clock: clock === 'abs' ? 'abs' : 'local', label: clock === 'yearless' ? 'no year or zone' : clock };
+  for (const kind of ['pivot', 'account', 'key']) {
+    const B = kind === 'pivot' ? '10.1.2.3' : '198.51.100.9';
+    function run(clockA, clockB, earlier = false) {
+      const sourceFinding = (id, rule, entity, tactic, src, key, user, offset, clock, fields = {}) => ({
+        id, rule: { id: rule, entity, attack: { tactic } }, key, srcs: [src], first: ms + offset, last: ms + offset, score: 10,
+        evidence: [{ n: id === 'a' ? 1 : 2, src, host: 'host', user, time: t(clock, offset), fields, raw: 'example' }]
+      });
+      const a = kind === 'pivot' ? sourceFinding('a','success-after-fail','src','Initial Access',A,A,'alice',0,clockA)
+        : sourceFinding('a',kind === 'account' ? 'account-change' : 'ssh-key-added','user','Persistence',A,'alice','admin',0,clockA,{target:'alice'});
+      const b = sourceFinding('b',kind === 'key' ? 'ssh-key-used' : 'risky-sudo','user','Privilege Escalation',B,'alice','alice',earlier ? -5000 : 5000,clockB);
+      const result = buildStorylines([a,b],[...a.evidence,...b.evidence],DEFAULTS);
+      return result.some(s => s.src === A && s.also.includes(B) && s.findings.includes(a) && s.findings.includes(b));
+    }
+    for (const clock of ['abs', 'dated-local', 'yearless']) assert.equal(run(clock,clock), true, kind + ' ' + clock);
+    for (const [a,b] of [['abs','dated-local'],['dated-local','yearless'],['yearless','dated-local'],['untimed','untimed'],['abs','untimed']]) assert.equal(run(a,b), false, kind + ' ' + [a,b]);
+    assert.equal(run('abs','abs',true),false,kind+' earlier than trigger');
+  }
+});

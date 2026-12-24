@@ -1,5 +1,5 @@
 import { ipContext } from './parse.js';
-import { compile } from './query.js';
+import { compile, clockGroup } from './query.js';
 import { compileSigma } from './sigma.js';
 // Signal — detection rules. Rules are plain data + a small function, so the UI
 // can show exactly what each one checks, which thresholds it used, which
@@ -951,6 +951,21 @@ function decodeSafe(s) { try { return decodeURIComponent(s); } catch { return s;
  */
 export function buildStorylines(findings, events, cfg) {
   const bySrc = {};
+  // A local date without a year/zone is not a UTC timestamp or a dated local
+  // timestamp. Inferred timing links need one known clock across their proof.
+  const clocks = new Map();
+  const findingClock = f => {
+    if (!clocks.has(f)) {
+      const first = clockGroup(f.evidence[0]?.time);
+      clocks.set(f, first && f.evidence.every(e => clockGroup(e.time) === first) ? first : null);
+    }
+    return clocks.get(f);
+  };
+  const sameClock = (a, b) => Boolean(findingClock(a) && findingClock(a) === findingClock(b));
+  const groupClock = fs => {
+    const first = fs.length ? findingClock(fs[0]) : null;
+    return first && fs.every(f => findingClock(f) === first) ? first : null;
+  };
   for (const f of findings) {
     const srcs = f.srcs || (f.rule.entity === 'src' ? [f.key] : uniq(f.evidence.map(e => e.src)));
     for (const s of srcs) (bySrc[s] ??= []).push(f);
@@ -960,10 +975,10 @@ export function buildStorylines(findings, events, cfg) {
   for (const comp of findings.filter(f => f.rule.id === 'success-after-fail')) {
     const win = comp.evidence[comp.evidence.length - 1]; if (!win.time) continue;
     for (const f of findings) {
-      if (f.rule.entity !== 'user' || bySrc[comp.key]?.includes(f)) continue;
+      if (f.rule.entity !== 'user' || bySrc[comp.key]?.includes(f) || !sameClock(comp, f)) continue;
       const foreign = f.evidence.some(e => e.src && e.src !== comp.key);
-      const linked = f.evidence.some(e => e.time && e.time.clock === win.time.clock && e.time.time >= win.time.time && e.time.time - win.time.time <= cfg.chainHours * 3600000 && (!e.host || !win.host || e.host === win.host));
-      const cmds = events.filter(e => e.user === win.user && e.fields?.command).map(e => e.fields.command);
+      const linked = f.evidence.some(e => e.time && e.time.time >= win.time.time && e.time.time - win.time.time <= cfg.chainHours * 3600000 && (!e.host || !win.host || e.host === win.host));
+      const cmds = events.filter(e => e.user === win.user && e.fields?.command && clockGroup(e.time) === findingClock(comp) && e.time.time >= win.time.time && e.time.time - win.time.time <= cfg.chainHours * 3600000 && (!e.host || !win.host || e.host === win.host)).map(e => e.fields.command);
       const tied = f.evidence.some(e => e.user === win.user || e.raw.includes(win.user)) || cmds.some(c => c.includes(f.key));
       if (!foreign && linked && tied) { (bySrc[comp.key] ??= []).push(f); f.linkedVia = `followed the ${win.user} login from ${comp.key}`; }
     }
@@ -975,9 +990,9 @@ export function buildStorylines(findings, events, cfg) {
     const ok = ex.evidence.filter(e => e.time && e.fields?.status >= 200 && e.fields.status < 400); if (!ok.length) continue;
     const t0 = minOf(ok.map(e => e.time.time)), win = cfg.windowMin * 6 * 60000;
     for (const f of findings) {
-      if (f.rule.entity !== 'user' || bySrc[ex.key]?.includes(f) || !SERVICE.test(f.key)) continue;
+      if (f.rule.entity !== 'user' || bySrc[ex.key]?.includes(f) || !SERVICE.test(f.key) || !sameClock(ex, f)) continue;
       if (f.evidence.some(e => e.src && e.src !== ex.key)) continue;
-      const near = f.evidence.some(e => e.time && e.time.clock === ok[0].time.clock && e.time.time >= t0 && e.time.time - t0 <= win);
+      const near = f.evidence.some(e => e.time && e.time.time >= t0 && e.time.time - t0 <= win);
       if (near) { (bySrc[ex.key] ??= []).push(f); f.linkedVia ||= `ran as the web service account "${f.key}" within ${cfg.windowMin * 6} min of the successful exploit from ${ex.key}`; }
     }
   }
@@ -985,31 +1000,32 @@ export function buildStorylines(findings, events, cfg) {
   for (const lat of findings.filter(f => f.rule.id === 'lateral' && f.srcs?.length === 1)) {
     const hosts = new Set(lat.evidence.map(e => e.host?.toLowerCase()).filter(Boolean)), u = lat.key.toLowerCase(), src = lat.srcs[0];
     for (const f of findings) {
-      if (f === lat || f.rule.entity !== 'user' || bySrc[src]?.includes(f) || f.evidence.some(e => e.src && e.src !== src)) continue;
+      if (f === lat || f.rule.entity !== 'user' || bySrc[src]?.includes(f) || f.evidence.some(e => e.src && e.src !== src) || !sameClock(lat, f)) continue;
       if (f.key.toLowerCase() !== u && !f.evidence.some(e => e.user?.toLowerCase() === u)) continue;
       if (f.evidence.some(e => e.host && hosts.has(e.host.toLowerCase()) && e.time && e.time.time >= lat.first)) { (bySrc[src] ??= []).push(f); f.linkedVia ||= `${lat.key} reached ${f.evidence.find(e => e.host)?.host} from ${src} just before this`; }
     }
   }
   // Cracked service account: what a service account did after someone collected its ticket joins their storyline.
   for (const roast of findings.filter(f => f.rule.id === 'kerberoast' && f.srcs?.length)) {
-    const taken = new Set(roast.evidence.map(e => e.fields.service.toLowerCase())), clock = roast.evidence.find(e => e.time)?.time.clock, src = roast.srcs[0];
+    const taken = new Set(roast.evidence.map(e => e.fields.service.toLowerCase())), src = roast.srcs[0];
     for (const f of findings) {
-      if (f.rule.entity !== 'user' || !taken.has(f.key.toLowerCase()) || bySrc[src]?.includes(f) || f.evidence.some(e => e.src && e.src !== src)) continue;
-      if (f.evidence.some(e => e.time && e.time.clock === clock && e.time.time >= roast.first && e.time.time - roast.first <= cfg.chainHours * 3600000)) { (bySrc[src] ??= []).push(f); f.linkedVia ||= `used ${f.key} after ${roast.key} collected its ticket`; }
+      if (f.rule.entity !== 'user' || !taken.has(f.key.toLowerCase()) || bySrc[src]?.includes(f) || f.evidence.some(e => e.src && e.src !== src) || !sameClock(roast, f)) continue;
+      if (f.evidence.some(e => e.time && e.time.time >= roast.first && e.time.time - roast.first <= cfg.chainHours * 3600000)) { (bySrc[src] ??= []).push(f); f.linkedVia ||= `used ${f.key} after ${roast.key} collected its ticket`; }
     }
   }
   // Planted key: what an account did after someone logged in to it with a newly added key joins that address.
   for (const used of findings.filter(f => f.rule.id === 'ssh-key-used')) for (const login of used.evidence) for (const f of findings) {
-    if (f.rule.entity !== 'user' || f.key !== used.key || bySrc[login.src]?.includes(f) || f.evidence.some(e => e.src)) continue;
-    const after = e => e.time && e.time.clock === login.time.clock && e.time.time >= login.time.time && e.time.time - login.time.time <= cfg.chainHours * 3600000 && (!e.host || !login.host || e.host === login.host);
+    if (f.rule.entity !== 'user' || f.key !== used.key || bySrc[login.src]?.includes(f) || f.evidence.some(e => e.src) || !sameClock(used, f)) continue;
+    const after = e => e.time && login.time && e.time.time >= login.time.time && e.time.time - login.time.time <= cfg.chainHours * 3600000 && (!e.host || !login.host || e.host === login.host);
     if (f.evidence.every(after)) { (bySrc[login.src] ??= []).push(f); f.linkedVia = `followed the ${used.key} login from ${login.src}`; }
   }
   // Identity hand-off: an account created or changed by one source, then used from another, continues the same storyline.
-  const groups = Object.entries(bySrc).map(([src, fs]) => ({ src, also: [], fs: [...fs] }));
+  const groups = Object.entries(bySrc).map(([src, fs]) => ({ src, also: [], fs: [...fs], clock: groupClock(fs) }));
   for (let changed = true; changed;) {
     changed = false;
     for (const a of groups) for (const b of groups) {
       if (a === b || !a.fs.length || !b.fs.length) continue;
+      if (!a.clock || a.clock !== b.clock) continue;
       // Compromised account moved inward: guessed from outside (a), then used from an internal address (b).
       const win = a.fs.find(f => f.rule.id === 'success-after-fail' && f.key === a.src)?.evidence.at(-1);
       if (win?.user && win.time && isPrivate(b.src) && !isPrivate(a.src)) {
@@ -1028,7 +1044,7 @@ export function buildStorylines(findings, events, cfg) {
         a.also.push(b.src, ...b.also); a.handoffs = [...(a.handoffs || []), { to: b.src, via: key.key, kind: 'key' }, ...(b.handoffs || [])]; b.fs = []; changed = true; continue;
       }
       if (!via) continue;
-      const startB = minOf(b.fs.map(f => f.first)), madeAt = minOf(a.fs.filter(f => f.key === via).map(f => f.first));
+      const startB = minOf(b.fs.map(f => f.first)), madeAt = minOf(a.fs.filter(f => f.rule.id === 'account-change' && f.key === via).flatMap(f => f.evidence.filter(e => e.fields?.target === via && e.fields.target !== e.user && e.src === a.src).map(e => e.time.time)));
       if (startB < madeAt) continue;
       for (const f of b.fs) { if (!a.fs.includes(f)) { a.fs.push(f); f.linkedVia ||= `used the "${via}" account created from ${a.src}`; } }
       a.also.push(b.src, ...b.also); a.handoffs = [...(a.handoffs || []), { to: b.src, via }, ...(b.handoffs || [])]; b.fs = []; changed = true;
