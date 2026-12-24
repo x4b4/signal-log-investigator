@@ -1,10 +1,10 @@
 import { parseLogs, PARSERS, ipContext } from './parse.js';
-import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, buildStorylines, fmtSpan, isPrivate, customRule, minOf, maxOf, buildBaseline, nearMisses } from './rules.js';
+import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, buildStorylines, fmtSpan, isPrivate, customRule, maxOf, buildBaseline, nearMisses } from './rules.js';
 import { SCENARIOS } from './samples.js';
 import { toMarkdown, toMessage, toJSON, download, toHTML, toCSV, findingEvidenceText, numberedLogText } from './report.js';
 import { HUNTS } from './hunts.js';
 import { labData, labRow, labVerdict } from './lab.js';
-import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, stepFinding, findingNavigation, selectEvents, entityTimeline, exactEntityQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, nextEvidenceEvent } from './query.js';
+import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, stepFinding, findingNavigation, selectEvents, entityTimeline, exactEntityQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange } from './query.js';
 import { narrate, responsePlan, PHASES, attackSteps, stagesSeen } from './narrative.js';
 import { compileSigma, toSigma } from './sigma.js';
 import { attackPath, shortName } from './path.js';
@@ -173,7 +173,7 @@ function analyze({ keepView = false, stay = false, link = false } = {}) {
   state.storylines = buildStorylines(state.findings, events, state.cfg);
   state.near = nearMisses(events, { ...state.cfg, baseline: null }, enabledNow(), state.findings);
   state.ms = performance.now() - t0;
-  if (!keepView) { state.caseId = null; state.triage = { seen: {}, saved: false, near: false }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); state.query = ''; state.timeRange = null; state.evidenceFinding = null; state.eventPage = 0; state.lastFirst = false; state.blindPage = 0; state.blindQuery = ''; state.findingFilter = 'all'; state.findingSearch = ''; state.entitySearch = ''; $('query').value = ''; }
+  if (!keepView) { state.caseId = null; state.triage = { seen: {}, saved: false, near: false }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); state.query = ''; state.timeRange = null; state.chartClock = null; state.evidenceFinding = null; state.eventPage = 0; state.lastFirst = false; state.blindPage = 0; state.blindQuery = ''; state.findingFilter = 'all'; state.findingSearch = ''; state.entitySearch = ''; $('query').value = ''; }
   if (!keepView || !$('intake').hidden) {
     if (!$('intake').hidden) startScroll = scrollY;
     state.linked = link ? state.scenario.id : null; state.routeId = routes.opened(state.linked, !$('intake').hidden);
@@ -294,7 +294,7 @@ function renderSimpleOverview() {
   }).join('');
   $('view-overview').innerHTML = `${answerHtml()}${stories}
     <div class="grid-2"><section><h2 class="section">Everything it flagged</h2><div class="panel list">${findings.slice(0, 6).map(findingRow).join('') || '<p class="muted">Nothing.</p>'}${findings.length > 6 ? `<button class="ghost small" data-tab="findings">See all ${findings.length}</button>` : ''}</div></section>
-      <section><h2 class="section">When it happened</h2><div class="panel">${histogram()}</div>
+      <section><h2 class="section">When it happened</h2><div class="panel" id="activityChart">${histogram()}</div>
         <h2 class="section">Your notes</h2><textarea id="caseNotes" class="notes" aria-label="Your notes" placeholder="What do you think happened? What do you still need to check?">${esc(state.caseNotes)}</textarea></section></div>`;
   $('caseNotes').oninput = e => { state.caseNotes = e.target.value; };
 }
@@ -316,7 +316,7 @@ function renderOverview() {
     <div class="grid-2">
       <section><h2 class="section">Attack storylines</h2>${stories}</section>
       <section><h2 class="section">Triage checklist <span class="muted small" id="triageScore" style="text-transform:none;letter-spacing:0"></span></h2><div class="panel" id="triage"></div>
-        <h2 class="section">Activity</h2><div class="panel">${histogram()}</div>
+        <h2 class="section">Activity</h2><div class="panel" id="activityChart">${histogram()}</div>
         <h2 class="section">Top findings</h2><div class="panel list">${findings.slice(0, 6).map(findingRow).join('') || '<p class="muted">No rules matched. That does not mean nothing happened; check Coverage.</p>'}</div>
         <h2 class="section">Case notes</h2><textarea id="caseNotes" class="notes" placeholder="Your working theory, open questions, next steps…">${esc(state.caseNotes)}</textarea>
         <h2 class="section">AI second opinion <span class="pill">optional</span></h2>
@@ -343,27 +343,51 @@ function findingRow(f) {
 }
 
 const CATEGORY_WORDS = { auth: 'logins', web: 'website visits', network: 'network', priv: 'admin commands', account: 'account changes', data: 'files and data', cloud: 'cloud activity', defense: 'security settings', other: 'other' };
+const CLOCK_NAMES = { abs: 'UTC', 'dated-local': 'Local · no zone', yearless: 'Local · no year or zone' };
+const chartTime = (time, group) => new Date(time).toISOString().slice(group === 'yearless' ? 5 : 0, time % 1000 ? 23 : 19).replace('T', ' ');
+const chartRangeLabel = range => {
+  const from = chartTime(range.from, range.group), to = chartTime(range.to, range.group);
+  return from + '–' + (from.split(' ')[0] === to.split(' ')[0] ? to.split(' ')[1] : to);
+};
 function histogram() {
-  const evs = state.events.filter(e => e.time);
-  if (!evs.length) return '<p class="muted">No timestamps to chart.</p>';
-  const clock = evs.filter(e => e.time.clock === 'abs').length >= evs.length / 2 ? 'abs' : 'local';
-  const pts = evs.filter(e => e.time.clock === clock);
-  const min = minOf(pts.map(e => e.time.time)), max = maxOf(pts.map(e => e.time.time));
-  const N = 48, step = Math.max(1000, (max - min) / N || 1000);
+  const { groups, untimed } = activityClocks(state.events);
+  if (!groups.length) { state.hist = null; return '<p class="muted">No timestamps to chart.</p>'; }
+  const group = groups.find(g => g.id === state.chartClock) ||
+    groups.reduce((largest, g) => g.events.length > largest.events.length ? g : largest);
+  state.chartClock = group.id;
+  const chart = state.hist = activityHistogram(group);
+  const { min, bins: data } = chart;
   const cats = ['auth', 'web', 'network', 'priv', 'account', 'data', 'cloud', 'defense', 'other'];
-  const bins = Array.from({ length: N }, () => Object.fromEntries(cats.map(c => [c, 0])));
-  for (const e of pts) { const i = Math.min(N - 1, Math.floor((e.time.time - min) / step)); const c = cats.includes(e.category) ? e.category : 'other'; bins[i][c]++; }
+  const bins = data.map(rows => {
+    const counts = Object.fromEntries(cats.map(c => [c, 0]));
+    for (const e of rows) counts[cats.includes(e.category) ? e.category : 'other']++;
+    return counts;
+  });
   const flagged = new Set(state.findings.flatMap(f => f.evidence.map(e => e.n)));
-  const hot = Array(N).fill(0); for (const e of pts) if (flagged.has(e.n)) hot[Math.min(N - 1, Math.floor((e.time.time - min) / step))]++;
-  const peak = Math.max(1, maxOf(bins.map(b => cats.reduce((s, c) => s + b[c], 0))));
-  const W = 600, H = 140, bw = W / N;
-  state.hist = { min, step, clock };
-  const bars = bins.map((b, i) => { let y = H; return `<g class="bin" data-bin="${i}" tabindex="-1"><rect class="hit" x="${(i * bw).toFixed(1)}" y="0" width="${bw.toFixed(1)}" height="${H}"></rect>` + cats.map(c => { const h = b[c] / peak * (H - 14); y -= h; return h ? `<rect x="${(i * bw + 1).toFixed(1)}" y="${y.toFixed(1)}" width="${(bw - 2).toFixed(1)}" height="${h.toFixed(1)}" class="c-${c}"><title>${b[c]} ${c} · ${new Date(min + i * step).toISOString().slice(11, 19)}</title></rect>` : ''; }).join('') + (hot[i] ? `<circle cx="${(i * bw + bw / 2).toFixed(1)}" cy="6" r="3" class="hotdot"><title>${hot[i]} flagged events</title></circle>` : '') + '</g>'; }).join('');
-  const lab = t => clock === 'abs' ? new Date(t).toISOString().slice(5, 16).replace('T', ' ') : new Date(t).toISOString().slice(5, 16).replace('T', ' ') + ' (no year)';
-  return `<svg viewBox="0 0 ${W} ${H + 18}" class="hist" role="img" aria-label="Events over time by category. Click a bar to filter events to that time.">${bars}<text x="0" y="${H + 14}" class="axis">${lab(min)}</text><text x="${W}" y="${H + 14}" text-anchor="end" class="axis">${lab(max)}</text></svg>
-    <div class="legend">${cats.filter(c => bins.some(b => b[c])).map(c => `<span><i class="c-${c}"></i>${simple ? CATEGORY_WORDS[c] : c}</span>`).join('')}${flagged.size ? '<span><i class="hotdot-key"></i>flagged</span>' : ''}</div>
-    <p class="muted small">Click a bar to see its events.</p>${pts.length < evs.length ? `<p class="muted small">${evs.length - pts.length} events on a different clock are not charted.</p>` : ''}`;
+  const hot = data.map(rows => rows.filter(e => flagged.has(e.n)).length);
+  const peak = Math.max(1, ...data.map(rows => rows.length));
+  const W = 600, H = 140, bw = W / bins.length;
+  const bars = bins.map((b, i) => {
+    if (!data[i].length) return '';
+    let y = H;
+    const range = activityBinRange(chart, i);
+    return `<g class="bin" data-bin="${i}" role="button" tabindex="0" aria-label="${data[i].length} events · ${chartTime(range.from, chart.group)} · ${CLOCK_NAMES[chart.group]}"><rect class="hit" x="${(i * bw).toFixed(1)}" y="0" width="${bw.toFixed(1)}" height="${H}"></rect>` + cats.map(c => { const h = b[c] / peak * (H - 14); y -= h; return h ? `<rect x="${(i * bw + 1).toFixed(1)}" y="${y.toFixed(1)}" width="${(bw - 2).toFixed(1)}" height="${h.toFixed(1)}" class="c-${c}"><title>${b[c]} ${c} · ${chartTime(range.from, chart.group)}</title></rect>` : ''; }).join('') + (hot[i] ? `<circle cx="${(i * bw + bw / 2).toFixed(1)}" cy="6" r="3" class="hotdot"><title>${hot[i]} flagged events</title></circle>` : '') + '</g>';
+  }).join('');
+  const startLabel = chartTime(min, chart.group), endLabel = chartTime(min + data.length * chart.step, chart.group);
+  const endShort = startLabel.split(' ')[0] === endLabel.split(' ')[0] ? endLabel.split(' ')[1] : endLabel;
+  const clockControl = groups.length > 1
+    ? `<label class="chart-clock"><span class="sr-only">Chart clock</span><select id="chartClock">${groups.map(g => `<option value="${g.id}" ${g.id === group.id ? 'selected' : ''}>${g.label} · ${g.events.length.toLocaleString()}</option>`).join('')}</select></label>`
+    : `<p class="muted small chart-clock">${group.label} · ${group.events.length.toLocaleString()} events</p>`;
+  return `${clockControl}<svg viewBox="0 0 ${W} ${H}" class="hist" role="group" aria-label="Events over time by category. Select a bar to see its events.">${bars}</svg><div class="hist-axis"><span>${startLabel}</span><span>${endShort}</span></div>
+    <div class="legend">${cats.filter(c => bins.some(b => b[c])).map(c => `<span><i class="c-${c}"></i>${simple ? CATEGORY_WORDS[c] : c}</span>`).join('')}${hot.some(Boolean) ? '<span><i class="hotdot-key"></i>flagged</span>' : ''}</div>
+    <p class="muted small">Select a bar to see its events.${untimed ? ` · ${untimed.toLocaleString()} without a known timestamp` : ''}</p>`;
 }
+$('view-overview').addEventListener('change', e => {
+  if (e.target.id !== 'chartClock') return;
+  state.chartClock = e.target.value;
+  $('activityChart').innerHTML = histogram();
+  $('chartClock')?.focus({ preventScroll: true });
+});
 
 // ---------- AI second opinion ----------
 const AI_URL = 'http://127.0.0.1:8766/analyze';
@@ -552,7 +576,7 @@ function renderEvents() {
   const { q, tr, finding, scoped, rows } = eventSelection();
   const allEvidence = state.evidenceFinding === ALL_EVIDENCE;
   $('queryHint').innerHTML = (q.unknownFields.length ? `Unknown field${q.unknownFields.length > 1 ? 's' : ''}: ${esc(q.unknownFields.join(', '))} (matched as text). ` : '')
-    + (tr ? `<span class="chip">Time ${new Date(tr.from).toISOString().slice(11, 19)}–${new Date(tr.to).toISOString().slice(11, 19)} <button class="link" id="clearTime" aria-label="Clear time filter">✕</button></span>` : '')
+    + (tr ? `<span class="chip">${CLOCK_NAMES[tr.group] || "Time"} · ${chartRangeLabel(tr)} <button class="link" id="clearTime" aria-label="Clear time filter">✕</button></span>` : '')
     + (finding ? `<span class="chip" title="${esc(finding.title)}">${allEvidence ? 'All finding evidence' : 'Finding evidence'} · ${scoped.length.toLocaleString()} lines <button class="link" id="clearFindingEvidence" aria-label="Clear finding evidence filter">✕</button></span>` : '');
   if (finding) $('clearFindingEvidence').onclick = () => { state.evidenceFinding = null; state.eventPage = 0; renderEvents(); resetTableScroll(); $('tab-events').focus({ preventScroll: true }); };
   if (tr) $('clearTime').onclick = () => { state.timeRange = null; state.eventPage = 0; renderEvents(); $('query').focus(); };
@@ -891,7 +915,7 @@ document.addEventListener('click', e => {
   if (e.target.id === 'copySummary') { const button = e.target; (navigator.clipboard?.writeText(toMessage(caseData())) ?? Promise.reject()).then(() => flash(button, 'Copied ✓'), () => alert('Couldn\'t copy. Use Export instead.')); return; }
   if (e.target.id === 'copyIoc') { navigator.clipboard?.writeText(iocText(indicators())).then(() => flash(e.target, 'Copied ✓'), () => alert('Clipboard unavailable. Use Export → Indicator list.')); return; }
   const bin = e.target.closest('[data-bin]');
-  if (bin && state.hist) { const i = Number(bin.dataset.bin); state.timeRange = { from: state.hist.min + i * state.hist.step, to: state.hist.min + (i + 1) * state.hist.step + 1, clock: state.hist.clock }; clearTimeout(qTimer); state.query = ''; state.evidenceFinding = null; state.eventPage = 0; $('query').value = ''; selectTab('events'); renderEvents(); resetTableScroll(); return; }
+  if (bin && state.hist) { const range = activityBinRange(state.hist, Number(bin.dataset.bin)); if (!range) return; state.timeRange = range; clearTimeout(qTimer); state.query = ''; state.evidenceFinding = null; state.eventPage = 0; $('query').value = ''; selectTab('events'); renderEvents(); resetTableScroll(); $('tab-events').focus({ preventScroll: true }); return; }
   const t = e.target.closest('[data-to-sigma],[data-finding],[data-entity],[data-line],[data-raw],[data-verdict],[data-filter],[data-filter-q],[data-entity-type-filter],[data-inspect],[data-relax],[data-tab]'); if (!t) return;
   if (t.dataset.toSigma) { showSigma(state.custom.find(d => d.id === t.dataset.toSigma)); return; }
   if (t.dataset.tab) { selectTab(t.dataset.tab); $('tab-' + t.dataset.tab).focus(); if (t.dataset.tab === 'findings') document.querySelector('details.near')?.scrollIntoView({ block: 'start' }); return; }
@@ -911,7 +935,7 @@ document.addEventListener('keydown', e => {
   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); if (!$('intake').hidden) analyze(); return; }
   if (e.key === 'Escape') { if ($('drawer').getAttribute('aria-hidden') === 'false') { closeDrawer(); e.preventDefault(); } return; }
   if (typing || e.metaKey || e.ctrlKey || e.altKey || $('workspace').hidden) { if (e.key === '?' && !typing) $('help').showModal(); return; }
-  if ((e.key === 'Enter' || e.key === ' ') && e.target.closest?.('.node')) { e.preventDefault(); e.target.closest('.node').dispatchEvent(new MouseEvent('click', { bubbles: true })); return; }
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.closest?.('.node, .bin')) { e.preventDefault(); e.target.closest('.node, .bin').dispatchEvent(new MouseEvent('click', { bubbles: true })); return; }
   if (e.key === '?') $('help').showModal();
   else if (/^[1-7]$/.test(e.key)) selectTab(TABS[Number(e.key) - 1]);
   else if (e.key === '/') { e.preventDefault(); selectTab('events'); $('query').focus(); }
