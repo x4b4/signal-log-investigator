@@ -2364,3 +2364,11 @@ test('the delivery note: one story about the address the file contacted, and nob
   assert.ok(extractIndicators(c.findings, {}).addresses.includes('203.0.113.77'));
   const hidden = makeRedactor(c.events, c.lines); assert.ok(!/r\.osei|t\.vance|DESK-11|203\.0\.113/.test(c.lines.map(l => hidden(l.raw)).join('\n')));
 });
+
+test('every example can be solved from its log lines alone, without Signal\'s findings', () => {
+  for (const s of SCENARIOS) {
+    const { events } = parseLogs(s.text), seen = [s.text, ...events.map(describeEvent), ...events.map(e => decodePowerShell(e.fields?.command))].join('\n');
+    // Counts and yes/no answers are worked out, not read off a line.
+    for (const q of s.questions) if (!/^(yes|no|\d{1,2})$/i.test(q.a)) assert.ok([q.a, ...(q.also || [])].some(a => seen.toLowerCase().includes(a.toLowerCase())), `${s.id}: ${q.q}`);
+  }
+});

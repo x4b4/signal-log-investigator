@@ -1,5 +1,5 @@
 import { parseLogs, PARSERS, ipContext } from './parse.js';
-import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, buildStorylines, fmtSpan, isPrivate, customRule, minOf, maxOf, buildBaseline, nearMisses } from './rules.js';
+import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, buildStorylines, fmtSpan, isPrivate, customRule, minOf, maxOf, buildBaseline, nearMisses, decodePowerShell } from './rules.js';
 import { SCENARIOS } from './samples.js';
 import { toMarkdown, toMessage, toJSON, download, toHTML, toCSV, findingEvidenceText, numberedLogText } from './report.js';
 import { HUNTS, huntLeadMode } from './hunts.js';
@@ -86,7 +86,7 @@ logs.addEventListener('input', () => { state.scenario = null; state.own = state.
 const updateBaselineCount = () => { const n = $('baselineLogs').value.split(/\r?\n/).filter(l => l.trim()).length; $('baselineCount').textContent = n ? `· ${n.toLocaleString()} lines` : ''; };
 $('baselineLogs').addEventListener('input', () => { invalidateAi('Logs changed. Investigate again first.', true); updateBaselineCount(); });
 $('clear').onclick = () => { logs.value = ''; $('baselineLogs').value = ''; invalidateAi('Logs changed. Investigate again first.', true); updateBaselineCount(); state.scenario = null; state.own = state.desk = false; intakeNote(''); updateCount(); logs.focus(); };
-$('example').onclick = () => openExample('breach');
+$('example').onclick = () => openExample('breach', null, false);
 $('glossaryList').innerHTML = GLOSSARY.map(([t, d]) => `<dt>${esc(t)}</dt><dd>${esc(d)}</dd>`).join('');
 $('glossaryBtn').onclick = () => $('glossary').showModal();
 const intakeNote = text => { $('intakeNote').textContent = text; $('intakeNote').hidden = !text; };
@@ -152,16 +152,21 @@ $('levels').addEventListener('click', e => {
 $('scenarioList').addEventListener('click', e => {
   const b = e.target.closest('[data-scenario]'); if (b) openExample(b.dataset.scenario);
 });
-function openExample(id, step = null) {
+// Solving a case yourself runs no rules, so nothing on the page can give the answer away.
+const SOLO_KEY = 'signal.solo.v1';
+try { $('soloPick').checked = localStorage.getItem(SOLO_KEY) === 'yes'; } catch {}
+$('soloPick').onchange = e => { try { localStorage.setItem(SOLO_KEY, e.target.checked ? 'yes' : 'no'); } catch {} };
+function setSolo(on) { state.solo = on; closeDrawer(); analyze({ keepView: true }); selectTab(on ? 'events' : 'overview'); window.scrollTo({ top: 0 }); $(on ? 'q0' : 'tab-overview').focus({ preventScroll: true }); }
+function openExample(id, step = null, solo = step === null && $('soloPick').checked) {
   replay.close();
-  const s = SCENARIOS.find(x => x.id === id); logs.value = s.text; $('baselineLogs').value = s.baseline || ''; updateBaselineCount(); updateCount(); state.scenario = s; state.own = state.desk = false; intakeNote(''); $('caseName').value = s.title; analyze({ link: true });
+  const s = SCENARIOS.find(x => x.id === id); logs.value = s.text; $('baselineLogs').value = s.baseline || ''; updateBaselineCount(); updateCount(); state.scenario = s; state.own = state.desk = false; intakeNote(''); $('caseName').value = s.title; analyze({ link: true, solo });
   if (step !== null) openReplay(step);
 }
 
 // ---------- analysis ----------
 // Evenings and weekends are normal on your own computer, so the work-hours check stays off there.
 const enabledNow = () => state.own ? { 'off-hours': false, ...state.enabled } : state.enabled;
-function analyze({ keepView = false, stay = false, link = false } = {}) {
+function analyze({ keepView = false, stay = false, link = false, solo = false } = {}) {
   if (!logs.value.trim()) { logs.focus(); logs.placeholder = 'Paste some log lines here first, or press "Show me an example".'; return false; }
   const ready = prepare(logs.value); if (ready.text !== logs.value) { logs.value = ready.text; updateCount(); } if (ready.note) intakeNote(ready.note);
   const t0 = performance.now();
@@ -169,6 +174,7 @@ function analyze({ keepView = false, stay = false, link = false } = {}) {
   const priorPlan = keepView ? planCompletionProofs(state.storylines, state.plan) : null;
   const { events, unparsed, lines } = parseLogs(logs.value, { syslogYear: state.anchorYear ?? undefined });
   if (lines.length > 100000) { alert('Signal handles up to 100,000 lines per case in the browser.'); return false; }
+  if (!keepView) state.solo = solo;
   state.aiDirty = false;
   invalidateAi(keepView ? 'Logs or checks changed. Ask again for a current opinion.' : '');
   Object.assign(state, { events, unparsed, lines });
@@ -176,7 +182,7 @@ function analyze({ keepView = false, stay = false, link = false } = {}) {
   const baseRaw = prepare($('baselineLogs').value).text.trim();
   state.baselineParsed = baseRaw ? parseLogs(baseRaw, { syslogYear: state.anchorYear ?? undefined }) : null;
   state.baseline = state.baselineParsed ? buildBaseline(state.baselineParsed.events) : null;
-  state.findings = runRules(events, { ...state.cfg, baseline: state.baseline }, enabledNow(), state.custom.filter(r => state.enabled['custom-' + r.id] !== false));
+  state.findings = state.solo ? [] : runRules(events, { ...state.cfg, baseline: state.baseline }, enabledNow(), state.custom.filter(r => state.enabled['custom-' + r.id] !== false));
   if (prior) {
     const checked = recheckVerdicts(state.findings, state.verdicts, prior, true);
     state.verdicts = checked.verdicts;
@@ -188,7 +194,7 @@ function analyze({ keepView = false, stay = false, link = false } = {}) {
     state.plan = checked.plan;
     if (checked.cleared) state.planNotice = checked.cleared;
   } else state.planNotice = 0;
-  state.near = nearMisses(events, { ...state.cfg, baseline: null }, enabledNow(), state.findings);
+  state.near = state.solo ? [] : nearMisses(events, { ...state.cfg, baseline: null }, enabledNow(), state.findings);
   state.ms = performance.now() - t0;
   if (!keepView) { state.caseId = null; state.triage = { seen: {}, saved: false, near: false }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); state.chartClock = null; state.lastFirst = false; state.blindPage = 0; state.blindQuery = ''; state.findingFilter = 'all'; state.findingSearch = ''; state.entitySearch = ''; state.huntLeadsOnly = false; $('query').value = ''; }
   if (!keepView || !$('intake').hidden) {
@@ -234,6 +240,7 @@ async function copyLink(button, step) {
 $('copyLink').onclick = e => copyLink(e.target);
 
 function renderAll() {
+  document.body.classList.toggle('solo', Boolean(state.solo));
   const { events, findings, lines, unparsed } = state;
   const reviewed = findings.filter(f => state.verdicts[f.id]).length;
   $('saveCaseCopy').hidden = state.caseId === null;
@@ -796,10 +803,10 @@ function openEntity(ref) {
   const labels = { src: 'Sources', user: 'Accounts', host: 'Hosts' };
   $('drawerBody').innerHTML = `
     <p class="eyebrow">${kind === 'src' ? `Source · ${ipContext(key)} address` : kind === 'host' ? 'Host' : 'Account'}</p><h2 class="mono">${esc(key)}</h2>
-    <p>${evs.length} events · risk ${x.risk}</p>
+    <p>${evs.length} events${state.solo ? '' : ` · risk ${x.risk}`}</p>
     <div class="chips">${types.map(([t, n]) => `<button type="button" class="chip link" data-entity-type-filter="${esc(entityTypeQuery(kind, key, t))}" title="Show these events in the event table" aria-label="Show ${esc(t)} events for ${esc(key)}">${esc(t)} <b>${n}</b></button>`).join('')}</div>
     ${related.map(g => `<h3>${labels[g.kind]}</h3><div class="chips">${g.values.slice(0, 30).map(r => `<button class="chip link" data-entity="${g.kind}:${esc(r)}">${esc(r)}</button>`).join('')}${g.values.length > 30 ? `<span class="muted small">+${g.values.length - 30} more in Events</span>` : ''}</div>`).join('')}
-    <h3>Findings</h3><div class="list">${[...x.findings].map(findingRow).join('') || '<p class="muted">No findings involve this entity.</p>'}</div>
+    ${state.solo ? '' : `<h3>Findings</h3><div class="list">${[...x.findings].map(findingRow).join('') || '<p class="muted">No findings involve this entity.</p>'}</div>`}
     <h3>Timeline</h3><div class="row"><button class="secondary" data-filter="${kind}:${esc(key)}">Show in event table</button>
     ${timeline.some(g => g.count > 1) ? '<button class="secondary order-toggle" id="entityReverse" type="button" aria-pressed="false" title="Reverse each clock separately; untimed events follow line order">Last first</button>' : ''}</div>
     <div id="entityTimeline"></div>`;
@@ -850,7 +857,7 @@ function relationMap(all) {
 function inspectLine(n, direction = null, inMatches = false) {
   const e = state.events.find(x => x.n === n), raw = state.lines.find(l => l.n === n)?.raw;
   const used = state.findings.filter(f => f.evidence.some(x => x.n === n));
-  const fields = e ? Object.entries({ type: e.type, category: e.category, outcome: e.outcome, source: e.src, account: e.user, host: e.host, time: clockGroup(e.time) ? `${clockGroup(e.time) === 'abs' ? new Date(e.time.time).toISOString() : fmtTime(e)} (${e.time.label}${e.time.clock === 'local' ? ', not comparable with zoned clocks' : ''})` : 'none found', parser: PARSERS.find(p => p.id === e.parser)?.name, ...Object.fromEntries(Object.entries(e.fields || {}).filter(([, v]) => v !== undefined && v !== '' && v !== false)) }).filter(([, v]) => v !== undefined && v !== null) : [];
+  const fields = e ? Object.entries({ type: e.type, category: e.category, outcome: e.outcome, source: e.src, account: e.user, host: e.host, time: clockGroup(e.time) ? `${clockGroup(e.time) === 'abs' ? new Date(e.time.time).toISOString() : fmtTime(e)} (${e.time.label}${e.time.clock === 'local' ? ', not comparable with zoned clocks' : ''})` : 'none found', parser: PARSERS.find(p => p.id === e.parser)?.name, ...Object.fromEntries(Object.entries(e.fields || {}).filter(([, v]) => v !== undefined && v !== '' && v !== false)), decoded: decodePowerShell(e.fields?.command) || undefined }).filter(([, v]) => v !== undefined && v !== null) : [];
   const scoped = Boolean(inMatches && (state.query.trim() || state.timeRange || state.evidenceFinding));
   const matches = inMatches && (scoped || state.lastFirst)
     ? eventMatchNavigation(orderEventRows(eventSelection().rows, state.lastFirst), n) : null;
@@ -877,7 +884,7 @@ function inspectLine(n, direction = null, inMatches = false) {
     <pre class="rawline" id="inspectedRaw">${esc(raw)}</pre>
     ${scoped && matches ? '<p class="muted small">Field links narrow your current matches.</p>' : ''}
     ${e ? `<table class="ents kv"><tbody>${fields.map(([k, v]) => `<tr><th scope="row">${esc(k)}</th><td class="mono">${fieldCell(k, v)}</td></tr>`).join('')}</tbody></table>` : '<p class="note">No parser recognized this line, so no rule evaluated it. It appears under Coverage → Blind spots.</p>'}
-    <h3>Used as evidence by</h3><div class="list">${used.map(findingRow).join('') || '<p class="muted">No finding uses this line.</p>'}</div>
+    ${state.solo ? '' : `<h3>Used as evidence by</h3><div class="list">${used.map(findingRow).join('') || '<p class="muted">No finding uses this line.</p>'}</div>`}
     ${e ? `<button class="secondary" data-line="${n}"${matches ? ' data-show-match' : ''}>${matches ? 'Show in matches' : 'Show in event table'}</button>` : ''}`;
   const copy = $('copyRawLine');
   if (copy) copy.onclick = async () => {
@@ -1023,9 +1030,9 @@ function renderQuiz() {
   const s = state.scenario;
   if (!s) { $('quiz').innerHTML = ''; return; }
   const mine = typed[s.id] ??= {}, given = i => mine[i] ?? (practice.answered(s, i) ? s.questions[i].a : '');
-  $('quiz').innerHTML = `<details class="quiz panel"${quizOpen === s.id ? ' open' : ''}><summary><strong>${simple ? 'Test yourself' : 'Scenario questions'}</strong> <span class="muted small" id="quizScore"></span></summary>
+  $('quiz').innerHTML = `<details class="quiz panel"${quizOpen === s.id || state.solo ? ' open' : ''}><summary><strong>${state.solo ? 'Solve it yourself' : simple ? 'Test yourself' : 'Scenario questions'}</strong> <span class="muted small" id="quizScore"></span></summary>
     <ol>${s.questions.map((q, i) => `<li><label for="q${i}">${esc(q.q)}</label><span class="qa"><input id="q${i}" data-q="${i}" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(given(i))}" aria-describedby="qr${i}"><span class="qres" id="qr${i}" aria-live="polite"></span></span></li>`).join('')}</ol>
-    <div class="quiz-end"><button class="ghost small" id="reveal">Reveal answers</button><span id="quizDone" role="status"></span></div></details>`;
+    <div class="quiz-end"><button class="secondary small" id="solo">${state.solo ? 'See what Signal found' : 'Solve it yourself'}</button><button class="ghost small" id="reveal">Reveal answers</button><span id="quizDone" role="status"></span></div></details>`;
   const box = $('quiz').querySelector('details');
   box.ontoggle = () => { if (box.isConnected) quizOpen = box.open ? s.id : null; };
   const result = (i, text, cls = '') => { $('qr' + i).textContent = text; $('qr' + i).className = `qres ${cls}`; };
@@ -1036,6 +1043,7 @@ function renderQuiz() {
   };
   const score = () => {
     $('quizScore').textContent = `${practice.count(s)} of ${s.questions.length} answered`;
+    if (practice.solved(s) && state.solo) $('solo').className = 'primary small';
     if (!practice.solved(s) || $('quizDone').innerHTML) return;
     const next = practice.next(s);
     $('quizDone').innerHTML = next ? `<b>Case solved.</b> Next: <button class="link" data-next-case="${next.id}">${esc(next.title)} →</button>` : '<b>Case solved.</b> That\'s all of them. Nice work.';
@@ -1046,9 +1054,10 @@ function renderQuiz() {
     inp.addEventListener('input', () => { mine[i] = inp.value; check(i, false); score(); });
     inp.addEventListener('change', () => check(i, true));
   });
+  $('solo').onclick = () => setSolo(!state.solo);
   $('reveal').onclick = () => s.questions.forEach((q, i) => { if (!isRight(q, $('q' + i).value)) result(i, `Answer: ${q.a}${q.why ? `. ${q.why}` : ''}`); });
 }
-$('quiz').addEventListener('click', e => { const b = e.target.closest('[data-next-case]'); if (b) { quizOpen = null; openExample(b.dataset.nextCase); $('backBtn').focus({ preventScroll: true }); } });
+$('quiz').addEventListener('click', e => { const b = e.target.closest('[data-next-case]'); if (b) { quizOpen = null; openExample(b.dataset.nextCase, null, state.solo || $('soloPick').checked); $('backBtn').focus({ preventScroll: true }); } });
 
 // ---------- drawer, tabs, delegation ----------
 let lastFocus = null;
@@ -1057,7 +1066,7 @@ function closeDrawer() { $('drawer').setAttribute('aria-hidden', 'true'); $('dra
 $('drawerClose').onclick = closeDrawer;
 
 const TABS = ['overview', 'findings', 'events', 'entities', 'hunt', 'coverage', 'rules'];
-function selectTab(name) { if (simple && EXPERT_TABS.includes(name)) setView('expert'); if (state.triage) state.triage.seen[name] = true; if (name !== 'overview') queueMicrotask(renderTriage); for (const t of TABS) { const on = t === name; $('tab-' + t).setAttribute('aria-selected', on); $('tab-' + t).tabIndex = on ? 0 : -1; $('view-' + t).hidden = !on; } }
+function selectTab(name) { if (state.solo) name = 'events'; if (simple && EXPERT_TABS.includes(name)) setView('expert'); if (state.triage) state.triage.seen[name] = true; if (name !== 'overview') queueMicrotask(renderTriage); for (const t of TABS) { const on = t === name; $('tab-' + t).setAttribute('aria-selected', on); $('tab-' + t).tabIndex = on ? 0 : -1; $('view-' + t).hidden = !on; } }
 document.querySelector('.tabs').addEventListener('click', e => { const b = e.target.closest('[role=tab]'); if (b) selectTab(b.id.slice(4)); });
 document.querySelector('.tabs').addEventListener('keydown', e => {
   if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return; const cur = TABS.findIndex(t => $('tab-' + t).getAttribute('aria-selected') === 'true');
