@@ -30,6 +30,7 @@ export function startPractice(scenarios, storage = browserStorage()) {
     total: () => scenarios.filter(solved).length,
     started: () => scenarios.some(count),
     record(s, i) { if (!done[s.id]?.includes(i)) { done[s.id] = [...(done[s.id] || []), i]; save(); } },
+    resetCase(s) { if (Object.hasOwn(done, s.id)) { delete done[s.id]; save(); } },
     reset() { done = {}; try { storage.removeItem(KEY); } catch {} },
     /** The next unsolved case after this one, starting again from the easiest. Null when all are solved. */
     next(s) { const all = inOrder(scenarios), at = all.findIndex(x => x.id === s.id); return [...all.slice(at + 1), ...all.slice(0, at)].find(x => !solved(x)) || null; }
