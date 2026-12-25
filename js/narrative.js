@@ -1,6 +1,6 @@
 // Plain-English account of a storyline, and a response plan built from its evidence.
 // Both are drafts for the analyst: every sentence and step names the findings it rests on.
-import { TACTIC_ORDER, jobEvery, isPrivate, fmtSpan, decodePowerShell, outsideMail, dumpsDomain, newService, openedPorts, portWords, erases, appPowers, routerWeakened, letsAnyoneIn, fastTrips, placeOf, kmWords, lookupDomains, malware } from './rules.js';
+import { TACTIC_ORDER, jobEvery, isPrivate, fmtSpan, decodePowerShell, outsideMail, dumpsDomain, newService, openedPorts, portWords, erases, appPowers, routerWeakened, letsAnyoneIn, fastTrips, placeOf, kmWords, lookupDomains, malware, alertNames, homes, targets } from './rules.js';
 import { commandsFor } from './commands.js';
 
 const uniq = a => [...new Set(a.filter(Boolean))];
@@ -69,6 +69,8 @@ const SENTENCE = {
   'exfil-tool': f => `Data was sent out: ${f.title.replace(/^Upload by \S+ /, `${f.key} uploaded files `)}.`,
   'exfil-web': f => `${f.title}, mostly from ${f.summary.match(/Most bytes: ([^ (]+)/)?.[1] || 'the web server'}: data leaving through the website.`,
   'dns-tunnel': f => `${f.key} looked up many long names under ${list(lookupDomains(f))}, which can carry data out.`,
+  'ids-attack': f => `${f.key} attacked ${list(clip(targets(f)))}${f.evidence.every(e => e.fields.blocked) ? ', and was blocked' : ''}. The network monitor called it: ${list(clip(alertNames(f), 2))}.`,
+  'ids-infected': f => `${f.key} was in touch with ${list(clip(homes(f)))}, in traffic the network monitor knows as malware.`,
   'c2-port': f => `${f.key} kept connecting out on a port used by remote-control tools.`,
   'log-cleared': f => `Logs were cleared${hosts(f).length ? ` on ${list(hosts(f))}` : ''}, hiding what came before.`,
   'router-guard-off': f => `${f.key} removed ${list(uniq(f.evidence.map(e => routerWeakened(e) || 'logging')))}${hosts(f).length ? ` on ${list(clip(hosts(f)))}` : ''}.`,
@@ -146,6 +148,11 @@ export function responsePlan(story) {
   }
   for (const f of by('malware-found').filter(x => x.severity >= 3)) add('contain', `Disconnect ${hosts(f).length ? list(hosts(f)) : 'the computer'} from the network now, but leave it on.`, [f.id]);
   for (const f of by('dns-tunnel')) add('contain', `Block ${list(lookupDomains(f))} on your DNS server.`, [f.id]);
+  for (const f of by('ids-infected')) {
+    add('contain', `Disconnect ${f.key} from the network now, but leave it on.`, [f.id]);
+    for (const ip of homes(f).slice(0, 4)) add('contain', `Stop your computers from reaching ${ip}.`, [f.id], ['blockout', ip]);
+    add('eradicate', `Reinstall ${f.key}, or reset it if it's a device. Update it and change its passwords before it goes back online.`, [f.id]);
+  }
   for (const f of by('ssh-key-added')) add(by('ssh-key-used').some(u => u.key === f.key) ? 'contain' : 'eradicate', `Remove the SSH key added to ${f.key}. Changing the password doesn't stop it.`, [f.id], ['keys', f.key]);
   for (const f of by('credential-dump')) add('contain', f.evidence.some(dumpsDomain) ? 'Treat every company password as stolen. Plan to reset them all, and the krbtgt account twice.' : `Reset the password of everyone who has signed in to ${hosts(f).length ? list(hosts(f)) : 'this computer'}.`, [f.id]);
   for (const f of by('kerberoast')) add('contain', `Give ${list(clip(services(f), 6))} long, random new passwords.`, [f.id]);

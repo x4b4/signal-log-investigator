@@ -13,6 +13,7 @@ Everything Signal reads, detects and exports. New here? Start with the [README](
 - **Microsoft Defender:** what it found, what it did about it, and when it was switched off or told to skip something, as XML from Event Viewer (Applications and Services Logs, Microsoft, Windows, Windows Defender, Operational). Tested with made-up events, not real files yet.
 - **Sysmon:** programs started and what started them, connections, address lookups, new files, startup entries and programs that look inside others, as XML from Event Viewer. It must be [installed first](https://learn.microsoft.com/sysinternals/downloads/sysmon). Tested with made-up events, not real files yet.
 - **DNS servers:** which computer looked up which name, from Pi-hole, dnsmasq with `log-queries`, or BIND's query log. Tested with made-up lines, not real files yet.
+- **Suricata and Snort:** alerts, name lookups, web requests and dropped traffic from Suricata's `eve.json`, and one-line alerts from either (`fast.log`), also through syslog. Other records are listed, not checked. Tested with made-up events, not real files yet.
 - **Cisco routers and switches (IOS):** logins, changed settings, typed commands and access list matches, from a log server or `show logging`. Devices only record logins after `login on-failure log` and `login on-success log`, and commands after `archive`, `log config`, `logging enable` and `notify syslog`. Tested with made-up events, not real files yet.
 - **Cisco firewalls (ASA):** VPN and admin logins, typed commands, new accounts, and blocked or allowed connections. Other messages are listed, not checked. Most ASAs write no time zone, so their times are only compared with each other. Tested with made-up events, not real files yet.
 - **JSON lines:** ECS-style and flat keys.
@@ -48,7 +49,7 @@ Every ATT&CK tactic in the matrix has at least one rule.
 
 - **Passwords and logins:** password guessing, password spraying, coordinated multi-source attacks, success after failures, new MFA device registration, and logins from a source an account hasn't used before.
 - **Web:** wordlist scanning, exploit patterns (traversal, SQLi, XSS, Log4Shell, command injection), request bursts, web shells (command-style parameters on uploaded scripts), and large transfers to one client (T1041).
-- **Network:** firewall port sweeps, outbound connections on reverse-shell/C2 ports, and data hidden in name lookups (T1071.004), with hex or base32 text shown decoded. Slow or short leaks can stay below its limit of 12 long names.
+- **Network:** firewall port sweeps, outbound connections on reverse-shell/C2 ports, and data hidden in name lookups (T1071.004), with hex or base32 text shown decoded. Slow or short leaks can stay below its limit of 12 long names. From Suricata and Snort: top-priority alerts about an attack (T1190), and malware traffic between a private address and the internet (T1071). Every other alert is under Events.
 - **Linux and hosts:** high-risk sudo commands, denied sudo, account creation and privilege grants, SSH keys added to an account (T1098.004) and then used from a new address (T1078.003), cron jobs that run downloaded, disguised, hidden or temporary files (T1053.003), sensitive file access, privileged activity outside configurable working hours, cryptocurrency miners (T1496), audit-system tampering (T1562.012), and logs or command history erased (T1070.002). Deleting old rotated logs doesn't count.
 - **Moving and taking data:** one account reaching several hosts from inside the network (T1021), uploads with scp, rsync, rclone, curl or cloud CLIs (T1048), and archive staging (T1560.001).
 - **Windows:** audit log clearing, deleted backups or recovery (T1490), weakened antivirus (T1562.001), hidden PowerShell, shown decoded (T1059.001), new scheduled tasks (T1053.005), services that run a script or a program from an odd folder (T1543.003), programs added to startup (T1547.001), and copied passwords (T1003). Also a document that starts a command (T1204.002), and anything Microsoft Defender found, which counts as more serious when no line says it was removed. The command rules need Windows to record program starts with their command lines (event 4688), or Sysmon. Service account tickets collected for cracking (Kerberoasting, T1558.003) need event 4769 from a domain controller.
@@ -80,6 +81,10 @@ When a key added to an account is later used from another address, both addresse
 ### Opened file
 
 When a document starts a script that contacts an outside address, both join one storyline, with what the same account does on that computer afterwards. This needs Sysmon, which records the connection.
+
+### Attacked, then calling out
+
+When the network monitor saw an attack on a computer that wasn't blocked, and the same computer then calls out, both join the storyline of the last address that attacked it.
 
 ### Account pivot
 

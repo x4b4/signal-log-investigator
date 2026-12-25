@@ -1833,7 +1833,7 @@ test('every step on the path links to a finding whose lines name that place', ()
     const r = analyze(s.text);
     for (const story of r.storylines) for (const stop of attackPath(story)) for (const item of stop.items) for (const d of item.did) {
       const f = r.findings.find(x => x.id === d.id); assert.ok(f, `${s.id}: ${d.text}`);
-      if (stop.kind !== 'web') assert.ok(f.key === item.name || f.evidence.some(e => [e.src, e.user, e.host].some(v => v?.toLowerCase() === item.name.toLowerCase())), `${s.id}: ${item.name}`);
+      if (stop.kind !== 'web') assert.ok(f.key === item.name || f.evidence.some(e => [e.src, e.user, e.host, e.parser === 'ids' && e.fields.dst].some(v => v && v.toLowerCase() === item.name.toLowerCase())), `${s.id}: ${item.name}`);
     }
   }
 });
@@ -2739,4 +2739,64 @@ test('strange names: one computer, one domain, and the lone long name is left al
   assert.deepEqual(c.unparsed, []); assert.deepEqual(c.findings.map(f => [f.id, f.severity, f.confidence]), [['dns-tunnel:192.168.1.34', 3, 'high']]);
   assert.equal(shortAnswer(c).title, 'A computer may be sending data out');
   assert.match(lookupText(c.findings[0]), /^FILE customers\.csv id,name,email,phone 1,Ana Reyes,ana@example\.com/);
+});
+
+const eve = (kind, more = {}, s = 0) => JSON.stringify({ timestamp: `2026-12-23T02:00:${String(s).padStart(2, '0')}.120456+0000`, flow_id: 1, event_type: kind, src_ip: '203.0.113.66', src_port: 5000, dest_ip: '192.168.1.50', dest_port: 80, proto: 'TCP', ...more });
+const alarm = (category, severity = 1, action = 'allowed') => ({ alert: { action, gid: 1, signature_id: 9, rev: 1, signature: `Test ${category}`, category, severity } });
+const outward = { src_ip: '192.168.1.50', dest_ip: '198.51.100.140', dest_port: 8443 };
+const C2 = 'Malware Command and Control Activity Detected', ADMIN = 'Attempted Administrator Privilege Gain';
+
+test('Suricata eve.json: alerts, lookups, requests and drops are read, and the rest is listed', () => {
+  const r = analyze([eve('alert', alarm(ADMIN, 1, 'blocked')), eve('alert', { ...alarm(ADMIN), verdict: { action: 'drop' } }), eve('drop'),
+    eve('dns', { dns: { type: 'query', rrname: 'a.example', rrtype: 'A' } }), eve('dns', { dns: { version: 3, type: 'request', queries: [{ rrname: 'b.example', rrtype: 'TXT' }] } }), eve('dns', { dns: { type: 'answer', rrname: 'a.example' } }),
+    eve('http', { http: { hostname: 'shop.example', url: '/cart', http_method: 'GET', status: 404, length: 12 } }), eve('http', { ...outward, http: { hostname: 'www.example', url: '/x', status: 200 } }), eve('tls'),
+    '{"timestamp":"2026-12-23T02:00:09.1+0000","event_type":"stats","stats":{}}'].join('\n'));
+  assert.deepEqual(r.unparsed, []); assert.ok(r.events.every(e => e.parser === 'ids' && e.time.clock === 'abs'));
+  assert.deepEqual(r.events.map(e => e.type), ['Network alert', 'Network alert', 'Firewall deny', 'Name looked up', 'Name looked up', 'Routine message', 'Web request', 'Website visited', 'Routine message', 'Routine message']);
+  assert.deepEqual(r.events.slice(0, 2).map(e => e.fields.blocked), [true, true], 'a verdict can block what the alert allowed');
+  assert.deepEqual(r.events.slice(3, 5).map(e => e.fields.name), ['a.example', 'b.example']); assert.equal(r.events[6].fields.status, 404);
+  assert.match(describeEvent(r.events[0]), /^The network monitor saw "Test Attempted Administrator Privilege Gain" from 203\.0\.113\.66 to 192\.168\.1\.50 .*and blocked it\.$/);
+});
+
+test('one-line alerts from Suricata and Snort are read, alone or through syslog', () => {
+  const tail = `[1:2100:3] BOT check-in [**] [Classification: ${C2}] [Priority: 1] {TCP} 192.168.1.50:38112 -> 198.51.100.140:8443`;
+  const r = analyze([`12/23/2026-02:09:01.120456  [**] ${tail}`, `12/23-02:09:01.120456 [**] ${tail}`, `12/23/2026-02:09:02.120456  [Drop] [**] ${tail}`, `12/23/2026-02:09:03.120456  [wDrop] [**] ${tail}`,
+    `Dec 23 02:09:04 fw-01 snort[77]: ${tail.replace('[**] ', '')}`, `Dec 23 02:09:05 fw-01 suricata[78]: ${eve('alert', { ...outward, ...alarm(C2) })}`,
+    '12/23/2026-02:09:06.120456  [**] [1:5:1] "PING" [**] [Priority: 3] {ICMP} 10.0.0.1:8 -> 10.0.0.2:0', '12/23/2026-02:09:07.120456  [**] [1:5:1] Six [**] [Priority: 3] {TCP} fd00:0:0:0:0:0:0:5:4000 -> 2001:db8:0:0:0:0:0:9:443'].join('\n'));
+  assert.deepEqual(r.unparsed, []); assert.ok(r.events.every(e => e.type === 'Network alert' && e.time && !e.host), 'the monitor is not the victim');
+  assert.deepEqual(r.events.map(e => e.fields.blocked), [false, false, true, false, false, false, false, false], 'wDrop only says it would have been dropped');
+  assert.equal(new Date(r.events[0].time.time).toISOString(), '2026-12-23T02:09:01.120Z'); assert.equal(r.events[0].time.clock, 'local');
+  assert.deepEqual([r.events[4].src, r.events[4].fields.dst, r.events[4].fields.dport], ['192.168.1.50', '198.51.100.140', 8443]);
+  assert.deepEqual([r.events[6].fields.alert, r.events[6].fields.dst, r.events[6].fields.dport], ['PING', '10.0.0.2', undefined]);
+  assert.deepEqual([r.events[7].src, r.events[7].fields.dst, r.events[7].fields.dport], ['fd00:0:0:0:0:0:0:5', '2001:db8:0:0:0:0:0:9', 443]);
+  assert.ok(analyze(`Dec 23 02:09:04 web-01 app[1]: said snort[77]: ${tail}`).events.every(e => e.parser !== 'ids'), 'another program cannot pass as one');
+});
+
+test('network alerts: only serious ones are findings, and a blocked infection still counts', () => {
+  const found = (...lines) => analyze(lines.join('\n')).findings.map(f => [f.id, f.severity]);
+  assert.deepEqual(found(eve('alert', alarm(ADMIN))), [['ids-attack:203.0.113.66', 3]]);
+  assert.deepEqual(found(eve('alert', alarm(ADMIN, 1, 'blocked'))), [['ids-attack:203.0.113.66', 2]]);
+  for (const quiet of [alarm('Misc Attack', 2), alarm('Detection of a Network Scan', 3), alarm('Potential Corporate Privacy Violation', 1), alarm(ADMIN, 2)]) assert.deepEqual(found(eve('alert', quiet)), []);
+  assert.deepEqual(found(eve('alert', { ...outward, ...alarm(C2, 1, 'blocked') })), [['ids-infected:192.168.1.50', 3]]);
+  assert.deepEqual(found(eve('alert', alarm(C2))), [['ids-infected:192.168.1.50', 3]], 'an answer from the control server');
+  assert.deepEqual(found(eve('alert', alarm('A Network Trojan was detected'))), [['ids-attack:203.0.113.66', 3]], 'sent from outside, it is an attempt');
+});
+
+test('an infection joins the last attack on that computer that got through', () => {
+  const join = (...lines) => analyze(lines.join('\n')).storylines.map(s => [s.src, s.findings.map(f => f.rule.id)]);
+  const call = eve('alert', { ...outward, ...alarm(C2) }, 30), other = { src_ip: '198.51.100.23' };
+  assert.deepEqual(join(eve('alert', alarm(ADMIN), 5), eve('alert', { ...other, ...alarm(ADMIN) }, 9), call), [['198.51.100.23', ['ids-attack', 'ids-infected']]]);
+  assert.deepEqual(join(eve('alert', alarm(ADMIN, 1, 'blocked'), 5), call), [], 'blocked');
+  assert.deepEqual(join(eve('alert', alarm(ADMIN), 40), call), [], 'too late to be the cause');
+  assert.deepEqual(join(eve('alert', { ...alarm(ADMIN), dest_ip: '192.168.1.10' }, 5), call), [], 'another computer');
+  const alone = analyze(call); assert.equal(shortAnswer(alone).title, 'A computer may be infected'); assert.match(shortAnswer(alone).text, /192\.168\.1\.50 was in touch with 198\.51\.100\.140/);
+});
+
+test('the camera that called home: attack, infection and the blocked one', () => {
+  const c = caseOf('camera');
+  assert.deepEqual(c.unparsed, []); assert.equal(shortAnswer(c).title, 'This looks like a break-in');
+  assert.deepEqual(c.findings.map(f => [f.id, f.severity]), [['web-exploit:203.0.113.66', 4], ['ids-infected:192.168.1.50', 4], ['ids-attack:203.0.113.66', 3], ['ids-attack:198.51.100.23', 2]]);
+  assert.deepEqual(c.storylines.map(s => s.src), ['203.0.113.66']);
+  assert.deepEqual(attackPath(c.storylines[0]).map(s => s.items.map(i => i.name)), [['203.0.113.66'], ['192.168.1.50']]);
+  assert.ok(responsePlan(c.storylines[0]).some(s => s.text === 'Disconnect 192.168.1.50 from the network now, but leave it on.'));
 });

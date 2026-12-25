@@ -178,6 +178,18 @@ export function decodeLookup(e) {
 /** The text a finding's lookups carried, put back together in order. */
 export const lookupText = f => f.rule.id === 'dns-tunnel' ? [...new Map(f.evidence.map(e => [e.fields.name.toLowerCase(), decodeLookup(e)])).values()].join('').slice(0, 1000) : '';
 
+// What Suricata and Snort call alerts about a computer that already runs malware, and about an attack on one.
+const SICK = /network trojan|command and control|\bC2\b|crypto ?currency mining/i, HIT = /privilege gain|web application attack|executable code|network trojan|exploit kit|targeted malicious/i;
+/** The computer on your network that an alert says is infected: it called out, or answered to a control server. Being blocked doesn't make it clean. */
+export function calledHome(e) {
+  if (e.type !== 'Network alert' || !SICK.test(e.fields.kind || '')) return undefined;
+  if (isPrivate(e.src)) return isPrivate(e.fields.dst) ? undefined : e.src;
+  return isPrivate(e.fields.dst) && /command and control|\bC2\b/i.test(e.fields.kind) ? e.fields.dst : undefined;
+}
+/** The outside addresses an infected computer was in touch with. */
+export const homes = f => uniq(f.evidence.map(e => e.src === f.key ? e.fields.dst : e.src));
+export const alertNames = f => uniq(f.evidence.map(e => e.fields.alert));
+export const targets = f => uniq(f.evidence.map(e => e.fields.dst));
 const quoteCmds = items => uniq(items.map(e => `"${(decodePowerShell(e.fields.command) || e.fields.command || e.fields.value || e.fields.path).slice(0, 120)}"`)).slice(0, 3).join('; ') + '.';
 const byWho = (evs, re, also = () => false) => Object.entries(group(evs.filter(e => re.test(winCommand(e)) || also(e)), e => e.user || e.host || 'unknown'));
 
@@ -483,6 +495,31 @@ export const RULES = [
         return { key: from, srcs: uniq(items.map(e => e.src)), title: `${from} may be hiding data in lookups for ${domains}`, evidence: items, confidence: readable ? 'high' : 'medium',
           summary: `${uniq(items.map(e => e.fields.name.toLowerCase())).length} different long names under ${domains}${span(items) ? ` in ${fmtSpan(span(items))}` : ''}.${readable ? ` ${readable} of them hide readable text.` : ''}` };
       });
+    }
+  },
+  {
+    id: 'ids-attack', name: 'Attack seen on the network', severity: 3, entity: 'src', inside: true,
+    attack: { id: 'T1190', name: 'Exploit Public-Facing Application', tactic: 'Initial Access' },
+    logic: () => 'Suricata or Snort raised a top-priority alert about an attack from one address',
+    benign: ['A rule that matches harmless traffic, which is common', 'A security scan you ordered'],
+    next: ['Check whether the target even runs the software the alert names', 'See what the target did next: a new connection out is a bad sign'],
+    run(evs) {
+      return Object.entries(group(evs.filter(e => e.type === 'Network alert' && e.fields.priority === 1 && HIT.test(e.fields.kind || '') && !calledHome(e)), e => e.src)).map(([src, items]) => {
+        const through = items.filter(e => !e.fields.blocked).length;
+        return { key: src, title: `${src} attacked ${uniq(items.map(e => e.fields.dst)).slice(0, 3).join(', ')}`, evidence: items, confidence: 'medium', severityBoost: through ? 0 : -1,
+          summary: `${items.length} alert(s): ${uniq(items.map(e => e.fields.alert)).slice(0, 3).join('; ')}. ${through ? `${through} not blocked. That doesn't prove the attack worked.` : 'All were blocked.'}` };
+      });
+    }
+  },
+  {
+    id: 'ids-infected', name: 'Infected computer calling out', severity: 3, entity: 'src', inside: true,
+    attack: { id: 'T1071', name: 'Application Layer Protocol', tactic: 'Command and Control' },
+    logic: () => 'Suricata or Snort recognized malware traffic between a computer on your network and the internet, blocked or not',
+    benign: ['A security tool that downloads malware samples', 'A rule that matches harmless traffic'],
+    next: ['Find the computer or device with this address', 'Look for the same outside address in the traffic of other computers'],
+    run(evs) {
+      return Object.entries(group(evs, calledHome)).map(([key, items]) => ({ key, srcs: [key], title: `${key} may be infected`, evidence: items, confidence: items.length > 2 ? 'high' : 'medium', severityBoost: items.length > 2 ? 1 : 0,
+        summary: `${items.length} alert(s) about traffic with ${homes({ key, evidence: items }).join(', ')}: ${uniq(items.map(e => e.fields.alert)).slice(0, 3).join('; ')}.` }));
     }
   },
   {
@@ -1205,6 +1242,12 @@ export function buildStorylines(findings, events, cfg) {
       const theirs = f.rule.entity === 'user' && f.key === doc.key && !f.evidence.some(e => e.src && !isPrivate(e.src)), called = f.rule.id === 'c2-port' && f.evidence.some(e => doc.srcs.includes(e.fields.dst));
       if ((theirs || called) && f.evidence.every(e => e.host === start.host && e.time.time >= doc.first && e.time.time - doc.first <= cfg.chainHours * 3600000)) { (bySrc[doc.srcs[0]] ??= []).push(f); f.linkedVia ||= `happened on ${start.host || 'the same computer'} after ${doc.key} opened the file`; }
     }
+  }
+  // Attacked, then calling out: a computer that starts calling out after an attack on it joins the last address that attacked it.
+  for (const f of findings.filter(f => ['ids-infected', 'c2-port', 'dns-tunnel'].includes(f.rule.id))) {
+    const hits = findings.filter(a => a.rule.id === 'ids-attack' && sameClock(a, f)).flatMap(a => a.evidence.filter(e => e.fields.dst === f.key && !e.fields.blocked && e.time.time <= f.first && f.first - e.time.time <= cfg.chainHours * 3600000).map(e => ({ by: a.key, at: e.time.time })));
+    const last = hits.sort((a, b) => b.at - a.at)[0]; if (!last || bySrc[last.by]?.includes(f)) continue;
+    (bySrc[last.by] ??= []).push(f); f.linkedVia ||= `came from ${f.key} after ${last.by} attacked it`;
   }
   // Account hops: user findings on the hosts an account hopped to, after the hop, belong to the hop's source.
   for (const lat of findings.filter(f => f.rule.id === 'lateral' && f.srcs?.length === 1)) {
