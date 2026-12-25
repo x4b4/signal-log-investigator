@@ -2,6 +2,8 @@
 // Both are drafts for the analyst: every sentence and step names the findings it rests on.
 import { TACTIC_ORDER, jobEvery, isPrivate, fmtSpan, decodePowerShell, outsideMail, dumpsDomain, newService, openedPorts, portWords, erases, appPowers, routerWeakened, letsAnyoneIn, fastTrips, placeOf, kmWords, lookupDomains, malware, alertNames, homes, targets, runsCommands, onWordPress, onDatabase, pluginNames, tablesOf } from './rules.js';
 import { commandsFor } from './commands.js';
+import { ipContext } from './parse.js';
+import { readBadList } from './badlist.js';
 
 const uniq = a => [...new Set(a.filter(Boolean))];
 const list = (a, w = 'and') => a.length <= 1 ? (a[0] || '') : a.length === 2 ? `${a[0]} ${w} ${a[1]}` : `${a.slice(0, -1).join(', ')} ${w} ${a.at(-1)}`;
@@ -214,8 +216,26 @@ export function responsePlan(story) {
   for (const f of by('mail-blast')) add('recover', `Warn the people who got email from ${f.key}, and check if spam lists now block your email server.`, [f.id]);
   for (const f of by('mail-hide')) add('recover', `Warn people who email ${f.key} about fake messages, and check recent payment requests by phone.`, [f.id]);
   for (const f of by('mfa-prompts')) add('recover', 'Turn on number matching for sign-in prompts, so nobody can approve one with a single tap.', [f.id]);
-  add('recover', 'Watch for the same sources, accounts and commands for at least two weeks (save the queries from this case as custom rules).', []);
+  const watch = watchList(story);
+  add('recover', watch.length ? 'Check newer logs for the same attacker, for at least two weeks.' : 'Watch for the same accounts and commands for at least two weeks.', []);
+  steps.at(-1).watch = watch;
   return steps;
+}
+
+/**
+ * Where the attacker came from, and what their programs contacted, as entries for the known-bad list.
+ * Other addresses in the proof can be the owner's own, and private ones belong to your network.
+ */
+export function watchList(story) {
+  const out = [story.src, ...story.also];
+  for (const f of story.findings) {
+    if (f.rule.id === 'ids-infected') out.push(...homes(f));
+    if (f.rule.id === 'dns-tunnel') out.push(...lookupDomains(f));
+    // A path that is itself a web address names your own site. One further in is something it was told to fetch.
+    for (const { fields = {} } of f.evidence) for (const [text, from] of [[fields.command, 0], [decodePowerShell(fields.command), 0], [fields.path, 1]])
+      for (const m of String(text || '').slice(from).matchAll(/https?:\/\/[^\s'"|;<>]+/gi)) try { out.push(new URL(m[0]).hostname.replace(/^\[|\]$/g, '')); } catch {}
+  }
+  return uniq(out.filter(x => x && !['private', 'loopback', 'link-local', 'CGNAT'].includes(ipContext(x)) && readBadList(x).size));
 }
 
 /** Resolve every exact finding cited by a response step, in citation order. */

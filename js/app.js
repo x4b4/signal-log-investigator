@@ -6,7 +6,7 @@ import { HUNTS, huntLeadMode } from './hunts.js';
 import { labData, labRow, labVerdict, labNeedsReview } from './lab.js';
 import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
 import { prevention, findingSafeguard } from './prevent.js';
-import { narrate, responsePlan, planProofFindings, PHASES, attackSteps, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
+import { narrate, responsePlan, watchList, planProofFindings, PHASES, attackSteps, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
 import { compileSigma, toSigma } from './sigma.js';
 import { attackPath, shortName } from './path.js';
 import { STAGES, URGENCY, GLOSSARY, QUICK_FILTERS, meaning, describeEvent, shortAnswer, groupFindings } from './plain.js';
@@ -256,6 +256,7 @@ const routes = startRoutes({
     replay.close(); closeDrawer(); const seen = SCENARIOS.find(s => s.id === state.linked);
     if (seen) { level = seen.level; if (kind && !ofKind([seen], kind).length) kind = ''; }
     renderPractice(); $('workspace').hidden = true; $('intake').hidden = false; window.scrollTo({ top: startScroll, behavior: 'instant' });
+    if (wantNewer) { startNewer(wantNewer); wantNewer = null; return; }
     if (wantKinds) { wantKinds = false; $('logKinds').open = true; $('logKinds').scrollIntoView({ block: 'center' }); $('logKinds').querySelector('summary').focus({ preventScroll: true }); return; }
     (document.querySelector(`[data-scenario="${state.linked}"]`) ?? logs).focus({ preventScroll: true });
   },
@@ -269,6 +270,23 @@ const routes = startRoutes({
 $('backBtn').onclick = () => routes.back();
 let wantKinds = false; // go back to the list of logs Signal can read, not to the box
 $('view-overview').addEventListener('click', e => { if (e.target.closest('[data-log-kinds]')) { wantKinds = true; routes.back(); } });
+// Look for the same attacker in logs from after the attack: their addresses go on the known-bad list.
+let wantNewer = null;
+$('view-overview').addEventListener('click', e => {
+  const story = state.storylines[e.target.closest('[data-watch]')?.dataset.watch]; if (!story) return;
+  if (!state.linked && !state.caseId && !state.triage.saved && !confirm('This case isn\'t saved. Leave it and check newer logs?')) return;
+  wantNewer = watchList(story); routes.back();
+});
+function startNewer(found) {
+  const known = readBadList($('badList').value), more = found.filter(x => !known.ips.has(x) && !known.names.has(x));
+  if (state.scenario) $('baselineLogs').value = '';
+  logs.value = ''; setBadList([$('badList').value.trimEnd(), ...more].filter(Boolean).join('\n')); $('badListBox').open = true;
+  invalidateAi('Logs changed. Investigate again first.', true); updateBaselineCount(); updateCount();
+  state.scenario = null; state.desk = false; state.routeId = null; // the old case's logs are gone from the box
+  $('caseName').value = `${$('caseName').value || 'Untitled case'}: newer logs`.replace(/(: newer logs)+$/, ': newer logs');
+  intakeNote(`Add newer logs. Signal looks for ${found.length > 3 ? `these ${found.length} addresses` : found.join(', ').replace(/, ([^,]*)$/, ' and $1')} in them.`);
+  $('drop').scrollIntoView({ block: 'center' }); logs.focus({ preventScroll: true });
+}
 async function copyLink(button, step) {
   const link = location.origin + addressFor(location.pathname, state.linked, step);
   try { await navigator.clipboard.writeText(link); flash(button, 'Copied ✓'); } catch { prompt('Copy this link:', link); }
@@ -312,7 +330,7 @@ function storyBrief(s, si) {
   return `<details class="brief" id="plan-${si}"${si === 0 ? ' open' : ''}><summary>What happened, and what to do <span class="muted small">${done}/${plan.length} steps done</span></summary>
     <div class="narrative">${narrate(s).map(p => `<p class="${p.caveat ? 'caveat' : ''}">${esc(p.text).replace(/`([^`]+)`/g, '<code>$1</code>')} ${cite(p.ids)}</p>`).join('')}</div>
     <h4>Response plan <span class="muted small">a draft from the evidence: adapt it to your environment</span></h4>
-    ${Object.entries(PHASES).map(([ph, label]) => { const items = plan.map((p, i) => ({ ...p, i })).filter(p => p.phase === ph); return items.length ? `<p class="phase">${label}</p><ul class="plan">${items.map(p => `<li><label><input type="checkbox" data-plan="${esc(s.src)}:${p.i}" ${state.plan[`${s.src}:${p.i}`] ? 'checked' : ''}> <span>${esc(p.text)}</span></label>${planProofHtml(p, s.findings)}${commandHtml(p)}</li>`).join('')}</ul>` : ''; }).join('')}
+    ${Object.entries(PHASES).map(([ph, label]) => { const items = plan.map((p, i) => ({ ...p, i })).filter(p => p.phase === ph); return items.length ? `<p class="phase">${label}</p><ul class="plan">${items.map(p => `<li><label><input type="checkbox" data-plan="${esc(s.src)}:${p.i}" ${state.plan[`${s.src}:${p.i}`] ? 'checked' : ''}> <span>${esc(p.text)}</span></label>${planProofHtml(p, s.findings)}${commandHtml(p)}${watchHtml(p, si)}</li>`).join('')}</ul>` : ''; }).join('')}
     ${preventHtml(s, '<h4>Stop it next time</h4>', cite)}
   </details>`;
 }
@@ -326,6 +344,7 @@ const planProofHtml = (step, findings) => {
   return `<details class="plan-proof"><summary>Proof (${cited.length})</summary><div class="plan-proof-links">${cited.map(f => link(f, f.title)).join('')}</div></details>`;
 };
 const commandHtml = p => p.commands.length ? `<details class="plan-command"><summary>Show command</summary>${p.commands.map(c => `<p class="muted small">${esc(c.system)}</p><div><pre tabindex="0" aria-label="${esc(c.system)} command">${esc(c.text)}</pre><button class="secondary small" data-copy-command aria-label="Copy the ${esc(c.system)} command">Copy</button></div>`).join('')}</details>` : '';
+const watchHtml = (p, si) => p.watch?.length ? `<button type="button" class="secondary small plan-watch" data-watch="${si}">Check newer logs</button>` : '';
 const code = t => esc(t).replace(/`([^`]+)`/g, '<code>$1</code>');
 const answer = () => shortAnswer({ ...state, listed: state.badList?.size });
 function answerHtml() {
@@ -376,7 +395,7 @@ function renderSimpleOverview() {
         ${missing.length ? `<p class="muted small">Not seen in these logs: ${missing.join(' or ')}. Signal can only see what the logs recorded.</p>` : ''}
       </div></section>
       <section id="plan-${si}" tabindex="-1"><h2 class="section">What to do next</h2><div class="panel"><details class="brief flat" open><summary>Response plan <span class="muted small">${done}/${plan.length} steps done</span></summary>
-        ${Object.entries(PHASES).map(([ph, label]) => { const items = plan.map((p, i) => ({ ...p, i })).filter(p => p.phase === ph); return items.length ? `<p class="phase">${label}</p><ul class="plan">${items.map(p => `<li><label><input type="checkbox" data-plan="${esc(s.src)}:${p.i}" ${state.plan[`${s.src}:${p.i}`] ? 'checked' : ''}> <span>${esc(p.text)}</span></label>${planProofHtml(p, s.findings)}${commandHtml(p)}</li>`).join('')}</ul>` : ''; }).join('')}
+        ${Object.entries(PHASES).map(([ph, label]) => { const items = plan.map((p, i) => ({ ...p, i })).filter(p => p.phase === ph); return items.length ? `<p class="phase">${label}</p><ul class="plan">${items.map(p => `<li><label><input type="checkbox" data-plan="${esc(s.src)}:${p.i}" ${state.plan[`${s.src}:${p.i}`] ? 'checked' : ''}> <span>${esc(p.text)}</span></label>${planProofHtml(p, s.findings)}${commandHtml(p)}${watchHtml(p, si)}</li>`).join('')}</ul>` : ''; }).join('')}
       </details><p class="muted small">This is a draft. Check with whoever runs these computers before you block or remove anything.</p></div></section>${prevent ? `<section>${prevent}</section>` : ''}</div>`;
   }).join('');
   const groups = groupFindings(findings);

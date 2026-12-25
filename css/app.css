@@ -429,6 +429,7 @@ button.mcell { width: 100%; text-align: left; font-weight: 400; min-height: 44px
 .plan { list-style: none; padding: 0; margin: 0; } .plan li { display: flex; align-items: flex-start; gap: 6px; font-size: 13px; padding: 3px 0; }
 .plan label { display: flex; gap: 8px; align-items: flex-start; flex: 1; cursor: pointer; } .plan input { margin-top: 3px; }
 .plan li { flex-wrap: wrap; } .plan-command { flex-basis: 100%; margin-left: 21px; } .plan-command summary { width: fit-content; font-size: 12px; color: var(--accent); cursor: pointer; padding: 2px 0; } .plan-command p { margin: 6px 0 3px; }
+.plan li:has(.plan-watch) label { flex-basis: 100%; } .plan-watch { margin: 2px 0 4px 21px; }
 .plan-command div { display: flex; align-items: flex-start; gap: 6px; } .plan-command pre { flex: 1; min-width: 0; margin: 0; padding: 8px 10px; font: 12px/1.55 var(--mono); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .plan-proof { min-width: 0; }
 .plan-proof summary { width: fit-content; font-size: 12px; color: var(--accent); cursor: pointer; padding: 2px 0; }
