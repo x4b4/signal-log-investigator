@@ -86,6 +86,10 @@ export function erases(e) {
   const wiped = ERASED.filter(([, ...res]) => res.some(re => re.test(c))).map(([what]) => what), stopped = LOGGER_OFF.test(c);
   return wiped.length || stopped ? { wiped, stopped } : null;
 }
+// Cisco commands that take away a protection. Quieter console messages and other tidying don't count.
+const ROUTER_GUARDS = [[/^no logging(?: (?:on|host|buffered|trap|\d)\b.*)?$/, 'logging'], [/^no (?:ip )?access-(?:list|group|class)\b/, 'an access list'], [/^no (?:aaa new-model|login block-for)\b/, 'sign-in protection']];
+/** Which protection a router command or message removed, or undefined. */
+export const routerWeakened = e => e.type === 'Router command' ? ROUTER_GUARDS.find(([re]) => re.test(e.fields.command))?.[1] : undefined;
 // Risky when typed by a person, normal for a timed job: every Debian computer runs /etc/cron.hourly.
 const EVERYDAY_JOB = /^(?:creates persistence|downloads remote content)$/;
 const badJob = e => e.type === 'Scheduled task ran' ? BAD_JOB.find(([re]) => re.test(e.fields.command)) : undefined;
@@ -880,6 +884,19 @@ export const RULES = [
     logic: () => 'Windows event 1102 (security log cleared)',
     benign: ['Rare, documented maintenance'], next: ['Recover logs from a central collector', 'Treat the host as suspicious'],
     run(evs) { return Object.entries(group(evs.filter(e => e.type === 'Audit log cleared'), e => e.user || e.host || 'unknown')).map(([k, items]) => ({ key: k, title: `Security log cleared (${k})`, evidence: items, summary: `${items.length} log-clear event(s).`, confidence: 'high' })); }
+  },
+  {
+    id: 'router-guard-off', name: 'Router protection removed', severity: 3, entity: 'user',
+    attack: { id: 'T1562', name: 'Impair Defenses', tactic: 'Defense Evasion' },
+    logic: () => 'a Cisco router or switch was told to stop sending or keeping logs, or an access list or sign-in protection was removed',
+    benign: ['Moving to a new log server', 'Replacing an access list with a newer one'],
+    next: ['Compare the settings with your last saved copy', 'Check the log server for gaps after this time'],
+    run(evs) {
+      const cmds = evs.filter(routerWeakened), who = e => cmds.find(c => c.host === e.host)?.user;
+      const hits = [...cmds, ...evs.filter(e => e.type === 'Router logging stopped').map(e => ({ ...e, user: who(e) }))];
+      return Object.entries(group(hits, e => e.user || e.host || 'unknown')).map(([u, items]) => ({ key: u, title: `Router protection removed by ${u}`, evidence: items,
+        summary: cmds.length ? quoteCmds(items.filter(routerWeakened)) || 'Logging stopped.' : 'It stopped sending logs to the log server.', confidence: 'medium' }));
+    }
   },
   {
     id: 'traces-erased', name: 'Linux logs erased', severity: 3, entity: 'user',

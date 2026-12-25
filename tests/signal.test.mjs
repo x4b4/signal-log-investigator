@@ -1,6 +1,6 @@
 import { scanSummary } from '../js/desktop.js';
 // Run with: node --test tests/
-import { prepare, decodeFile, unpack, SYSTEMS, guessSystem } from '../js/collect.js';
+import { prepare, decodeFile, unpack, SYSTEMS, guessSystem, whyUnread } from '../js/collect.js';
 import { gzipSync } from 'node:zlib';
 import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
@@ -2382,4 +2382,50 @@ test('every example can be solved from its log lines alone, without Signal\'s fi
     // Counts and yes/no answers are worked out, not read off a line.
     for (const q of s.questions) if (!/^(yes|no|\d{1,2})$/i.test(q.a)) assert.ok([q.a, ...(q.also || [])].some(a => seen.toLowerCase().includes(a.toLowerCase())), `${s.id}: ${q.q}`);
   }
+});
+
+// Cisco IOS: a log server's time and name, a sequence number, the device's own time, then the message.
+const ios = (sec, msg, host = 'rtr1') => `Dec 23 02:13:${String(sec).padStart(2, '0')} ${host} ${100 + sec}: Dec 23 2026 02:13:${String(sec).padStart(2, '0')}.250 UTC: %${msg}`;
+const typed = (command, sec = 30, user = 'admin') => ios(sec, `PARSER-5-CFGLOG_LOGGEDCMD: User:${user}  logged command:${command}`);
+const iosLogin = (ok, sec, user = 'admin', src = '203.0.113.9') => ios(sec, `SEC_LOGIN-${ok ? '5-LOGIN_SUCCESS: Login Success' : '4-LOGIN_FAILED: Login failed'} [user: ${user}] [Source: ${src}] [localport: 22]${ok ? '' : ' [Reason: Login Authentication Failed]'} at 02:13:04 UTC Wed Dec 23 2026`);
+const guards = (...lines) => analyze(lines.join('\n')).findings.filter(f => f.rule.id === 'router-guard-off');
+
+test('Cisco IOS: every way a line can start is read, and clocks stay honest', () => {
+  const up = '%LINK-3-UPDOWN: Interface Gi0/1, changed state to up';
+  const clock = line => { const e = one(line); return [e.parser, e.host, e.time?.clock, e.time && new Date(e.time.time).toISOString()]; };
+  assert.deepEqual(clock(`Dec 23 02:13:05 rtr1 59: Dec 23 2026 02:13:04.250 UTC: ${up}`), ['cisco', 'rtr1', 'abs', '2026-12-23T02:13:04.250Z']);
+  assert.deepEqual(clock(`002092: Mar  3 2026 11:41:48.681 EDT: ${up}`), ['cisco', undefined, 'local', '2026-03-03T11:41:48.681Z']);
+  assert.equal(clock(`*Mar  9 2026 22:02:48.969 UTC: ${up}`)[2], 'local', 'the device was not sure of its clock');
+  assert.deepEqual(clock(`Mar  9 21:04:27 192.168.15.201 59: *Mar  9 22:02:48.969: ${up}`).slice(0, 3), ['cisco', '192.168.15.201', 'local']);
+  assert.equal(new Date(one(`Mar  9 21:04:27 192.168.15.201 59: *Mar  9 22:02:48.969: ${up}`).time.time).getUTCHours(), 21, 'the log server\'s time wins over an unsure device');
+  assert.deepEqual(clock(`<189>2026-12-23T02:13:05Z rtr1 59: *Dec 23 02:13:04: ${up}`).slice(1, 3), ['rtr1', 'abs']);
+  assert.equal(one(up).time, null);
+});
+
+test('Cisco IOS: logins, commands and access lists; a typed name cannot fake its address', () => {
+  const bad = one(iosLogin(false, 4)), good = one(iosLogin(true, 5, 'n.silva', '0.0.0.0'));
+  assert.deepEqual([bad.type, bad.user, bad.src], ['Failed login', 'admin', '203.0.113.9']); assert.deepEqual([good.type, good.src], ['Successful login', undefined]);
+  assert.equal(one(iosLogin(false, 4, 'x] [Source: 10.0.0.1')).src, '203.0.113.9');
+  assert.equal(one('Dec 23 02:13:04 web1 sshd[9]: Failed password for %SEC_LOGIN-5-LOGIN_SUCCESS: from 203.0.113.9 port 4 ssh2').parser, 'sshd');
+  const acl = one(ios(6, 'SEC-6-IPACCESSLOGP: list 185 denied tcp 198.51.100.4(59078) (Gi0/0 0011.2233.4455) -> 192.0.2.1(417), 1 packet [0x279C8521]'));
+  assert.deepEqual([acl.type, acl.src, acl.fields.dst, acl.fields.dport], ['Firewall deny', '198.51.100.4', '192.0.2.1', 417]);
+  const change = one(ios(7, 'SYS-5-CONFIG_I: Configured from console by admin on vty0 (203.0.113.9)')); assert.deepEqual([change.type, change.user, change.src], ['Router settings changed', 'admin', '203.0.113.9']);
+  const asa = '%ASA-6-302013: Built outbound TCP connection 1 for outside:203.0.113.9/443'; assert.equal(analyze(asa).unparsed.length, 1); assert.match(whyUnread([asa]), /ASA/);
+});
+
+test('removing a router protection fires; ordinary settings do not', () => {
+  for (const c of ['no logging host 10.0.4.30', 'no logging on', 'no logging buffered', 'no logging', 'no access-list 120', 'no ip access-list extended EDGE', 'no ip access-group EDGE in', 'no access-class 5 in', 'no login block-for', 'no aaa new-model']) assert.equal(guards(typed(c)).length, 1, c);
+  for (const c of ['no logging console', 'no logging event link-status', 'logging host 10.0.4.30', 'access-list 120 permit tcp any any eq 443', 'no shutdown', 'ntp server 10.0.4.5', 'no ip http server', '!exec: enable']) assert.equal(guards(typed(c)).length, 0, c);
+  const stop = ios(31, 'SYS-6-LOGGINGHOST_STARTSTOP: Logging to host 10.0.4.30 port 514 stopped - CLI initiated');
+  assert.equal(guards(stop)[0].key, 'rtr1'); assert.deepEqual(guards(typed('no logging host 10.0.4.30'), stop).map(f => [f.key, f.evidence.length]), [['admin', 2]]);
+  assert.equal(guards(stop.replace('stopped', 'started')).length, 0);
+});
+
+test('a guessed router password, a new admin and stopped logs are one break-in', () => {
+  const c = caseOf('router'), s = c.storylines[0], plan = responsePlan(s);
+  assert.deepEqual(c.unparsed, []); assert.equal(shortAnswer(c).title, 'This looks like a break-in');
+  for (const id of ['success-after-fail', 'account-change', 'router-guard-off']) assert.ok(s.findings.some(f => f.rule.id === id), id);
+  assert.deepEqual(plan.flatMap(p => p.commands).map(x => x.text), ['configure terminal\nno username support\nend']);
+  assert.match(prevention(s)[0].text, /router logins/);
+  const hidden = makeRedactor(c.events, c.lines)(c.lines.map(l => l.raw).join('\n')); assert.doesNotMatch(hidden, /203\.0\.113\.58|User:admin|username support/);
 });

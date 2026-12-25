@@ -766,5 +766,38 @@ export const SCENARIOS = [
     "why": "Antivirus does that too, so check which program was looking."
    }
   ]
+ },
+ {
+  "id": "router",
+  "title": "The router that went quiet",
+  "level": "Intermediate",
+  "system": "Cisco",
+  "blurb": "The office router stopped sending logs overnight. Read its last lines and find out why.",
+  "text": "Dec 22 14:02:10 edge-rtr1 4109: Dec 22 2026 14:02:10.317 UTC: %SEC_LOGIN-5-LOGIN_SUCCESS: Login Success [user: n.silva] [Source: 10.0.4.10] [localport: 22] at 14:02:10 UTC Tue Dec 22 2026\nDec 22 14:03:41 edge-rtr1 4110: Dec 22 2026 14:03:41.634 UTC: %PARSER-5-CFGLOG_LOGGEDCMD: User:n.silva  logged command:ntp server 10.0.4.5\nDec 22 14:03:55 edge-rtr1 4111: Dec 22 2026 14:03:55.951 UTC: %SYS-5-CONFIG_I: Configured from console by n.silva on vty0 (10.0.4.10)\nDec 22 16:20:07 core-sw1 912: Dec 22 2026 16:20:07.268 UTC: %LINK-3-UPDOWN: Interface GigabitEthernet1/0/14, changed state to down\nDec 22 16:20:31 core-sw1 913: Dec 22 2026 16:20:31.585 UTC: %LINK-3-UPDOWN: Interface GigabitEthernet1/0/14, changed state to up\nDec 22 19:44:12 edge-rtr1 4112: Dec 22 2026 19:44:12.902 UTC: %SEC-6-IPACCESSLOGP: list 120 denied tcp 198.51.100.23(40112) -> 192.0.2.1(23), 1 packet\nDec 22 22:10:36 edge-rtr1 4113: Dec 22 2026 22:10:36.219 UTC: %SEC-6-IPACCESSLOGP: list 120 denied tcp 198.51.100.77(51820) -> 192.0.2.1(3389), 1 packet\nDec 23 02:13:04 edge-rtr1 4114: Dec 23 2026 02:13:04.536 UTC: %SEC_LOGIN-4-LOGIN_FAILED: Login failed [user: cisco] [Source: 203.0.113.58] [localport: 22] [Reason: Login Authentication Failed] at 02:13:04 UTC Wed Dec 23 2026\nDec 23 02:13:09 edge-rtr1 4115: Dec 23 2026 02:13:09.853 UTC: %SEC_LOGIN-4-LOGIN_FAILED: Login failed [user: root] [Source: 203.0.113.58] [localport: 22] [Reason: Login Authentication Failed] at 02:13:09 UTC Wed Dec 23 2026\nDec 23 02:13:15 edge-rtr1 4116: Dec 23 2026 02:13:15.170 UTC: %SEC_LOGIN-4-LOGIN_FAILED: Login failed [user: admin] [Source: 203.0.113.58] [localport: 22] [Reason: Login Authentication Failed] at 02:13:15 UTC Wed Dec 23 2026\nDec 23 02:13:20 edge-rtr1 4117: Dec 23 2026 02:13:20.487 UTC: %SEC_LOGIN-4-LOGIN_FAILED: Login failed [user: admin] [Source: 203.0.113.58] [localport: 22] [Reason: Login Authentication Failed] at 02:13:20 UTC Wed Dec 23 2026\nDec 23 02:13:26 edge-rtr1 4118: Dec 23 2026 02:13:26.804 UTC: %SEC_LOGIN-4-LOGIN_FAILED: Login failed [user: admin] [Source: 203.0.113.58] [localport: 22] [Reason: Login Authentication Failed] at 02:13:26 UTC Wed Dec 23 2026\nDec 23 02:13:31 edge-rtr1 4119: Dec 23 2026 02:13:31.121 UTC: %SEC_LOGIN-4-LOGIN_FAILED: Login failed [user: admin] [Source: 203.0.113.58] [localport: 22] [Reason: Login Authentication Failed] at 02:13:31 UTC Wed Dec 23 2026\nDec 23 02:13:38 edge-rtr1 4120: Dec 23 2026 02:13:38.438 UTC: %SEC_LOGIN-5-LOGIN_SUCCESS: Login Success [user: admin] [Source: 203.0.113.58] [localport: 22] at 02:13:38 UTC Wed Dec 23 2026\nDec 23 02:14:50 edge-rtr1 4121: Dec 23 2026 02:14:50.755 UTC: %PARSER-5-CFGLOG_LOGGEDCMD: User:admin  logged command:username support privilege 15 secret *\nDec 23 02:15:22 edge-rtr1 4122: Dec 23 2026 02:15:22.072 UTC: %PARSER-5-CFGLOG_LOGGEDCMD: User:admin  logged command:no access-list 120\nDec 23 02:15:47 edge-rtr1 4123: Dec 23 2026 02:15:47.389 UTC: %SYS-5-CONFIG_I: Configured from console by admin on vty0 (203.0.113.58)\nDec 23 02:21:16 core-sw1 914: Dec 23 2026 02:21:16.706 UTC: %SEC_LOGIN-5-LOGIN_SUCCESS: Login Success [user: support] [Source: 10.0.4.1] [localport: 22] at 02:21:16 UTC Wed Dec 23 2026\nDec 23 02:24:03 edge-rtr1 4124: Dec 23 2026 02:24:03.023 UTC: %PARSER-5-CFGLOG_LOGGEDCMD: User:admin  logged command:no logging host 10.0.4.30\nDec 23 02:24:03 edge-rtr1 4125: Dec 23 2026 02:24:03.340 UTC: %SYS-6-LOGGINGHOST_STARTSTOP: Logging to host 10.0.4.30 port 514 stopped - CLI initiated\nDec 23 06:58:44 core-sw1 915: Dec 23 2026 06:58:44.657 UTC: %LINK-3-UPDOWN: Interface GigabitEthernet1/0/3, changed state to up\nDec 23 08:31:19 core-sw1 916: Dec 23 2026 08:31:19.974 UTC: %SEC_LOGIN-5-LOGIN_SUCCESS: Login Success [user: n.silva] [Source: 10.0.4.10] [localport: 22] at 08:31:19 UTC Wed Dec 23 2026",
+  "questions": [
+   {
+    "q": "Which account did they guess the password for?",
+    "a": "admin",
+    "why": "Cisco routers often have an account with this name, so it's one of the first to be tried."
+   },
+   {
+    "q": "Which account did they add?",
+    "a": "support",
+    "why": "It sounds normal, but privilege 15 means it can change anything."
+   },
+   {
+    "q": "Which other device did they log in to?",
+    "a": "core-sw1",
+    "why": "The account came from the router's own address, inside the network."
+   },
+   {
+    "q": "What command made the router go quiet?",
+    "a": "no logging host 10.0.4.30",
+    "also": [
+     "no logging host"
+    ],
+    "why": "On a Cisco device, putting no in front of a setting removes it."
+   }
+  ]
  }
 ];

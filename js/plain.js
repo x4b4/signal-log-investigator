@@ -47,6 +47,7 @@ export const MEANING = {
   'k8s-exec': ['Someone ran a command inside a running container.', 'Developers do this to fix problems, but it\'s also how attackers look around once they\'re in.'],
   'k8s-priv-pod': ['Someone started a container that can control the machine it runs on.', 'Containers are supposed to be sealed off. This one isn\'t, so it can reach everything else on that machine.'],
   cryptominer: ['A program that mines cryptocurrency was running.', 'It uses your electricity and computer power to make someone else money, and it means they could run programs here.'],
+  'router-guard-off': ['Someone switched off a protection on a router or switch.', 'With logging or access lists gone, an attacker can come and go without being seen or stopped.'],
   'traces-erased': ['Someone erased or stopped the logs on a Linux computer.', 'Attackers do this to hide what they did. A copy kept somewhere else may still have it.'],
   'audit-disabled': ['The system that records activity on this Linux computer was changed or switched off.', 'Attackers do this so their next steps aren\'t recorded.'],
   lateral: ['One account logged in to several computers from inside the network.', 'After getting into one computer, attackers use it to reach others.'],
@@ -150,13 +151,20 @@ export function describeEvent(e) {
     case 'Privileged pod created': return `${who} started a container that can control its host machine${from}.`;
     case 'Role binding created': return `${who} gave an account more cluster permissions${from}.`;
   }
+  if (e.parser === 'cisco') switch (e.type) {
+    case 'Router account changed': return `${who} added or changed the account "${f.target}"${on}${f.group ? `, with ${f.group} rights` : ''}.`;
+    case 'Router command': return `${who} typed a command${on}: ${f.command}`;
+    case 'Router settings changed': return `${who} changed the settings${on}${from}.`;
+    case 'Router logging stopped': return `${e.host || 'The router'} stopped sending its logs to ${f.dst || 'the log server'}.`;
+    case 'Other Cisco event': return `A Cisco device recorded ${f.action}${on}. Signal has no check for this one.`;
+  }
   if (/API denied$/.test(e.type)) return `${who} asked ${f.service || 'the cloud'} to do "${f.action || 'something'}"${from} and was refused.`;
   if (/API call$/.test(e.type)) return `${who} asked ${f.service || 'the cloud'} to do "${f.action || 'something'}"${from}.`;
   return `${e.type}${e.user ? ` by ${who}` : ''}${from}${on}.`;
 }
 
 // Findings that mean someone was already inside, not only trying.
-const INSIDE = new Set(['success-after-fail', 'mfa-worn-down', 'web-shell', 'c2-port', 'mfa-registered', 'risky-sudo', 'account-change', 'cron-job', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared', 'traces-erased', 'recovery-off', 'defender-off', 'hidden-powershell', 'document-script', 'win-service', 'credential-dump', 'kerberoast', 'app-consent', 'mail-forward', 'mail-hide', 'repo-copied']);
+const INSIDE = new Set(['success-after-fail', 'mfa-worn-down', 'web-shell', 'c2-port', 'mfa-registered', 'risky-sudo', 'account-change', 'cron-job', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'router-guard-off', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared', 'traces-erased', 'recovery-off', 'defender-off', 'hidden-powershell', 'document-script', 'win-service', 'credential-dump', 'kerberoast', 'app-consent', 'mail-forward', 'mail-hide', 'repo-copied']);
 // Opening something to everyone is usually a mistake, unless other steps around it look like an attack.
 const OPENED = new Set(['storage-public', 'cloud-firewall', 'repo-public', 'repo-guard-off', 'repo-key']);
 const attacked = story => attackSteps(story).some(f => !OPENED.has(f.rule.id) && f.rule.id !== 'sensitive-data');

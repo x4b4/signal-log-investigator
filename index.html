@@ -19,8 +19,8 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90' fill='%23c9ef89'>✳</text></svg>">
 <script>try{const t=localStorage.getItem("signal.theme")||(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");document.documentElement.dataset.theme=t}catch{}</script>
-<link rel="stylesheet" href="css/app.css?v=115">
-<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=115", "./js/cases.js": "./js/cases.js?v=115", "./js/collect.js": "./js/collect.js?v=115", "./js/commands.js": "./js/commands.js?v=115", "./js/desktop.js": "./js/desktop.js?v=115", "./js/evidence.js": "./js/evidence.js?v=115", "./js/hunts.js": "./js/hunts.js?v=115", "./js/lab.js": "./js/lab.js?v=115", "./js/narrative.js": "./js/narrative.js?v=115", "./js/navigator.js": "./js/navigator.js?v=115", "./js/parse.js": "./js/parse.js?v=115", "./js/path.js": "./js/path.js?v=115", "./js/plain.js": "./js/plain.js?v=115", "./js/practice.js": "./js/practice.js?v=115", "./js/prevent.js": "./js/prevent.js?v=115", "./js/query.js": "./js/query.js?v=115", "./js/replay.js": "./js/replay.js?v=115", "./js/report.js": "./js/report.js?v=115", "./js/route.js": "./js/route.js?v=115", "./js/rules.js": "./js/rules.js?v=115", "./js/samples.js": "./js/samples.js?v=115", "./js/sigma.js": "./js/sigma.js?v=115"}}</script>
+<link rel="stylesheet" href="css/app.css?v=116">
+<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=116", "./js/cases.js": "./js/cases.js?v=116", "./js/collect.js": "./js/collect.js?v=116", "./js/commands.js": "./js/commands.js?v=116", "./js/desktop.js": "./js/desktop.js?v=116", "./js/evidence.js": "./js/evidence.js?v=116", "./js/hunts.js": "./js/hunts.js?v=116", "./js/lab.js": "./js/lab.js?v=116", "./js/narrative.js": "./js/narrative.js?v=116", "./js/navigator.js": "./js/navigator.js?v=116", "./js/parse.js": "./js/parse.js?v=116", "./js/path.js": "./js/path.js?v=116", "./js/plain.js": "./js/plain.js?v=116", "./js/practice.js": "./js/practice.js?v=116", "./js/prevent.js": "./js/prevent.js?v=116", "./js/query.js": "./js/query.js?v=116", "./js/replay.js": "./js/replay.js?v=116", "./js/report.js": "./js/report.js?v=116", "./js/route.js": "./js/route.js?v=116", "./js/rules.js": "./js/rules.js?v=116", "./js/samples.js": "./js/samples.js?v=116", "./js/sigma.js": "./js/sigma.js?v=116"}}</script>
 </head>
 <body class="simple">
 <a class="skip" href="#main">Skip to content</a>
@@ -77,6 +77,7 @@
           <dt>Website visits</dt><dd>Access logs from Apache, Nginx, Caddy or Traefik, like <code>/var/log/nginx/access.log</code></dd>
           <dt>Linux activity recording</dt><dd><code>/var/log/audit/audit.log</code></dd>
           <dt>Firewall</dt><dd>iptables or UFW, like <code>/var/log/ufw.log</code></dd>
+          <dt>Cisco routers and switches</dt><dd>From your log server, or <code>show logging</code></dd>
           <dt>Windows security events and Sysmon</dt><dd>Saved from Event Viewer as XML, or as text with <code>EventID=4625</code> style fields</dd>
           <dt>Cloud and sign-in services</dt><dd>JSON with one event per line, including Okta and Kubernetes audit logs. AWS CloudTrail, Google Cloud, Microsoft 365, Microsoft Entra and GitHub files work just as you downloaded them</dd>
         </dl>

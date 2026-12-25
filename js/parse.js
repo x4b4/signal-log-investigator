@@ -51,6 +51,41 @@ function kv(text) {
 const pick = (o, ...keys) => { for (const k of keys) { const v = o[k.toLowerCase()]; if (v !== undefined && v !== '' && v !== '-') return v; } };
 
 // ---------- parsers (order matters: most specific first) ----------
+/**
+ * Cisco IOS: an optional log server's time and name, a sequence number, the device's own time, then %AREA-LEVEL-NAME: message.
+ * The whole start has to match, so text inside another program's line can't pass as a router's.
+ * Cisco ASA firewalls write different messages, so their lines stay unread.
+ */
+const IOS = new RegExp(String.raw`^(?:<\d{1,3}>)?\s*(?:([A-Z][a-z]{2}\s+\d{1,2} \d\d:\d\d:\d\d|\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:?\d\d)?)\s+([\w.:-]{0,200}\w)(?:\s*:)?\s+)?`
+  + String.raw`(?:\d+:\s*)?(?:([*.]?)([A-Z][a-z]{2})\s+(\d{1,2})\s+(?:(\d{4})\s+)?(\d\d:\d\d:\d\d)(\.\d{1,3})?(?:\s+([A-Z][\w+-]{1,7}))?:\s*)?%(?!ASA|FTD|PIX)([A-Z][A-Z0-9_-]{0,60}-[0-7]-[A-Z0-9_]{1,60}):\s*(.*)$`);
+function cisco(line, cfg) {
+  const m = line.match(IOS); if (!m) return null;
+  const [, received, host, mark, mon, day, year, clock, ms, zone, code, msg] = m, name = code.replace(/^.*-[0-7]-/, '');
+  // A full date in UTC beats the log server's yearless one. "*" means the device wasn't sure of its own clock.
+  const t = mon && parseTimestamp(`${mon} ${day} ${clock}`, year ? { syslogYear: +year } : cfg);
+  const time = t && { ...t, time: t.time + Math.round(Number(ms || 0) * 1000), ...(year && { clock: /^(UTC|GMT)$/.test(zone || '') && mark !== '*' ? 'abs' : 'local', label: `Cisco (${zone || 'no zone'})` }) };
+  const base = { fields: { action: code }, ...(host && { host }), time: time && (time.clock === 'abs' || !host) ? time : received ? parseTimestamp(received, cfg) : null };
+  const event = (type, category, outcome, more = {}, fields = {}) => ({ ...base, type, category, outcome, ...more, fields: { ...base.fields, ...fields } });
+  const from = ip => ip && ip !== '0.0.0.0' ? ip : undefined; // the console port has no address
+  let p;
+  if (/^LOGIN_(FAILED|SUCCESS)$/.test(name) && (p = msg.match(/^Login \w+ \[user: ?(.{0,200})\] ?\[Source: ?([\da-fA-F.:]+)\]/))) { // greedy: a typed name can't add its own Source
+    const ok = name === 'LOGIN_SUCCESS';
+    return event(ok ? 'Successful login' : 'Failed login', 'auth', ok ? 'success' : 'failure', { user: p[1].trim() || undefined, src: from(p[2]) });
+  }
+  if (name === 'CFGLOG_LOGGEDCMD' && (p = msg.match(/^User: ?(.*?)\s{1,4}logged command: ?(.*)$/))) {
+    const command = p[2].replace(/^!exec: ?/, '').trim(), account = command.match(/^username (\S+)/)?.[1], level = command.match(/\bprivilege (\d+)/)?.[1];
+    return account ? event('Router account changed', 'account', null, { user: p[1] }, { command, target: account, people: [account], group: level === '15' ? 'full admin' : undefined })
+      : event('Router command', 'priv', null, { user: p[1] }, { command });
+  }
+  if (name === 'CONFIG_I' && (p = msg.match(/^Configured from \S+ by (.+?)(?: on (\S+)(?: \(([\da-fA-F.:]+)\))?)?$/))) return event('Router settings changed', 'system', null, { user: p[1], src: from(p[3]) });
+  if (name === 'LOGGINGHOST_STARTSTOP' && /\bstopped\b/.test(msg)) return event('Router logging stopped', 'defense', null, {}, { dst: msg.match(/host (\S+)/)?.[1] });
+  if (/^IPACCESSLOG/.test(name) && (p = msg.match(/^list (\S+) (denied|permitted) (?:(\S+) )?(\d+\.\d+\.\d+\.\d+)(?:\((\d+)\))?(?: \([^)]*\))?(?: -> (\d+\.\d+\.\d+\.\d+)(?:\((\d+)\))?)?/))) {
+    const denied = p[2] === 'denied';
+    return event(denied ? 'Firewall deny' : 'Firewall allow', 'network', denied ? 'failure' : 'success', { src: p[4] }, { list: p[1], proto: p[3], dst: p[6], dport: Number(p[7]) || undefined });
+  }
+  return event('Other Cisco event', 'system', null, {}, { message: msg });
+}
+
 const CT_IAM = { CreateUser: 'Cloud user created', CreateLoginProfile: 'Console password set', UpdateLoginProfile: 'Console password set', CreateAccessKey: 'Access key created',
   AttachUserPolicy: 'Policy attached', PutUserPolicy: 'Policy attached', AttachRolePolicy: 'Policy attached', PutRolePolicy: 'Policy attached', AddUserToGroup: 'Added to group',
   CreateRole: 'Role created', UpdateAssumeRolePolicy: 'Role trust changed', DeactivateMFADevice: 'MFA removed', DeleteVirtualMFADevice: 'MFA removed' };
@@ -467,6 +502,10 @@ const parsers = [
         ...((id === 4697 || id === 7045) && { service: pick(f, 'servicename'), command: pick(f, 'servicefilename', 'imagepath') }),
         ...(id === 4769 && { service: pick(f, 'servicename'), domain, encryption: pick(f, 'ticketencryptiontype'), status: pick(f, 'status') }) } };
     }
+  },
+  {
+    id: 'cisco', name: 'Cisco routers and switches (IOS)',
+    parse(line, ts, cfg) { return cisco(line, cfg); }
   },
   {
     id: 'firewall', name: 'Firewall (iptables / key=value)',
