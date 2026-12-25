@@ -343,7 +343,10 @@ function afterGuess(evs, c, wanted) {
   const pair = e => JSON.stringify([e.src, e.user]), readers = new Set(files.map(pair));
   const wins = group(guessedLogins(evs, c, w => w.user && w.src && readers.has(pair(w)) && JSON.stringify([w.user, clockGroup(w.time), w.fields?.app, w.host])).map(g => g.win), pair);
   return files.filter(e => wins[pair(e)]?.some(w => clockGroup(w.time) === clockGroup(e.time) &&
-    (e.time.time > w.time.time || e.time.time === w.time.time && e.n > w.n) && sameLoginScope(w, e)));
+    (e.time.time > w.time.time || e.time.time === w.time.time && e.n > w.n) && sameLoginScope(w, e) &&
+    // A database command can only be joined to the authorization that
+    // opened its recorded session, not to some other login from the same IP.
+    (!onDatabase(e) || Number.isSafeInteger(w.fields.dbSession) && e.fields.dbSession === w.fields.dbSession)));
 }
 const openedAfterGuess = (evs, c) => afterGuess(evs, c, e => e.type === 'File accessed');
 /** The tables a finding is about. */

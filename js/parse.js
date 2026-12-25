@@ -762,21 +762,42 @@ function postgres(line, ctx) {
   if (!p) return null;
   const known = v => v && v !== '[unknown]' ? v : undefined, ip = v => IP_RE.exec(v || '')?.[0] === v ? v : undefined;
   const utc = /^(?:UTC|GMT)$/.test(p.zone), time = parseTimestamp(p.date + (utc ? 'Z' : /^[+-]/.test(p.zone) ? p.zone.padEnd(5, '0') : ''));
-  const session = log.sessions.get(p.pid) || {};
-  const base = { host: undefined, time: time && { ...time, label: `PostgreSQL (${p.zone})` }, user: known(p.user) || session.user, src: ip(p.from) || session.src };
-  const event = (type, category, outcome, fields = {}, more = {}) => ({ ...base, ...more, type, category, outcome, fields: { app: 'PostgreSQL', database: known(p.db) || session.db, ...fields } });
-  const { level, text } = p, other = () => event('Other PostgreSQL event', 'system', null, { message: `${level}: ${text}`.slice(0, 500) });
+  const clock = clockGroup(time), zone = clock === 'abs' ? undefined : p.zone;
+  const { level, text } = p, prefixUser = known(p.user), prefixDb = known(p.db), prefixSource = known(p.from);
+  let session = log.sessions.get(p.pid);
+  // A process number can be reused. A new connection, a second authorization,
+  // contradictory prefix, or different clock cannot inherit the old login.
+  const boundary = level === 'LOG' && (/^connection received: /.test(text) ||
+    (session?.dbSession && /^connection authorized: /.test(text)));
+  if (session && (boundary || !clock || session.clock !== clock || session.zone !== zone ||
+    time.time < session.at || (prefixUser && session.user && prefixUser !== session.user) ||
+    (prefixDb && session.db && prefixDb !== session.db) ||
+    (prefixSource && session.source && prefixSource !== session.source))) {
+    log.sessions.delete(p.pid); session = undefined;
+  }
+  session ??= {};
+  if (log.sessions.has(p.pid)) session.at = time.time;
+  const base = { host: undefined, time: time && { ...time, label: `PostgreSQL (${p.zone})` }, user: prefixUser || session.user,
+    src: prefixSource ? ip(prefixSource) : session.src };
+  const event = (type, category, outcome, fields = {}, more = {}) => ({ ...base, ...more, type, category, outcome, fields: {
+    app: 'PostgreSQL', database: prefixDb || session.db, ...(session.dbSession && { dbSession: session.dbSession }), ...fields } });
+  const other = () => event('Other PostgreSQL event', 'system', null, { message: `${level}: ${text}`.slice(0, 500) });
+  // FATAL terminates this connection. Retain the current line's proof, not
+  // the address or command context for any later use of its process number.
+  if (level === 'FATAL' || level === 'PANIC') log.sessions.delete(p.pid);
   log.open = { host: undefined, time: base.time, user: base.user, src: base.src };
   // A login name can hold anything, even the start of another message. A line with two starts can't be trusted.
   if (/(?:LOG|FATAL):  \S/.test(text)) return /FATAL:  .*authentication failed for user/.test(text) ? event('Failed login', 'auth', 'failure', {}, { user: undefined, src: session.src }) : other();
   let m;
   if (level === 'LOG' && (m = text.match(/^connection received: host=(\S+)(?: port=\d+)?$/))) {
-    log.sessions.set(p.pid, { src: ip(m[1]) });
-    return event('Database connection opened', 'system', null, {}, { src: ip(m[1]), user: undefined });
+    if (clock) log.sessions.set(p.pid, { src: ip(m[1]), source: m[1], clock, zone, at: time.time });
+    return event('Database connection opened', 'system', null, { database: prefixDb }, { src: ip(m[1]), user: undefined });
   }
   if (level === 'LOG' && (m = text.match(/^connection authorized: user=(\S+)(?: database=(\S+))?(?: .*)?$/))) {
-    log.sessions.set(p.pid, { src: base.src, user: m[1], db: m[2] });
-    return event('Successful login', 'auth', 'success', { database: m[2] }, { user: m[1] });
+    const db = m[2] || prefixDb;
+    const dbSession = clock ? ctx.recordLine : undefined;
+    if (clock) log.sessions.set(p.pid, { src: base.src, source: prefixSource || session.source, user: m[1], db, dbSession, clock, zone, at: time.time });
+    return event('Successful login', 'auth', 'success', { database: db, dbSession }, { user: m[1] });
   }
   if (level === 'LOG' && text.startsWith('disconnection: ')) { log.sessions.delete(p.pid); return event('Session closed', 'auth', null); }
   if (level === 'FATAL' && (m = text.match(/^(?:[\w-]+ ){1,2}authentication failed for user "(.*)"$/) || text.match(/^role "(.*)" does not exist$/)))
