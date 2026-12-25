@@ -1141,7 +1141,7 @@ test('a compressed file that cannot be trusted adds nothing and says why', async
   assert.match(cut.problem, /^cut\.gz is damaged or incomplete/); assert.equal(cut.buffer, undefined);
   assert.match((await unpack(bytes(gzipSync(Buffer.alloc(3_000_000))), 'bomb.gz', 1_000_000)).problem, /larger than 1 MB once unpacked/);
   const tar = Buffer.alloc(1024); tar.write('auth.log', 0); tar.write('ustar', 257);
-  assert.match((await unpack(bytes(gzipSync(tar)), 'logs.tar.gz')).problem, /no files in it/);
+  assert.match((await unpack(bytes(gzipSync(tar)), 'logs.tar.gz')).problem, /damaged file header/);
   assert.match((await unpack(bytes(Buffer.from([0x50, 0x4b, 3, 4, 0])), 'logs.zip')).problem, /damaged or incomplete/);
 });
 // Made by Python's own zip and tar code, so the reader isn't only tested against itself.
@@ -1190,6 +1190,30 @@ test('.tar and .tar.gz files open, long names and all', async () => {
   }
   const cut = await unpack(archive(`tar('w', [('a.log', log), ('b.log', log)])`).slice(0, 7000), 'cut.tar');
   assert.deepEqual(cut.files.map(f => f.name), ['a.log']); assert.match(cut.note, /cut short/);
+});
+test('tar verifies header integrity before attributing or reading a file', async () => {
+  const good = Buffer.from(archive(`tar('w', [('a.log', log), ('b.log', log), ('c.log', log)], tarfile.USTAR_FORMAT)`));
+  const original = await unpack(bytes(good), 'valid.tar');
+  assert.deepEqual(original.files.map(f => f.name), ['a.log', 'b.log', 'c.log']);
+  const at = good.indexOf('b.log');
+  assert.ok(at >= 0 && at % 512 === 0);
+  // A benign damaged name must not become a trusted source label, even in a valid outer gzip.
+  for (const gz of [false, true]) {
+    const corrupt = Buffer.from(good); corrupt[at] = 'z'.charCodeAt(0);
+    const r = await unpack(bytes(gz ? gzipSync(corrupt) : corrupt), gz ? 'logs.tar.gz' : 'logs.tar');
+    assert.deepEqual(r.files.map(f => [f.name, decodeFile(f.buffer).text]), [['a.log', LOG]]);
+    assert.match(r.note, /damaged file header.*some files may be missing/);
+  }
+  // A valid first header with an invalid numeric field is not interpreted as an octal prefix.
+  const malformed = Buffer.from(good);
+  malformed[at + 128] = '9'.charCodeAt(0);
+  malformed.fill(32, at + 148, at + 156);
+  const checksum = malformed.subarray(at, at + 512).reduce((sum, byte) => sum + byte, 0);
+  malformed.write(checksum.toString(8).padStart(6, '0') + '\0 ', at + 148);
+  assert.deepEqual((await unpack(bytes(malformed), 'invalid-size.tar')).files.map(f => f.name), ['a.log']);
+  const partial = await unpack(bytes(good.subarray(0, at + 100)), 'partial.tar');
+  assert.deepEqual(partial.files.map(f => f.name), ['a.log']);
+  assert.match(partial.note, /cut short/);
 });
 test('an archive stops at the size limit, counting every file inside', async () => {
   const r = await unpack(archive(`with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
