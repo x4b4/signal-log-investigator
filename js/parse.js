@@ -52,6 +52,40 @@ const pick = (o, ...keys) => { for (const k of keys) { const v = o[k.toLowerCase
 
 // ---------- parsers (order matters: most specific first) ----------
 /**
+ * Logs with a "#Fields:" line that names the columns: IIS (Microsoft's web server), the Windows Firewall
+ * and Amazon CloudFront. A log rotated or pasted without that line is read with the usual columns.
+ */
+const W3C_HEADING = /^#(?:Software|Version|Date|Start-Date|End-Date|Remark|Time Format|Fields): ?/;
+const W3C_USUAL = [
+  'date time s-ip cs-method cs-uri-stem cs-uri-query s-port cs-username c-ip cs(user-agent) cs(referer) sc-status sc-substatus sc-win32-status time-taken',
+  'date time action protocol src-ip dst-ip src-port dst-port size tcpflags tcpsyn tcpack tcpwin icmptype icmpcode info path',
+  'date time action protocol src-ip dst-ip src-port dst-port size tcpflags tcpsyn tcpack tcpwin icmptype icmpcode info path pid'
+].map(s => s.split(' '));
+const W3C_IP = /^[\da-fA-F.:]{2,45}(?:%\w+)?$/;
+function w3c(line, ctx) {
+  if (!/^\d{4}-\d\d-\d\d[ \t]\d\d:\d\d:\d\d[ \t]/.test(line)) return null;
+  const cells = line.trimEnd().split(line[10] === '\t' ? '\t' : ' ');
+  for (const names of [...(ctx.w3c ? [ctx.w3c] : []), ...W3C_USUAL]) {
+    if (names.length !== cells.length) continue;
+    const f = Object.fromEntries(names.map((name, i) => [name, cells[i] === '-' ? undefined : cells[i]]));
+    const time = Date.parse(`${f.date}T${f.time}Z`), ip = k => f[k] && W3C_IP.test(f[k]) ? f[k].replace(/%.*/, '') : undefined;
+    if (!Number.isFinite(time)) continue;
+    if (/^[A-Z]{3,20}$/.test(f['cs-method'] || '') && ip('c-ip') && /^\d{3}$/.test(f['sc-status'] || '')) {
+      const cdn = 'x-edge-location' in f, status = Number(f['sc-status']), agent = f['cs(user-agent)'], query = f['cs-uri-query'];
+      return { time: { time, clock: 'abs', label: cdn ? 'CloudFront (UTC)' : 'IIS (UTC)' }, host: f['s-computername'], type: 'Web request', category: 'web', outcome: status >= 400 ? 'failure' : 'success',
+        src: ip('c-ip'), user: f['cs-username']?.replace(/^.*\\/, ''),
+        fields: { service: cdn ? 'cloudfront' : 'iis', method: f['cs-method'], path: (f['cs-uri-stem'] || '/') + (query ? '?' + query : ''), status, bytes: Number(f['sc-bytes']) || undefined, referrer: f['cs(referer)'], agent: cdn ? agent?.replace(/(?:%25|%)20/g, ' ') : agent?.replace(/\+/g, ' ') } };
+    }
+    if (/^(?:ALLOW|DROP)$/.test(f.action || '') && ip('src-ip') && ip('dst-ip')) {
+      const denied = f.action === 'DROP';
+      return { time: { time, clock: 'local', label: 'Windows Firewall (no zone)' }, host: undefined, type: denied ? 'Firewall deny' : 'Firewall allow', category: 'network', outcome: denied ? 'failure' : 'success', src: ip('src-ip'),
+        fields: { service: 'windows-firewall', dst: ip('dst-ip'), dport: Number(f['dst-port']) || undefined, proto: f.protocol, inbound: f.path === 'RECEIVE' || undefined } };
+    }
+  }
+  return null;
+}
+
+/**
  * Cisco IOS: an optional log server's time and name, a sequence number, the device's own time, then %AREA-LEVEL-NAME: message.
  * The whole start has to match, so text inside another program's line can't pass as a router's.
  * Cisco ASA firewalls write different messages, read by asa() below.
@@ -578,6 +612,10 @@ const parsers = [
     }
   },
   {
+    id: 'w3c', name: 'IIS, Windows Firewall and CloudFront',
+    parse(line, ts, cfg, ctx) { return w3c(line, ctx); }
+  },
+  {
     id: 'sysmon', name: 'Sysmon (Windows)',
     parse(line) {
       if (!/\bChannel="Microsoft-Windows-Sysmon\/Operational"/.test(line)) return null;
@@ -732,11 +770,12 @@ const parsers = [
 
 export const PARSERS = parsers.map(({ id, name }) => ({ id, name }));
 
-/** Parse all text. Returns { events, unparsed, lines } — nothing is dropped silently. */
+/** Parse all text. Returns { events, unparsed, lines } — nothing is dropped silently. Blank lines and W3C headings aren't log lines. */
 export function parseLogs(text, cfg = {}) {
-  const lines = text.split(/\r?\n/).map((raw, i) => ({ n: i + 1, raw })).filter(l => l.raw.trim());
+  const lines = text.split(/\r?\n/).map((raw, i) => ({ n: i + 1, raw })).filter(l => l.raw.trim()), headings = new Set();
   const events = [], unparsed = [], ctx = {};
   for (const l of lines) {
+    if (W3C_HEADING.test(l.raw)) { headings.add(l); if (l.raw.startsWith('#Fields')) ctx.w3c = l.raw.slice(8).trim().toLowerCase().split(/\s+/); continue; }
     const inside = unwrap(l.raw), text = inside ? inside.text : l.raw, ts = parseTimestamp(text, cfg);
     let ev = null, parser = null;
     for (const p of parsers) { ev = p.parse(text, ts, cfg, ctx); if (ev) { parser = p; break; } }
@@ -746,7 +785,7 @@ export function parseLogs(text, cfg = {}) {
     const host = inside?.host || (ts?.len ? (text.slice(ts.len).trim().match(/^([A-Za-z][\w.-]*)\s/)?.[1]) : undefined);
     events.push({ n: l.n, raw: l.raw, parser: parser.id, host, ...ev, time: time ? { time: time.time, clock: time.clock, label: time.label } : null, id: `e${l.n}` });
   }
-  return { events, unparsed, lines };
+  return { events, unparsed, lines: headings.size ? lines.filter(l => !headings.has(l)) : lines };
 }
 
 // ---------- address context ----------

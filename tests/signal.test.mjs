@@ -2884,3 +2884,38 @@ test('list coverage uses exact finding keys and distinct proof, including benign
   assert.ok(off.rows.every(r => !r.finding && !r.lines));
   assert.deepEqual(badListCoverage(readBadList('not a list entry'), findings, false).rows, []);
 });
+
+test('IIS logs: columns come from the #Fields line, in any order, and headings are not log lines', () => {
+  const usual = '2026-12-24 21:35:44 10.0.0.12 GET /a.aspx id=7 443 SHOP\\lena 203.0.113.88 Mozilla/5.0+(Windows+NT+10.0) - 404 0 2 16';
+  const { events: [a], lines, unparsed } = parseLogs(`#Software: Microsoft Internet Information Services 10.0\n#Date: 2026-12-24 21:00:03\n#Fields: date time c-ip cs-method cs-uri-stem cs-uri-query sc-status sc-bytes s-computername\n2026-12-24 21:35:44 203.0.113.88 POST /up.aspx - 200 512 WEB01\n#Note: not a heading`);
+  assert.deepEqual([a.src, a.host, a.outcome, a.time.clock, a.fields.path, a.fields.status, a.fields.bytes], ['203.0.113.88', 'WEB01', 'success', 'abs', '/up.aspx', 200, 512]);
+  assert.deepEqual([lines.map(l => l.n), unparsed.map(l => l.n)], [[4, 5], [5]]);
+  // Pasted without its heading.
+  const [b] = parseLogs(usual).events;
+  assert.deepEqual([b.src, b.user, b.outcome, b.fields.path, b.fields.agent, b.host], ['203.0.113.88', 'lena', 'failure', '/a.aspx?id=7', 'Mozilla/5.0 (Windows NT 10.0)', undefined]);
+  // A row that doesn't fit, or another kind of line that starts the same way, isn't guessed at.
+  for (const bad of [usual.replace(' 404 ', ' - '), usual + ' extra', usual.replace('203.0.113.88', 'someone'), usual.replace('2026-12-24', '2026-13-44')]) assert.equal(parseLogs(bad).events.length, 0, bad);
+  assert.equal(parseLogs(`#Fields: date time c-ip cs-method cs-uri-stem sc-status\n2026-12-24 21:35:44 web-01 sshd[1]: Failed password for root from 203.0.113.9 port 4000 ssh2`).events[0].parser, 'sshd');
+});
+
+test('Windows Firewall and CloudFront logs are read, each on its own clock', () => {
+  const row = (action, src, dst, port, path, end = '') => `2026-12-24 21:35:44 ${action} TCP ${src} ${dst} 50122 ${port} 0 - 0 0 0 - - - ${path}${end}`;
+  const { events: [drop, out, info] , unparsed } = parseLogs([row('DROP', '203.0.113.88', '10.0.0.12', 3389, 'RECEIVE'), row('ALLOW', '10.0.0.12', '198.51.100.7', 4444, 'SEND', ' 1234'), row('INFO-EVENTS-LOST', '-', '-', '-', '-')].join('\n'));
+  assert.deepEqual([drop.type, drop.src, drop.fields.dst, drop.fields.dport, drop.fields.inbound, drop.time.clock], ['Firewall deny', '203.0.113.88', '10.0.0.12', 3389, true, 'local']);
+  assert.equal(info, undefined); assert.equal(unparsed.length, 1);
+  assert.deepEqual(runRules([drop, out], DEFAULTS).filter(f => f.rule.id === 'c2-port').map(f => f.key), ['10.0.0.12']);
+  assert.ok(!runRules(parseLogs(row('ALLOW', '203.0.113.88', '10.0.0.12', 4444, 'RECEIVE')).events, DEFAULTS).some(f => f.rule.id === 'c2-port'), 'a connection coming in is not one going out');
+  const [cf] = parseLogs('#Version: 1.0\n#Fields: date time x-edge-location sc-bytes c-ip cs-method cs(Host) cs-uri-stem sc-status cs(Referer) cs(User-Agent) cs-uri-query\n' + ['2026-12-24', '21:35:44', 'SEA19-C1', '2390', '203.0.113.88', 'GET', 'd111111abcdef8.cloudfront.net', '/index.html', '200', '-', 'curl/8.5.0%20(test)', 'a=1'].join('\t')).events;
+  assert.deepEqual([cf.src, cf.fields.path, cf.fields.bytes, cf.fields.agent, cf.time.clock], ['203.0.113.88', '/index.html?a=1', 2390, 'curl/8.5.0 (test)', 'abs']);
+});
+
+test('the poster that ran commands: the attacker is found, the customer is not', () => {
+  const c = caseOf('poster');
+  assert.deepEqual(c.findings.map(f => f.rule.id).sort(), ['web-exploit', 'web-scan', 'web-shell']);
+  assert.ok(c.findings.every(f => f.key === '203.0.113.88'));
+  assert.match(c.findings.find(f => f.rule.id === 'web-shell').summary, /ipconfig/);
+  // The shop still needs its upload page.
+  const remove = responsePlan(c.storylines[0]).flatMap(p => p.steps || p).map(x => x.text).find(t => /Delete the web shell/.test(t));
+  assert.match(remove, /poster\.aspx/); assert.doesNotMatch(remove, /\/upload\.aspx/);
+  assert.deepEqual(commandsFor('block', '203.0.113.88', c.findings[0].evidence).map(x => x.system), ['Windows PowerShell']);
+});

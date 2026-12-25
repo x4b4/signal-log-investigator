@@ -952,5 +952,41 @@ export const SCENARIOS = [
     "why": "Both alerts say the traffic was blocked. The camera's alert says \"allowed\"."
    }
   ]
+ },
+ {
+  "id": "poster",
+  "title": "The poster that ran commands",
+  "level": "Intermediate",
+  "system": "Windows web server",
+  "blurb": "A print shop lets customers upload their designs. One upload wasn't a picture. Find out what it did.",
+  "text": "#Software: Microsoft Internet Information Services 10.0\n#Version: 1.0\n#Date: 2026-12-24 21:00:03\n#Fields: date time s-ip cs-method cs-uri-stem cs-uri-query s-port cs-username c-ip cs(User-Agent) cs(Referer) sc-status sc-substatus sc-win32-status time-taken\n2026-12-24 21:00:03 10.0.0.12 GET / - 443 - 192.0.2.41 Mozilla/5.0+(Windows+NT+10.0;+Win64;+x64)+Edg/143.0 - 200 0 0 31\n2026-12-24 21:00:04 10.0.0.12 GET /styles/site.css - 443 - 192.0.2.41 Mozilla/5.0+(Windows+NT+10.0;+Win64;+x64)+Edg/143.0 https://print-shop.example/ 200 0 0 4\n2026-12-24 21:04:12 10.0.0.12 GET /prices.aspx - 443 - 198.51.100.61 Mozilla/5.0+(iPhone;+CPU+iPhone+OS+19_1+like+Mac+OS+X) - 200 0 0 22\n2026-12-24 21:06:40 10.0.0.12 GET /upload.aspx - 443 - 198.51.100.61 Mozilla/5.0+(iPhone;+CPU+iPhone+OS+19_1+like+Mac+OS+X) - 200 0 0 19\n2026-12-24 21:07:31 10.0.0.12 POST /upload.aspx - 443 - 198.51.100.61 Mozilla/5.0+(iPhone;+CPU+iPhone+OS+19_1+like+Mac+OS+X) https://print-shop.example/upload.aspx 302 0 0 840\n2026-12-24 21:07:32 10.0.0.12 GET /thanks.aspx order=4417 443 - 198.51.100.61 Mozilla/5.0+(iPhone;+CPU+iPhone+OS+19_1+like+Mac+OS+X) - 200 0 0 12\n2026-12-24 21:31:10 10.0.0.12 GET /backup.zip - 443 - 203.0.113.88 python-requests/2.32.5 - 404 0 0 3\n2026-12-24 21:31:12 10.0.0.12 GET /admin/ - 443 - 203.0.113.88 python-requests/2.32.5 - 404 0 0 3\n2026-12-24 21:31:14 10.0.0.12 GET /web.config.bak - 443 - 203.0.113.88 python-requests/2.32.5 - 404 0 0 3\n2026-12-24 21:31:16 10.0.0.12 GET /old/ - 443 - 203.0.113.88 python-requests/2.32.5 - 404 0 0 3\n2026-12-24 21:31:18 10.0.0.12 GET /phpmyadmin/ - 443 - 203.0.113.88 python-requests/2.32.5 - 404 0 0 3\n2026-12-24 21:31:20 10.0.0.12 GET /test.aspx - 443 - 203.0.113.88 python-requests/2.32.5 - 404 0 0 3\n2026-12-24 21:31:22 10.0.0.12 GET /.git/config - 443 - 203.0.113.88 python-requests/2.32.5 - 404 0 0 3\n2026-12-24 21:31:24 10.0.0.12 GET /upload/ - 443 - 203.0.113.88 python-requests/2.32.5 - 404 0 0 3\n2026-12-24 21:31:26 10.0.0.12 GET /trace.axd - 443 - 203.0.113.88 python-requests/2.32.5 - 404 0 0 3\n2026-12-24 21:31:28 10.0.0.12 GET /elmah.axd - 443 - 203.0.113.88 python-requests/2.32.5 - 404 0 0 3\n2026-12-24 21:31:30 10.0.0.12 GET /console/ - 443 - 203.0.113.88 python-requests/2.32.5 - 404 0 0 3\n2026-12-24 21:31:32 10.0.0.12 GET /db.sql - 443 - 203.0.113.88 python-requests/2.32.5 - 404 0 0 3\n2026-12-24 21:33:02 10.0.0.12 GET /upload.aspx - 443 - 203.0.113.88 python-requests/2.32.5 - 200 0 0 18\n2026-12-24 21:33:40 10.0.0.12 POST /upload.aspx - 443 - 203.0.113.88 python-requests/2.32.5 - 302 0 0 611\n2026-12-24 21:34:05 10.0.0.12 GET /uploads/poster.jpg - 443 - 203.0.113.88 python-requests/2.32.5 - 200 0 0 9\n2026-12-24 21:35:18 10.0.0.12 POST /upload.aspx - 443 - 203.0.113.88 python-requests/2.32.5 - 302 0 0 377\n2026-12-24 21:35:44 10.0.0.12 GET /uploads/poster.aspx cmd=whoami 443 - 203.0.113.88 python-requests/2.32.5 - 200 0 0 164\n2026-12-24 21:36:20 10.0.0.12 GET /uploads/poster.aspx cmd=ipconfig+/all 443 - 203.0.113.88 python-requests/2.32.5 - 200 0 0 201\n2026-12-24 21:38:09 10.0.0.12 GET /uploads/poster.aspx cmd=dir+D:%5Corders 443 - 203.0.113.88 python-requests/2.32.5 - 200 0 0 188\n2026-12-24 21:40:51 10.0.0.12 GET /uploads/poster.aspx cmd=powershell+Compress-Archive+D:%5Corders+C:%5Cinetpub%5Cwwwroot%5Cuploads%5Cposter2.zip 443 - 203.0.113.88 python-requests/2.32.5 - 200 0 0 20418\n2026-12-24 21:42:30 10.0.0.12 GET /uploads/poster2.zip - 443 - 203.0.113.88 python-requests/2.32.5 - 200 0 0 93120\n2026-12-24 21:50:13 10.0.0.12 GET / - 443 - 192.0.2.77 Mozilla/5.0+(Windows+NT+10.0;+Win64;+x64)+Edg/143.0 - 200 0 0 28\n2026-12-24 21:51:02 10.0.0.12 GET /staff/ - 443 - 192.0.2.18 Mozilla/5.0+(Windows+NT+10.0;+Win64;+x64)+Edg/143.0 - 401 2 0 3\n2026-12-24 21:51:06 10.0.0.12 GET /staff/ - 443 PRINTSHOP\\lena 192.0.2.18 Mozilla/5.0+(Windows+NT+10.0;+Win64;+x64)+Edg/143.0 - 200 0 0 37",
+  "questions": [
+   {
+    "q": "Which address attacked the website?",
+    "a": "203.0.113.88",
+    "why": "It tried a dozen pages that don't exist in under a minute, then found the upload page."
+   },
+   {
+    "q": "Which uploaded file was used to run commands?",
+    "a": "poster.aspx",
+    "also": [
+     "/uploads/poster.aspx"
+    ],
+    "why": "A picture can't run anything. A file ending in .aspx is a program, and this server ran it."
+   },
+   {
+    "q": "Which file did the attacker download at the end?",
+    "a": "poster2.zip",
+    "also": [
+     "/uploads/poster2.zip"
+    ],
+    "why": "The command before it packed the shop's orders folder into that file."
+   },
+   {
+    "q": "198.51.100.61 uploaded something too. Was that an attack?",
+    "a": "no",
+    "why": "It opened the prices, uploaded one file and saw the thank-you page. That's a customer."
+   }
+  ]
  }
 ];

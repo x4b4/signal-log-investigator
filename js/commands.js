@@ -14,7 +14,7 @@ function systemsOf(events) {
   const out = new Set();
   for (const e of events) {
     if (LINUX.has(e.parser)) out.add('Linux');
-    else if (['windows', 'sysmon', 'defender'].includes(e.parser)) out.add('Windows');
+    else if (['windows', 'sysmon', 'defender'].includes(e.parser) || (e.parser === 'w3c' && e.fields.service !== 'cloudfront')) out.add('Windows');
     else if (e.parser === 'cisco') out.add('Cisco');
     else if (e.parser === 'asa') out.add('Cisco ASA');
     else if (e.parser === 'json' && e.fields?.service === 'kubernetes') out.add('Kubernetes');
