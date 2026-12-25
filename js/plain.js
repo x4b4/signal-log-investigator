@@ -56,10 +56,11 @@ export const MEANING = {
   'recovery-off': ['Backups or restore points on a Windows computer were deleted, or recovery was turned off.', 'Ransomware does this right before it locks files, so nobody can get them back. Act on this first.'],
   'defender-off': ['Someone turned off part of the antivirus, or told it to skip something.', 'Attackers do this so their programs aren\'t caught.'],
   'hidden-powershell': ['PowerShell, a built-in Windows tool, ran a command that was disguised or came straight from the internet.', 'Attackers disguise commands so people don\'t notice them. Some management software does it too.'],
+  'document-script': ['Someone opened a document, and it started a command on their computer.', 'Documents are for reading. Emailed files that do this are one of the most common ways in.'],
   'new-task': ['A program was scheduled to run by itself on a Windows computer.', 'It\'s normal for updaters. Attackers use it so their program comes back after a restart.'],
   'win-service': ['A program was set up as a Windows service, which runs in the background with full control.', 'It starts again after every restart. This one is not where normal programs live, or runs commands instead.'],
   'startup-entry': ['A program was set to open each time someone signs in to Windows.', 'Plenty of normal programs do this. Attackers use it so theirs comes back too.'],
-  'credential-dump': ['Someone copied the passwords Windows keeps stored.', 'With that copy, an attacker can sign in as other people. If it came from a domain controller, that means everyone.'],
+  'credential-dump': ['Someone got at the passwords Windows keeps stored.', 'With that copy, an attacker can sign in as other people. If it came from a domain controller, that means everyone.'],
   kerberoast: ['One account asked for sign-in tickets to several service accounts, the accounts programs use to sign in.', 'Attackers take the tickets away and guess the passwords from them, where nobody sees the failures.'],
   'storage-public': ['Files kept in the cloud were opened to everyone on the internet.', 'Anyone who finds the address can download them, with no password. It\'s often a mistake.'],
   'repo-public': ['Private code was opened to everyone on the internet.', 'Programs watch for new public code and copy it within minutes, along with any passwords in it.'],
@@ -78,6 +79,7 @@ export const meaning = f => MEANING[f.rule.id] ?? [f.summary, 'This came from a 
 const svc = p => ({ 21: 'file transfer', 22: 'remote login (SSH)', 23: 'old remote login (Telnet)', 25: 'email', 53: 'name lookup', 80: 'web', 443: 'secure web', 445: 'Windows file sharing', 3306: 'MySQL database', 3389: 'Windows remote desktop', 5432: 'PostgreSQL database', 6379: 'Redis database', 8080: 'web' }[p]);
 const WEB = s => s >= 500 ? 'the server ran into an error' : s === 404 ? 'the page doesn\'t exist' : s === 401 || s === 403 ? 'it was refused' : s >= 400 ? 'the request was rejected' : s >= 300 ? 'it was sent to another page' : 'it worked';
 
+const program = path => String(path || '').split('\\').pop() || 'A program';
 /** One log event as a sentence. Never throws, and never claims more than the line says. */
 export function describeEvent(e) {
   const f = e.fields || {}, who = e.user ? `"${e.user}"` : 'An unknown account', from = e.src ? ` from ${e.src}` : '', on = e.host ? ` on ${e.host}` : '';
@@ -108,7 +110,13 @@ export function describeEvent(e) {
     case 'Audit rules removed': return `Activity recording was changed${on}: a rule was removed.`;
     case 'Scheduled task ran': return `A scheduled task ran${on} as ${who}: ${f.command || 'not recorded'}`;
     case 'Timed jobs changed': return `The timed jobs for ${who} were ${f.message === 'DELETE' ? 'deleted' : 'changed'}${on}.`;
-    case 'Process created': return `${who} started a program${on}: ${f.command || f.exe || 'not recorded'}`;
+    case 'Process created': return `${f.runAs ? `The ${f.runAs} account` : who} started a program${on}: ${f.command || f.exe || 'not recorded'}`;
+    case 'Program connected out': return `${program(f.process)}${on} connected to ${f.dst || 'another computer'} on ${port}.`;
+    case 'Program was connected to': return `${e.src || 'Another computer'} connected to ${program(f.process)}${on}, on ${port}.`;
+    case 'Program opened another': return `${program(f.process)} looked inside ${program(f.target)}${on}${/\\lsass\.exe$/i.test(f.target || '') ? ', which handles sign-ins and holds passwords' : ''}.`;
+    case 'File created': return `${program(f.process)} saved a file${on}: ${f.path || 'not recorded'}`;
+    case 'Registry changed': return `${program(f.process)} changed a Windows setting${on}: ${f.path || 'not recorded'}`;
+    case 'Name looked up': return `${program(f.process)}${on} looked up the address of ${f.name || 'a website'}.`;
     case 'Service installed': return `${e.user ? `${who} installed` : 'Someone installed'} the service ${f.service ? `"${f.service}"` : '(no name)'}${on}. It runs: ${f.command || 'not recorded'}`;
     case 'Service ticket requested': return `${who} asked${e.host ? ` ${e.host}` : ''} for a ticket to use ${f.service ? `"${f.service}"` : 'a service'}${from}.`;
     case 'Sign-in prompt sent': return `${who} was asked to approve a sign-in${from}.`;
@@ -148,7 +156,7 @@ export function describeEvent(e) {
 }
 
 // Findings that mean someone was already inside, not only trying.
-const INSIDE = new Set(['success-after-fail', 'mfa-worn-down', 'web-shell', 'c2-port', 'mfa-registered', 'risky-sudo', 'account-change', 'cron-job', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared', 'traces-erased', 'recovery-off', 'defender-off', 'hidden-powershell', 'win-service', 'credential-dump', 'kerberoast', 'app-consent', 'mail-forward', 'mail-hide', 'repo-copied']);
+const INSIDE = new Set(['success-after-fail', 'mfa-worn-down', 'web-shell', 'c2-port', 'mfa-registered', 'risky-sudo', 'account-change', 'cron-job', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared', 'traces-erased', 'recovery-off', 'defender-off', 'hidden-powershell', 'document-script', 'win-service', 'credential-dump', 'kerberoast', 'app-consent', 'mail-forward', 'mail-hide', 'repo-copied']);
 // Opening something to everyone is usually a mistake, unless other steps around it look like an attack.
 const OPENED = new Set(['storage-public', 'cloud-firewall', 'repo-public', 'repo-guard-off', 'repo-key']);
 const attacked = story => attackSteps(story).some(f => !OPENED.has(f.rule.id) && f.rule.id !== 'sensitive-data');

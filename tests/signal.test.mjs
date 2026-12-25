@@ -2307,3 +2307,51 @@ test('one finding offers only its own safeguard, even outside a storyline', () =
   assert.match(findingSafeguard(web), /website/);
   assert.notEqual(findingSafeguard(web), findingSafeguard(f));
 });
+
+// Sysmon events as Event Viewer saves them.
+const sysEvent = (id, min, data) => winEvent(id, 0, data).replace('<Channel>Security<', '<Channel>Microsoft-Windows-Sysmon/Operational<').replace('T15:00:00', `T15:${String(min).padStart(2, '0')}:00`);
+const sysmon = (...xml) => analyze(prepare(xml.join('')).text), SYS32 = 'C:\\Windows\\System32\\', OFFICE = 'C:\\Program Files\\Microsoft Office\\root\\Office16\\';
+const started = (parent, image, min = 0, more = {}) => sysEvent(1, min, { User: 'CORP\\pat', Image: image, CommandLine: `"${image}"`, ParentImage: parent, ...more });
+const dials = (image, ip, min = 1, more = {}) => sysEvent(3, min, { User: 'CORP\\pat', Image: image, Initiated: 'true', Protocol: 'tcp', SourceIp: '10.0.0.5', DestinationIp: ip, DestinationPort: 443, ...more });
+
+test('Sysmon XML: every event is read, and Windows\' own accounts are not people', () => {
+  const r = sysmon(started('C:\\Windows\\explorer.exe', OFFICE + 'EXCEL.EXE'), dials('C:\\a.exe', '203.0.113.9'), dials('C:\\a.exe', '10.0.0.5', 2, { Initiated: 'false', SourceIp: '192.0.2.4' }),
+    sysEvent(22, 3, { User: 'CORP\\pat', Image: 'C:\\a.exe', QueryName: 'x.example' }), sysEvent(5, 4, { Image: 'C:\\a.exe' }), started('C:\\b.exe', SYS32 + 'cmd.exe', 5, { User: 'NT AUTHORITY\\SYSTEM' }));
+  assert.deepEqual(r.unparsed, []); assert.deepEqual(r.events.map(e => e.type), ['Process created', 'Program connected out', 'Program was connected to', 'Name looked up', 'Other Windows event', 'Process created']);
+  assert.deepEqual([r.events[0].user, r.events[0].host, r.events[0].parser, r.events[1].fields.dst, r.events[1].fields.dport], ['pat', 'FRONT-DESK', 'sysmon', '203.0.113.9', 443]);
+  assert.equal(r.events[5].user, undefined); assert.match(describeEvent(r.events[5]), /The SYSTEM account/);
+  assert.deepEqual(r.findings, []);
+  const forged = prepare(winEvent(4688, 1, { SubjectUserName: 'pat', CommandLine: 'x Channel=&quot;Microsoft-Windows-Sysmon/Operational&quot;' })).text;
+  assert.equal(one(forged).parser, 'windows', 'a command cannot pretend to be Sysmon');
+});
+
+test('a document that starts a command fires; opening documents and running scripts by hand do not', () => {
+  const hit = (...xml) => sysmon(...xml).findings.filter(f => f.rule.id === 'document-script');
+  const [f] = hit(started(OFFICE + 'WINWORD.EXE', SYS32 + 'cmd.exe'), dials(SYS32 + 'cmd.exe', '203.0.113.9'), dials('C:\\Program Files\\b\\chrome.exe', '192.0.2.7'), dials(SYS32 + 'cmd.exe', '192.0.2.8', 45), dials(SYS32 + 'cmd.exe', '10.0.0.9'));
+  assert.deepEqual(f.srcs, ['203.0.113.9'], 'only the script, only soon after, only outside'); assert.equal(f.confidence, 'high');
+  assert.equal(hit(started(OFFICE + 'EXCEL.EXE', SYS32 + 'mshta.exe'))[0].confidence, 'medium');
+  const plain = prepare(winEvent(4688, 1, { SubjectUserName: 'pat', NewProcessName: SYS32 + 'wscript.exe', ParentProcessName: OFFICE + 'OUTLOOK.EXE' })).text;
+  assert.ok(ids(analyze(plain)).includes('document-script'), 'Windows\' own log names the parent too');
+  assert.deepEqual(hit(started(OFFICE + 'OUTLOOK.EXE', OFFICE + 'WINWORD.EXE'), started('C:\\Windows\\explorer.exe', SYS32 + 'cmd.exe'), started(OFFICE + 'WINWORD.EXE', 'C:\\Windows\\splwow64.exe')), []);
+});
+
+test('Sysmon: password memory and startup entries fire for odd programs only', () => {
+  const reads = (SourceImage, GrantedAccess = '0x1010', TargetImage = SYS32 + 'lsass.exe') => ids(sysmon(sysEvent(10, 0, { SourceImage, TargetImage, GrantedAccess, SourceUser: 'CORP\\pat' }))).includes('credential-dump');
+  assert.ok(reads('C:\\Users\\Public\\a.exe')); assert.ok(reads(SYS32 + 'rundll32.exe', '0x1fffff')); assert.ok(reads('C:\\Users\\pat\\Windows\\System32\\svchost.exe'));
+  for (const quiet of [[SYS32 + 'svchost.exe'], ['C:\\Program Files\\Shield\\av.exe'], ['C:\\ProgramData\\Microsoft\\Windows Defender\\Platform\\4\\MsMpEng.exe'], ['C:\\a.exe', '0x1000'], ['C:\\a.exe', '0x1010', 'C:\\b.exe']]) assert.ok(!reads(...quiet), quiet.join());
+  const starts = (id, data) => ids(sysmon(sysEvent(id, 0, { User: 'CORP\\pat', Image: 'C:\\a.exe', ...data }))).includes('startup-entry'), run = 'HKU\\S-1\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\';
+  assert.ok(starts(13, { TargetObject: run + 'x', Details: 'C:\\Users\\Public\\a.exe' })); assert.ok(starts(11, { TargetFilename: 'C:\\Users\\pat\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\a.vbs' }));
+  assert.ok(!starts(13, { TargetObject: run + 'OneDrive', Details: 'C:\\Users\\pat\\AppData\\Local\\Microsoft\\OneDrive\\OneDrive.exe' })); assert.ok(!starts(13, { TargetObject: 'HKLM\\Software\\x\\y', Details: 'C:\\Users\\Public\\a.exe' }));
+  assert.ok(!starts(11, { TargetFilename: 'C:\\Users\\pat\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\desktop.ini' }));
+});
+
+test('the delivery note: one story about the address the file contacted, and nobody else is blamed', () => {
+  const c = caseOf('attachment'), [s] = c.storylines, plan = responsePlan(s);
+  assert.equal(c.storylines.length, 1); assert.equal(s.src, '203.0.113.77'); assert.match(shortAnswer(c).title, /break-in/);
+  assert.deepEqual(c.findings.map(f => f.id).sort(), ['credential-dump', 'document-script', 'hidden-powershell', 'startup-entry'].map(r => `${r}:r.osei`));
+  assert.match(plan.find(p => /reaching 203/.test(p.text)).commands[0].text, /-Direction Outbound -RemoteAddress 203\.0\.113\.77 /);
+  assert.match(plan.map(p => p.text).join('\n'), /Disconnect DESK-11[\s\S]*PrintHelper/);
+  assert.doesNotMatch(narrate(s).at(-1).text, /Command and Control/, 'it did contact someone');
+  assert.ok(extractIndicators(c.findings, {}).addresses.includes('203.0.113.77'));
+  const hidden = makeRedactor(c.events, c.lines); assert.ok(!/r\.osei|t\.vance|DESK-11|203\.0\.113/.test(c.lines.map(l => hidden(l.raw)).join('\n')));
+});

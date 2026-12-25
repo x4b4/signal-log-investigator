@@ -113,8 +113,26 @@ export function decodePowerShell(command) {
   } catch { return null; }
 }
 const winCommand = e => { const c = e.fields?.command; if (!c) return ''; const hidden = decodePowerShell(c); return hidden ? `${c}\n${hidden}` : c; };
-const quoteCmds = items => uniq(items.map(e => `"${(decodePowerShell(e.fields.command) || e.fields.command).slice(0, 120)}"`)).slice(0, 3).join('; ') + '.';
-const byWho = (evs, re) => Object.entries(group(evs.filter(e => re.test(winCommand(e))), e => e.user || e.host || 'unknown'));
+const programName = path => String(path || '').split(/[\\/]/).pop();
+/** A connection a computer on this network opened: seen by a firewall, or by Sysmon. */
+export const goesOut = e => e.type === 'Firewall allow' || e.type === 'Program connected out';
+// Office and PDF programs open files. They have no everyday reason to start a command window or a script.
+const DOCUMENT_APP = /^(?:winword|excel|powerpnt|outlook|onenote|msaccess|mspub|eqnedt32|acrord32|acrobat)\.exe$/i;
+const COMMAND_APP = /^(?:cmd|powershell|pwsh|wscript|cscript|mshta|certutil|bitsadmin|regsvr32)\.exe$/i;
+const programOf = e => programName(e.fields.process || String(e.fields.command || '').match(/^["']?([^"'\s]+)/)?.[1]);
+const fromDocument = e => e.type === 'Process created' && DOCUMENT_APP.test(programName(e.fields.parent)) && COMMAND_APP.test(programOf(e));
+/** The outside addresses that a script program, started by the same person on the same computer, contacted in the next 30 minutes. */
+const calledOut = (evs, start) => evs.filter(e => e.type === 'Program connected out' && e.host === start.host && e.user === start.user && COMMAND_APP.test(programName(e.fields.process)) && !['private', 'loopback', 'link-local', 'unknown'].includes(ipContext(e.fields.dst))
+  && e.time && start.time && e.time.clock === start.time.clock && e.time.time >= start.time.time && e.time.time - start.time.time <= 1800000);
+// Reading the sign-in process's memory (access bit 0x10). Windows itself and antivirus do it all day.
+const readsPasswords = e => e.type === 'Program opened another' && /\\lsass\.exe$/i.test(e.fields.target || '') && (Number(e.fields.access) & 0x10) !== 0
+  && !/^[a-z]:\\(?:Program Files(?: \(x86\))?\\|ProgramData\\Microsoft\\Windows Defender\\|Windows\\System32\\(?:(?:csrss|wininit|winlogon|services|lsass|lsm|smss|svchost|MRT|wbem\\WmiPrvSE)\.exe$))/i.test(e.fields.process || '');
+// Something set to open at sign-in, as Sysmon records it. Normal programs do this too, so only scripts and odd folders count.
+const ODD_START = /\\(?:Users\\Public|Windows\\Temp|AppData\\Local\\Temp|PerfLogs)\\|\b(?:powershell|pwsh|mshta|wscript|cscript)(?:\.exe)?\b|\.(?:vbs|vbe|js|jse|hta|ps1|bat|cmd)\b/i;
+const startsLater = e => e.type === 'Registry changed' ? /\\CurrentVersion\\Run(?:Once)?\\[^\\]+$/i.test(e.fields.path || '') && ODD_START.test(e.fields.value || '')
+  : e.type === 'File created' && /\\Start Menu\\Programs\\Startup\\[^\\]+\.(?:exe|scr|vbs|vbe|js|jse|hta|ps1|bat|cmd)$/i.test(e.fields.path || '');
+const quoteCmds = items => uniq(items.map(e => `"${(decodePowerShell(e.fields.command) || e.fields.command || e.fields.value || e.fields.path).slice(0, 120)}"`)).slice(0, 3).join('; ') + '.';
+const byWho = (evs, re, also = () => false) => Object.entries(group(evs.filter(e => re.test(winCommand(e)) || also(e)), e => e.user || e.host || 'unknown'));
 
 // Microsoft 365 mail rules. Mail kept inside the company, and rules that sort newsletters, are left alone.
 const domainOf = address => String(address || '').split('@')[1]?.toLowerCase();
@@ -394,12 +412,12 @@ export const RULES = [
   {
     id: 'c2-port', name: 'Outbound connection on a suspicious port', severity: 3, entity: 'src',
     attack: { id: 'T1571', name: 'Non-Standard Port', tactic: 'Command and Control' },
-    logic: c => `the firewall allowed a connection to a port commonly used by reverse shells and C2 (${c.suspiciousPorts})`,
+    logic: c => `the firewall or Sysmon recorded a connection to a port commonly used by reverse shells and C2 (${c.suspiciousPorts})`,
     benign: ['A developer tool or game server that uses one of these ports', 'Internal test listeners'],
     next: ['Identify the process on the source host that opened the connection', 'Block the destination and check for other hosts talking to it'],
     run(evs, c) {
       const ports = new Set(String(c.suspiciousPorts).split(/[\s,]+/).map(Number).filter(Boolean));
-      return Object.entries(group(evs.filter(e => e.type === 'Firewall allow' && ports.has(e.fields?.dport)), e => e.src)).map(([src, items]) => ({
+      return Object.entries(group(evs.filter(e => goesOut(e) && ports.has(e.fields?.dport)), e => e.src)).map(([src, items]) => ({
         key: src, title: `${src} connected out on port ${uniq(items.map(e => e.fields.dport)).join(', ')}`, evidence: items, srcs: [src],
         summary: `${items.length} allowed connection(s) to ${uniq(items.map(e => e.fields.dst)).join(', ')} on port ${uniq(items.map(e => e.fields.dport)).join(', ')}.`, confidence: items.length > 2 ? 'high' : 'medium' }));
     }
@@ -616,7 +634,7 @@ export const RULES = [
     next: ['Identify the process that made the connection', 'Look up who owns the destination'],
     run(evs, c) {
       if (!c.baseline) return [];
-      return Object.entries(group(evs.filter(e => e.type === 'Firewall allow' && e.fields?.dst && !c.baseline.egress.has(`${e.fields.dst}:${e.fields.dport}`)), e => e.src)).map(([src, items]) => ({
+      return Object.entries(group(evs.filter(e => goesOut(e) && e.fields?.dst && !c.baseline.egress.has(`${e.fields.dst}:${e.fields.dport}`)), e => e.src)).map(([src, items]) => ({
         key: src, title: `${src} reached new destinations`, evidence: items, srcs: [src],
         summary: `${uniq(items.map(e => `${e.fields.dst}:${e.fields.dport}`)).join(', ')} never appear in the baseline.`, confidence: 'medium' }));
     }
@@ -907,6 +925,20 @@ export const RULES = [
     }
   },
   {
+    id: 'document-script', name: 'Document started a command', severity: 3, entity: 'user',
+    attack: { id: 'T1204.002', name: 'User Execution: Malicious File', tactic: 'Execution' },
+    logic: () => 'Word, Excel, Outlook, a PDF reader or a similar program started PowerShell, a command window or a script (Windows event 4688 or Sysmon event 1)',
+    benign: ['A company macro or add-in that runs a script'],
+    next: ['Ask the person which file they opened and who sent it', 'Find everyone else who got the same file'],
+    run(evs) {
+      return Object.entries(group(evs.filter(fromDocument), e => e.user || e.host || 'unknown')).map(([u, items]) => {
+        const out = [...new Set(items.flatMap(e => calledOut(evs, e)))], to = uniq(out.map(e => e.fields.dst));
+        return { key: u, title: `A file opened by ${u} started a command`, evidence: [...items, ...out], focus: items, srcs: to,
+          summary: `${uniq(items.map(e => `${programName(e.fields.parent)} started ${programOf(e)}`)).join(', ')}${to.length ? `, which connected to ${to.slice(0, 3).join(', ')}` : ''}.`, confidence: out.length ? 'high' : 'medium' };
+      });
+    }
+  },
+  {
     id: 'new-task', name: 'Scheduled task created', severity: 2, entity: 'user',
     attack: { id: 'T1053.005', name: 'Scheduled Task/Job: Scheduled Task', tactic: 'Persistence' },
     logic: () => 'a command creates a Windows scheduled task (schtasks /create or Register-ScheduledTask)',
@@ -931,18 +963,24 @@ export const RULES = [
   {
     id: 'startup-entry', name: 'Program set to start at sign-in', severity: 2, entity: 'user',
     attack: { id: 'T1547.001', name: 'Boot or Logon Autostart Execution: Registry Run Keys / Startup Folder', tactic: 'Persistence' },
-    logic: () => 'a command adds a program to the registry\'s Run list or the Startup folder',
+    logic: () => 'a command adds a program to the registry\'s Run list or the Startup folder. When Sysmon saw the change, only scripts and programs in odd folders count',
     benign: ['Installers and chat programs that start with Windows', 'An administrator\'s setup script'],
     next: ['Check which program it starts and where the file came from'],
-    run(evs) { return byWho(evs, STARTUP).map(([u, items]) => ({ key: u, title: `Startup program added by ${u}`, evidence: items, summary: quoteCmds(items), confidence: 'medium' })); }
+    run(evs) { return byWho(evs, STARTUP, startsLater).map(([u, items]) => ({ key: u, title: `Startup program added by ${u}`, evidence: items, summary: quoteCmds(items), confidence: 'medium' })); }
   },
   {
     id: 'credential-dump', name: 'Stored passwords copied', severity: 4, entity: 'user',
     attack: { id: 'T1003', name: 'OS Credential Dumping', tactic: 'Credential Access' },
-    logic: () => 'a command copies the memory of the Windows sign-in process (LSASS), the SAM or SECURITY registry files, or the company password database (ntds.dit)',
-    benign: ['An administrator building a new domain controller with ntdsutil', 'A security test someone agreed to'],
+    logic: () => 'a command copies the memory of the Windows sign-in process (LSASS), the SAM or SECURITY registry files, or the company password database (ntds.dit), or Sysmon saw an unexpected program read LSASS',
+    benign: ['Antivirus or monitoring software that Signal doesn\'t know', 'An administrator building a new domain controller with ntdsutil', 'A security test someone agreed to'],
     next: ['Ask who ran it, by phone', 'Find the copied file and check if it left the computer'],
-    run(evs) { return byWho(evs, DUMP).map(([u, items]) => ({ key: u, title: `Stored passwords copied by ${u}`, evidence: items, summary: quoteCmds(items), confidence: 'high' })); }
+    run(evs) {
+      return byWho(evs, DUMP, readsPasswords).map(([u, items]) => {
+        const typed = items.filter(e => !readsPasswords(e)), read = items.filter(readsPasswords);
+        return { key: u, title: `Stored passwords ${typed.length ? 'copied' : 'read'} by ${u}`, evidence: items, confidence: typed.length ? 'high' : 'medium',
+          summary: [typed.length && quoteCmds(typed), read.length && `${uniq(read.map(e => programName(e.fields.process))).join(', ')} read the memory of the sign-in process.`].filter(Boolean).join(' ') };
+      });
+    }
   },
   {
     id: 'kerberoast', name: 'Service account tickets collected', severity: 3, entity: 'user',
@@ -1045,6 +1083,15 @@ export function buildStorylines(findings, events, cfg) {
       if (f.evidence.some(e => e.src && e.src !== ex.key)) continue;
       const near = f.evidence.some(e => e.time && e.time.time >= t0 && e.time.time - t0 <= win);
       if (near) { (bySrc[ex.key] ??= []).push(f); f.linkedVia ||= `ran as the web service account "${f.key}" within ${cfg.windowMin * 6} min of the successful exploit from ${ex.key}`; }
+    }
+  }
+  // Opened file: what the same person's account did on that computer afterwards joins the address the file's script contacted.
+  for (const doc of findings.filter(f => f.rule.id === 'document-script' && f.srcs?.length)) {
+    const start = doc.evidence.find(e => e.time); if (!start) continue;
+    for (const f of findings) {
+      if (f === doc || !sameClock(doc, f) || bySrc[doc.srcs[0]]?.includes(f)) continue;
+      const theirs = f.rule.entity === 'user' && f.key === doc.key && !f.evidence.some(e => e.src && !isPrivate(e.src)), called = f.rule.id === 'c2-port' && f.evidence.some(e => doc.srcs.includes(e.fields.dst));
+      if ((theirs || called) && f.evidence.every(e => e.host === start.host && e.time.time >= doc.first && e.time.time - doc.first <= cfg.chainHours * 3600000)) { (bySrc[doc.srcs[0]] ??= []).push(f); f.linkedVia ||= `happened on ${start.host || 'the same computer'} after ${doc.key} opened the file`; }
     }
   }
   // Account hops: user findings on the hosts an account hopped to, after the hop, belong to the hop's source.
@@ -1166,7 +1213,7 @@ export function buildBaseline(events) {
     if (e.user) b.users.add(e.user);
     if (e.type === 'Successful login' && e.user && e.src) b.logins.add(`${e.user}|${e.src}`);
     if (e.category === 'priv' && e.fields?.command) b.cmds.add(`${e.user}|${e.fields.command.trim().split(/\s+/)[0]}`);
-    if (e.type === 'Firewall allow' && e.fields?.dst) b.egress.add(`${e.fields.dst}:${e.fields.dport}`);
+    if (goesOut(e) && e.fields?.dst) b.egress.add(`${e.fields.dst}:${e.fields.dport}`);
   }
   return b;
 }

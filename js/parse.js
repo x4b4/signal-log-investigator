@@ -421,6 +421,25 @@ const parsers = [
     }
   },
   {
+    id: 'sysmon', name: 'Sysmon (Windows)',
+    parse(line) {
+      if (!/\bChannel="Microsoft-Windows-Sysmon\/Operational"/.test(line)) return null;
+      const f = kv(line), id = Number(f.eventid);
+      if (!id || f.channel !== 'Microsoft-Windows-Sysmon/Operational') return null;
+      // Written as COMPANY\name. Windows' own accounts aren't people, so they are kept apart.
+      const account = pick(f, 'user', 'sourceuser')?.replace(/^.*\\/, ''), own = /^(SYSTEM|LOCAL SERVICE|NETWORK SERVICE|(DWM|UMFD)-\d+)$/i.test(account || '');
+      const base = { user: own ? undefined : account, fields: { eventId: id, runAs: own ? account : undefined, process: pick(f, 'image', 'sourceimage') } };
+      const made = (type, category, more, extra = {}) => ({ ...base, ...extra, type, category, outcome: null, fields: { ...base.fields, ...more } });
+      if (id === 1) return made('Process created', 'process', { command: pick(f, 'commandline', 'image'), parent: pick(f, 'parentimage') });
+      if (id === 3) return made(f.initiated === 'false' ? 'Program was connected to' : 'Program connected out', 'network', { dst: pick(f, 'destinationip'), dport: Number(f.destinationport) || undefined, proto: pick(f, 'protocol') }, { src: pick(f, 'sourceip') });
+      if (id === 10) return made('Program opened another', 'process', { target: pick(f, 'targetimage'), access: pick(f, 'grantedaccess') });
+      if (id === 11) return made('File created', 'system', { path: pick(f, 'targetfilename') });
+      if (id === 13) return made('Registry changed', 'system', { path: pick(f, 'targetobject'), value: pick(f, 'details') });
+      if (id === 22) return made('Name looked up', 'network', { name: pick(f, 'queryname') });
+      return made('Other Windows event', 'system', {});
+    }
+  },
+  {
     id: 'windows', name: 'Windows Security (key=value)',
     parse(line) {
       if (!/\bEvent(?:ID|Code)\s*[=:]\s*\d{4}\b/i.test(line)) return null;
@@ -444,7 +463,7 @@ const parsers = [
       // Windows logs itself in all day long. Those aren't people, so they don't count as logins.
       if ((id === 4624 || id === 4672 || id === 4634) && (/^(SYSTEM|LOCAL SERVICE|NETWORK SERVICE|(DWM|UMFD)-\d+)$/i.test(user || '') || /\$$/.test(user || '') || /^[05]$/.test(pick(f, 'logontype') || '')))
         return { ...other, type: 'Windows background activity', category: 'system', outcome: null, fields: { eventId: id, logonType: pick(f, 'logontype') } };
-      return { type: map[0], category: map[1], outcome: map[2], src: src && !/^(::1|127\.0\.0\.1|-)$/.test(src) ? src : undefined, user, fields: { eventId: id, logonType: pick(f, 'logontype'), process: pick(f, 'newprocessname', 'processname'), command: pick(f, 'commandline'), group: pick(f, 'groupname', 'targetgroup'),
+      return { type: map[0], category: map[1], outcome: map[2], src: src && !/^(::1|127\.0\.0\.1|-)$/.test(src) ? src : undefined, user, fields: { eventId: id, logonType: pick(f, 'logontype'), process: pick(f, 'newprocessname', 'processname'), parent: pick(f, 'parentprocessname'), command: pick(f, 'commandline'), group: pick(f, 'groupname', 'targetgroup'),
         ...((id === 4697 || id === 7045) && { service: pick(f, 'servicename'), command: pick(f, 'servicefilename', 'imagepath') }),
         ...(id === 4769 && { service: pick(f, 'servicename'), domain, encryption: pick(f, 'ticketencryptiontype'), status: pick(f, 'status') }) } };
     }

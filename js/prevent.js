@@ -24,6 +24,7 @@ const SAFEGUARDS = [
   { rules: ['kerberoast'], say: () => 'Use managed service accounts, which change their own long passwords.' },
   { rules: ['recovery-off'], say: () => 'Keep one backup that this network can\'t reach.' },
   { rules: ['defender-off'], say: () => 'Turn on tamper protection in Microsoft Defender.' },
+  { rules: ['document-script'], say: () => 'Block Office files from the internet from running macros or starting other programs.' },
   { rules: ['hidden-powershell', 'win-service', 'startup-entry', 'new-task'], say: () => 'Let Windows run only approved programs and scripts.' },
   { rules: ['c2-port', 'exfil-tool', 'cryptominer'], say: f => `Block outgoing connections that ${hosts(f).length === 1 ? hosts(f)[0] : 'your servers'} ${hosts(f).length === 1 ? 'doesn\'t' : 'don\'t'} need.` },
   { rules: ['log-cleared', 'traces-erased', 'audit-disabled'], say: () => 'Copy logs to another computer as they are written, so they can\'t be erased.' },
