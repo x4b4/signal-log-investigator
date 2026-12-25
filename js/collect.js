@@ -8,7 +8,8 @@ const entity = s => s.replace(/&(lt|gt|quot|apos|amp|#\d+|#x[0-9a-f]+);/gi, (m, 
 });
 // Log text can be written by an attacker, so a value can never close its own quotes and add a field.
 const clean = s => entity(s).replace(/"/g, "'").replace(/\s+/g, ' ').trim();
-const KEEP = ['TargetUserName', 'SubjectUserName', 'IpAddress', 'LogonType', 'NewProcessName', 'CommandLine', 'WorkstationName', 'Status', 'SubStatus', 'ServiceName', 'TicketEncryptionType', 'ServiceFileName', 'ImagePath'];
+const KEEP = ['TargetUserName', 'SubjectUserName', 'IpAddress', 'LogonType', 'NewProcessName', 'CommandLine', 'WorkstationName', 'Status', 'SubStatus', 'ServiceName', 'TicketEncryptionType', 'ServiceFileName', 'ImagePath', 'ParentProcessName'];
+const KEEP_SYSMON = ['User', 'SourceUser', 'Image', 'CommandLine', 'ParentImage', 'Initiated', 'Protocol', 'SourceIp', 'DestinationIp', 'DestinationPort', 'SourceImage', 'TargetImage', 'GrantedAccess', 'TargetObject', 'Details', 'TargetFilename', 'QueryName'];
 
 /** One Windows <Event> block as one line, or null when it has no ID or time. */
 function eventLine(xml) {
@@ -22,7 +23,7 @@ function eventLine(xml) {
   // In group changes Windows calls the group "TargetUserName" and the person "MemberName".
   if (/^47(28|32|56)$/.test(id)) { f.GroupName = f.TargetUserName; f.TargetUserName = (f.MemberName && f.MemberName !== '-' ? f.MemberName.match(/^CN=([^,]+)/i)?.[1] || f.MemberName : f.MemberSid) || 'unknown'; }
   const time = when.replace(/(\.\d{3})\d+/, '$1').replace(/(\d)$/, '$1Z');
-  return `${time} ${/^[A-Za-z]/.test(host) ? host : 'pc-' + host} EventID=${id}${channel ? ` Channel="${channel}"` : ''}` + [...KEEP, 'GroupName'].filter(k => f[k] && f[k] !== '-').map(k => ` ${k}="${f[k]}"`).join('');
+  return `${time} ${/^[A-Za-z]/.test(host) ? host : 'pc-' + host} EventID=${id}${channel ? ` Channel="${channel}"` : ''}` + [...(/\/Operational$/.test(channel) && /-Sysmon\//.test(channel) ? KEEP_SYSMON : KEEP), 'GroupName'].filter(k => f[k] && f[k] !== '-').map(k => ` ${k}="${f[k]}"`).join('');
 }
 
 /**
@@ -111,7 +112,7 @@ export const SYSTEMS = [
     ['Paste this and press Enter', 'It copies the last 7 days of logins, account changes and new services into a file. It only reads. It doesn\'t change anything.'],
     ['Add the file here', 'Look for signal-logs.xml in your Downloads folder.']],
     command: `Get-WinEvent -FilterHashtable @{LogName='Security','System'; Id=4624,4625,4672,4688,4697,4720,4728,4732,4740,1102,7045; StartTime=(Get-Date).AddDays(-7)} -MaxEvents 5000 | ForEach-Object { $_.ToXml() } | Set-Content "$HOME\\Downloads\\signal-logs.xml" -Encoding UTF8`,
-    note: 'You can also use Event Viewer: open Windows Logs, then Security, choose Save All Events As and pick XML. Some Windows computers don\'t record failed logins, so finding none doesn\'t prove there weren\'t any.' },
+    note: 'You can also use Event Viewer: open Windows Logs, then Security, choose Save All Events As and pick XML. Some Windows computers don\'t record failed logins, so finding none doesn\'t prove there weren\'t any. If you use Sysmon, save its log the same way: Applications and Services Logs, Microsoft, Windows, Sysmon, Operational.' },
   { id: 'mac', name: 'Mac', steps: [
     ['Open Terminal', 'Press Command and Space, type Terminal and press Return.'],
     ['Paste this and press Return', 'It copies the last 3 days of admin commands and remote logins into a file. It can take a few minutes. It only reads.'],

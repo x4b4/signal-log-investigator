@@ -26,6 +26,7 @@ export function extractIndicators(findings, verdicts, includeBenign = false) {
   const out = { addresses: set(), urls: set(), files: set(), accounts: set(), agents: set() };
   for (const e of ev) {
     if (e.src && !['private', 'loopback', 'link-local'].includes(ipContext(e.src))) out.addresses.add(e.src);
+    if (e.type === 'Program connected out' && e.fields.dst && !['private', 'loopback', 'link-local'].includes(ipContext(e.fields.dst))) out.addresses.add(e.fields.dst);
     const text = [e.fields?.command, e.fields?.path].filter(Boolean).join(' ');
     for (const m of text.matchAll(/https?:\/\/[^\s'"|;]+/g)) out.urls.add(m[0]);
     for (const m of (e.fields?.command || '').matchAll(/(?:^|\s|=)(\/(?:tmp|dev\/shm|var\/tmp|var\/log|etc|root|home|usr\/local)\/[^\s;|&'"]+)/g)) out.files.add(m[1]);

@@ -14,7 +14,7 @@ function systemsOf(events) {
   const out = new Set();
   for (const e of events) {
     if (LINUX.has(e.parser)) out.add('Linux');
-    else if (e.parser === 'windows') out.add('Windows');
+    else if (e.parser === 'windows' || e.parser === 'sysmon') out.add('Windows');
     else if (e.parser === 'json' && e.fields?.service === 'kubernetes') out.add('Kubernetes');
     else if (e.parser === 'json' && e.fields?.service === 'microsoft365') out.add('Microsoft 365');
     else if (e.parser === 'json' && e.fields?.cloud) out.add(e.fields.cloud);
@@ -30,6 +30,7 @@ const COMMANDS = {
     Linux: ip => `sudo ufw prepend deny from ${ip}`,
     Windows: ip => `New-NetFirewallRule -DisplayName "Block ${ip}" -Direction Inbound -RemoteAddress ${ip} -Action Block`
   },
+  blockout: { Windows: ip => `New-NetFirewallRule -DisplayName "Block ${ip}" -Direction Outbound -RemoteAddress ${ip} -Action Block` },
   reset: {
     Linux: user => `sudo passwd ${user}\nsudo loginctl terminate-user ${user}`,
     Windows: user => `net user ${user} *`,
@@ -64,13 +65,13 @@ const COMMANDS = {
   service: { Windows: name => `Stop-Service -Name ${name}\nsc.exe delete ${name}` },
   defender: { Windows: () => 'Set-MpPreference -DisableRealtimeMonitoring $false\nStart-MpScan -ScanType FullScan' }
 };
-const LABEL = { Linux: { block: 'Linux with ufw' }, Windows: { block: 'Windows PowerShell', task: 'Windows PowerShell', service: 'Windows PowerShell', defender: 'Windows PowerShell' }, 'Microsoft 365': { reset: 'Microsoft Graph PowerShell', apps: 'Microsoft Graph PowerShell', mailrules: 'Exchange Online PowerShell' } };
+const LABEL = { Linux: { block: 'Linux with ufw' }, Windows: { block: 'Windows PowerShell', blockout: 'Windows PowerShell', task: 'Windows PowerShell', service: 'Windows PowerShell', defender: 'Windows PowerShell' }, 'Microsoft 365': { reset: 'Microsoft Graph PowerShell', apps: 'Microsoft Graph PowerShell', mailrules: 'Exchange Online PowerShell' } };
 
 /** [{ system, text }] for one step. `target` is the address or account it acts on. */
 export function commandsFor(action, target, events) {
   return [...systemsOf(events)].flatMap(system => {
     const make = COMMANDS[action][system]; if (!make) return [];
-    const safe = action === 'audit' || action === 'defender' || (typeof target === 'string' && (action === 'block' ? IPV4.test(target) || IPV6.test(target) : system === 'Kubernetes' || action === 'unshare' || action === 'firewall' || (/^(Microsoft 365|Google Cloud)$/.test(system) ? EMAIL : NAME).test(target)));
+    const safe = action === 'audit' || action === 'defender' || (typeof target === 'string' && (action === 'block' || action === 'blockout' ? IPV4.test(target) || IPV6.test(target) : system === 'Kubernetes' || action === 'unshare' || action === 'firewall' || (/^(Microsoft 365|Google Cloud)$/.test(system) ? EMAIL : NAME).test(target)));
     const text = safe && make(target, events);
     return text ? [{ system: LABEL[system]?.[action] || system, text }] : [];
   });

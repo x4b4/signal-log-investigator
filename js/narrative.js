@@ -15,7 +15,7 @@ const cmds = f => uniq(f.evidence.map(e => e.fields?.command)).map(c => `\`${c.l
 
 const taskNames = f => uniq(f.evidence.map(e => String(e.fields?.command || '').match(/\/tn\s+["']?([\w.-]+)/i)?.[1]));
 
-const startupNames = f => uniq(f.evidence.map(e => String(e.fields?.command || '').match(/(?:\s\/v|-Name)\s+["']?([\w.-]+)/i)?.[1]));
+const startupNames = f => uniq(f.evidence.map(e => e.type === 'Registry changed' || e.type === 'File created' ? e.fields.path.split('\\').pop() : String(e.fields?.command || '').match(/(?:\s\/v|-Name)\s+["']?([\w.-]+)/i)?.[1]));
 const installed = f => uniq(f.evidence.map(e => newService(e)?.name));
 
 const appNames = f => uniq(f.evidence.map(e => e.fields?.app)).map(a => `"${a}"`);
@@ -77,10 +77,11 @@ const SENTENCE = {
   'recovery-off': f => `${f.key} deleted backups or turned off recovery${hosts(f).length ? ` on ${list(hosts(f))}` : ''}, which ransomware does just before it locks files.`,
   'defender-off': f => `${f.key} weakened the antivirus${hosts(f).length ? ` on ${list(hosts(f))}` : ''}.`,
   'hidden-powershell': f => { const c = f.evidence.map(e => decodePowerShell(e.fields?.command)).find(Boolean); return c ? `${f.key} ran a disguised command. Decoded, it says: \`${c.length > 90 ? c.slice(0, 87) + '…' : c}\`.` : `${f.key} ran a disguised command, or one that downloads and runs code.`; },
+  'document-script': f => `${f.key} opened a file that started a command${hosts(f).length ? ` on ${list(hosts(f))}` : ''}${f.srcs?.length ? `, and it contacted ${list(clip(f.srcs, 2))}` : ''}.`,
   'new-task': f => `${f.key} scheduled a program to keep running${taskNames(f).length ? `, named ${list(clip(taskNames(f), 2))}` : ''}.`,
   'win-service': f => `${f.evidence[0].user ? f.key : 'Someone'} installed a service${installed(f).length ? ` named ${list(clip(installed(f), 2))}` : ''}${hosts(f).length ? ` on ${list(clip(hosts(f)))}` : ''}, so it runs again after every restart.`,
   'startup-entry': f => `${f.key} set a program to start at sign-in${startupNames(f).length ? `, named ${list(clip(startupNames(f), 2))}` : ''}.`,
-  'credential-dump': f => `${f.key} copied ${f.evidence.some(dumpsDomain) ? 'the password database for the whole company' : 'stored passwords'}${hosts(f).length ? ` from ${list(hosts(f))}` : ''}.`,
+  'credential-dump': f => `${f.key} ${f.evidence.every(e => e.type === 'Program opened another') ? 'read' : 'copied'} ${f.evidence.some(dumpsDomain) ? 'the password database for the whole company' : 'stored passwords'}${hosts(f).length ? ` from ${list(hosts(f))}` : ''}.`,
   kerberoast: f => `${f.key} collected sign-in tickets for service accounts (${list(clip(services(f)))}). Their passwords can be guessed from those tickets without any failed logins.`,
   'app-consent': f => `${f.key} let the app ${list(appNames(f))} ${list(uniq(f.evidence.flatMap(appPowers)))}. It keeps that access after a password change.`,
   'mail-forward': f => `${f.key} was set to send email on to ${list(clip(uniq(f.evidence.flatMap(outsideMail)), 2))}, outside the company.`,
@@ -98,7 +99,7 @@ const SENTENCE = {
 
 /** Stages these logs show. ATT&CK files forwarded email under Collection and a connected app under Credential Access, but one has left the company and the other is a way back in. */
 const ALSO = { 'mail-forward': 'Exfiltration', 'app-consent': 'Persistence' };
-export const stagesSeen = story => new Set([...story.stages, ...story.findings.map(f => ALSO[f.rule.id]).filter(Boolean)]);
+export const stagesSeen = story => new Set([...story.stages, ...story.findings.map(f => f.rule.id === 'document-script' && f.srcs?.length ? 'Command and Control' : ALSO[f.rule.id]).filter(Boolean)]);
 
 /** A few paragraphs, oldest first, with the finding ids each sentence rests on. */
 export function narrate(story) {
@@ -130,10 +131,12 @@ export function responsePlan(story) {
   };
   const by = id => fs.filter(f => f.rule.id === id);
   add('preserve', 'Export this case (JSON) and keep copies of the original logs before changing any system.', []);
-  for (const f of by('recovery-off')) add('contain', `Disconnect ${hosts(f).length ? list(hosts(f)) : 'the computer'} from the network now, but leave it on.`, [f.id]);
+  for (const f of [...by('recovery-off'), ...by('document-script').filter(d => d.srcs?.length)]) add('contain', `Disconnect ${hosts(f).length ? list(hosts(f)) : 'the computer'} from the network now, but leave it on.`, [f.id]);
   for (const src of [story.src, ...story.also]) {
     const ids = fs.filter(f => f.key === src || f.evidence.some(e => e.src === src)).map(f => f.id);
     if (ids.length && fs.filter(f => ids.includes(f.id)).every(onGitHub)) continue; // the access is what to stop there, not the address
+    const opened = by('document-script').filter(f => f.srcs.includes(src)).map(f => f.id);
+    if (opened.length) { add('contain', `Stop your computers from reaching ${src}.`, opened, ['blockout', src]); continue; }
     add('contain', isPrivate(src) ? `Find and isolate the internal machine at ${src}: the attacker worked from it.` : fs.filter(f => ids.includes(f.id)).every(f => f.evidence.every(e => e.fields?.service === 'microsoft365')) ? `Block ${src} in Microsoft Entra Conditional Access.` : fs.filter(f => ids.includes(f.id)).every(f => f.evidence.every(e => e.fields?.service === 'okta')) ? `Block ${src} with an Okta network zone.` : `Block ${src} at the firewall or web application firewall.`, ids, isPrivate(src) ? null : ['block', src]);
   }
   for (const f of by('ssh-key-added')) add(by('ssh-key-used').some(u => u.key === f.key) ? 'contain' : 'eradicate', `Remove the SSH key added to ${f.key}. Changing the password doesn't stop it.`, [f.id], ['keys', f.key]);
@@ -144,7 +147,7 @@ export function responsePlan(story) {
   for (const u of uniq(fs.filter(onGitHub).map(f => f.evidence.find(e => e.user)?.user))) add('contain', `On GitHub, remove every token, SSH key and session ${u} has, then reset the password.`, fs.filter(f => onGitHub(f) && users(f).includes(u)).map(f => f.id));
   for (const f of by('repo-key')) add('contain', `Delete ${list(uniq(f.evidence.map(e => e.fields.key)).map(k => `the key "${k}"`)) || 'the new key'} from ${list(repos(f))}.`, [f.id]);
   for (const f of by('repo-public')) for (const r of stillPublic(f)) add('contain', `Make ${r} private again.`, [f.id]);
-  const accounts = uniq([...by('success-after-fail').map(f => f.evidence.at(-1).user), ...by('mfa-prompts').map(f => f.key), ...by('impossible-travel').map(f => f.key), ...by('lateral').map(f => f.key), ...by('cloud-enum').map(f => f.key), ...by('k8s-exec').map(f => f.key), ...by('mfa-registered').map(f => f.key), ...by('kerberoast').map(f => f.key), ...by('credential-dump').map(f => f.key), ...by('mail-forward').map(f => f.key), ...by('mail-hide').map(f => f.key), ...by('app-consent').map(f => f.key), ...story.handoffs?.filter(h => h.kind !== 'key').map(h => h.via) || []]);
+  const accounts = uniq([...by('success-after-fail').map(f => f.evidence.at(-1).user), ...by('mfa-prompts').map(f => f.key), ...by('impossible-travel').map(f => f.key), ...by('lateral').map(f => f.key), ...by('cloud-enum').map(f => f.key), ...by('k8s-exec').map(f => f.key), ...by('mfa-registered').map(f => f.key), ...by('kerberoast').map(f => f.key), ...by('credential-dump').map(f => f.key), ...by('document-script').map(f => f.key), ...by('mail-forward').map(f => f.key), ...by('mail-hide').map(f => f.key), ...by('app-consent').map(f => f.key), ...story.handoffs?.filter(h => h.kind !== 'key').map(h => h.via) || []]);
   for (const u of accounts) add('contain', /\.gserviceaccount\.com$/.test(u) ? `Switch off the keys for ${u}, and give the program that uses it a new one.` : `Reset the password and sessions for ${u}, and anywhere else that password is used.`, fs.filter(f => f.key === u || users(f).includes(u)).map(f => f.id), ['reset', u]);
   for (const f of by('app-consent')) add('contain', `Remove the app ${list(appNames(f)) || `${f.key} connected`} in Microsoft Entra, under Enterprise applications. A new password doesn't stop it.`, [f.id], ['apps', f.key]);
   for (const f of by('account-change')) add('eradicate', `Disable or remove the account ${f.key} unless it was a planned change.`, [f.id], ['disable', f.key]);
@@ -153,6 +156,7 @@ export function responsePlan(story) {
   for (const f of by('web-shell')) add('eradicate', `Delete the web shell (${list(uniq(f.evidence.map(e => String(e.fields?.path || '').split('?')[0])).slice(0, 2))}) and find how it was uploaded.`, [f.id]);
   for (const f of [...by('cryptominer'), ...by('risky-sudo')].filter(f => cmds(f).some(c => /cron|systemd|@reboot|authorized_keys/.test(c)))) add('eradicate', `Remove the persistence set up by ${f.key} (cron, systemd or SSH key entries in the commands).`, [f.id], ['cron', f.key]);
   for (const f of by('cryptominer')) add('eradicate', `Kill the miner run by ${f.key} and delete its binary.`, [f.id]);
+  for (const f of by('document-script')) add('eradicate', `Find the file ${f.key} opened, and delete it from every inbox and computer that has it.`, [f.id]);
   for (const f of by('new-task')) for (const t of taskNames(f)) add('eradicate', `Delete the scheduled task ${t} unless someone can explain it.`, [f.id], ['task', t]);
   for (const f of by('win-service')) for (const s of installed(f)) add('eradicate', `Remove the service ${s}, then the file it runs.`, [f.id], ['service', s]);
   for (const f of by('startup-entry')) add('eradicate', `Remove ${startupNames(f).length ? list(clip(startupNames(f))) : 'the new program'} from the startup list, then the file it opens.`, [f.id]);

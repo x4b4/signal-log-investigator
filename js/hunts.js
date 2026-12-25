@@ -1,6 +1,7 @@
 // Guided threat hunts: questions an analyst asks of the data when no rule has fired.
 // Each hunt states a hypothesis, how it is tested, and what an innocent answer looks like.
 // run(events) returns { rows: [{ label, detail, n, q }], note? }, where q is a Signal query that shows the events behind a row.
+import { goesOut } from './rules.js';
 
 const q = v => /[\s"]/.test(String(v)) ? `"${String(v).replace(/"/g, '')}"` : String(v);
 const count = (evs, key) => { const m = new Map(); for (const e of evs) { const k = key(e); if (k != null && k !== '') m.set(k, (m.get(k) || 0) + 1); } return m; };
@@ -76,7 +77,7 @@ export const HUNTS = [
     innocent: 'NTP, update checks, monitoring agents, keep-alives.',
     run(evs) {
       const g = new Map();
-      for (const e of evs) if (e.type === 'Firewall allow' && e.fields?.dst && ts(e) != null) { const k = `${e.src} → ${e.fields.dst}:${e.fields.dport}`; (g.get(k) ?? g.set(k, []).get(k)).push(e); }
+      for (const e of evs) if (goesOut(e) && e.fields?.dst && ts(e) != null) { const k = `${e.src} → ${e.fields.dst}:${e.fields.dport}`; (g.get(k) ?? g.set(k, []).get(k)).push(e); }
       const rows = [];
       for (const [k, list] of g) {
         if (list.length < 4) continue;
