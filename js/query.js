@@ -5,6 +5,9 @@
 
 const dnsFields = e => e.parser === 'dns' || (e.parser === 'ids' && e.type === 'Name looked up');
 const alertFields = e => e.parser === 'ids' && e.type === 'Network alert';
+const fortiAlert = e => e.parser === 'fortigate' && e.type === 'Network alert';
+const fortiTraffic = e => e.parser === 'fortigate' && ['Firewall allow', 'Firewall deny'].includes(e.type);
+const alertName = e => fortiAlert(e) || (alertFields(e) && e.fields?.alert !== 'Unnamed alert') ? e.fields?.alert : undefined;
 const webResponseFields = (e, service) => e.parser === 'w3c' && e.type === 'Web request' && e.fields?.service === service;
 
 export const FIELDS = {
@@ -15,9 +18,11 @@ export const FIELDS = {
   dst: e => e.fields?.dst, action: e => e.fields?.action, service: e => e.fields?.service,
   dnsname: e => dnsFields(e) ? e.fields?.name : undefined,
   dnstype: e => dnsFields(e) ? e.fields?.kind : undefined,
-  alertname: e => alertFields(e) && e.fields?.alert !== 'Unnamed alert' ? e.fields?.alert : undefined,
+  alertname: alertName,
   alertclass: e => alertFields(e) ? e.fields?.kind : undefined,
   alertpriority: e => alertFields(e) ? e.fields?.priority : undefined,
+  alertseverity: e => fortiAlert(e) ? e.fields?.severity : undefined,
+  firewallpolicy: e => fortiTraffic(e) ? e.fields?.policy : undefined,
   substatus: e => webResponseFields(e, 'iis') ? e.fields?.substatus : undefined,
   winstatus: e => webResponseFields(e, 'iis') ? e.fields?.winstatus : undefined,
   edgelocation: e => webResponseFields(e, 'cloudfront') ? e.fields?.edgeLocation : undefined,
@@ -84,9 +89,11 @@ export function eventFieldFilter(event, field, value) {
     edgeResponse: 'edgeresponse', edgeDetail: 'edgedetail', queue: 'mailqueue', submission: 'mailsubmission' };
   const kind = event && dnsFields(event) && field === 'name' ? 'dnsname' :
     event && dnsFields(event) && field === 'kind' ? 'dnstype' :
-    event && alertFields(event) && field === 'alert' ? 'alertname' :
+    event && (alertFields(event) || fortiAlert(event)) && field === 'alert' ? 'alertname' :
     event && alertFields(event) && field === 'kind' ? 'alertclass' :
     event && alertFields(event) && field === 'priority' ? 'alertpriority' :
+    event && fortiAlert(event) && field === 'severity' ? 'alertseverity' :
+    event && fortiTraffic(event) && field === 'policy' ? 'firewallpolicy' :
     Object.hasOwn(kinds, field) ? kinds[field] : null;
   const scalar = typeof value === 'string' && value.length > 0 || typeof value === 'number' && Number.isFinite(value);
   return kind && scalar && FIELDS[kind](event) === value ? kind + ':' + value : null;
