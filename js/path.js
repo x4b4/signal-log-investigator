@@ -1,5 +1,5 @@
 // The attack path: which addresses, accounts and computers the attacker used, in order, and what they did at each.
-// Built only from log lines behind the findings where something worked. Failed attempts reached nothing.
+// Built from evidence lines behind the findings. Failed attempts reached nothing; recorded database requests are labeled as requests.
 import { attackSteps } from './narrative.js';
 import { onWordPress } from './rules.js';
 
@@ -10,7 +10,7 @@ const DID = {
   'credential-dump': 'Passwords copied', 'risky-sudo': 'Admin commands', 'hidden-powershell': 'Hidden command', 'document-script': 'Opened a bad file', 'malware-found': 'Malware found', 'new-task': 'Task scheduled', 'win-service': 'Service installed', 'startup-entry': 'Set to start at sign-in', 'cron-job': 'Timed job added',
   'defender-off': 'Antivirus weakened', 'recovery-off': 'Backups deleted', 'log-cleared': 'Logs cleared', 'traces-erased': 'Logs erased', 'router-guard-off': 'Protection removed', 'audit-disabled': 'Audit switched off',
   'cloud-logging-off': 'Logging switched off', cryptominer: 'Miner started', 'archive-staging': 'Files packed', 'exfil-tool': 'Files sent out',
-  'exfil-web': 'Large download', 'files-after-guess': 'Files opened', 'db-read': 'Tables read', 'db-deleted': 'Data deleted', 'db-program': 'Programs run', 'sensitive-data': 'Sensitive data opened', 'mail-blast': 'Bulk email sent', 'mail-forward': 'Email sent on', 'app-consent': 'App given access', 'mail-hide': 'Email hidden',
+  'exfil-web': 'Large download', 'files-after-guess': 'Files opened', 'db-read': 'Data requested', 'db-deleted': 'Deletion requested', 'db-program': 'Program requested', 'sensitive-data': 'Sensitive data opened', 'mail-blast': 'Bulk email sent', 'mail-forward': 'Email sent on', 'app-consent': 'App given access', 'mail-hide': 'Email hidden',
   'repo-copied': 'Code copied', 'repo-public': 'Code made public', 'repo-guard-off': 'Protection removed', 'repo-key': 'Key added',
   'storage-public': 'Files made public', 'cloud-firewall': 'Firewall opened', 'remote-opened': 'Remote access opened',
   'k8s-exec': 'Commands run', 'k8s-priv-pod': 'Risky pod started', 'c2-port': 'Called out', 'dns-tunnel': 'Data hidden in lookups', 'ids-attack': 'Attacked', 'ids-infected': 'Malware called out'

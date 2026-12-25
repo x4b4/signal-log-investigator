@@ -3785,7 +3785,7 @@ test('a guessed database password needs the same service', () => {
 
 test('data read or deleted after a guessed database login is flagged, and normal work is not', () => {
   const start = [...pgWrong(6), ...pgIn(20, 7)], drop = pgRun(30, 7, 'DROP TABLE orders;'), read = pgRun(25, 7, 'SELECT * FROM customers;');
-  assert.equal(pgFind([...start, read, drop], 'db-deleted').summary, 'orders.'); assert.equal(pgFind([...start, read, drop], 'db-read').summary, 'customers.');
+  assert.equal(pgFind([...start, read, drop], 'db-deleted').summary, 'orders. Lasting deletion is not confirmed.'); assert.equal(pgFind([...start, read, drop], 'db-read').summary, 'customers. Returned or copied rows are not confirmed.');
   for (const id of ['db-deleted', 'db-read']) {
     assert.ok(!pgFind([...pgIn(20, 7), read, drop], id), 'a normal login');
     assert.ok(!pgFind([...start, ...pgIn(21, 8, '10.0.0.5', 'app'), pgRun(25, 8, 'SELECT * FROM customers;', 'app'), pgRun(30, 8, 'DROP TABLE orders;', 'app')], id), 'someone else');
@@ -3794,19 +3794,19 @@ test('data read or deleted after a guessed database login is flagged, and normal
   assert.ok(pgFind([...start, drop, pgLine(31, 7, 'ERROR:  syntax error', 'postgres@shop '), pgLine(31, 7, 'STATEMENT:  SELEC 1;', 'postgres@shop ')], 'db-deleted'), 'a later command failed, not this one');
 });
 
-test('a program started through the database is flagged unless it was refused', () => {
+test('a database program request is flagged unless it was refused', () => {
   const sql = "COPY notes FROM PROGRAM 'id';", run = [...pgIn(20, 7), pgRun(30, 7, sql)];
-  assert.equal(pgFind(run, 'db-program').summary, '"id".');
+  assert.equal(pgFind(run, 'db-program').summary, '"id". Execution is not confirmed.');
   assert.ok(!pgFind([...run, pgLine(30, 7, 'ERROR:  permission denied to COPY to or from an external program', 'postgres@shop '), pgLine(30, 7, `STATEMENT:  ${sql}`, 'postgres@shop ')], 'db-program'));
   assert.ok(!pgFind([...pgIn(20, 7), pgRun(30, 7, "COPY notes FROM '/tmp/notes.csv';")], 'db-program'), 'an ordinary import');
 });
 
-test('the missing orders case finds who got in, what they took and what to do', () => {
+test('the missing orders case finds who got in, what they requested and what to check', () => {
   const c = caseOf('database'), s = c.storylines[0];
   assert.deepEqual(c.findings.map(f => f.id).sort(), ['brute-force:203.0.113.140', 'db-deleted:postgres', 'db-program:postgres', 'db-read:postgres', 'success-after-fail:203.0.113.140']);
   assert.equal(c.unparsed.length, 0); assert.deepEqual(c.storylines.map(x => x.src), ['203.0.113.140']);
-  assert.match(narrate(s).map(l => l.text).join(' '), /postgres logged in to the database from 203\.0\.113\.140\..*then read customers from the database\..*deleted orders and customers/);
-  const plan = responsePlan(s); assert.match(plan.map(p => p.text).join(' '), /Rebuild the server the database runs on.*Restore orders and customers from a backup/);
+  assert.match(narrate(s).map(l => l.text).join(' '), /postgres logged in to the database from 203\.0\.113\.140\..*requested data from customers; returned rows are not confirmed\..*requested deletion of orders and customers; lasting deletion is not confirmed/);
+  const plan = responsePlan(s); assert.match(plan.map(p => p.text).join(' '), /Check whether the requested program ran.*If unauthorized execution is confirmed, rebuild.*If data loss is confirmed, restore orders and customers from a known-good backup/);
   assert.deepEqual(plan.flatMap(p => p.commands.map(x => x.text)), ["sudo -u postgres psql -c '\\password postgres'"]);
   assert.equal(shortAnswer(c).title, 'This looks like a break-in');
 });
@@ -3867,4 +3867,50 @@ test('newer logs are checked for the attacker, never for the owner or your own n
   const last = id => responsePlan(caseOf(id).storylines[0]).at(-1);
   assert.match(last('breach').text, /^Check newer logs/); assert.deepEqual(last('breach').watch, watch('breach'));
   assert.match(last('benign').text, /^Watch for/); assert.deepEqual(last('benign').watch, []);
+});
+
+test('PostgreSQL statement findings distinguish requested actions from confirmed results', () => {
+  const start = [...pgWrong(6), ...pgIn(20, 7)];
+  // A transaction can explicitly roll back a logged deletion. Statement
+  // records without matching completion/effect evidence must be treated as leads.
+  const rolledBack = [...start, pgRun(25, 7, 'BEGIN; DROP TABLE orders; ROLLBACK;')];
+  const deletion = pgFind(rolledBack, 'db-deleted');
+  assert.ok(deletion, 'the dangerous request remains visible');
+  assert.match(deletion.title, /requested data deletion/);
+  assert.match(deletion.summary, /not confirmed/);
+  const c = caseOf('database'), story = c.storylines[0];
+  const actions = c.findings.filter(f => /^db-/.test(f.rule.id));
+  assert.equal(actions.length, 3);
+  for (const f of actions) {
+    assert.match(f.title, /requested/);
+    assert.match(f.summary, /not confirmed/);
+    assert.equal(f.confidence, 'medium');
+    assert.ok(f.severity >= 3, 'potentially harmful requests still deserve attention');
+    assert.match(describeEvent(f.evidence[0]), /requested/);
+  }
+  assert.match(shortAnswer(c).text, /requests, not confirmed results/);
+  const path = attackPath(story).flatMap(stop => stop.items).flatMap(item => item.did.map(d => d.text));
+  for (const label of ['Data requested', 'Deletion requested', 'Program requested']) assert.ok(path.includes(label), label);
+  assert.ok(!path.some(t => ['Tables read', 'Data deleted', 'Programs run'].includes(t)));
+  const unlinked = analyze([...pgWrong(6), ...pgIn(400, 7), pgRun(401, 7, "COPY notes FROM PROGRAM 'id';")].join('\n'));
+  assert.ok(!ids(unlinked).includes('success-after-fail'));
+  assert.equal(shortAnswer(unlinked).title, 'Suspicious database activity', 'a requested command alone does not prove a guessed login succeeded');
+  const storyText = narrate(story).map(p => p.text).join(' ');
+  assert.match(storyText, /requested.*completion is not confirmed/);
+  assert.match(storyText, /requested deletion.*lasting deletion is not confirmed/);
+  assert.match(storyText, /requested data.*returned rows are not confirmed/);
+  const plan = responsePlan(story).map(p => p.text).join(' ');
+  assert.match(plan, /Check whether the requested program ran.*If unauthorized execution is confirmed, rebuild/);
+  assert.match(plan, /If data loss is confirmed, restore orders and customers/);
+  assert.match(plan, /Check whether any rows were returned or copied/);
+  const reportCase = { ...c, name: 'Training', cfg: DEFAULTS, notes: {}, caseNotes: '', log: SCENARIOS.find(s => s.id === 'database').text };
+  const md = toMarkdown(reportCase);
+  assert.match(md, /Execution is not confirmed/);
+  assert.match(md, /Lasting deletion is not confirmed/);
+  assert.match(md, /Returned or copied rows are not confirmed/);
+  const exported = JSON.parse(toJSON(reportCase)).findings.filter(f => /^db-/.test(f.rule));
+  assert.equal(exported.length, 3);
+  assert.ok(exported.every(f => /requested/.test(f.title) && /not confirmed/.test(f.summary)));
+  const refused = parseLogs([...pgIn(20, 7), pgRun(30, 7, 'DROP TABLE orders;'), pgLine(30, 7, 'ERROR:  must be owner of table orders', 'postgres@shop '), pgLine(30, 7, 'STATEMENT:  DROP TABLE orders;', 'postgres@shop ')].join('\n')).events.find(e => e.fields?.refused);
+  assert.match(describeEvent(refused), /failed/, 'a matched refusal is still called out as failed');
 });

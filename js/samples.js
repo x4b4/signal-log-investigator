@@ -1137,25 +1137,25 @@ export const SCENARIOS = [
    {
     "q": "Which account did it use?",
     "a": "postgres",
-    "why": "This is the account that can do anything, and it exists in every PostgreSQL database."
+    "why": "The successful authorization names postgres, commonly an administrative account."
    },
    {
-    "q": "Which table did it copy?",
+    "q": "Which table did it request to copy?",
     "a": "customers",
     "also": [
      "public.customers"
     ],
-    "why": "COPY … TO STDOUT sends a whole table to whoever asked."
+    "why": "COPY … TO STDOUT requests the table. The statement log does not show whether the rows were delivered."
    },
    {
-    "q": "Which program did it run on the server?",
+    "q": "Which program did the SQL request?",
     "a": "id",
-    "why": "COPY … FROM PROGRAM starts a program on the server itself. id shows which account it runs as, so the server needs a check too."
+    "why": "COPY … FROM PROGRAM requests a server program. Check separate evidence to see whether it actually ran."
    },
    {
-    "q": "The note says it saved every table. Does the log show it copying orders?",
+    "q": "The note says it saved every table. Did the attacker's session request to copy orders?",
     "a": "no",
-    "why": "It deleted orders without reading it. Paying couldn't bring it back, so a backup is the only way."
+    "why": "The log shows a deletion request, but no request to copy orders. Check actual data and backups; the note alone proves nothing."
    }
   ]
  }
