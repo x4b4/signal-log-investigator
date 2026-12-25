@@ -8,6 +8,7 @@ Everything Signal reads, detects and exports. New here? Start with the [README](
 
 - **Linux:** OpenSSH, sudo, account changes (useradd, usermod, passwd, cron, crontab) and iptables/UFW firewall. Also auditd, raw or enriched: the account comes from the SYSCALL record, EXECVE arguments are decoded from hex, plus logins and audit-rule changes.
 - **Web servers:** Apache and Nginx, Common and Combined formats, with or without the site's name first. Also JSON access logs from Caddy, Traefik and Nginx.
+- **IIS, Windows Firewall and Amazon CloudFront:** logs whose `#Fields:` line names the columns, in any order. Without that line, the usual IIS and Windows Firewall columns are assumed. Lines starting with `#` that only describe the file aren't counted. IIS and CloudFront write UTC; the Windows Firewall writes local time. Tested with made-up lines, not real files yet.
 - **Wrapped lines:** the systemd journal as JSON (`journalctl -o json`) and Docker's log files. Signal reads the line inside.
 - **Windows Security events:** 4624, 4625, 4672, 4688, 4697, 4720, 4728, 4732, 4740, 4769 and 1102, and new services (7045) from the System log, as XML from Event Viewer or PowerShell, or in key=value form. Windows logging itself in is kept apart from people logging in.
 - **Microsoft Defender:** what it found, what it did about it, and when it was switched off or told to skip something, as XML from Event Viewer (Applications and Services Logs, Microsoft, Windows, Windows Defender, Operational). Tested with made-up events, not real files yet.

@@ -138,6 +138,8 @@ export function decodePowerShell(command) {
 }
 const winCommand = e => { const c = e.fields?.command; if (!c) return ''; const hidden = decodePowerShell(c); return hidden ? `${c}\n${hidden}` : c; };
 const programName = path => String(path || '').split(/[\\/]/).pop();
+/** A request that runs commands through a script on the website. The upload before one doesn't count. */
+export const runsCommands = e => { const p = decodeSafe(e.fields?.path || ''); return /\.(php\d?|phtml|jsp|aspx?|cgi)(\?|$)/i.test(p) && (/[?&](cmd|exec|command|c|run|shell|q)=[^&]*(?:\b(id|whoami|uname|cat|ls|wget|curl|bash|sh|nc|python|perl|powershell|ipconfig|systeminfo|tasklist|certutil)\b|\/etc\/)/i.test(p) || /\/(uploads?|files|images|tmp|cache)\/[^?]*\.(php\d?|phtml|jsp|aspx?)(\?|$)/i.test(p) && /\?./.test(p)); };
 /** A connection a computer on this network opened: seen by a firewall, or by Sysmon. */
 export const goesOut = e => (e.type === 'Firewall allow' && !e.fields.inbound) || e.type === 'Program connected out';
 // Office and PDF programs open files. They have no everyday reason to start a command window or a script.
@@ -460,7 +462,7 @@ export const RULES = [
     next: ['Find the file on disk and preserve a copy before removing it', 'Check which commands ran (decode the query strings) and what they downloaded', 'Look for cron jobs, new users, or outbound connections created afterward'],
     run(evs) {
       const web = evs.filter(e => e.category === 'web' && e.fields?.path);
-      const shellish = web.filter(e => { const p = decodeSafe(e.fields.path); return /\.(php\d?|phtml|jsp|aspx?|cgi)(\?|$)/i.test(p) && (/[?&](cmd|exec|command|c|run|shell|q)=[^&]*(?:\b(id|whoami|uname|cat|ls|wget|curl|bash|sh|nc|python|perl|powershell)\b|\/etc\/)/i.test(p) || /\/(uploads?|files|images|tmp|cache)\/[^?]*\.(php\d?|phtml|jsp|aspx?)(\?|$)/i.test(p) && /\?./.test(p)); });
+      const shellish = web.filter(runsCommands);
       return Object.entries(group(shellish, e => e.src)).map(([src, items]) => {
         const uploads = web.filter(e => e.src === src && e.fields.method === 'POST' && e.n < items[0].n);
         const cmds = items.map(e => decodeSafe(e.fields.path).match(/[?&](?:cmd|exec|command|c|run|shell|q)=([^&]*)/i)?.[1]).filter(Boolean);

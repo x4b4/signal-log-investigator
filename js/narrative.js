@@ -1,6 +1,6 @@
 // Plain-English account of a storyline, and a response plan built from its evidence.
 // Both are drafts for the analyst: every sentence and step names the findings it rests on.
-import { TACTIC_ORDER, jobEvery, isPrivate, fmtSpan, decodePowerShell, outsideMail, dumpsDomain, newService, openedPorts, portWords, erases, appPowers, routerWeakened, letsAnyoneIn, fastTrips, placeOf, kmWords, lookupDomains, malware, alertNames, homes, targets } from './rules.js';
+import { TACTIC_ORDER, jobEvery, isPrivate, fmtSpan, decodePowerShell, outsideMail, dumpsDomain, newService, openedPorts, portWords, erases, appPowers, routerWeakened, letsAnyoneIn, fastTrips, placeOf, kmWords, lookupDomains, malware, alertNames, homes, targets, runsCommands } from './rules.js';
 import { commandsFor } from './commands.js';
 
 const uniq = a => [...new Set(a.filter(Boolean))];
@@ -23,6 +23,9 @@ const appNames = f => uniq(f.evidence.map(e => e.fields?.app)).map(a => `"${a}"`
 const publicStores = f => uniq(f.evidence.filter(e => e.type === 'Cloud files made public').map(e => e.fields.target));
 /** Stores nobody closed again in these logs. */
 const stillOpen = f => publicStores(f).filter(s => !f.evidence.some(e => e.type === 'Public access blocked' && e.fields.target === s));
+
+/** The scripts that ran commands, not the page they were uploaded through. */
+const shellPages = f => uniq(f.evidence.filter(runsCommands).map(e => String(e.fields.path).split('?')[0]));
 
 const repos = f => uniq(f.evidence.map(e => e.fields?.target));
 const onGitHub = f => f.evidence.length > 0 && f.evidence.every(e => e.fields?.service === 'github');
@@ -56,7 +59,7 @@ const SENTENCE = {
   'baseline-egress': f => `${f.key} connected to somewhere it had never contacted before.`,
   'web-scan': f => `${f.key} scanned the web server for weak spots.`,
   'web-exploit': f => `${f.key} sent exploit attempts to the web server${/returned a success/.test(f.summary) ? ', and some of them succeeded' : ''}.`,
-  'web-shell': f => `A web shell was used to run commands through the web server (${list(clip(uniq(f.evidence.map(e => String(e.fields?.path || '').split('?')[0])), 2))}).`,
+  'web-shell': f => `A web shell was used to run commands through the web server (${list(clip(shellPages(f), 2))}).`,
   'risky-sudo': f => `${f.key} ran high-risk commands as an administrator, including ${list(clip(cmds(f), 2))}.`,
   'account-change': f => `The account ${f.key} was created or given more rights${users(f).filter(u => u !== f.key).length ? ` by ${list(users(f).filter(u => u !== f.key))}` : ''}, a way back in later.`,
   'ssh-key-added': f => `${users(f).length ? list(users(f)) : 'Someone'} added an SSH key to ${f.key}. Whoever holds it can log in without a password.`,
@@ -168,7 +171,7 @@ export function responsePlan(story) {
   for (const f of by('account-change')) add('eradicate', `Disable or remove the account ${f.key} unless it was a planned change.`, [f.id], ['disable', f.key]);
   for (const f of by('mfa-registered')) add('eradicate', `Remove the MFA device added for ${f.key} and confirm with the owner which devices are theirs.`, [f.id]);
   for (const u of uniq([...by('mail-forward'), ...by('mail-hide')].map(f => f.key))) add('eradicate', `Delete the email rules and forwarding on ${u} that the owner didn't make.`, [...by('mail-forward'), ...by('mail-hide')].filter(f => f.key === u).map(f => f.id), ['mailrules', u]);
-  for (const f of by('web-shell')) add('eradicate', `Delete the web shell (${list(uniq(f.evidence.map(e => String(e.fields?.path || '').split('?')[0])).slice(0, 2))}) and find how it was uploaded.`, [f.id]);
+  for (const f of by('web-shell')) add('eradicate', `Delete the web shell (${list(shellPages(f).slice(0, 2))}) and find how it was uploaded.`, [f.id]);
   for (const f of [...by('cryptominer'), ...by('risky-sudo')].filter(f => cmds(f).some(c => /cron|systemd|@reboot|authorized_keys/.test(c)))) add('eradicate', `Remove the persistence set up by ${f.key} (cron, systemd or SSH key entries in the commands).`, [f.id], ['cron', f.key]);
   for (const f of by('cryptominer')) add('eradicate', `Kill the miner run by ${f.key} and delete its binary.`, [f.id]);
   for (const f of by('document-script')) add('eradicate', `Find the file ${f.key} opened, and delete it from every inbox and computer that has it.`, [f.id]);
