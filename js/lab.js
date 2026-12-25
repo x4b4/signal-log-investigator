@@ -30,3 +30,8 @@ export function labVerdict(row) {
   return { attacks: bad, falsePositives: fp, errors,
     text: errors ? 'error while running' : !bad && !fp ? 'never fires on the training data' : !bad ? `fires only on harmless activity (${fp}×)` : `fires in ${bad} attack scenario${bad === 1 ? '' : 's'}${fp ? `, and ${fp}× on harmless activity` : ', quiet on harmless activity'}` };
 }
+
+/** Review training errors, harmless hits, or rules not exercised by the attack cases. */
+export function labNeedsReview(verdict) {
+  return verdict.errors || verdict.falsePositives > 0 || verdict.attacks === 0;
+}

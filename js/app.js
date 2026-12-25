@@ -3,7 +3,7 @@ import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, buildStoryl
 import { SCENARIOS } from './samples.js';
 import { toMarkdown, toMessage, toJSON, download, toHTML, toCSV, findingEvidenceText, numberedLogText } from './report.js';
 import { HUNTS, huntLeadMode } from './hunts.js';
-import { labData, labRow, labVerdict } from './lab.js';
+import { labData, labRow, labVerdict, labNeedsReview } from './lab.js';
 import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
 import { prevention, findingSafeguard } from './prevent.js';
 import { narrate, responsePlan, PHASES, attackSteps, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
@@ -1341,15 +1341,30 @@ function labPreview(rule) {
   const row = labRow(rule, state.cfg), v = labVerdict(row);
   return `<br><span class="lab-line">Training data: ${row.map(c => `<span class="lab-chip ${c.n ? (c.harmless ? 'fp' : 'hit') : ''}" title="${esc(labData().find(s => s.id === c.id).title)}">${esc(c.id)} ${c.n ?? '!'}</span>`).join('')}</span> <span class="muted">${esc(v.text)}.</span>`;
 }
+let labReviewOnly = false;
 function renderLab() {
   const box = $('labBox'); if (!box.open) { box.ontoggle = () => box.open && renderLab(); return; }
   const data = labData();
   const rules = [...RULES, ...state.custom.map(d => { try { return customRule(d); } catch { return null; } }).filter(Boolean)];
   const rows = rules.map(r => ({ r, row: labRow(r, state.cfg) }));
   $('lab').innerHTML = `<p class="muted small">Each cell counts the findings a rule produces on one scenario with your current thresholds. Attack scenarios should light up; the harmless scenario is the false-positive check, so anything there needs a reason. Rules that never fire may be broken, or may simply need data the scenarios don't include.</p>
+    <div class="row lab-controls"><button class="secondary small order-toggle" type="button" id="labReviewOnly" aria-pressed="false">Needs review</button><span class="muted small" id="labRuleCount" role="status"></span></div>
     <div class="lab-wrap"><table class="lab-table"><thead><tr><th>Rule</th>${data.map(s => `<th class="${s.harmless ? 'harmless' : ''}" title="${esc(s.title)}">${esc(s.id)}</th>`).join('')}<th>Verdict</th></tr></thead><tbody>
-    ${rows.map(({ r, row }) => { const v = labVerdict(row); return `<tr class="${r.custom ? 'custom' : ''}"><th scope="row">${esc(r.name)}${r.custom ? ' <span class="pill">yours</span>' : ''}</th>${row.map(c => `<td class="${c.n ? (c.harmless ? 'fp' : 'hit') : ''}" title="${esc(c.keys.join(', '))}">${c.n ?? '!'}</td>`).join('')}<td class="small ${v.falsePositives ? 'warn' : v.attacks ? '' : 'muted'}">${esc(v.text)}</td></tr>`; }).join('')}
+    ${rows.map(({ r, row }) => { const v = labVerdict(row); return `<tr class="${r.custom ? 'custom' : ''}" data-lab-review="${labNeedsReview(v)}"><th scope="row">${esc(r.name)}${r.custom ? ' <span class="pill">yours</span>' : ''}</th>${row.map(c => `<td class="${c.n ? (c.harmless ? 'fp' : 'hit') : ''}" title="${esc(c.keys.join(', '))}">${c.n ?? '!'}</td>`).join('')}<td class="small ${v.falsePositives ? 'warn' : v.attacks ? '' : 'muted'}">${esc(v.text)}</td></tr>`; }).join('')}
     </tbody></table></div>`;
+  const review = $('labReviewOnly');
+  const rendered = [...$('lab').querySelectorAll('[data-lab-review]')];
+  const sync = () => {
+    review.setAttribute('aria-pressed', String(labReviewOnly));
+    let visible = 0;
+    for (const row of rendered) {
+      row.hidden = labReviewOnly && row.dataset.labReview !== 'true';
+      if (!row.hidden) visible++;
+    }
+    $('labRuleCount').textContent = labReviewOnly ? `${visible} of ${rendered.length} rules` : `${rendered.length} rules`;
+  };
+  review.onclick = () => { labReviewOnly = !labReviewOnly; sync(); };
+  sync();
 }
 
 function showSigma(def) {
