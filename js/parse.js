@@ -71,10 +71,15 @@ function w3c(line, ctx) {
     const time = Date.parse(`${f.date}T${f.time}Z`), ip = k => f[k] && W3C_IP.test(f[k]) ? f[k].replace(/%.*/, '') : undefined;
     if (!Number.isFinite(time)) continue;
     if (/^[A-Z]{3,20}$/.test(f['cs-method'] || '') && ip('c-ip') && /^\d{3}$/.test(f['sc-status'] || '')) {
-      const cdn = 'x-edge-location' in f, status = Number(f['sc-status']), agent = f['cs(user-agent)'], query = f['cs-uri-query'];
-      return { time: { time, clock: 'abs', label: cdn ? 'CloudFront (UTC)' : 'IIS (UTC)' }, host: f['s-computername'], type: 'Web request', category: 'web', outcome: status >= 400 ? 'failure' : 'success',
+      const cdn = ['x-edge-location', 'x-edge-result-type', 'x-edge-response-result-type', 'x-edge-detailed-result-type'].some(k => Object.hasOwn(f, k));
+      const status = Number(f['sc-status']), agent = f['cs(user-agent)'], query = f['cs-uri-query'];
+      const recordedNumber = k => typeof f[k] === 'string' && /^\d+$/.test(f[k]) && Number.isSafeInteger(Number(f[k])) ? Number(f[k]) : undefined;
+      const response = cdn ? { edgeLocation: f['x-edge-location'], edgeResult: f['x-edge-result-type'], edgeResponse: f['x-edge-response-result-type'], edgeDetail: f['x-edge-detailed-result-type'] }
+        : { substatus: recordedNumber('sc-substatus'), winstatus: recordedNumber('sc-win32-status') };
+      // A recorded 000 does not establish that the HTTP request succeeded.
+      return { time: { time, clock: 'abs', label: cdn ? 'CloudFront (UTC)' : 'IIS (UTC)' }, host: f['s-computername'], type: 'Web request', category: 'web', outcome: status === 0 ? null : status >= 400 ? 'failure' : 'success',
         src: ip('c-ip'), user: f['cs-username']?.replace(/^.*\\/, ''),
-        fields: { service: cdn ? 'cloudfront' : 'iis', method: f['cs-method'], path: (f['cs-uri-stem'] || '/') + (query ? '?' + query : ''), status, bytes: Number(f['sc-bytes']) || undefined, referrer: f['cs(referer)'], agent: cdn ? agent?.replace(/(?:%25|%)20/g, ' ') : agent?.replace(/\+/g, ' ') } };
+        fields: { service: cdn ? 'cloudfront' : 'iis', method: f['cs-method'], path: (f['cs-uri-stem'] || '/') + (query ? '?' + query : ''), status, bytes: Number(f['sc-bytes']) || undefined, referrer: f['cs(referer)'], agent: cdn ? agent?.replace(/(?:%25|%)20/g, ' ') : agent?.replace(/\+/g, ' '), ...response } };
     }
     if (/^(?:ALLOW|DROP)$/.test(f.action || '') && ip('src-ip') && ip('dst-ip')) {
       const denied = f.action === 'DROP';
