@@ -19,8 +19,8 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90' fill='%23c9ef89'>✳</text></svg>">
 <script>try{const t=localStorage.getItem("signal.theme")||(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");document.documentElement.dataset.theme=t}catch{}</script>
-<link rel="stylesheet" href="css/app.css?v=143">
-<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=143", "./js/badlist.js": "./js/badlist.js?v=143", "./js/cases.js": "./js/cases.js?v=143", "./js/collect.js": "./js/collect.js?v=143", "./js/commands.js": "./js/commands.js?v=143", "./js/desktop.js": "./js/desktop.js?v=143", "./js/evidence.js": "./js/evidence.js?v=143", "./js/evtx.js": "./js/evtx.js?v=143", "./js/hunts.js": "./js/hunts.js?v=143", "./js/lab.js": "./js/lab.js?v=143", "./js/narrative.js": "./js/narrative.js?v=143", "./js/navigator.js": "./js/navigator.js?v=143", "./js/parse.js": "./js/parse.js?v=143", "./js/path.js": "./js/path.js?v=143", "./js/plain.js": "./js/plain.js?v=143", "./js/practice.js": "./js/practice.js?v=143", "./js/prevent.js": "./js/prevent.js?v=143", "./js/query.js": "./js/query.js?v=143", "./js/replay.js": "./js/replay.js?v=143", "./js/report.js": "./js/report.js?v=143", "./js/route.js": "./js/route.js?v=143", "./js/rules.js": "./js/rules.js?v=143", "./js/samples.js": "./js/samples.js?v=143", "./js/sigma.js": "./js/sigma.js?v=143"}}</script>
+<link rel="stylesheet" href="css/app.css?v=144">
+<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=144", "./js/archive.js": "./js/archive.js?v=144", "./js/badlist.js": "./js/badlist.js?v=144", "./js/cases.js": "./js/cases.js?v=144", "./js/collect.js": "./js/collect.js?v=144", "./js/commands.js": "./js/commands.js?v=144", "./js/desktop.js": "./js/desktop.js?v=144", "./js/evidence.js": "./js/evidence.js?v=144", "./js/evtx.js": "./js/evtx.js?v=144", "./js/hunts.js": "./js/hunts.js?v=144", "./js/lab.js": "./js/lab.js?v=144", "./js/narrative.js": "./js/narrative.js?v=144", "./js/navigator.js": "./js/navigator.js?v=144", "./js/parse.js": "./js/parse.js?v=144", "./js/path.js": "./js/path.js?v=144", "./js/plain.js": "./js/plain.js?v=144", "./js/practice.js": "./js/practice.js?v=144", "./js/prevent.js": "./js/prevent.js?v=144", "./js/query.js": "./js/query.js?v=144", "./js/replay.js": "./js/replay.js?v=144", "./js/report.js": "./js/report.js?v=144", "./js/route.js": "./js/route.js?v=144", "./js/rules.js": "./js/rules.js?v=144", "./js/samples.js": "./js/samples.js?v=144", "./js/sigma.js": "./js/sigma.js?v=144"}}</script>
 </head>
 <body class="simple">
 <a class="skip" href="#main">Skip to content</a>
@@ -65,7 +65,7 @@
       </div>
       <div class="row">
         <button id="analyze" class="primary">Investigate <kbd>⌘↵</kbd></button>
-        <label class="btn secondary">Add files<input id="file" type="file" multiple accept=".log,.txt,.json,.jsonl,.csv,.xml,.evtx,.gz,text/plain,application/gzip" class="sr-only"></label>
+        <label class="btn secondary">Add files<input id="file" type="file" multiple accept=".log,.txt,.json,.jsonl,.csv,.xml,.evtx,.gz,.tgz,.tar,.zip,text/plain,application/gzip,application/zip" class="sr-only"></label>
         <button class="ghost" id="clear">Clear</button>
         <span class="privacy">🔒 Your logs stay in this browser</span>
       </div>
@@ -84,7 +84,7 @@
           <dt>Windows security events, Microsoft Defender and Sysmon</dt><dd><code>.evtx</code> files, XML saved from Event Viewer, or text with <code>EventID=4625</code> style fields</dd>
           <dt>Cloud and sign-in services</dt><dd>JSON with one event per line, including Okta and Kubernetes audit logs. AWS CloudTrail, Google Cloud, Microsoft 365, Microsoft Entra and GitHub files work just as you downloaded them</dd>
         </dl>
-        <p class="muted small">You can mix different kinds together, and add compressed <code>.gz</code> files such as <code>auth.log.2.gz</code>. If Signal can't read a line, it tells you.</p>
+        <p class="muted small">You can mix different kinds together, and add <code>.zip</code>, <code>.tar.gz</code> or <code>.gz</code> files as they are. If Signal can't read a line, it tells you.</p>
       </details>
       <details class="advanced" id="badListBox">
         <summary>Look for known-bad addresses <span class="muted" id="badListCount" role="status"></span></summary>
@@ -221,7 +221,7 @@
   <div class="view-toggle" id="systems" role="group" aria-label="What kind of computer is it?"></div>
   <ol class="how" id="collectSteps"></ol>
   <p class="muted small" id="collectNote"></p>
-  <div class="row"><label class="btn primary">Choose the file<input id="ownFile" type="file" multiple accept=".xml,.txt,.log,.evtx,.gz,text/plain,application/gzip" class="sr-only"></label><form method="dialog"><button class="secondary">Close</button></form></div>
+  <div class="row"><label class="btn primary">Choose the file<input id="ownFile" type="file" multiple accept=".xml,.txt,.log,.evtx,.gz,.tgz,.tar,.zip,text/plain,application/gzip,application/zip" class="sr-only"></label><form method="dialog"><button class="secondary">Close</button></form></div>
   <p class="muted small">🔒 The file stays in this browser. Signal doesn't upload it.</p>
   <p class="small">Don't want to do this by hand? <a href="https://github.com/x4b4/signal-log-investigator#check-your-own-computer" target="_blank" rel="noopener">Get the desktop version</a>. It asks first, then reads your logs for you.</p></dialog>
 <dialog id="glossary" aria-labelledby="glossaryTitle"><h2 id="glossaryTitle">What do these words mean?</h2><dl class="gloss" id="glossaryList"></dl><form method="dialog"><button class="secondary">Close</button></form></dialog>

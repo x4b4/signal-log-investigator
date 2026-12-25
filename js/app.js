@@ -10,7 +10,8 @@ import { narrate, responsePlan, planProofFindings, PHASES, attackSteps, stagesSe
 import { compileSigma, toSigma } from './sigma.js';
 import { attackPath, shortName } from './path.js';
 import { STAGES, URGENCY, GLOSSARY, QUICK_FILTERS, meaning, describeEvent, shortAnswer, groupFindings } from './plain.js';
-import { prepare, decodeFile, unpack, MAX_BYTES, SYSTEMS, guessSystem } from './collect.js';
+import { unpack, MAX_BYTES } from './archive.js';
+import { prepare, decodeFile, SYSTEMS, guessSystem } from './collect.js';
 import { desktopKey, startDesktop } from './desktop.js';
 import { startRoutes, addressFor } from './route.js';
 import { startPractice, LEVELS, isRight } from './practice.js';
@@ -119,11 +120,16 @@ async function addFiles(files) {
   for (const f of files) {
     if (f.size > MAX_BYTES) { say(`${f.name} is larger than 40 MB, so Signal skipped it. Try fewer days.`); continue; }
     const unpacked = await unpack(await f.arrayBuffer(), f.name);
-    const opened = unpacked.problem ? unpacked : decodeFile(unpacked.buffer), { problem } = opened;
-    if (problem) { say(problem); continue; }
-    const { text, note } = opened.ready ? opened : prepare(opened.text); if (note) say(files.length > 1 ? `${f.name}: ${note}` : note);
-    if (/\.json$/i.test(f.name)) { try { const c = importedCase(JSON.parse(text)); if (c) { openCase(c); return false; } } catch {} }
-    parts.push(text.trimEnd());
+    if (unpacked.problem) { say(unpacked.problem); continue; }
+    if (unpacked.note) say(unpacked.note);
+    const inside = unpacked.files ?? [{ name: f.name, buffer: unpacked.buffer }], several = files.length > 1 || inside.length > 1;
+    for (const { name, buffer } of inside) {
+      const opened = decodeFile(buffer);
+      if (opened.problem) { say(several ? `${name}: ${opened.problem}` : opened.problem); continue; }
+      const { text, note } = opened.ready ? opened : prepare(opened.text); if (note) say(several ? `${name}: ${note}` : note);
+      if (!unpacked.files && /\.json$/i.test(name)) { try { const c = importedCase(JSON.parse(text)); if (c) { openCase(c); return false; } } catch {} }
+      parts.push(text.trimEnd());
+    }
   }
   if (parts.length) { logs.value = [logs.value.trimEnd(), ...parts].filter(Boolean).join('\n'); state.scenario = null; state.own = state.desk = false; invalidateAi('Logs changed. Investigate again first.', true); updateCount(); }
   return parts.length > 0;
