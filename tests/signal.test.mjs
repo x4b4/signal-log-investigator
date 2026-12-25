@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, customRule, DEFAULTS, kmApart } from '../js/rules.js';
-import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview } from '../js/query.js';
+import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview, clockGroup } from '../js/query.js';
 import { makeRedactor, extractIndicators, pageIndicators, copyRawLine, createEvidenceRequestGate } from '../js/evidence.js';
 import { toMarkdown, toJSON, findingEvidenceText, numberedLogText } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
@@ -3500,4 +3500,45 @@ test('one address guessing at a whole home server is one break-in, and the famil
   assert.ok(!c.findings.some(f => /^192\.168\.|maria|sam/.test(f.key)));
   assert.ok(ids(analyze('2026-12-19T03:00:00Z web sshd[1]: Accepted password for bob from 192.0.2.4 port 5 ssh2')).includes('off-hours'), 'an office server still has working hours');
   for (const e of c.events) assert.doesNotMatch(describeEvent(e), /undefined|WARNING/);
+});
+
+test('a successful home-server login is not proof of guessing through a different app', () => {
+  const failures = Array.from({ length: 3 }, (_, i) => jellyfin('Authentication request for "bob" has been denied (IP: "203.0.113.9").')
+    .replace('21:40:02', '21:43:0' + (i + 1)));
+  const win = nextcloud('Login successful: "bob"', 'admin_audit', { time: '2026-12-19T20:43:15+00:00' });
+  const caseOfLines = lines => analyze(lines.join('\n'));
+  const mixed = caseOfLines([...failures, win]);
+  assert.ok(ids(mixed).includes('brute-force'), 'guessing from one source remains visible');
+  assert.ok(!ids(mixed).includes('success-after-fail'), 'a different app accepted a login, not the one that refused it');
+  const sshWin = '2026-12-19T20:43:15Z home sshd[8]: Accepted password for bob from 203.0.113.9 port 5 ssh2';
+  assert.ok(!ids(caseOfLines([...failures, sshWin])).includes('success-after-fail'), 'a non-home app success is not proof about the home app');
+  const failNext = i => nextcloud('Login failed: bob (Remote IP: 203.0.113.9)', 'core', { time: '2026-12-19T20:43:0' + i + '+00:00' });
+  assert.ok(!ids(caseOfLines([failNext(4), ...failures, win])).includes('success-after-fail'), 'different apps cannot fill the threshold');
+  const real = caseOfLines([failNext(4), ...failures, failNext(5), failNext(6), win]);
+  const f = real.findings.find(f => f.rule.id === 'success-after-fail');
+  assert.ok(f);
+  assert.deepEqual(f.evidence.map(e => [e.n, e.fields.app]), [[1, 'Nextcloud'], [5, 'Nextcloud'], [6, 'Nextcloud'], [7, 'Nextcloud']]);
+  assert.match(f.title, /Nextcloud/);
+  assert.match(narrate(real.storylines.find(s => s.src === '203.0.113.9')).map(line => line.text).join(' '), /After failed logins to Nextcloud, bob logged in/);
+  const knownHosts = i => `Dec 19 21:43:0${i} nas-one Connection: User [bob] from [203.0.113.9] failed to sign in to [DSM] via [password] due to authorization failure.`;
+  const nasWin = 'Dec 19 21:43:10 nas-two Connection: User [bob] from [203.0.113.9] logged in successfully via [DSM].';
+  const hosts = caseOfLines([knownHosts(1), knownHosts(2), knownHosts(3), nasWin]);
+  assert.deepEqual(hosts.events.map(e => e.host), ['nas-one', 'nas-one', 'nas-one', 'nas-two']);
+  assert.ok(!ids(hosts).includes('success-after-fail'), 'different named devices are not joined');
+});
+
+test('a successful login must follow failures on the same comparable clock', () => {
+  const failures = Array.from({ length: 3 }, (_, i) => `Dec 19 21:43:0${i + 1} home sshd[8]: Failed password for bob from 203.0.113.9 port 5 ssh2`);
+  const dated = '2000-12-19T21:43:10 home sshd[8]: Accepted password for bob from 203.0.113.9 port 5 ssh2';
+  const mixed = analyze([...failures, dated].join('\n'));
+  assert.deepEqual(mixed.events.map(e => clockGroup(e.time)), ['yearless', 'yearless', 'yearless', 'dated-local']);
+  assert.ok(!ids(mixed).includes('success-after-fail'), 'placeholder year is not the real date');
+  const sameClock = analyze([...failures, 'Dec 19 21:43:10 home sshd[8]: Accepted password for bob from 203.0.113.9 port 5 ssh2'].join('\n'));
+  assert.ok(ids(sameClock).includes('success-after-fail'));
+  const unknown = analyze([0, 1, 2, 3].map(i => JSON.stringify({ timestamp: `2026-12-19T21:43:0${i}Z`, event: 'login', status: i === 3 ? 'success' : 'failed', src: '203.0.113.9' })).join('\n'));
+  const f = unknown.findings.find(f => f.rule.id === 'success-after-fail');
+  assert.ok(f);
+  assert.equal(f.confidence, 'medium', 'two missing account names do not establish the same account');
+  assert.doesNotMatch(f.title, /undefined/);
+  assert.match(f.summary, /incomplete account details/);
 });
