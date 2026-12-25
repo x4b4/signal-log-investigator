@@ -13,6 +13,7 @@ import { toMarkdown, toJSON, findingEvidenceText, numberedLogText } from '../js/
 import { SCENARIOS } from '../js/samples.js';
 import { attackSteps, stepTime } from '../js/narrative.js';
 import { replayFrames, pickLines, holdFor } from '../js/replay.js';
+import { prevention } from '../js/prevent.js';
 import { attackPath, shortName } from '../js/path.js';
 import { toNavigator } from '../js/navigator.js';
 import { startPractice, inOrder, isRight, LEVELS } from '../js/practice.js';
@@ -2264,4 +2265,31 @@ test('hunt lead filter preserves access to empty and unavailable hunts', () => {
   assert.deepEqual(huntLeadMode(rows.slice(1), true), { count: 0, canFilter: false, onlyLeads: false });
   assert.deepEqual(huntLeadMode(rows.slice(0, 1), true), { count: 1, canFilter: false, onlyLeads: false });
   assert.equal(rows[1].r.note, 'Needs cloud records.');
+});
+
+test('stop it next time: safeguards fit the attack, name real findings and stay short', () => {
+  const says = (id, verdicts) => analyze(SCENARIOS.find(s => s.id === id).text).storylines.flatMap(s => prevention(s, verdicts));
+  const text = id => says(id).map(p => p.text).join('\n');
+  assert.match(text('breach'), /Turn off password logins for SSH on web-01/);
+  assert.match(text('ransomware'), /one backup that this network can't reach/);
+  assert.match(text('ransomware'), /second step/, 'Windows logins are not told to use SSH keys');
+  assert.match(text('webshell'), /files that people upload[\s\S]*admin rights away from www-data/);
+  assert.match(text('prompts'), /passkeys/);
+  for (const s of SCENARIOS) for (const story of analyze(s.text).storylines) {
+    const items = prevention(story);
+    assert.ok(items.length <= 3 && new Set(items.map(p => p.text)).size === items.length, s.id);
+    for (const p of items) assert.ok(story.findings.includes(p.finding) && p.text.length < 110, `${s.id}: ${p.text}`);
+    const times = items.map(p => stepTime(p.finding)).filter(Number.isFinite);
+    assert.deepEqual(times, times.slice().sort((a, b) => a - b), `${s.id}: oldest step first`);
+  }
+});
+
+test('stop it next time: harmless findings and blocked probing add nothing, and the report lists the rest', () => {
+  const r = analyze(SCENARIOS.find(s => s.id === 'breach').text), story = r.storylines[0];
+  const harmless = Object.fromEntries(story.findings.map(f => [f.id, 'benign']));
+  assert.deepEqual(prevention(story, harmless), []);
+  assert.deepEqual(prevention({ findings: story.findings.filter(f => ['port-sweep', 'web-scan'].includes(f.rule.id)) }), []);
+  const report = verdicts => toMarkdown({ name: 'Case', ...r, verdicts, notes: {}, caseNotes: '', cfg: DEFAULTS });
+  assert.match(report({}), /#### Stop it next time\n\n- Keep the website's software/);
+  assert.doesNotMatch(report(harmless), /Stop it next time/);
 });
