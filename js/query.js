@@ -329,6 +329,8 @@ export function filterFindings(findings, verdicts, filter = 'all', search = '') 
   });
   const technique = /^technique:=(.+)$/.exec(term);
   if (technique) return reviewed.filter(f => String(f.rule?.attack?.id ?? '').toLowerCase() === technique[1]);
+  const rule = /^rule:=(.+)$/.exec(term);
+  if (rule) return reviewed.filter(f => String(f.rule?.id ?? '').toLowerCase() === rule[1]);
   // Every word must match metadata from this finding; words can occur in
   // different fields. Never include raw log text or analyst notes.
   const terms = term.split(/\s+/).filter(Boolean);
