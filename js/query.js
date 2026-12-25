@@ -301,6 +301,13 @@ export function filterBlindSpots(lines, query = '') {
   return !term ? lines : line ? lines.filter(l => l.n === Number(line[1])) : lines.filter(l => l.raw.toLowerCase().includes(term));
 }
 
+export function findingFiltersActive(filter, search) {
+  return filter !== 'all' || Boolean(search.trim());
+}
+export function emptyFindingFilters() {
+  return { findingFilter: 'all', findingSearch: '' };
+}
+
 // Review status and literal metadata search never modify findings or evidence.
 export function filterFindings(findings, verdicts, filter = 'all', search = '') {
   const term = String(search).trim().toLowerCase();

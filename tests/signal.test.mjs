@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, customRule, DEFAULTS, kmApart } from '../js/rules.js';
-import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview } from '../js/query.js';
+import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview } from '../js/query.js';
 import { makeRedactor, extractIndicators, copyRawLine, createEvidenceRequestGate } from '../js/evidence.js';
 import { toMarkdown, toJSON, findingEvidenceText, numberedLogText } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
@@ -2428,4 +2428,20 @@ test('a guessed router password, a new admin and stopped logs are one break-in',
   assert.deepEqual(plan.flatMap(p => p.commands).map(x => x.text), ['configure terminal\nno username support\nend']);
   assert.match(prevention(s)[0].text, /router logins/);
   const hidden = makeRedactor(c.events, c.lines)(c.lines.map(l => l.raw).join('\n')); assert.doesNotMatch(hidden, /203\.0\.113\.58|User:admin|username support/);
+});
+
+test('clear finding filters resets both search and review scope without changing the investigation', () => {
+  const finding = { id: 'a', severity: 4, title: 'Login', technique: 'T1110' };
+  const state = { findingFilter: 'priority', findingSearch: 'unmatched', verdicts: { a: 'confirmed' }, findings: [finding], notes: { a: 'Reviewed' }, query: 'src:192.0.2.7' };
+  assert.equal(findingFiltersActive(state.findingFilter, state.findingSearch), true);
+  assert.equal(findingFiltersActive('all', '  '), false);
+  assert.equal(findingFiltersActive('all', 'login'), true);
+  assert.equal(findingFiltersActive('benign', ''), true);
+  assert.deepEqual(filterFindings(state.findings, state.verdicts, state.findingFilter, state.findingSearch), []);
+  Object.assign(state, emptyFindingFilters());
+  assert.equal(findingFiltersActive(state.findingFilter, state.findingSearch), false);
+  assert.deepEqual(filterFindings(state.findings, state.verdicts, state.findingFilter, state.findingSearch), [finding]);
+  assert.deepEqual(state.verdicts, { a: 'confirmed' });
+  assert.deepEqual(state.notes, { a: 'Reviewed' });
+  assert.equal(state.query, 'src:192.0.2.7');
 });
