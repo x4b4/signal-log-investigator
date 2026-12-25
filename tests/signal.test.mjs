@@ -2560,3 +2560,43 @@ test('clear finding filters resets both search and review scope without changing
   assert.deepEqual(state.notes, { a: 'Reviewed' });
   assert.equal(state.query, 'src:192.0.2.7');
 });
+
+// Microsoft Defender events as Event Viewer saves them, with spaces in the names.
+const defEvent = (id, sec, data = {}) => winEvent(id, sec, data).replace('<Channel>Security<', '<Channel>Microsoft-Windows-Windows Defender/Operational<');
+const caught = (id, sec, more = {}) => defEvent(id, sec, { 'Threat Name': 'Trojan:Win32/Fake.A', 'Severity Name': 'Severe', Path: 'file:_C:\\Users\\pat\\a b.exe; file:_C:\\x.exe', 'Detection User': 'CORP\\pat', 'Process Name': 'C:\\Windows\\explorer.exe', ...more });
+const defended = (...xml) => analyze(prepare(xml.join('')).text);
+
+test('Microsoft Defender XML is read, and routine updates raise nothing', () => {
+  const r = defended(caught(1116, 1), caught(1117, 2, { 'Action Name': 'Quarantine' }), defEvent(5001, 3), defEvent(5007, 4, { 'Old Value': '', 'New Value': 'HKLM\\SOFTWARE\\Microsoft\\Windows Defender\\Signature Updates\\X = 0x1' }), defEvent(5013, 5), defEvent(2000, 6));
+  assert.deepEqual(r.unparsed, []); assert.deepEqual(r.events.map(e => e.type), ['Malware found', 'Malware stopped', 'Antivirus switched off', 'Antivirus settings changed', 'Antivirus change refused', 'Other Windows event']);
+  assert.deepEqual([r.events[0].parser, r.events[0].user, r.events[0].fields.threat, r.events[0].fields.path], ['defender', 'pat', 'Trojan:Win32/Fake.A', 'C:\\Users\\pat\\a b.exe']);
+  assert.match(describeEvent(r.events[1]), /dealt with Trojan:Win32\/Fake\.A in C:\\Users\\pat\\a b\.exe on FRONT-DESK \(Quarantine\)/);
+  assert.deepEqual(defended(defEvent(5007, 4, { 'New Value': 'HKLM\\SOFTWARE\\Microsoft\\Windows Defender\\Signature Updates\\X = 0x1' }), defEvent(2000, 6), defEvent(5013, 7)).findings, []);
+});
+
+test('malware is urgent only when nothing says it was dealt with', () => {
+  const found = (...xml) => { const fs = defended(...xml).findings.filter(f => f.rule.id === 'malware-found'); assert.equal(fs.length, 1); return [fs[0].severity, fs[0].key]; };
+  assert.deepEqual(found(caught(1116, 1), caught(1117, 2, { 'Action Name': 'Quarantine' })), [2, 'pat']);
+  assert.deepEqual(found(caught(1116, 1), caught(1117, 2, { 'Action Name': 'Remove', 'Detection User': 'NT AUTHORITY\\SYSTEM' })), [2, 'pat'], 'Windows did the removing');
+  assert.deepEqual(found(caught(1116, 1)), [4, 'pat']);
+  assert.deepEqual(found(caught(1116, 1), caught(1117, 2, { 'Action Name': 'Allow' })), [4, 'pat']);
+  assert.deepEqual(found(caught(1116, 1), caught(1118, 2, { 'Action Name': 'Quarantine' }), caught(1117, 3, { 'Action Name': 'Quarantine' })), [2, 'pat'], 'the second try worked');
+  assert.match(shortAnswer(defended(caught(1116, 1))).title, /Malware may still be/);
+  assert.doesNotMatch(shortAnswer(defended(caught(1116, 1), caught(1117, 2, { 'Action Name': 'Clean' }))).title, /Malware/);
+});
+
+test('Defender switched off or told to skip a folder joins the command that did it', () => {
+  const skip = defEvent(5007, 20, { 'New Value': 'HKLM\\SOFTWARE\\Microsoft\\Windows Defender\\Exclusions\\Paths\\C:\\Temp = 0x0' });
+  const off = (...xml) => defended(...xml).findings.filter(f => f.rule.id === 'defender-off');
+  const [alone] = off(skip); assert.deepEqual([alone.key, alone.confidence], ['FRONT-DESK', 'medium']); assert.match(alone.summary, /skip C:\\Temp\./);
+  assert.match(off(defEvent(5001, 1))[0].summary, /^Protection was switched off\.$/);
+  const typed = off(winEvent(4688, 10, { SubjectUserName: 'pat', CommandLine: 'powershell Add-MpPreference -ExclusionPath C:\\Temp' }), skip);
+  assert.deepEqual(typed.map(f => [f.key, f.evidence.length]), [['pat', 2]]);
+  assert.equal(off(defEvent(5007, 1, { 'New Value': 'HKLM\\SOFTWARE\\Microsoft\\Windows Defender\\Real-Time Protection\\DisableRealtimeMonitoring = 0x0' })).length, 0, 'switched back on');
+});
+
+test('the free PDF editor: the second copy got through, and the test file blames nobody', () => {
+  const c = caseOf('antivirus');
+  assert.deepEqual(c.unparsed, []); assert.equal(shortAnswer(c).title, 'Malware may still be on this computer'); assert.match(shortAnswer(c).text, /on DESK-14/);
+  assert.deepEqual(c.findings.map(f => [f.id, f.severity]), [['malware-found:j.park', 4], ['defender-off:j.park', 3], ['malware-found:n.silva', 2]]);
+});

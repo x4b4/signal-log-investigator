@@ -539,6 +539,27 @@ const parsers = [
     }
   },
   {
+    id: 'defender', name: 'Microsoft Defender Antivirus',
+    parse(line) {
+      if (!/\bChannel="Microsoft-Windows-Windows Defender\/Operational"/.test(line)) return null;
+      const f = kv(line), id = Number(f.eventid);
+      if (!id || f.channel !== 'Microsoft-Windows-Windows Defender/Operational') return null;
+      const account = pick(f, 'detectionuser', 'user')?.replace(/^.*\\/, ''), action = pick(f, 'actionname');
+      const user = /^(SYSTEM|LOCAL SERVICE|NETWORK SERVICE)$/i.test(account || '') ? undefined : account;
+      // Paths are written as "file:_C:\\a.exe; file:_C:\\b.exe".
+      const path = pick(f, 'path')?.split(/;\s*(?=\w+:_)/)[0].replace(/^\w+:_/, '').replace(/->.*$/, '');
+      const made = (type, more) => ({ type, category: 'defense', outcome: null, user, fields: { eventId: id, ...more } });
+      const threat = { threat: pick(f, 'threatname') || 'something harmful', path, process: pick(f, 'processname') };
+      if (id === 1006 || id === 1116) return made('Malware found', threat);
+      if (id === 1007 || id === 1117) return made(/^(?:clean|quarantine|remove|block)/i.test(action || '') ? 'Malware stopped' : 'Malware left in place', { ...threat, action });
+      if (id === 1008 || id === 1118 || id === 1119) return made('Malware left in place', { ...threat, action, problem: pick(f, 'errordescription') });
+      if (id === 5001 || id === 5010 || id === 5012) return made('Antivirus switched off', {});
+      if (id === 5007) return made('Antivirus settings changed', { value: pick(f, 'newvalue') });
+      if (id === 5013) return made('Antivirus change refused', {});
+      return { ...made('Other Windows event', {}), category: 'system' };
+    }
+  },
+  {
     id: 'windows', name: 'Windows Security (key=value)',
     parse(line) {
       if (!/\bEvent(?:ID|Code)\s*[=:]\s*\d{4}\b/i.test(line)) return null;

@@ -6,7 +6,7 @@ import { attackSteps } from './narrative.js';
 const DID = {
   'success-after-fail': 'Login worked', 'mfa-worn-down': 'Approved a prompt', 'impossible-travel': 'Signed in from far away', 'mfa-registered': 'New sign-in device', 'ssh-key-added': 'Key added', 'ssh-key-used': 'Used the new key', 'root-login': 'Owner signed in',
   'web-exploit': 'Exploit got through', 'web-shell': 'Web shell used', 'account-change': 'Created or changed', kerberoast: 'Tickets collected',
-  'credential-dump': 'Passwords copied', 'risky-sudo': 'Admin commands', 'hidden-powershell': 'Hidden command', 'document-script': 'Opened a bad file', 'new-task': 'Task scheduled', 'win-service': 'Service installed', 'startup-entry': 'Set to start at sign-in', 'cron-job': 'Timed job added',
+  'credential-dump': 'Passwords copied', 'risky-sudo': 'Admin commands', 'hidden-powershell': 'Hidden command', 'document-script': 'Opened a bad file', 'malware-found': 'Malware found', 'new-task': 'Task scheduled', 'win-service': 'Service installed', 'startup-entry': 'Set to start at sign-in', 'cron-job': 'Timed job added',
   'defender-off': 'Antivirus weakened', 'recovery-off': 'Backups deleted', 'log-cleared': 'Logs cleared', 'traces-erased': 'Logs erased', 'router-guard-off': 'Protection removed', 'audit-disabled': 'Audit switched off',
   'cloud-logging-off': 'Logging switched off', cryptominer: 'Miner started', 'archive-staging': 'Files packed', 'exfil-tool': 'Files sent out',
   'exfil-web': 'Large download', 'sensitive-data': 'Sensitive data opened', 'mail-forward': 'Email sent on', 'app-consent': 'App given access', 'mail-hide': 'Email hidden',

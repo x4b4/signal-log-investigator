@@ -9,7 +9,10 @@ const entity = s => s.replace(/&(lt|gt|quot|apos|amp|#\d+|#x[0-9a-f]+);/gi, (m, 
 // Log text can be written by an attacker, so a value can never close its own quotes and add a field.
 const clean = s => entity(s).replace(/"/g, "'").replace(/\s+/g, ' ').trim();
 const KEEP = ['TargetUserName', 'SubjectUserName', 'IpAddress', 'LogonType', 'NewProcessName', 'CommandLine', 'WorkstationName', 'Status', 'SubStatus', 'ServiceName', 'TicketEncryptionType', 'ServiceFileName', 'ImagePath', 'ParentProcessName'];
+const DEFENDER_LOG = 'Microsoft-Windows-Windows Defender/Operational';
 const KEEP_SYSMON = ['User', 'SourceUser', 'Image', 'CommandLine', 'ParentImage', 'Initiated', 'Protocol', 'SourceIp', 'DestinationIp', 'DestinationPort', 'SourceImage', 'TargetImage', 'GrantedAccess', 'TargetObject', 'Details', 'TargetFilename', 'QueryName'];
+
+const KEEP_DEFENDER = ['ThreatName', 'SeverityName', 'Path', 'DetectionUser', 'User', 'ProcessName', 'ActionName', 'ErrorDescription', 'NewValue'];
 
 /** One Windows <Event> block as one line, or null when it has no ID or time. */
 function eventLine(xml) {
@@ -17,13 +20,13 @@ function eventLine(xml) {
   if (!id || !when) return null;
   const host = clean(xml.match(/<Computer>([^<]*)</)?.[1] || 'windows').replace(/[^\w.-]/g, '-'), channel = clean(xml.match(/<Channel>([^<]*)</)?.[1] || '');
   const f = {};
-  for (const m of xml.matchAll(/<Data\s+Name\s*=\s*["']([\w.]+)["']\s*>([\s\S]*?)<\/Data>/g)) f[m[1]] = clean(m[2]);
+  for (const m of xml.matchAll(/<Data\s+Name\s*=\s*["']([\w. ]+)["']\s*>([\s\S]*?)<\/Data>/g)) f[m[1].replace(/ /g, '')] = clean(m[2]); // Defender writes "Threat Name"
   const extra = xml.match(/<UserData>([\s\S]*?)<\/UserData>/)?.[1] || '';
   for (const m of extra.matchAll(/<(\w+)>([^<]+)<\/\1>/g)) f[m[1]] ??= clean(m[2]);
   // In group changes Windows calls the group "TargetUserName" and the person "MemberName".
   if (/^47(28|32|56)$/.test(id)) { f.GroupName = f.TargetUserName; f.TargetUserName = (f.MemberName && f.MemberName !== '-' ? f.MemberName.match(/^CN=([^,]+)/i)?.[1] || f.MemberName : f.MemberSid) || 'unknown'; }
   const time = when.replace(/(\.\d{3})\d+/, '$1').replace(/(\d)$/, '$1Z');
-  return `${time} ${/^[A-Za-z]/.test(host) ? host : 'pc-' + host} EventID=${id}${channel ? ` Channel="${channel}"` : ''}` + [...(/\/Operational$/.test(channel) && /-Sysmon\//.test(channel) ? KEEP_SYSMON : KEEP), 'GroupName'].filter(k => f[k] && f[k] !== '-').map(k => ` ${k}="${f[k]}"`).join('');
+  return `${time} ${/^[A-Za-z]/.test(host) ? host : 'pc-' + host} EventID=${id}${channel ? ` Channel="${channel}"` : ''}` + [...(/\/Operational$/.test(channel) && /-Sysmon\//.test(channel) ? KEEP_SYSMON : channel === DEFENDER_LOG ? KEEP_DEFENDER : KEEP), 'GroupName'].filter(k => f[k] && f[k] !== '-').map(k => ` ${k}="${f[k]}"`).join('');
 }
 
 /**
@@ -109,9 +112,9 @@ export function decodeFile(buffer) {
 export const SYSTEMS = [
   { id: 'windows', name: 'Windows', steps: [
     ['Open PowerShell as an administrator', 'Right-click the Start button and pick Terminal (Admin) or PowerShell (Admin).'],
-    ['Paste this and press Enter', 'It copies the last 7 days of logins, account changes and new services into a file. It only reads. It doesn\'t change anything.'],
+    ['Paste this and press Enter', 'It copies the last 7 days of logins, account changes, new services and antivirus alerts into a file. It only reads. It doesn\'t change anything.'],
     ['Add the file here', 'Look for signal-logs.xml in your Downloads folder.']],
-    command: `Get-WinEvent -FilterHashtable @{LogName='Security','System'; Id=4624,4625,4672,4688,4697,4720,4728,4732,4740,1102,7045; StartTime=(Get-Date).AddDays(-7)} -MaxEvents 5000 | ForEach-Object { $_.ToXml() } | Set-Content "$HOME\\Downloads\\signal-logs.xml" -Encoding UTF8`,
+    command: `& { Get-WinEvent -FilterHashtable @{LogName='Security','System'; Id=4624,4625,4672,4688,4697,4720,4728,4732,4740,1102,7045; StartTime=(Get-Date).AddDays(-7)} -MaxEvents 5000; Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational'; Id=1116,1117,1118,1119,5001,5007,5010,5012; StartTime=(Get-Date).AddDays(-7)} -MaxEvents 1000 -ErrorAction SilentlyContinue } | ForEach-Object { $_.ToXml() } | Set-Content "$HOME\\Downloads\\signal-logs.xml" -Encoding UTF8`,
     note: 'You can also use Event Viewer: open Windows Logs, then Security, choose Save All Events As and pick XML. Some Windows computers don\'t record failed logins, so finding none doesn\'t prove there weren\'t any. If you use Sysmon, save its log the same way: Applications and Services Logs, Microsoft, Windows, Sysmon, Operational.' },
   { id: 'mac', name: 'Mac', steps: [
     ['Open Terminal', 'Press Command and Space, type Terminal and press Return.'],

@@ -829,5 +829,47 @@ export const SCENARIOS = [
     "why": "It connected three minutes later, without the VPN. Changing the password won't close this way in."
    }
   ]
+ },
+ {
+  "id": "antivirus",
+  "title": "The free PDF editor",
+  "level": "Beginner",
+  "system": "Windows",
+  "blurb": "The antivirus stopped a download. Then someone tried again. Find out if the computer is safe.",
+  "text": "2026-12-23T08:02:15.000Z DESK-14 EventID=4624 Channel=\"Security\" TargetUserName=\"j.park\" LogonType=\"2\"\n2026-12-23T08:31:40.000Z DESK-02 EventID=4624 Channel=\"Security\" TargetUserName=\"n.silva\" LogonType=\"2\"\n2026-12-23T09:10:04.000Z DESK-02 EventID=1116 Channel=\"Microsoft-Windows-Windows Defender/Operational\" ThreatName=\"Virus:DOS/EICAR_Test_File\" SeverityName=\"Severe\" Path=\"file:_C:\\Users\\n.silva\\Desktop\\eicar.com\" DetectionUser=\"EXAMPLE\\n.silva\" ProcessName=\"C:\\Windows\\explorer.exe\"\n2026-12-23T09:10:06.000Z DESK-02 EventID=1117 Channel=\"Microsoft-Windows-Windows Defender/Operational\" ThreatName=\"Virus:DOS/EICAR_Test_File\" SeverityName=\"Severe\" Path=\"file:_C:\\Users\\n.silva\\Desktop\\eicar.com\" DetectionUser=\"EXAMPLE\\n.silva\" ProcessName=\"C:\\Windows\\explorer.exe\" ActionName=\"Quarantine\" ErrorDescription=\"The operation completed successfully.\"\n2026-12-23T11:20:33.000Z DESK-02 EventID=5007 Channel=\"Microsoft-Windows-Windows Defender/Operational\" NewValue=\"HKLM\\SOFTWARE\\Microsoft\\Windows Defender\\Signature Updates\\SignaturesLastUpdated = 0x1\"\n2026-12-23T13:41:20.000Z DESK-14 EventID=1116 Channel=\"Microsoft-Windows-Windows Defender/Operational\" ThreatName=\"Trojan:Win32/Wacatac.B!ml\" SeverityName=\"Severe\" Path=\"file:_C:\\Users\\j.park\\Downloads\\pdf-editor-setup.exe\" DetectionUser=\"EXAMPLE\\j.park\" ProcessName=\"C:\\Windows\\explorer.exe\"\n2026-12-23T13:41:23.000Z DESK-14 EventID=1117 Channel=\"Microsoft-Windows-Windows Defender/Operational\" ThreatName=\"Trojan:Win32/Wacatac.B!ml\" SeverityName=\"Severe\" Path=\"file:_C:\\Users\\j.park\\Downloads\\pdf-editor-setup.exe\" DetectionUser=\"EXAMPLE\\j.park\" ProcessName=\"C:\\Windows\\explorer.exe\" ActionName=\"Quarantine\" ErrorDescription=\"The operation completed successfully.\"\n2026-12-23T13:44:51.000Z DESK-14 EventID=4688 Channel=\"Security\" SubjectUserName=\"j.park\" NewProcessName=\"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" CommandLine=\"powershell.exe -Command Add-MpPreference -ExclusionPath C:\\Users\\j.park\\Downloads\"\n2026-12-23T13:44:53.000Z DESK-14 EventID=5007 Channel=\"Microsoft-Windows-Windows Defender/Operational\" NewValue=\"HKLM\\SOFTWARE\\Microsoft\\Windows Defender\\Exclusions\\Paths\\C:\\Users\\j.park\\Downloads = 0x0\"\n2026-12-23T13:46:12.000Z DESK-14 EventID=4688 Channel=\"Security\" SubjectUserName=\"j.park\" NewProcessName=\"C:\\Users\\j.park\\Downloads\\pdf-editor-setup-2.exe\" CommandLine=\"C:\\Users\\j.park\\Downloads\\pdf-editor-setup-2.exe\"\n2026-12-23T13:46:28.000Z DESK-14 EventID=4688 Channel=\"Security\" SubjectUserName=\"j.park\" NewProcessName=\"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" CommandLine=\"powershell.exe -Command Set-MpPreference -DisableRealtimeMonitoring $true\"\n2026-12-23T13:46:30.000Z DESK-14 EventID=5001 Channel=\"Microsoft-Windows-Windows Defender/Operational\"\n2026-12-23T13:52:08.000Z DESK-14 EventID=1116 Channel=\"Microsoft-Windows-Windows Defender/Operational\" ThreatName=\"Trojan:Win32/Wacatac.B!ml\" SeverityName=\"Severe\" Path=\"file:_C:\\Users\\Public\\sync-helper.exe\" DetectionUser=\"EXAMPLE\\j.park\" ProcessName=\"C:\\Users\\j.park\\Downloads\\pdf-editor-setup-2.exe\"\n2026-12-23T13:52:11.000Z DESK-14 EventID=1118 Channel=\"Microsoft-Windows-Windows Defender/Operational\" ThreatName=\"Trojan:Win32/Wacatac.B!ml\" SeverityName=\"Severe\" Path=\"file:_C:\\Users\\Public\\sync-helper.exe\" DetectionUser=\"EXAMPLE\\j.park\" ProcessName=\"C:\\Users\\j.park\\Downloads\\pdf-editor-setup-2.exe\" ActionName=\"Remove\" ErrorDescription=\"Access is denied.\"\n2026-12-23T16:58:20.000Z DESK-02 EventID=4624 Channel=\"Security\" TargetUserName=\"n.silva\" LogonType=\"7\"",
+  "questions": [
+   {
+    "q": "Which file did the antivirus stop on DESK-14?",
+    "a": "pdf-editor-setup.exe",
+    "also": [
+     "pdf-editor-setup",
+     "C:\\Users\\j.park\\Downloads\\pdf-editor-setup.exe"
+    ],
+    "why": "It was quarantined, which means locked away where it can't run."
+   },
+   {
+    "q": "Which folder was the antivirus then told to skip?",
+    "a": "C:\\Users\\j.park\\Downloads",
+    "also": [
+     "Downloads",
+     "the Downloads folder"
+    ],
+    "why": "After that, a second copy could run from there without being checked."
+   },
+   {
+    "q": "Which harmful file could the antivirus not remove?",
+    "a": "sync-helper.exe",
+    "also": [
+     "C:\\Users\\Public\\sync-helper.exe",
+     "sync-helper"
+    ],
+    "why": "The line says access was denied, so it may still be there."
+   },
+   {
+    "q": "Was the alert on DESK-02 an attack?",
+    "a": "no",
+    "why": "EICAR is a harmless file made for testing antivirus."
+   }
+  ]
  }
 ];

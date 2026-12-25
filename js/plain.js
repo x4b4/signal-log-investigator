@@ -2,7 +2,7 @@
 // what a single log line says, and a glossary. Pure functions, no DOM.
 import { attackSteps, responsePlan } from './narrative.js';
 import { whyUnread } from './collect.js';
-import { appPowers, isPrivate, openedPorts, portWords } from './rules.js';
+import { appPowers, isPrivate, malware, openedPorts, portWords, skipped } from './rules.js';
 
 /** Everyday names for the ATT&CK tactics, used by the Simple view. */
 export const STAGES = {
@@ -56,6 +56,7 @@ export const MEANING = {
   'archive-staging': ['Files were packed together into an archive.', 'Attackers often zip up data right before they send it out.'],
   'recovery-off': ['Backups or restore points on a Windows computer were deleted, or recovery was turned off.', 'Ransomware does this right before it locks files, so nobody can get them back. Act on this first.'],
   'defender-off': ['Someone turned off part of the antivirus, or told it to skip something.', 'Attackers do this so their programs aren\'t caught.'],
+  'malware-found': ['The antivirus found a harmful program.', 'If it was removed, find out how it got there. If not, it may still be running.'],
   'hidden-powershell': ['PowerShell, a built-in Windows tool, ran a command that was disguised or came straight from the internet.', 'Attackers disguise commands so people don\'t notice them. Some management software does it too.'],
   'document-script': ['Someone opened a document, and it started a command on their computer.', 'Documents are for reading. Emailed files that do this are one of the most common ways in.'],
   'new-task': ['A program was scheduled to run by itself on a Windows computer.', 'It\'s normal for updaters. Attackers use it so their program comes back after a restart.'],
@@ -97,6 +98,12 @@ export function describeEvent(e) {
     case 'System change refused': return `${f.program.split('/').pop()} asked to make a system change${on} and was refused (${f.right}).`;
     case 'Windows background activity': return `Windows logged itself in to do background work${on}. This is normal.`;
     case 'Other Windows event': return `Windows recorded event ${f.eventId}${on}. Signal has no check for this one.`;
+    case 'Malware found': return `Microsoft Defender found ${f.threat}${f.path ? ` in ${f.path}` : ''}${on}.`;
+    case 'Malware stopped': return `Microsoft Defender dealt with ${f.threat}${f.path ? ` in ${f.path}` : ''}${on} (${f.action}).`;
+    case 'Malware left in place': return `Microsoft Defender did not remove ${f.threat}${f.path ? ` in ${f.path}` : ''}${on}${f.problem ? `: ${f.problem.replace(/\.\s*$/, '')}` : f.action ? ` (${f.action})` : ''}.`;
+    case 'Antivirus switched off': return `Microsoft Defender's protection was switched off${on}.`;
+    case 'Antivirus change refused': return `Microsoft Defender refused a change to its settings${on}.`;
+    case 'Antivirus settings changed': return skipped(e) ? `Microsoft Defender was told to skip ${skipped(e)}${on}.` : `A Microsoft Defender setting changed${on}${f.value ? `: ${f.value}` : ''}.`;
     case 'Routine message': return `A routine message from ${f.program}${on}: ${f.message}`;
     case 'Failed login closed': return `${e.host || 'The firewall'} closed the failed login${from}. The line before it already counted.`;
     case 'Account locked out': return `${who} was locked out${on} after too many wrong passwords.`;
@@ -170,7 +177,7 @@ export function describeEvent(e) {
 }
 
 // Findings that mean someone was already inside, not only trying.
-const INSIDE = new Set(['success-after-fail', 'mfa-worn-down', 'web-shell', 'c2-port', 'mfa-registered', 'risky-sudo', 'account-change', 'cron-job', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'router-guard-off', 'remote-opened', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared', 'traces-erased', 'recovery-off', 'defender-off', 'hidden-powershell', 'document-script', 'win-service', 'credential-dump', 'kerberoast', 'app-consent', 'mail-forward', 'mail-hide', 'repo-copied']);
+const INSIDE = new Set(['success-after-fail', 'mfa-worn-down', 'web-shell', 'c2-port', 'mfa-registered', 'risky-sudo', 'account-change', 'cron-job', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'router-guard-off', 'remote-opened', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared', 'traces-erased', 'recovery-off', 'defender-off', 'malware-found', 'hidden-powershell', 'document-script', 'win-service', 'credential-dump', 'kerberoast', 'app-consent', 'mail-forward', 'mail-hide', 'repo-copied']);
 // Opening something to everyone is usually a mistake, unless other steps around it look like an attack.
 const OPENED = new Set(['storage-public', 'cloud-firewall', 'repo-public', 'repo-guard-off', 'repo-key']);
 const attacked = story => attackSteps(story).some(f => !OPENED.has(f.rule.id) && f.rule.id !== 'sensitive-data');
@@ -192,6 +199,9 @@ export function shortAnswer({ findings, storylines, events, lines, unparsed, ver
   const backups = open.find(f => f.rule.id === 'recovery-off'), where = backups?.evidence.find(e => e.host)?.host;
   if (backups && (!story?.findings.includes(backups) || (isPrivate(story.src) && !story.also?.length))) return { level: 'high', title: 'This could be ransomware getting ready', text: `Backups or recovery were switched off${where ? ` on ${where}` : ''}. Ransomware does that just before it locks files. Backup software sometimes does it too.${unread}`,
     next: [`If nobody can explain it right now, disconnect ${where || 'the computer'} from the network, but leave it on.`, 'Check that you have a backup kept somewhere else.'], focus: backups.id };
+  const sick = open.find(f => f.rule.id === 'malware-found' && f.severity >= 3);
+  if (sick && !inside.length) { const { host, threat } = malware(sick.evidence).find(m => m.left); return { level: 'high', title: 'Malware may still be on this computer', text: `Microsoft Defender found ${threat}${host ? ` on ${host}` : ''}, and no line says it was removed.${unread}`,
+    next: [`Disconnect ${host || 'the computer'} from the network.`, 'Run a full scan with Microsoft Defender.', 'Change passwords used on it, from another computer.'], focus: sick.id }; }
   const files = open.find(f => f.rule.id === 'storage-public');
   if (files && !inside.length) {
     const is = type => files.evidence.filter(e => e.type === type), names = [...new Set(is('Cloud files made public').map(e => e.fields.target || 'Cloud storage'))], what = names.length > 1 ? `${names[0]} and ${names.length - 1} more` : names[0];
