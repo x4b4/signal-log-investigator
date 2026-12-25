@@ -23,6 +23,7 @@ TIMEOUT = 240
 PORT = 8767
 
 WINDOWS_IDS = '4624,4625,4672,4688,4697,4720,4728,4732,4740,1102'
+DEFENDER_IDS = '1116,1117,1118,1119,5001,5007,5010,5012'
 
 
 def sources(system=sys.platform):
@@ -40,11 +41,11 @@ def sources(system=sys.platform):
         ]
     if system.startswith('win'):
         shell = os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-        def windows(days):
-            return [shell, '-NoProfile', '-NonInteractive', '-Command',
-                    "[Console]::OutputEncoding=[Text.Encoding]::UTF8; try { Get-WinEvent -FilterHashtable @{LogName='Security'; Id=" + WINDOWS_IDS + "; StartTime=(Get-Date).AddDays(-" + str(days) + ")} "
+        def windows(log, ids): return lambda days: [shell, '-NoProfile', '-NonInteractive', '-Command',
+                    "[Console]::OutputEncoding=[Text.Encoding]::UTF8; try { Get-WinEvent -FilterHashtable @{LogName='" + log + "'; Id=" + ids + "; StartTime=(Get-Date).AddDays(-" + str(days) + ")} "
                     "-MaxEvents 5000 -ErrorAction Stop | ForEach-Object { $_.ToXml() } } catch { if ($_.FullyQualifiedErrorId -like 'NoMatchingEventsFound*') { exit 3 } else { exit 4 } }"]
-        return [command('win-security', 'Logins and account changes', 'The Windows Security log: logins, new accounts and admin rights. Windows only shows this to administrators.', windows, shell)]
+        return [command('win-security', 'Logins and account changes', 'The Windows Security log: logins, new accounts and admin rights. Windows only shows this to administrators.', windows('Security', WINDOWS_IDS), shell),
+                command('win-defender', 'Antivirus alerts', 'What Microsoft Defender found, and if it was switched off.', windows('Microsoft-Windows-Windows Defender/Operational', DEFENDER_IDS), shell)]
     tags = ['sshd', 'sshd-session', 'sudo', 'useradd', 'usermod', 'passwd', 'CRON']
     return [
         command('journal', 'Logins and admin commands', 'Who logged in, who used sudo, and account changes.',

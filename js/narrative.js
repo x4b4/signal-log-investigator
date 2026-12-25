@@ -1,6 +1,6 @@
 // Plain-English account of a storyline, and a response plan built from its evidence.
 // Both are drafts for the analyst: every sentence and step names the findings it rests on.
-import { TACTIC_ORDER, jobEvery, isPrivate, fmtSpan, decodePowerShell, outsideMail, dumpsDomain, newService, openedPorts, portWords, erases, appPowers, routerWeakened, letsAnyoneIn, fastTrips, placeOf, kmWords } from './rules.js';
+import { TACTIC_ORDER, jobEvery, isPrivate, fmtSpan, decodePowerShell, outsideMail, dumpsDomain, newService, openedPorts, portWords, erases, appPowers, routerWeakened, letsAnyoneIn, fastTrips, placeOf, kmWords, malware } from './rules.js';
 import { commandsFor } from './commands.js';
 
 const uniq = a => [...new Set(a.filter(Boolean))];
@@ -76,7 +76,8 @@ const SENTENCE = {
   'cloud-logging-off': f => `Cloud logging was switched off by ${f.key}.`,
   cryptominer: f => `A cryptocurrency miner was started by ${f.key}.`,
   'recovery-off': f => `${f.key} deleted backups or turned off recovery${hosts(f).length ? ` on ${list(hosts(f))}` : ''}, which ransomware does just before it locks files.`,
-  'defender-off': f => `${f.key} weakened the antivirus${hosts(f).length ? ` on ${list(hosts(f))}` : ''}.`,
+  'malware-found': f => { const all = malware(f.evidence), left = all.filter(m => m.left); return `Microsoft Defender found ${list(clip(uniq((left.length ? left : all).map(m => m.threat)), 2))}${hosts(f).length ? ` on ${list(clip(hosts(f)))}` : ''}${left.length ? ', and no line says it was removed' : ' and stopped it'}.`; },
+  'defender-off': f => `${f.evidence.some(e => e.user) ? f.key : 'Someone'} weakened the antivirus${hosts(f).length ? ` on ${list(hosts(f))}` : ''}.`,
   'hidden-powershell': f => { const c = f.evidence.map(e => decodePowerShell(e.fields?.command)).find(Boolean); return c ? `${f.key} ran a disguised command. Decoded, it says: \`${c.length > 90 ? c.slice(0, 87) + '…' : c}\`.` : `${f.key} ran a disguised command, or one that downloads and runs code.`; },
   'document-script': f => `${f.key} opened a file that started a command${hosts(f).length ? ` on ${list(hosts(f))}` : ''}${f.srcs?.length ? `, and it contacted ${list(clip(f.srcs, 2))}` : ''}.`,
   'new-task': f => `${f.key} scheduled a program to keep running${taskNames(f).length ? `, named ${list(clip(taskNames(f), 2))}` : ''}.`,
@@ -142,6 +143,7 @@ export function responsePlan(story) {
     if (fs.some(f => f.evidence.some(e => e.src === src && e.fields?.vpn))) { add('contain', `End the VPN session that used ${src}. It was the attacker's address inside the network.`, ids); continue; }
     add('contain', isPrivate(src) ? `Find and isolate the internal machine at ${src}: the attacker worked from it.` : fs.filter(f => ids.includes(f.id)).every(f => f.evidence.every(e => e.fields?.service === 'microsoft365')) ? `Block ${src} in Microsoft Entra Conditional Access.` : fs.filter(f => ids.includes(f.id)).every(f => f.evidence.every(e => e.fields?.service === 'okta')) ? `Block ${src} with an Okta network zone.` : `Block ${src} at the firewall or web application firewall.`, ids, isPrivate(src) ? null : ['block', src]);
   }
+  for (const f of by('malware-found').filter(x => x.severity >= 3)) add('contain', `Disconnect ${hosts(f).length ? list(hosts(f)) : 'the computer'} from the network now, but leave it on.`, [f.id]);
   for (const f of by('ssh-key-added')) add(by('ssh-key-used').some(u => u.key === f.key) ? 'contain' : 'eradicate', `Remove the SSH key added to ${f.key}. Changing the password doesn't stop it.`, [f.id], ['keys', f.key]);
   for (const f of by('credential-dump')) add('contain', f.evidence.some(dumpsDomain) ? 'Treat every company password as stolen. Plan to reset them all, and the krbtgt account twice.' : `Reset the password of everyone who has signed in to ${hosts(f).length ? list(hosts(f)) : 'this computer'}.`, [f.id]);
   for (const f of by('kerberoast')) add('contain', `Give ${list(clip(services(f), 6))} long, random new passwords.`, [f.id]);
@@ -171,6 +173,7 @@ export function responsePlan(story) {
   for (const f of [...by('log-cleared'), ...by('traces-erased'), ...by('audit-disabled'), ...by('cloud-logging-off')]) add('recover', `Turn logging back on${hosts(f).length ? ` for ${list(hosts(f))}` : ''} and pull logs from another source (SIEM, EDR, cloud) for the gap.`, [f.id], f.rule.id === 'audit-disabled' ? ['audit', null] : null);
   for (const f of by('router-guard-off')) add('recover', `Put back the last good settings${hosts(f).length ? ` on ${list(hosts(f))}` : ''}, and check that its logs arrive again.`, [f.id], ['settings', null]);
   for (const f of by('defender-off')) add('recover', `Turn Microsoft Defender on again${hosts(f).length ? ` for ${list(hosts(f))}` : ''} and run a full scan.`, [f.id], ['defender', null]);
+  for (const f of by('malware-found')) add('recover', `Run a full Microsoft Defender scan${hosts(f).length ? ` on ${list(clip(hosts(f)))}` : ''}.`, [f.id], ['defender', null]);
   for (const f of by('recovery-off')) add('recover', 'Restore from a backup that wasn\'t connected to this computer. Check it opens before you wipe anything.', [f.id]);
   for (const f of by('repo-guard-off')) add('recover', `Turn ${list(uniq(f.evidence.map(e => `${e.fields.guard} on ${e.fields.target}`)))} back on, and review every change made since.`, [f.id]);
   const code = [...by('repo-copied'), ...by('repo-public')];

@@ -36,6 +36,18 @@ const ENCODED = /\b(?:powershell|pwsh)(?:\.exe)?\b.*?\s[-\/]e(?:c|nc|nco[a-z]*)?
 const CRADLE = /\b(?:powershell|pwsh)(?:\.exe)?\b(?=.*(?:\bIEX\b|Invoke-Expression))(?=.*(?:DownloadString|DownloadData|Invoke-WebRequest|Invoke-RestMethod|\bi[wr][rm]\b))/i;
 const RECOVERY = /\bvssadmin(?:\.exe)?\s+delete\s+shadows|\bwmic(?:\.exe)?\s+shadowcopy\s.*\bdelete|\bwbadmin(?:\.exe)?\s+delete\s|\bbcdedit(?:\.exe)?\s.*\brecoveryenabled\s+(?:no|off|0)\b|Win32_ShadowCopy\b.*(?:\.Delete\(|Remove-)/i;
 const DEFENDER = /\b(?:Set|Add)-MpPreference\s.*-(?:Disable\w+\s+(?:\$?true|1)\b|Exclusion\w+\s)|\b(?:sc|net)(?:\.exe)?\s+(?:stop|delete)\s+"?WinDefend\b|\bsc(?:\.exe)?\s+config\s+"?WinDefend\b.*\bdisabled|\bDisableAntiSpyware\b.*\s1\b/i;
+/** The folder, file type or program Defender was told to skip, or undefined. Written as "...\\Exclusions\\Paths\\C:\\Temp = 0x0". */
+export const skipped = e => e.type === 'Antivirus settings changed' ? e.fields.value?.match(/\\Exclusions\\(?:Paths|Extensions|Processes)\\(.+?)(?:\s*=\s*0x[\da-f]+)?$/i)?.[1] : undefined;
+const antivirusOff = e => e.type === 'Antivirus switched off' || Boolean(skipped(e)) || (e.type === 'Antivirus settings changed' && /\\Disable(?:RealtimeMonitoring|AntiSpyware|AntiVirus|BehaviorMonitoring|IOAVProtection|ScriptScanning)\s*=\s*0x0*1$/i.test(e.fields.value || ''));
+/** What Defender found, each once: { threat, path, host, left } where `left` means nothing says it was dealt with. */
+export function malware(evs) {
+  const out = new Map();
+  for (const e of evs) if (/^Malware /.test(e.type)) {
+    const k = [e.host, e.fields.threat, e.fields.path].join('|').toLowerCase();
+    out.set(k, { threat: e.fields.threat, path: e.fields.path, host: e.host, left: e.type !== 'Malware stopped' });
+  }
+  return [...out.values()];
+}
 const NEW_TASK = /\bschtasks(?:\.exe)?\s.*\/create\b|\b(?:Register|New)-ScheduledTask\s/i;
 // Programs that Windows starts by itself. Installers add these too, so a service only counts when its program is in an odd place or is really a script.
 const BAD_SERVICE = [
@@ -940,10 +952,35 @@ export const RULES = [
   {
     id: 'defender-off', name: 'Antivirus weakened', severity: 3, entity: 'user',
     attack: { id: 'T1562.001', name: 'Impair Defenses: Disable or Modify Tools', tactic: 'Defense Evasion' },
-    logic: () => 'a command turns off part of Microsoft Defender, stops it, or tells it to skip a folder, file type or program',
+    logic: () => 'a command turns off part of Microsoft Defender, stops it, or tells it to skip a folder, file type or program, or Defender\'s own log says so (events 5001, 5007, 5010 and 5012)',
     benign: ['Moving to a different antivirus', 'A developer excluding a build folder'],
     next: ['Turn protection back on and run a full scan', 'Look inside any folder that was excluded'],
-    run(evs) { return byWho(evs, DEFENDER).map(([u, items]) => ({ key: u, title: `Microsoft Defender weakened by ${u}`, evidence: items, summary: quoteCmds(items), confidence: 'high' })); }
+    run(evs) {
+      // Defender doesn't say who did it. A command on the same computer in the minute before does.
+      const cmds = evs.filter(e => DEFENDER.test(winCommand(e))), who = e => cmds.find(c => c.host === e.host && c.time && e.time && c.time.clock === e.time.clock && e.time.time >= c.time.time && e.time.time - c.time.time <= 60000)?.user;
+      const hits = [...cmds, ...evs.filter(antivirusOff).map(e => ({ ...e, user: e.user || who(e) }))];
+      return Object.entries(group(hits, e => e.user || e.host || 'unknown')).map(([u, items]) => {
+        const typed = items.filter(e => e.fields.command), told = uniq(items.map(skipped));
+        return { key: u, title: `Microsoft Defender weakened ${items.some(e => e.user) ? 'by' : 'on'} ${u}`, evidence: items, confidence: typed.length ? 'high' : 'medium',
+          summary: typed.length ? quoteCmds(typed) : [told.length && `It was told to skip ${told.slice(0, 3).join(', ')}.`, told.length < items.length && 'Protection was switched off.'].filter(Boolean).join(' ') };
+      });
+    }
+  },
+  {
+    id: 'malware-found', name: 'Malware found', severity: 2, entity: 'user',
+    attack: { id: 'T1204.002', name: 'User Execution: Malicious File', tactic: 'Execution' },
+    logic: () => 'Microsoft Defender found something harmful (events 1116 to 1119). It counts as more serious when no line says it was removed or blocked',
+    benign: ['The harmless EICAR file, made for testing antivirus', 'A tool Defender dislikes but someone needs'],
+    next: ['Find out where the file came from', 'Run a full scan'],
+    run(evs) {
+      // Windows itself often does the removing, so the line that says so can lack the person's name.
+      const found = evs.filter(e => /^Malware /.test(e.type)), same = (a, b) => a.host === b.host && a.fields.threat === b.fields.threat;
+      return Object.entries(group(found, e => e.user || found.find(o => o.user && same(o, e))?.user || e.host || 'unknown')).map(([u, items]) => {
+        const all = malware(items), left = all.filter(m => m.left), worst = left.length ? left : all;
+        return { key: u, title: left.length ? `Malware may still be on ${left[0].host || 'a computer'}` : `Malware stopped on ${all[0].host || 'a computer'}`, evidence: items, severityBoost: left.length ? 2 : 0, confidence: 'high',
+          summary: `${worst.slice(0, 3).map(m => `${m.threat}${m.path ? ` in ${m.path}` : ''}`).join('; ')}. ${left.length ? 'No line says it was removed.' : 'Defender removed or blocked it.'}` };
+      });
+    }
   },
   {
     id: 'hidden-powershell', name: 'Hidden PowerShell command', severity: 3, entity: 'user',
