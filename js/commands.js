@@ -15,6 +15,7 @@ function systemsOf(events) {
   for (const e of events) {
     if (LINUX.has(e.parser)) out.add('Linux');
     else if (e.parser === 'windows' || e.parser === 'sysmon') out.add('Windows');
+    else if (e.parser === 'cisco') out.add('Cisco');
     else if (e.parser === 'json' && e.fields?.service === 'kubernetes') out.add('Kubernetes');
     else if (e.parser === 'json' && e.fields?.service === 'microsoft365') out.add('Microsoft 365');
     else if (e.parser === 'json' && e.fields?.cloud) out.add(e.fields.cloud);
@@ -47,6 +48,7 @@ const COMMANDS = {
     Windows: user => /^administrator$/i.test(user) ? null : `net user ${user} /active:no`,
     AWS: user => `aws iam delete-login-profile --user-name ${user}\naws iam list-access-keys --user-name ${user}`,
     'Google Cloud': robot(user => `gcloud iam service-accounts disable ${user}`),
+    Cisco: user => `configure terminal\nno username ${user}\nend`,
     Kubernetes: user => {
       const [, ns, name] = user.match(/^system:serviceaccount:([^:]+):([^:]+)$/) || [];
       return K8S_NAME.test(ns || '') && K8S_NAME.test(name || '') ? `kubectl delete serviceaccount ${name} -n ${ns}` : null;

@@ -11,11 +11,12 @@ const byTime = (a, b) => stepTime(a) === stepTime(b) ? 0 : stepTime(a) - stepTim
 const at = f => hosts(f).length === 1 ? ` on ${hosts(f)[0]}` : '';
 const WEB_ACCOUNT = /^(www-data|apache|httpd|nginx|tomcat|nobody)$/;
 const isSsh = f => f.evidence.some(e => /sshd/.test(e.raw));
+const isCisco = f => f.evidence.every(e => e.parser === 'cisco');
 
 /** Rules one safeguard answers, and what it says for the worst of them. */
 const SAFEGUARDS = [
   { rules: ['mfa-prompts', 'mfa-worn-down', 'impossible-travel'], say: () => 'Sign in with passkeys or security keys. There is no prompt to approve by mistake.' },
-  { rules: ['success-after-fail', 'brute-force', 'spray', 'distributed'], unless: ['mfa-prompts', 'mfa-worn-down'], say: f => isSsh(f) ? `Turn off password logins for SSH${at(f)}, and use keys.` : 'Ask for a second step at sign-in, so a guessed password isn\'t enough.' },
+  { rules: ['success-after-fail', 'brute-force', 'spray', 'distributed'], unless: ['mfa-prompts', 'mfa-worn-down'], say: f => isCisco(f) ? 'Allow router logins only from the computers your admins use.' : isSsh(f) ? `Turn off password logins for SSH${at(f)}, and use keys.` : 'Ask for a second step at sign-in, so a guessed password isn\'t enough.' },
   { rules: ['web-shell', 'web-exploit'], say: f => f.rule.id === 'web-shell' ? 'Stop the website from running files that people upload.' : 'Keep the website\'s software up to date, and filter attacks with a web application firewall.' },
   { rules: ['mfa-registered'], say: () => 'Ask for the old second step before a new one can be added.' },
   { rules: ['risky-sudo'], say: f => f.key === 'root' ? 'Turn off direct logins as root.' : WEB_ACCOUNT.test(f.key) ? `Take admin rights away from ${f.key}. A website doesn't need them.` : `Let ${f.key} run only the admin commands it needs.` },
@@ -28,6 +29,7 @@ const SAFEGUARDS = [
   { rules: ['hidden-powershell', 'win-service', 'startup-entry', 'new-task'], say: () => 'Let Windows run only approved programs and scripts.' },
   { rules: ['c2-port', 'exfil-tool', 'cryptominer'], say: f => `Block outgoing connections that ${hosts(f).length === 1 ? hosts(f)[0] : 'your servers'} ${hosts(f).length === 1 ? 'doesn\'t' : 'don\'t'} need.` },
   { rules: ['log-cleared', 'traces-erased', 'audit-disabled'], say: () => 'Copy logs to another computer as they are written, so they can\'t be erased.' },
+  { rules: ['router-guard-off'], say: () => 'Get an alert whenever a router\'s settings change.' },
   { rules: ['mail-forward'], say: () => 'Block automatic email forwarding to outside addresses.' },
   { rules: ['app-consent'], say: () => 'Let only an administrator approve apps that ask for access.' },
   { rules: ['root-login'], say: () => 'Protect the main cloud account with a security key, and don\'t use it day to day.' },
