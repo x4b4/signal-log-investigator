@@ -310,10 +310,14 @@ export function filterFindings(findings, verdicts, filter = 'all', search = '') 
   });
   const technique = /^technique:=(.+)$/.exec(term);
   if (technique) return reviewed.filter(f => String(f.rule?.attack?.id ?? '').toLowerCase() === technique[1]);
-  const contains = value => String(value ?? '').toLowerCase().includes(term);
-  return !term ? reviewed : reviewed.filter(f =>
-    [f.title, f.summary, f.key, f.rule?.name, f.rule?.attack?.id, f.rule?.attack?.name].some(contains) ||
-    f.evidence?.some(e => [e.src, e.user, e.host].some(contains)));
+  // Every word must match metadata from this finding; words can occur in
+  // different fields. Never include raw log text or analyst notes.
+  const terms = term.split(/\s+/).filter(Boolean);
+  return !terms.length ? reviewed : reviewed.filter(f => {
+    const fields = [f.title, f.summary, f.key, f.rule?.name, f.rule?.attack?.id, f.rule?.attack?.name].map(value => String(value ?? '').toLowerCase());
+    return terms.every(word => fields.some(value => value.includes(word)) ||
+      f.evidence?.some(e => [e.src, e.user, e.host].some(value => String(value ?? '').toLowerCase().includes(word))));
+  });
 }
 export function stepFinding(findings, verdicts, filter, currentId, direction, search = '') {
   const visible = filterFindings(findings, verdicts, filter, search);
