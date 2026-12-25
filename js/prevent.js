@@ -21,7 +21,7 @@ const SAFEGUARDS = [
   { rules: ['success-after-fail', 'brute-force', 'spray', 'distributed'], unless: ['mfa-prompts', 'mfa-worn-down'], say: f => isMail(f) ? 'Block an address after a few wrong passwords. The free tool fail2ban does this.' : isDatabase(f) ? 'Let only the computers that need the database reach it, never the whole internet.' : isCisco(f) ? 'Allow router logins only from the computers your admins use.' : isSsh(f) ? `Turn off password logins for SSH${at(f)}, and use keys.` : 'Ask for a second step at sign-in, so a guessed password isn\'t enough.' },
   { rules: ['web-shell', 'web-exploit'], say: f => f.rule.id === 'web-shell' ? 'Stop the website from running files that people upload.' : 'Keep the website\'s software up to date, and filter attacks with a web application firewall.' },
   { rules: ['site-changed'], say: () => 'Keep one administrator on the website. Editors can write posts, but can\'t add plugins.' },
-  { rules: ['db-program'], say: () => 'Give apps a database account that isn\'t a superuser. It can\'t run programs.' },
+  { rules: ['db-program'], say: () => 'Give apps only the database rights they need. Do not grant server program execution.' },
   { rules: ['db-deleted'], say: () => 'Back up the database every day, to a place its server can\'t delete from.' },
   { rules: ['mfa-registered'], say: () => 'Ask for the old second step before a new one can be added.' },
   { rules: ['risky-sudo'], say: f => f.key === 'root' ? 'Turn off direct logins as root.' : WEB_ACCOUNT.test(f.key) ? `Take admin rights away from ${f.key}. A website doesn't need them.` : `Let ${f.key} run only the admin commands it needs.` },

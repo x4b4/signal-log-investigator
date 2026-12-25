@@ -610,36 +610,36 @@ export const RULES = [
     }
   },
   {
-    id: 'db-program', name: 'Database ran a program', severity: 4, entity: 'user',
+    id: 'db-program', name: 'Database program requested', severity: 4, entity: 'user',
     attack: { id: 'T1059', name: 'Command and Scripting Interpreter', tactic: 'Execution' },
-    logic: () => 'a PostgreSQL COPY command that starts a program on the server and wasn\'t refused',
+    logic: () => 'a PostgreSQL COPY statement requests a server program, with no matched refusal',
     benign: ['An import or export job that an administrator set up this way'],
-    next: ['Ask whoever runs the database if they know this program', 'If not, treat the whole server as broken into, not only the database'],
+    next: ['Ask whoever runs the database if they know this program', 'If not, check server logs for execution and investigate the whole server'],
     run(evs) {
-      return Object.entries(group(evs.filter(e => onDatabase(e) && e.fields.does === 'program'), e => e.user || 'unknown')).map(([user, items]) => ({ key: user, title: `${user} ran ${items.length === 1 ? 'a program' : `${items.length} programs`} through the database`,
-        evidence: items, srcs: uniq(items.map(e => e.src)), confidence: 'high', summary: items.slice(0, 3).map(e => `"${String(e.fields.command).slice(0, 120)}"`).join('; ') + '.' }));
+      return Object.entries(group(evs.filter(e => onDatabase(e) && e.fields.does === 'program'), e => e.user || 'unknown')).map(([user, items]) => ({ key: user, title: `${user} requested ${items.length === 1 ? 'a program' : `${items.length} programs`} through the database`,
+        evidence: items, srcs: uniq(items.map(e => e.src)), confidence: 'medium', summary: items.slice(0, 3).map(e => `"${String(e.fields.command).slice(0, 120)}"`).join('; ') + '. Execution is not confirmed.' }));
     }
   },
   {
-    id: 'db-deleted', name: 'Database emptied after a guessed login', severity: 4, entity: 'user',
+    id: 'db-deleted', name: 'Database deletion requested after a guessed login', severity: 4, entity: 'user',
     attack: { id: 'T1485', name: 'Data Destruction', tactic: 'Impact' },
-    logic: () => 'PostgreSQL tables, schemas or databases deleted or emptied by an account from the address that had just guessed its password',
-    benign: ['The real owner mistyped the password, then cleaned up'],
-    next: ['Find your newest backup, and don\'t connect it to this server yet', 'Look for a ransom note in a new table. Check the logs before you believe it'],
+    logic: () => 'a PostgreSQL statement requests deletion in the same recorded session after a guessed login',
+    benign: ['The real owner mistyped the password, then requested a cleanup'],
+    next: ['Check whether the data is actually missing; preserve the evidence', 'Find a known-good backup without overwriting the database'],
     run(evs, c) {
-      return Object.entries(group(afterGuess(evs, c, e => onDatabase(e) && e.fields.does === 'delete'), e => e.user)).map(([user, items]) => ({ key: user, title: `${user} deleted data after the guessed login`,
-        evidence: items, srcs: uniq(items.map(e => e.src)), confidence: 'high', summary: `${someTables({ evidence: items })}.` }));
+      return Object.entries(group(afterGuess(evs, c, e => onDatabase(e) && e.fields.does === 'delete'), e => e.user)).map(([user, items]) => ({ key: user, title: `${user} requested data deletion after the guessed login`,
+        evidence: items, srcs: uniq(items.map(e => e.src)), confidence: 'medium', summary: `${someTables({ evidence: items })}. Lasting deletion is not confirmed.` }));
     }
   },
   {
-    id: 'db-read', name: 'Database read after a guessed login', severity: 3, entity: 'user',
+    id: 'db-read', name: 'Database read requested after a guessed login', severity: 3, entity: 'user',
     attack: { id: 'T1213', name: 'Data from Information Repositories', tactic: 'Collection' },
-    logic: () => 'PostgreSQL tables read by an account from the address that had just guessed its password',
+    logic: () => 'a PostgreSQL statement requests data in the same recorded session after a guessed login',
     benign: ['The real owner mistyped the password, then carried on working'],
-    next: ['Ask the owner if this was them', 'If not, treat every table listed as copied'],
+    next: ['Ask the owner if this was them', 'Check whether any rows were returned or copied'],
     run(evs, c) {
-      return Object.entries(group(afterGuess(evs, c, e => onDatabase(e) && e.fields.does === 'read'), e => e.user)).map(([user, items]) => ({ key: user, title: `${user} read ${tablesOf({ evidence: items }).length === 1 ? 'a table' : `${tablesOf({ evidence: items }).length} tables`} after the guessed login`,
-        evidence: items, srcs: uniq(items.map(e => e.src)), confidence: 'medium', summary: `${someTables({ evidence: items })}.` }));
+      return Object.entries(group(afterGuess(evs, c, e => onDatabase(e) && e.fields.does === 'read'), e => e.user)).map(([user, items]) => ({ key: user, title: `${user} requested data from ${tablesOf({ evidence: items }).length === 1 ? 'a table' : `${tablesOf({ evidence: items }).length} tables`} after the guessed login`,
+        evidence: items, srcs: uniq(items.map(e => e.src)), confidence: 'medium', summary: `${someTables({ evidence: items })}. Returned or copied rows are not confirmed.` }));
     }
   },
   {

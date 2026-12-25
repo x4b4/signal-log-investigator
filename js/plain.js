@@ -31,9 +31,9 @@ export const MEANING = {
   'ids-attack': ['The network monitor recognized an attack on one of your computers.', 'An alert shows someone tried. What that computer did next shows if it worked.'],
   'ids-infected': ['A computer on your network sent or received traffic that belongs to known malware.', 'Malware calls home for orders. If the call was blocked, the malware is still there.'],
   'mfa-registered': ['A new device was added for approving sign-ins on this account.', 'If an attacker added it, they can approve their own logins from now on.'],
-  'db-program': ['The database was told to run a program on its own server.', 'Few people need this. It turns a stolen database password into control of the whole computer.'],
-  'db-deleted': ['Data was deleted right after someone guessed their way into the database.', 'Attackers empty open databases and leave a ransom note. Often they never kept a copy.'],
-  'db-read': ['Tables were read right after someone guessed their way into the database.', 'Whoever read them may have kept a copy.'],
+  'db-program': ['The database was told to run a program on its own server.', 'A logged request does not prove the program ran. If it did, the host itself may be at risk.'],
+  'db-deleted': ['The database received a deletion request after the guessed login.', 'The request can fail or be rolled back. Verify whether anything is missing.'],
+  'db-read': ['The database received a request for data after the guessed login.', 'A query log does not prove that rows were returned or copied.'],
   'site-changed': ['A plugin or theme was added or changed right after someone guessed their way in.', 'Plugins and themes run code on the website, so a bad one gives the attacker control of it.'],
   'files-after-guess': ['Files were opened right after someone guessed their way in.', 'Whoever guessed the password can keep a copy of everything they opened.'],
   'sensitive-data': ['This account opened files or records that look sensitive.', 'It may be part of someone\'s job. It matters more if the login before it looked suspicious.'],
@@ -193,7 +193,7 @@ export function describeEvent(e) {
   if (e.parser === 'postgres') switch (e.type) {
     case 'Database connection opened': return `${e.src || 'Someone on the server'} connected to the database.`;
     case 'Database connection refused': return `The database turned away ${e.src || 'a connection'}, which isn't on its list of allowed addresses.`;
-    case 'Database command': return `${who} ${f.refused ? 'tried a database command that failed' : f.does === 'program' ? 'used the database to run a program' : f.does === 'delete' ? `deleted ${f.tables.join(', ')} in the database` : f.does === 'read' ? `read ${f.tables.join(', ')} in the database` : 'ran a database command'}${from}: ${f.query}`;
+    case 'Database command': return `${who} ${f.refused ? 'tried a database command that failed' : f.does === 'program' ? 'requested a program through the database' : f.does === 'delete' ? `requested deletion of ${f.tables.join(', ')} in the database` : f.does === 'read' ? `requested data from ${f.tables.join(', ')} in the database` : 'requested a database command'}${from}: ${f.query}`;
     case 'Other PostgreSQL event': return `The database recorded "${f.message}". Signal has no check for this one.`;
   }
   if (/API denied$/.test(e.type)) return `${who} asked ${f.service || 'the cloud'} to do "${f.action || 'something'}"${from} and was refused.`;
@@ -202,10 +202,10 @@ export function describeEvent(e) {
 }
 
 // Findings that mean someone was already inside, not only trying.
-const INSIDE = new Set(['success-after-fail', 'mfa-worn-down', 'web-shell', 'site-changed', 'db-program', 'db-deleted', 'c2-port', 'dns-tunnel', 'ids-infected', 'mfa-registered', 'risky-sudo', 'account-change', 'cron-job', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'router-guard-off', 'remote-opened', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared', 'traces-erased', 'recovery-off', 'defender-off', 'malware-found', 'hidden-powershell', 'document-script', 'win-service', 'credential-dump', 'kerberoast', 'app-consent', 'mail-blast', 'mail-forward', 'mail-hide', 'repo-copied']);
+const INSIDE = new Set(['success-after-fail', 'mfa-worn-down', 'web-shell', 'site-changed', 'c2-port', 'dns-tunnel', 'ids-infected', 'mfa-registered', 'risky-sudo', 'account-change', 'cron-job', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'router-guard-off', 'remote-opened', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared', 'traces-erased', 'recovery-off', 'defender-off', 'malware-found', 'hidden-powershell', 'document-script', 'win-service', 'credential-dump', 'kerberoast', 'app-consent', 'mail-blast', 'mail-forward', 'mail-hide', 'repo-copied']);
 // Opening something to everyone is usually a mistake, unless other steps around it look like an attack.
 const OPENED = new Set(['storage-public', 'cloud-firewall', 'repo-public', 'repo-guard-off', 'repo-key']);
-const attacked = story => attackSteps(story).some(f => !OPENED.has(f.rule.id) && !['files-after-guess', 'db-read', 'sensitive-data'].includes(f.rule.id));
+const attacked = story => attackSteps(story).some(f => !OPENED.has(f.rule.id) && !['files-after-guess', 'db-read', 'db-program', 'db-deleted', 'sensitive-data'].includes(f.rule.id));
 const n = (c, one, many = one + 's') => `${c.toLocaleString('en-US')} ${c === 1 ? one : many}`;
 
 const ENTITIES = { src: ['address', 'addresses'], user: ['account'], host: ['computer'] };
@@ -247,6 +247,7 @@ export function shortAnswer({ findings, storylines, events, lines, unparsed, ver
   let unread = unparsed.length ? ` Signal couldn't read ${n(unparsed.length, 'line')}, so check ${unparsed.length === 1 ? 'it' : 'those'} yourself.` : '';
   const hits = findings.filter(f => f.rule.id === 'on-list').length;
   if (listed) unread = ` ${listed === 1 ? `The entry on your list ${hits ? 'is' : 'isn\'t'}` : `${hits ? hits.toLocaleString('en-US') : 'None'} of the ${listed.toLocaleString('en-US')} entries on your list ${hits === 1 ? 'is' : 'are'}`} in the lines Signal read.${unread}`;
+  if (open.some(f => ['db-program', 'db-deleted', 'db-read'].includes(f.rule.id))) unread += ' Database statements show requests, not confirmed results.';
   const urgent = open.filter(f => f.severity >= 3);
   if (!events.length) return { level: 'unread', title: 'Signal couldn\'t read these logs', text: `None of the ${n(lines.length, 'line')} matched a format Signal knows. That doesn't mean they're safe.`, next: [whyUnread(unparsed.map(l => l.raw)) || 'Compare your lines with the logs Signal can read.'], focus: null };
   // Deleted backups can't wait for the rest of the story, so say so even when nothing shows how someone got in.
@@ -280,6 +281,9 @@ export function shortAnswer({ findings, storylines, events, lines, unparsed, ver
     next: [`Find out what ${story.src} is and who looks after it.`, 'Ask if a password was changed recently.', 'If nobody can explain it, treat it as a real break-in.'], focus: inside.sort((a, b) => b.severity - a.severity || a.first - b.first)[0].id };
   if (inside.length) return { story, level: 'high', title: 'This looks like a break-in', text: `${story.src} left a trail of ${n(attackSteps(story).length, 'suspicious step')}, and some of them happened after getting in.${unread}`,
     next: responsePlan(story).filter(p => p.phase === 'contain').map(p => p.text).slice(0, 3), focus: inside.sort((a, b) => b.severity - a.severity || a.first - b.first)[0].id };
+  if (story?.findings.some(f => ['db-program', 'db-deleted', 'db-read'].includes(f.rule.id))) return { story, level: 'medium', title: 'Suspicious database activity',
+    text: `Signal linked suspicious database requests and other findings to ${story.src}.${unread}`,
+    next: ['Check the recorded logins and whether the requested actions succeeded.', 'Preserve the evidence and review the findings.'], focus: story.findings.sort((a, b) => b.severity - a.severity)[0].id };
   if (story) return { story, level: 'medium', title: 'Someone tried to get in', text: `${story.src} did ${n(attackSteps(story).length, 'suspicious thing')}, but Signal found no sign that it worked.${unread}`,
     next: [`Block ${story.src} if you don't recognize it.`, 'Open each finding below and decide if it\'s a real problem.'], focus: story.findings.sort((a, b) => b.severity - a.severity)[0].id };
   const guessing = onlyGuessing(open, events, unread);
