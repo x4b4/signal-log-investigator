@@ -203,7 +203,7 @@ Export a case as a layer for [MITRE's ATT&CK Navigator](https://mitre-attack.git
 
 ### Solving an example yourself
 
-Tick **Hide the answer until I solve it** above the examples, or press **Solve it yourself** under an example's questions. You get only the log lines and the questions, and no rules run until you press **See what Signal found**. Use **Retry questions** to start just that example's questions over without clearing other practice progress. **Continue practice** opens a partially answered example first, or the easiest unfinished example if none are underway, and takes you to its first unanswered question.
+Pick a kind of log above the examples to see just those, easiest first. Tick **Hide the answer until I solve it** above the examples, or press **Solve it yourself** under an example's questions. You get only the log lines and the questions, and no rules run until you press **See what Signal found**. Use **Retry questions** to start just that example's questions over without clearing other practice progress. **Continue practice** opens a partially answered example first, or the easiest unfinished example if none are underway, and takes you to its first unanswered question.
 
 ### Links to examples
 
@@ -290,7 +290,7 @@ js/report.js      Markdown / JSON export
 js/cases.js       local case saving
 js/navigator.js   ATT&CK Navigator layer export
 js/route.js       links to examples and the Back button
-js/practice.js    questions answered in the examples (kept in this browser)
+js/practice.js    kinds of example, and questions answered in them (kept in this browser)
 js/path.js        the path an attack took
 js/replay.js      step-by-step replay of a storyline
 js/plain.js       short answer, plain-English explanations, glossary

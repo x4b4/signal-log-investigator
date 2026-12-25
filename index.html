@@ -19,8 +19,8 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90' fill='%23c9ef89'>✳</text></svg>">
 <script>try{const t=localStorage.getItem("signal.theme")||(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");document.documentElement.dataset.theme=t}catch{}</script>
-<link rel="stylesheet" href="css/app.css?v=146">
-<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=146", "./js/archive.js": "./js/archive.js?v=146", "./js/badlist.js": "./js/badlist.js?v=146", "./js/cases.js": "./js/cases.js?v=146", "./js/collect.js": "./js/collect.js?v=146", "./js/commands.js": "./js/commands.js?v=146", "./js/desktop.js": "./js/desktop.js?v=146", "./js/evidence.js": "./js/evidence.js?v=146", "./js/evtx.js": "./js/evtx.js?v=146", "./js/hunts.js": "./js/hunts.js?v=146", "./js/lab.js": "./js/lab.js?v=146", "./js/narrative.js": "./js/narrative.js?v=146", "./js/navigator.js": "./js/navigator.js?v=146", "./js/parse.js": "./js/parse.js?v=146", "./js/path.js": "./js/path.js?v=146", "./js/plain.js": "./js/plain.js?v=146", "./js/practice.js": "./js/practice.js?v=146", "./js/prevent.js": "./js/prevent.js?v=146", "./js/query.js": "./js/query.js?v=146", "./js/replay.js": "./js/replay.js?v=146", "./js/report.js": "./js/report.js?v=146", "./js/route.js": "./js/route.js?v=146", "./js/rules.js": "./js/rules.js?v=146", "./js/samples.js": "./js/samples.js?v=146", "./js/sigma.js": "./js/sigma.js?v=146"}}</script>
+<link rel="stylesheet" href="css/app.css?v=147">
+<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=147", "./js/archive.js": "./js/archive.js?v=147", "./js/badlist.js": "./js/badlist.js?v=147", "./js/cases.js": "./js/cases.js?v=147", "./js/collect.js": "./js/collect.js?v=147", "./js/commands.js": "./js/commands.js?v=147", "./js/desktop.js": "./js/desktop.js?v=147", "./js/evidence.js": "./js/evidence.js?v=147", "./js/evtx.js": "./js/evtx.js?v=147", "./js/hunts.js": "./js/hunts.js?v=147", "./js/lab.js": "./js/lab.js?v=147", "./js/narrative.js": "./js/narrative.js?v=147", "./js/navigator.js": "./js/navigator.js?v=147", "./js/parse.js": "./js/parse.js?v=147", "./js/path.js": "./js/path.js?v=147", "./js/plain.js": "./js/plain.js?v=147", "./js/practice.js": "./js/practice.js?v=147", "./js/prevent.js": "./js/prevent.js?v=147", "./js/query.js": "./js/query.js?v=147", "./js/replay.js": "./js/replay.js?v=147", "./js/report.js": "./js/report.js?v=147", "./js/route.js": "./js/route.js?v=147", "./js/rules.js": "./js/rules.js?v=147", "./js/samples.js": "./js/samples.js?v=147", "./js/sigma.js": "./js/sigma.js?v=147"}}</script>
 </head>
 <body class="simple">
 <a class="skip" href="#main">Skip to content</a>
@@ -114,7 +114,7 @@
     <div class="scenarios">
       <h2>Practice on an example</h2>
       <p class="muted">Made-up cases with questions. <span id="practiceNote" role="status"></span> <button class="link" id="practiceReset" title="Clear which questions you've answered" hidden>Clear progress</button></p>
-      <div class="row"><div id="levels" class="view-toggle" role="group" aria-label="Difficulty"></div><label class="check"><input type="checkbox" id="soloPick"> Hide the answer until I solve it</label><button class="secondary small" id="practiceResume" type="button" hidden>Continue practice</button></div>
+      <div class="row"><select id="kindPick" aria-label="Kind of logs"></select><div id="levels" class="view-toggle" role="group" aria-label="Difficulty"></div><label class="check"><input type="checkbox" id="soloPick"> Hide the answer until I solve it</label><button class="secondary small" id="practiceResume" type="button" hidden>Continue practice</button></div>
       <div id="scenarioList" class="scenario-list"></div>
     </div>
   </section>

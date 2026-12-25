@@ -19,7 +19,7 @@ import { replayFrames, pickLines, holdFor } from '../js/replay.js';
 import { prevention, findingSafeguard } from '../js/prevent.js';
 import { attackPath, shortName } from '../js/path.js';
 import { toNavigator } from '../js/navigator.js';
-import { startPractice, inOrder, isRight, LEVELS } from '../js/practice.js';
+import { startPractice, inOrder, isRight, LEVELS, KINDS, ofKind } from '../js/practice.js';
 
 const one = line => parseLogs(line).events[0];
 const analyze = text => { const p = parseLogs(text); const findings = runRules(p.events, DEFAULTS); return { ...p, findings, storylines: buildStorylines(findings, p.events, DEFAULTS) }; };
@@ -1095,6 +1095,10 @@ test('practice opens on the easiest level with a case left', () => {
   for (const l of LEVELS) { assert.equal(p.level(), l); solve(l); }
   assert.equal(p.level(), LEVELS[0]);
   for (const s of SCENARIOS) assert.ok(LEVELS.includes(s.level) && s.system, `${s.id} has a level and a system`);
+});
+test('every example is in exactly one kind of log, easiest first', () => {
+  for (const s of SCENARIOS) assert.equal(Object.keys(KINDS).filter(k => ofKind([s], k).length).length, 1, `${s.id}: ${s.system}`);
+  for (const k of Object.keys(KINDS)) { const all = ofKind(SCENARIOS, k); assert.ok(all.length > 1, k); assert.deepEqual(all, inOrder(all)); }
 });
 test('damaged or missing storage never breaks practice', () => {
   const s = SCENARIOS[0];
