@@ -1,11 +1,12 @@
 // The attack path: which addresses, accounts and computers the attacker used, in order, and what they did at each.
 // Built only from log lines behind the findings where something worked. Failed attempts reached nothing.
 import { attackSteps } from './narrative.js';
+import { onWordPress } from './rules.js';
 
 /** What a step did, in two or three words. A rule without words here still adds its places to the path. */
 const DID = {
   'success-after-fail': 'Login worked', 'mfa-worn-down': 'Approved a prompt', 'impossible-travel': 'Signed in from far away', 'mfa-registered': 'New sign-in device', 'ssh-key-added': 'Key added', 'ssh-key-used': 'Used the new key', 'root-login': 'Owner signed in',
-  'web-exploit': 'Exploit got through', 'web-shell': 'Web shell used', 'account-change': 'Created or changed', kerberoast: 'Tickets collected',
+  'web-exploit': 'Exploit got through', 'web-shell': 'Web shell used', 'site-changed': 'Code added', 'account-change': 'Created or changed', kerberoast: 'Tickets collected',
   'credential-dump': 'Passwords copied', 'risky-sudo': 'Admin commands', 'hidden-powershell': 'Hidden command', 'document-script': 'Opened a bad file', 'malware-found': 'Malware found', 'new-task': 'Task scheduled', 'win-service': 'Service installed', 'startup-entry': 'Set to start at sign-in', 'cron-job': 'Timed job added',
   'defender-off': 'Antivirus weakened', 'recovery-off': 'Backups deleted', 'log-cleared': 'Logs cleared', 'traces-erased': 'Logs erased', 'router-guard-off': 'Protection removed', 'audit-disabled': 'Audit switched off',
   'cloud-logging-off': 'Logging switched off', cryptominer: 'Miner started', 'archive-staging': 'Files packed', 'exfil-tool': 'Files sent out',
@@ -45,7 +46,7 @@ export function attackPath(story) {
   for (const { e, f } of seen) {
     const from = e.src && !e.fields?.vpn && (story.also.includes(e.src) || f.rule.id === 'ssh-key-used') ? visit('src', e.src) : null;
     // A network monitor knows which computer a request went to.
-    const seenAt = e.parser === 'ids' && (f.rule.id === 'ids-infected' ? f.key : e.fields.dst || e.src), web = e.category === 'web' && !e.user && !seenAt ? visit('web', 'Website') : null;
+    const seenAt = e.parser === 'ids' && (f.rule.id === 'ids-infected' ? f.key : e.fields.dst || e.src), web = (e.category === 'web' || onWordPress(e)) && !e.user && !seenAt ? visit('web', 'Website') : null;
     const user = e.user ? visit('user', e.user) : null, host = seenAt || e.host ? visit('host', seenAt || e.host) : null;
     const subject = f.rule.entity === 'user' && f.key && !same(f.key, e.user) ? visit('user', f.key) : user;
     const at = web || (f.rule.id === 'ssh-key-used' && from) || (TO_ACCOUNT.has(f.rule.id) ? subject || host : host || subject), text = DID[f.rule.id];

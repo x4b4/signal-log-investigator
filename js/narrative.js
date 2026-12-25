@@ -1,6 +1,6 @@
 // Plain-English account of a storyline, and a response plan built from its evidence.
 // Both are drafts for the analyst: every sentence and step names the findings it rests on.
-import { TACTIC_ORDER, jobEvery, isPrivate, fmtSpan, decodePowerShell, outsideMail, dumpsDomain, newService, openedPorts, portWords, erases, appPowers, routerWeakened, letsAnyoneIn, fastTrips, placeOf, kmWords, lookupDomains, malware, alertNames, homes, targets, runsCommands } from './rules.js';
+import { TACTIC_ORDER, jobEvery, isPrivate, fmtSpan, decodePowerShell, outsideMail, dumpsDomain, newService, openedPorts, portWords, erases, appPowers, routerWeakened, letsAnyoneIn, fastTrips, placeOf, kmWords, lookupDomains, malware, alertNames, homes, targets, runsCommands, onWordPress, pluginNames } from './rules.js';
 import { commandsFor } from './commands.js';
 
 const uniq = a => [...new Set(a.filter(Boolean))];
@@ -50,6 +50,7 @@ const SENTENCE = {
   'success-after-fail': f => {
     const win = f.evidence.at(-1);
     const who = win.user || 'Someone', where = win.host ? ` on ${win.host}` : '';
+    if (onWordPress(win)) return `The guessing worked: ${win.user || 'someone'} logged in to WordPress from ${f.key}${where}.`;
     return win.parser === 'home' ? `After failed logins to ${win.fields.app}, ${who} logged in from ${f.key}${where}.` :
       `The guessing worked: ${who} logged in from ${f.key}${where}.`;
   },
@@ -65,6 +66,7 @@ const SENTENCE = {
   'web-scan': f => `${f.key} scanned the web server for weak spots.`,
   'web-exploit': f => `${f.key} sent exploit attempts to the web server${/returned a success/.test(f.summary) ? ', and some of them succeeded' : ''}.`,
   'web-shell': f => `A web shell was used to run commands through the web server (${list(clip(shellPages(f), 2))}).`,
+  'site-changed': f => `${f.key} then added code to the website${pluginNames(f).length ? `, in the plugin ${list(clip(pluginNames(f), 2))}` : ' through a plugin or theme'}.`,
   'risky-sudo': f => `${f.key} ran high-risk commands as an administrator, including ${list(clip(cmds(f), 2))}.`,
   'account-change': f => `The account ${f.key} was created or given more rights${users(f).filter(u => u !== f.key).length ? ` by ${list(users(f).filter(u => u !== f.key))}` : ''}, a way back in later.`,
   'ssh-key-added': f => `${users(f).length ? list(users(f)) : 'Someone'} added an SSH key to ${f.key}. Whoever holds it can log in without a password.`,
@@ -174,11 +176,14 @@ export function responsePlan(story) {
   for (const f of by('repo-public')) for (const r of stillPublic(f)) add('contain', `Make ${r} private again.`, [f.id]);
   const accounts = uniq([...by('success-after-fail').map(f => f.evidence.at(-1).user), ...by('mfa-prompts').map(f => f.key), ...by('impossible-travel').map(f => f.key), ...by('lateral').map(f => f.key), ...by('cloud-enum').map(f => f.key), ...by('k8s-exec').map(f => f.key), ...by('mfa-registered').map(f => f.key), ...by('kerberoast').map(f => f.key), ...by('credential-dump').map(f => f.key), ...by('document-script').map(f => f.key), ...by('mail-blast').map(f => f.key), ...by('mail-forward').map(f => f.key), ...by('mail-hide').map(f => f.key), ...by('app-consent').map(f => f.key), ...story.handoffs?.filter(h => h.kind !== 'key').map(h => h.via) || []]);
   for (const u of accounts) add('contain', /\.gserviceaccount\.com$/.test(u) ? `Switch off the keys for ${u}, and give the program that uses it a new one.` : `Reset the password and sessions for ${u}, and anywhere else that password is used.`, fs.filter(f => f.key === u || users(f).includes(u)).map(f => f.id), ['reset', u]);
+  const site = by('success-after-fail').filter(f => onWordPress(f.evidence.at(-1)));
+  if (site.length) add('contain', 'Change every WordPress administrator\'s password, and remove any administrator you don\'t know.', site.map(f => f.id));
   for (const f of by('mail-blast')) add('contain', `Pause the email still waiting to go out, then delete what ${f.key} didn't write.`, [f.id], ['hold', null]);
   for (const f of by('app-consent')) add('contain', `Remove the app ${list(appNames(f)) || `${f.key} connected`} in Microsoft Entra, under Enterprise applications. A new password doesn't stop it.`, [f.id], ['apps', f.key]);
   for (const f of by('account-change')) add('eradicate', `Disable or remove the account ${f.key} unless it was a planned change.`, [f.id], ['disable', f.key]);
   for (const f of by('mfa-registered')) add('eradicate', `Remove the MFA device added for ${f.key} and confirm with the owner which devices are theirs.`, [f.id]);
   for (const u of uniq([...by('mail-forward'), ...by('mail-hide')].map(f => f.key))) add('eradicate', `Delete the email rules and forwarding on ${u} that the owner didn't make.`, [...by('mail-forward'), ...by('mail-hide')].filter(f => f.key === u).map(f => f.id), ['mailrules', u]);
+  for (const f of by('site-changed')) add('eradicate', pluginNames(f).length ? `Delete the plugin ${list(clip(pluginNames(f), 3))}, unless someone can explain it.` : 'Replace the website\'s plugins and themes with fresh copies.', [f.id]);
   for (const f of by('web-shell')) add('eradicate', `Delete the web shell (${list(shellPages(f).slice(0, 2))}) and find how it was uploaded.`, [f.id]);
   for (const f of [...by('cryptominer'), ...by('risky-sudo')].filter(f => cmds(f).some(c => /cron|systemd|@reboot|authorized_keys/.test(c)))) add('eradicate', `Remove the persistence set up by ${f.key} (cron, systemd or SSH key entries in the commands).`, [f.id], ['cron', f.key]);
   for (const f of by('cryptominer')) add('eradicate', `Kill the miner run by ${f.key} and delete its binary.`, [f.id]);
