@@ -3850,3 +3850,21 @@ test('PostgreSQL reads after guessing belong to the same recorded authorized ses
   assert.equal(eventFieldFilter({ ...readEvent, parser: 'json' }, 'dbSession', 14), null);
   assert.ok(!pgFind([...start, close, ...next], 'db-read'), 'another connection from the same address and account is not proof about the guessed login');
 });
+
+const { watchList } = await import('../js/narrative.js');
+test('newer logs are checked for the attacker, never for the owner or your own network', () => {
+  const watch = id => watchList(caseOf(id).storylines[0]);
+  assert.deepEqual(watch('breach'), ['203.0.113.42', '198.51.100.200'], 'the source, and where its command downloaded from');
+  assert.deepEqual(watch('ransomware'), ['203.0.113.170', '198.51.100.77'], 'an address inside a hidden command');
+  assert.deepEqual(watch('attachment'), ['203.0.113.77', 'parcel-note.example'], 'a website');
+  assert.deepEqual(watch('lateral'), ['203.0.113.88', 'transfer.example.net'], 'not the inside address it moved to');
+  assert.deepEqual(watch('places'), ['203.0.113.88'], 'not the address the owner signed in from');
+  assert.deepEqual(watch('benign'), [], 'an inside address only');
+  const story = (fields, src = '203.0.113.9') => ({ src, also: [], findings: [{ rule: { id: 'x' }, evidence: [{ fields }] }] });
+  assert.deepEqual(watchList(story({ path: 'http://shop.example/login' })), ['203.0.113.9'], 'your own site');
+  assert.deepEqual(watchList(story({ path: '/fetch?u=http://169.254.169.254/latest' })), ['203.0.113.9'], 'a link-local address');
+  assert.deepEqual(watchList(story({ command: 'curl http://localhost:8080/x http://[2001:db8::9]/y http://%zz/' })), ['203.0.113.9', '2001:db8::9']);
+  const last = id => responsePlan(caseOf(id).storylines[0]).at(-1);
+  assert.match(last('breach').text, /^Check newer logs/); assert.deepEqual(last('breach').watch, watch('breach'));
+  assert.match(last('benign').text, /^Watch for/); assert.deepEqual(last('benign').watch, []);
+});
