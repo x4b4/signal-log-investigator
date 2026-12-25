@@ -29,7 +29,9 @@ const robot = make => user => /\.gserviceaccount\.com$/.test(user) ? make(user) 
 const COMMANDS = {
   block: {
     Linux: ip => `sudo ufw prepend deny from ${ip}`,
-    Windows: ip => `New-NetFirewallRule -DisplayName "Block ${ip}" -Direction Inbound -RemoteAddress ${ip} -Action Block`
+    Windows: ip => `New-NetFirewallRule -DisplayName "Block ${ip}" -Direction Inbound -RemoteAddress ${ip} -Action Block`,
+    // Dropping the replies ends its connections without touching an access list, where a wrong line could lock people out.
+    Cisco: ip => `configure terminal\n${ip.includes(':') ? `ipv6 route ${ip}/128` : `ip route ${ip} 255.255.255.255`} Null0\nend`
   },
   blockout: { Windows: ip => `New-NetFirewallRule -DisplayName "Block ${ip}" -Direction Outbound -RemoteAddress ${ip} -Action Block` },
   reset: {
@@ -63,17 +65,25 @@ const COMMANDS = {
   cron: { Linux: user => `sudo crontab -l -u ${user}` },
   keys: { Linux: user => `sudo cat ~${user}/.ssh/authorized_keys` },
   audit: { Linux: () => 'sudo auditctl -e 1' },
+  settings: {
+    Cisco: (_, events) => {
+      const servers = new Set(events.map(e => e.fields?.command?.match(/^no logging host (\S+)$/)?.[1]).filter(ip => IPV4.test(ip)));
+      // Two routers may use different log servers, so their lines aren't mixed.
+      const back = new Set(events.map(e => e.host)).size === 1 && servers.size ? `\nconfigure terminal\n${[...servers].map(ip => `logging host ${ip}`).join('\n')}\nend` : '';
+      return `show archive config differences system:running-config nvram:startup-config${back}`;
+    }
+  },
   task: { Windows: name => `Unregister-ScheduledTask -TaskName ${name}` },
   service: { Windows: name => `Stop-Service -Name ${name}\nsc.exe delete ${name}` },
   defender: { Windows: () => 'Set-MpPreference -DisableRealtimeMonitoring $false\nStart-MpScan -ScanType FullScan' }
 };
-const LABEL = { Linux: { block: 'Linux with ufw' }, Windows: { block: 'Windows PowerShell', blockout: 'Windows PowerShell', task: 'Windows PowerShell', service: 'Windows PowerShell', defender: 'Windows PowerShell' }, 'Microsoft 365': { reset: 'Microsoft Graph PowerShell', apps: 'Microsoft Graph PowerShell', mailrules: 'Exchange Online PowerShell' } };
+const LABEL = { Cisco: { block: 'Cisco: drop replies to it', settings: 'Cisco: lines marked + are missing now' }, Linux: { block: 'Linux with ufw' }, Windows: { block: 'Windows PowerShell', blockout: 'Windows PowerShell', task: 'Windows PowerShell', service: 'Windows PowerShell', defender: 'Windows PowerShell' }, 'Microsoft 365': { reset: 'Microsoft Graph PowerShell', apps: 'Microsoft Graph PowerShell', mailrules: 'Exchange Online PowerShell' } };
 
 /** [{ system, text }] for one step. `target` is the address or account it acts on. */
 export function commandsFor(action, target, events) {
   return [...systemsOf(events)].flatMap(system => {
     const make = COMMANDS[action][system]; if (!make) return [];
-    const safe = action === 'audit' || action === 'defender' || (typeof target === 'string' && (action === 'block' || action === 'blockout' ? IPV4.test(target) || IPV6.test(target) : system === 'Kubernetes' || action === 'unshare' || action === 'firewall' || (/^(Microsoft 365|Google Cloud)$/.test(system) ? EMAIL : NAME).test(target)));
+    const safe = ['audit', 'defender', 'settings'].includes(action) || (typeof target === 'string' && (action === 'block' || action === 'blockout' ? IPV4.test(target) || IPV6.test(target) : system === 'Kubernetes' || action === 'unshare' || action === 'firewall' || (/^(Microsoft 365|Google Cloud)$/.test(system) ? EMAIL : NAME).test(target)));
     const text = safe && make(target, events);
     return text ? [{ system: LABEL[system]?.[action] || system, text }] : [];
   });

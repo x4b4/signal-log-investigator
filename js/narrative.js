@@ -166,7 +166,7 @@ export function responsePlan(story) {
   const touched = uniq(fs.filter(f => ['Execution', 'Privilege Escalation', 'Persistence', 'Defense Evasion', 'Impact', 'Collection'].includes(f.rule.attack.tactic) || f.rule.id === 'credential-dump').flatMap(hosts));
   if (touched.length) add('eradicate', `Image, then rebuild or clean ${list(clip(touched, 6))}: suspicious commands ran there.`, fs.filter(f => hosts(f).some(h => touched.includes(h))).map(f => f.id));
   for (const f of [...by('log-cleared'), ...by('traces-erased'), ...by('audit-disabled'), ...by('cloud-logging-off')]) add('recover', `Turn logging back on${hosts(f).length ? ` for ${list(hosts(f))}` : ''} and pull logs from another source (SIEM, EDR, cloud) for the gap.`, [f.id], f.rule.id === 'audit-disabled' ? ['audit', null] : null);
-  for (const f of by('router-guard-off')) add('recover', `Put back the last good settings${hosts(f).length ? ` on ${list(hosts(f))}` : ''}, and check that its logs arrive again.`, [f.id]);
+  for (const f of by('router-guard-off')) add('recover', `Put back the last good settings${hosts(f).length ? ` on ${list(hosts(f))}` : ''}, and check that its logs arrive again.`, [f.id], ['settings', null]);
   for (const f of by('defender-off')) add('recover', `Turn Microsoft Defender on again${hosts(f).length ? ` for ${list(hosts(f))}` : ''} and run a full scan.`, [f.id], ['defender', null]);
   for (const f of by('recovery-off')) add('recover', 'Restore from a backup that wasn\'t connected to this computer. Check it opens before you wipe anything.', [f.id]);
   for (const f of by('repo-guard-off')) add('recover', `Turn ${list(uniq(f.evidence.map(e => `${e.fields.guard} on ${e.fields.target}`)))} back on, and review every change made since.`, [f.id]);

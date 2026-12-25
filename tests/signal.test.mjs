@@ -1195,6 +1195,15 @@ test('response-plan commands fit the system that wrote the log', () => {
   assert.doesNotMatch(text('lateral'), /ufw prepend deny from 10\./, 'internal machines are isolated by hand');
 });
 
+test('Cisco steps get router commands, built only from plain addresses', () => {
+  const typed = (host, command) => ({ parser: 'cisco', host, fields: { command } }), diff = 'show archive config differences system:running-config nvram:startup-config';
+  assert.match(commandsFor('block', '2001:db8::1', [typed('r1', 'x')])[0].text, /^ipv6 route 2001:db8::1\/128 Null0$/m);
+  assert.deepEqual(commandsFor('block', '1.2.3.4;reload', [typed('r1', 'x')]), []);
+  for (const bad of ['no logging host 1.2.3.4;reload', 'no logging host evil', 'no logging host 1.2.3.4 vrf x', 'no access-list 120', 'no logging host 10.0.0.1\nreload'])
+    assert.equal(commandsFor('settings', null, [typed('r1', bad)])[0].text, diff, bad);
+  assert.equal(commandsFor('settings', null, [typed('r1', 'no logging host 10.0.0.1'), typed('r2', 'no logging host 10.0.0.2')])[0].text, diff, 'two routers');
+});
+
 test('names an attacker chose never reach a command', () => {
   const linux = [{ parser: 'sshd', fields: {} }], win = [{ parser: 'windows', fields: {} }], k8s = [{ parser: 'json', fields: { service: 'kubernetes' } }];
   for (const bad of ['a;reboot', '$(id)', '`id`', 'a b', '-rf', 'a|b', 'a\nreboot', 'x\n', "a'b", 'a"b', 'a&b', '../x', '', undefined])
@@ -2425,7 +2434,11 @@ test('a guessed router password, a new admin and stopped logs are one break-in',
   const c = caseOf('router'), s = c.storylines[0], plan = responsePlan(s);
   assert.deepEqual(c.unparsed, []); assert.equal(shortAnswer(c).title, 'This looks like a break-in');
   for (const id of ['success-after-fail', 'account-change', 'router-guard-off']) assert.ok(s.findings.some(f => f.rule.id === id), id);
-  assert.deepEqual(plan.flatMap(p => p.commands).map(x => x.text), ['configure terminal\nno username support\nend']);
+  assert.deepEqual(plan.flatMap(p => p.commands).map(x => x.text), [
+    'configure terminal\nip route 203.0.113.58 255.255.255.255 Null0\nend',
+    'configure terminal\nno username support\nend',
+    'show archive config differences system:running-config nvram:startup-config\nconfigure terminal\nlogging host 10.0.4.30\nend'
+  ]);
   assert.match(prevention(s)[0].text, /router logins/);
   const hidden = makeRedactor(c.events, c.lines)(c.lines.map(l => l.raw).join('\n')); assert.doesNotMatch(hidden, /203\.0\.113\.58|User:admin|username support/);
 });
