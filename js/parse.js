@@ -458,6 +458,43 @@ function dns(line, ts, cfg) {
   return { ...looked(m[1], m[6], m[7], m[8]), ...(m[2] && { time: parseTimestamp(`${m[4]}-${month}-${m[2]} ${m[5]}`, cfg) }) };
 }
 
+/**
+ * Network monitors: Suricata's eve.json, and the one-line alerts of Suricata (fast.log) and Snort, on their own or through syslog.
+ * The host is left out on purpose: syslog names the monitor, not the computer the traffic belongs to.
+ */
+const FAST_ALERT = new RegExp(String.raw`^\s*(?:(\d\d)/(\d\d)(?:/(\d{4}))?-(\d\d:\d\d:\d\d(?:\.\d+)?)\s+)?(\[w?Drop\] )?(?:\[\*\*\] )?\[\d+:\d+:\d+\] (.{1,300}?) (?:\[\*\*\] )?(?:\[Classification: ([^\]]{1,120})\] )?\[Priority: (\d+)\] \{([\w:-]+)\} (\S+) -> (\S+)\s*$`);
+const SENSOR = /^\s*(?:[A-Za-z][\w.-]{0,200} )?(?:suricata|snort)(?:\[\d+\])?: /;
+function networkMonitor(line, ts, cfg) {
+  const inside = line.slice(ts?.len || 0), wrapped = inside.match(SENSOR), text = wrapped ? inside.slice(wrapped[0].length) : line;
+  const alert = (src, dst, dport, proto, name, kind, priority, blocked) => ({ type: 'Network alert', category: 'network', outcome: blocked ? 'failure' : null, host: undefined, src, fields: { alert: name, kind, priority, dst, dport, proto, blocked } });
+  let m = text.match(FAST_ALERT);
+  if (m) {
+    const [, month, day, year, clock, drop, name, kind, priority, proto, from, to] = m;
+    const end = a => /^[\d.]+:\d+$/.test(a) || (/^(?:TCP|UDP)$/i.test(proto) && a.includes(':')) ? [a.replace(/:\d+$/, ''), Number(a.match(/\d+$/)[0])] : [a];
+    const [dst, port] = end(to), time = month && parseTimestamp(year ? `${year}-${month}-${day} ${clock}` : `${MONTHS[month - 1]} ${day} ${clock}`, cfg);
+    // For pings, Suricata writes a message type where the port goes.
+    return { ...alert(end(from)[0], dst, /ICMP/i.test(proto) ? undefined : port, proto, name.replace(/^"(.*)"$/, '$1'), kind, Number(priority), drop?.startsWith('[Drop]') ?? false), ...(time && { time }) };
+  }
+  if (!/^\s*\{.*"event_type"/.test(text)) return null;
+  let o; try { o = JSON.parse(text); } catch { return null; }
+  const kind = o.event_type, time = parseTimestamp(String(o.timestamp ?? ''), cfg), str = v => typeof v === 'string' && v ? v : undefined;
+  if (typeof kind !== 'string' || !time || !(o.src_ip || kind === 'stats')) return null;
+  const src = str(o.src_ip), dst = str(o.dest_ip), dport = Number(o.dest_port) || undefined, proto = str(o.proto), base = { time, host: undefined, src };
+  if (kind === 'alert' && o.alert) return { ...base, ...alert(src, dst, dport, proto, str(o.alert.signature) || 'Unnamed alert', str(o.alert.category), Number(o.alert.severity) || undefined, o.alert.action === 'blocked' || o.verdict?.action === 'drop'), time };
+  if (kind === 'drop') return { ...base, type: 'Firewall deny', category: 'network', outcome: 'failure', fields: { dst, dport, proto } };
+  if (kind === 'dns' && o.dns && /^(?:query|request)$/.test(o.dns.type)) {
+    const asked = o.dns.queries?.[0] || o.dns; // Suricata 8 keeps a list
+    if (str(asked.rrname)) return { ...base, type: 'Name looked up', category: 'network', fields: { name: asked.rrname, kind: str(asked.rrtype) } };
+  }
+  if (kind === 'http' && str(o.http?.url)) {
+    const w = o.http, status = Number(w.status) || undefined;
+    // Only requests to your own servers can be attacks on them. The rest is somebody browsing.
+    if (ipContext(src) === 'private' && ipContext(dst) !== 'private') return { ...base, type: 'Website visited', category: 'network', fields: { page: `${str(w.hostname) || dst}${w.url}`, dst, dport } };
+    return { ...base, type: 'Web request', category: 'web', outcome: status >= 400 ? 'failure' : 'success', fields: { method: str(w.http_method), path: w.url, status, bytes: Number(w.length) || 0, referrer: str(w.http_refer), agent: str(w.http_user_agent), site: str(w.hostname), dst } };
+  }
+  return { ...base, type: 'Routine message', category: 'system', fields: { program: 'the network monitor', message: `${kind}${dst ? `, ${src} to ${dst}${dport ? ` port ${dport}` : ''}` : ''}` } };
+}
+
 /** Some tools wrap each log line in JSON. Returns the line inside, so the usual parsers can read it, or null. */
 function unwrap(raw) {
   if (!/^\s*\{/.test(raw)) return null;
@@ -494,6 +531,7 @@ function webJson(o, f, time) {
 
 const parsers = [
   { id: 'auditd', name: 'Linux auditd', parse: (line, ts, cfg, ctx) => auditd(line, ctx) },
+  { id: 'ids', name: 'Network monitors (Suricata, Snort)', parse: networkMonitor },
   {
     id: 'json', name: 'JSON lines (incl. CloudTrail, Google Cloud, Microsoft 365, Microsoft Entra, Okta, GitHub, Kubernetes audit)',
     parse(line, ts, cfg) {
