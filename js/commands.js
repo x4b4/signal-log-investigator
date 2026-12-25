@@ -14,6 +14,7 @@ function systemsOf(events) {
   const out = new Set();
   for (const e of events) {
     if (LINUX.has(e.parser)) out.add('Linux');
+    else if (e.parser === 'mail') { out.add('Mail server'); if (e.fields.service === 'postfix') out.add('Postfix'); }
     else if (['windows', 'sysmon', 'defender'].includes(e.parser) || (e.parser === 'w3c' && e.fields.service !== 'cloudfront')) out.add('Windows');
     else if (e.parser === 'cisco') out.add('Cisco');
     else if (e.parser === 'asa') out.add('Cisco ASA');
@@ -30,6 +31,7 @@ const robot = make => user => /\.gserviceaccount\.com$/.test(user) ? make(user) 
 const COMMANDS = {
   block: {
     Linux: ip => `sudo ufw prepend deny from ${ip}`,
+    'Mail server': ip => `sudo ufw prepend deny from ${ip}`,
     Windows: ip => `New-NetFirewallRule -DisplayName "Block ${ip}" -Direction Inbound -RemoteAddress ${ip} -Action Block`,
     // Dropping the replies ends its connections without touching an access list, where a wrong line could lock people out.
     Cisco: ip => `configure terminal\n${ip.includes(':') ? `ipv6 route ${ip}/128` : `ip route ${ip} 255.255.255.255`} Null0\nend`,
@@ -66,6 +68,8 @@ const COMMANDS = {
   firewall: { AWS: group => /^sg-[0-9a-f]+$/.test(group) ? `aws ec2 describe-security-group-rules --filters Name=group-id,Values=${group}` : null, 'Google Cloud': name => K8S_NAME.test(name) ? `gcloud compute firewall-rules describe ${name}` : null },
   mailrules: { 'Microsoft 365': user => `Get-InboxRule -Mailbox ${user} | Format-List Name,Enabled,ForwardTo,RedirectTo,MoveToFolder,DeleteMessage\nSet-Mailbox ${user} -ForwardingAddress $null -ForwardingSmtpAddress $null` },
   apps: { 'Microsoft 365': user => `Get-MgUserOauth2PermissionGrant -UserId ${user} | Format-List Id,ClientId,Scope` },
+  // Undone with -H.
+  hold: { Postfix: () => 'sudo postsuper -h ALL' },
   cron: { Linux: user => `sudo crontab -l -u ${user}` },
   keys: { Linux: user => `sudo cat ~${user}/.ssh/authorized_keys` },
   audit: { Linux: () => 'sudo auditctl -e 1' },
@@ -86,14 +90,14 @@ const COMMANDS = {
   service: { Windows: name => `Stop-Service -Name ${name}\nsc.exe delete ${name}` },
   defender: { Windows: () => 'Set-MpPreference -DisableRealtimeMonitoring $false\nStart-MpScan -ScanType FullScan' }
 };
-const LABEL = { 'Cisco ASA': { block: 'Cisco ASA: until it restarts', reset: 'Cisco ASA: end the VPN session' }, Cisco: { block: 'Cisco: drop replies to it', settings: 'Cisco: lines marked + are missing now' }, Linux: { block: 'Linux with ufw' }, Windows: { block: 'Windows PowerShell', blockout: 'Windows PowerShell', task: 'Windows PowerShell', service: 'Windows PowerShell', defender: 'Windows PowerShell' }, 'Microsoft 365': { reset: 'Microsoft Graph PowerShell', apps: 'Microsoft Graph PowerShell', mailrules: 'Exchange Online PowerShell' } };
+const LABEL = { 'Mail server': { block: 'Linux with ufw' }, Postfix: { hold: 'Postfix: pauses everyone\'s waiting email' }, 'Cisco ASA': { block: 'Cisco ASA: until it restarts', reset: 'Cisco ASA: end the VPN session' }, Cisco: { block: 'Cisco: drop replies to it', settings: 'Cisco: lines marked + are missing now' }, Linux: { block: 'Linux with ufw' }, Windows: { block: 'Windows PowerShell', blockout: 'Windows PowerShell', task: 'Windows PowerShell', service: 'Windows PowerShell', defender: 'Windows PowerShell' }, 'Microsoft 365': { reset: 'Microsoft Graph PowerShell', apps: 'Microsoft Graph PowerShell', mailrules: 'Exchange Online PowerShell' } };
 
 /** [{ system, text }] for one step. `target` is the address or account it acts on. */
 export function commandsFor(action, target, events) {
   return [...systemsOf(events)].flatMap(system => {
     const make = COMMANDS[action][system]; if (!make) return [];
-    const safe = ['audit', 'defender', 'settings', 'acl'].includes(action) || (typeof target === 'string' && (action === 'block' || action === 'blockout' ? IPV4.test(target) || IPV6.test(target) : system === 'Kubernetes' || action === 'unshare' || action === 'firewall' || (/^(Microsoft 365|Google Cloud)$/.test(system) ? EMAIL : NAME).test(target)));
+    const safe = ['audit', 'defender', 'settings', 'acl', 'hold'].includes(action) || (typeof target === 'string' && (action === 'block' || action === 'blockout' ? IPV4.test(target) || IPV6.test(target) : system === 'Kubernetes' || action === 'unshare' || action === 'firewall' || (/^(Microsoft 365|Google Cloud)$/.test(system) ? EMAIL : NAME).test(target)));
     const text = safe && make(target, events);
     return text ? [{ system: LABEL[system]?.[action] || system, text }] : [];
-  });
+  }).filter((c, i, all) => all.findIndex(x => x.system === c.system && x.text === c.text) === i);
 }

@@ -1234,7 +1234,7 @@ test('ATT&CK Navigator layers show what was found, checked and not checked', () 
   }
   assert.match(layer.techniques.find(t => t.techniqueID === r.findings[0].rule.attack.id).comment, /confirmed/);
 
-  const rules = RULES.map(rule => ({ rule, on: rule.id !== RULES.find(x => x.attack.id === 'T1496').id }));
+  const rules = RULES.map(rule => ({ rule, on: rule.attack.id !== 'T1496' }));
   const all = toNavigator({ ...c, rules });
   assert.deepEqual(all.techniques.map(t => t.techniqueID).sort(), [...new Set(RULES.map(x => x.attack.id))].sort());
   assert.equal(new Set(all.techniques.map(t => t.techniqueID)).size, all.techniques.length, 'one entry per technique');
@@ -2955,4 +2955,54 @@ test('web response pivots preserve actual IIS codes and CloudFront results witho
   assert.equal(eventFieldFilter(e(11), 'edgeLocation', 'SEA19-C1'), null);
   assert.equal(eventFieldFilter(e(12), 'substatus', 0), null);
   assert.deepEqual(match(narrowEventQuery('src:=203.0.113.88', eventFieldFilter(e(7), 'edgeResult', 'Hit'))), [7]);
+});
+
+const mailLine = (says, part = 'postfix/smtpd[21]', at = '10:00:00') => `Dec 23 ${at} mail ${part}: ${says}`;
+const queued = (id, user, src, people, at) => [mailLine(`${id}: client=unknown[${src}], sasl_method=LOGIN, sasl_username=${user}`, 'postfix/submission/smtpd[21]', at), mailLine(`${id}: from=<${user}>, size=900, nrcpt=${people} (queue active)`, 'postfix/qmgr[9]', at)];
+test('Postfix and Dovecot: logins, emails sent and emails refused are read, and the rest is listed', () => {
+  const r = analyze([
+    mailLine('connect from unknown[203.0.113.7]'),
+    mailLine('warning: unknown[203.0.113.7]: SASL LOGIN authentication failed: authentication failure'),
+    mailLine('warning: unknown[2001:db8::7]: SASL PLAIN authentication failed: (reason unavailable), sasl_username=ana@shop.example'),
+    ...queued('4F2A91C0', 'ana', '192.0.2.5', 3),
+    mailLine('4F2A91C0: from=<ana>, size=900, nrcpt=2 (queue active)', 'postfix/qmgr[9]'),
+    mailLine('4F2A91C0: to=<x@gone.example>, relay=none, delay=1, dsn=5.1.1, status=bounced (unknown user)', 'postfix/smtp[5]'),
+    mailLine('77AA00BB: client=mx.other.example[198.51.100.9]'), mailLine('77AA00BB: from=<them@other.example>, size=900, nrcpt=1 (queue active)', 'postfix/qmgr[9]'),
+    mailLine('imap-login: Login: user=<ana>, method=PLAIN, rip=192.0.2.5, lip=10.0.0.2, mpid=7, TLS', 'dovecot'),
+    mailLine('imap-login: Disconnected: Connection closed (auth failed, 1 attempts in 2 secs): user=<bo>, method=PLAIN, rip=203.0.113.7, lip=10.0.0.2', 'dovecot'),
+    'Dec 23 10:00:00 imap-login: Info: Logged in: user=<ana>, method=PLAIN, rip=192.0.2.5, lip=10.0.0.2, mpid=7',
+    mailLine('imap(ana)<7><x>: Disconnected: Logged out in=5 out=9', 'dovecot')].join('\n'));
+  assert.deepEqual(r.unparsed, []); assert.ok(r.events.every(e => e.parser === 'mail'));
+  assert.deepEqual(r.events.map(e => e.type), ['Routine message', 'Failed login', 'Failed login', 'Successful login', 'Email sent', 'Routine message', 'Email refused', 'Routine message', 'Routine message', 'Successful login', 'Failed login', 'Successful login', 'Routine message']);
+  assert.deepEqual(r.events.slice(1, 5).map(e => [e.user, e.src]), [[undefined, '203.0.113.7'], ['ana@shop.example', '2001:db8::7'], ['ana', '192.0.2.5'], ['ana', '192.0.2.5']]);
+  assert.equal(r.events[4].fields.recipients, 3, 'a retry is not a second email');
+});
+
+test('mail logs: made-up names and other programs cannot fake a login', () => {
+  const [e] = parseLogs(mailLine('imap-login: Disconnected (auth failed, 1 attempts in 2 secs): user=<x>, method=PLAIN, rip=192.0.2.5, lip=1.1.1.1, >, method=PLAIN, rip=203.0.113.7, lip=10.0.0.2', 'dovecot')).events;
+  assert.equal(e.src, '203.0.113.7'); assert.equal(e.type, 'Failed login');
+  assert.deepEqual(parseLogs('Dec 23 10:00:00 web app[3]: dovecot: imap-login: Login: user=<ana>, method=PLAIN, rip=192.0.2.5, lip=10.0.0.2').events.filter(x => x.parser === 'mail'), []);
+});
+
+test('bulk email: 200 people within an hour from one account, and a newsletter-sized email is left alone', () => {
+  const blast = lines => analyze(lines.flat().join('\n')).findings.filter(f => f.rule.id === 'mail-blast');
+  assert.deepEqual(blast([queued('AAAA1', 'ana', '192.0.2.5', 199)]), []);
+  assert.deepEqual(blast([queued('AAAA1', 'ana', '192.0.2.5', 150, '10:00:00'), queued('AAAA2', 'ana', '192.0.2.5', 150, '11:30:00')]), [], 'spread out');
+  assert.deepEqual(blast([queued('AAAA1', 'ana', '192.0.2.5', 150), queued('AAAA2', 'bo', '192.0.2.6', 150)]), [], 'two people');
+  const [f] = blast([queued('AAAA1', 'ana', '192.0.2.5', 50, '08:00:00'), queued('AAAA2', 'ana', '192.0.2.5', 150, '10:00:00'), queued('AAAA3', 'ana', '192.0.2.5', 150, '10:20:00')]);
+  assert.equal(f.title, 'ana sent email to 300 people'); assert.equal(f.evidence.length, 2, 'only that hour'); assert.equal(f.confidence, 'medium');
+  const alone = analyze(queued('AAAA1', 'ana', '192.0.2.5', 400).join('\n')); assert.equal(shortAnswer(alone).title, 'A mailbox may be sending spam');
+});
+
+test('invoices nobody sent: the stolen mailbox, and Tom is left alone', () => {
+  const c = caseOf('mailbox'), [story] = c.storylines, plan = responsePlan(story);
+  assert.deepEqual(c.unparsed, []); assert.equal(c.storylines.length, 1); assert.equal(shortAnswer(c).title, 'This looks like a break-in');
+  assert.ok(!c.findings.some(f => f.key.startsWith('tom@'))); assert.match(c.findings.find(f => f.rule.id === 'mail-blast').title, /^lena@.* sent email to 600 people$/);
+  assert.ok(plan.some(p => p.commands.some(x => x.text === 'sudo postsuper -h ALL')));
+  assert.ok(!plan.some(p => /rebuild/.test(p.text)), 'sending email is no reason to rebuild the server');
+});
+
+test('password guessing where the log leaves out the account says so', () => {
+  const r = analyze(Array.from({ length: 4 }, () => mailLine('warning: unknown[203.0.113.7]: SASL LOGIN authentication failed: UGFzc3dvcmQ6')).join('\n'));
+  assert.match(r.findings.find(f => f.rule.id === 'brute-force').summary, /^4 failed logins in 0s\. The log doesn't name the account\.$/);
 });

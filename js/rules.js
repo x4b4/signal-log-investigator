@@ -160,6 +160,8 @@ const startsLater = e => e.type === 'Registry changed' ? /\\CurrentVersion\\Run(
 // Only these companies can run name servers under these domains, so nobody else can collect data through them. Their own services use long names.
 const OWN_LOOKUPS = /^(?:googlesyndication|gstatic|googlevideo|amazonaws|akamaiedge|cloudfront|windows|office|azure|sophosxl|mcafee|e5|in-addr|ip6|trendmicro|spamhaus)\.(?:com|net|sk|arpa|org)$/;
 const LONG_NAME = 30, MANY_NAMES = 12;
+/** People emailed by one account in an hour. A small office rarely gets near this without a mailing program. */
+const BLAST = 200;
 /** { domain, hidden }: the domain someone had to register, and what was written in front of it. Null for an ordinary name. */
 export function longLookup(e) {
   if (e.type !== 'Name looked up') return null;
@@ -305,7 +307,7 @@ export const RULES = [
       for (const [src, items] of Object.entries(group(evs.filter(e => e.category === 'auth' && e.outcome === 'failure'), e => e.src))) {
         const cl = slide(items, c.windowMin * 60000, c.failThreshold);
         if (cl) out.push({ key: src, title: `Password guessing from ${src}`, evidence: cl,
-          summary: `${cl.length} failed logins in ${fmtSpan(span(cl))} against ${uniq(cl.map(e => e.user)).length} account(s): ${uniq(cl.map(e => e.user)).slice(0, 5).join(', ')}.`,
+          summary: `${cl.length} failed logins in ${fmtSpan(span(cl))}${cl.some(e => e.user) ? ` against ${uniq(cl.map(e => e.user)).length} account(s): ${uniq(cl.map(e => e.user)).slice(0, 5).join(', ')}` : '. The log doesn\'t name the account'}.`,
           confidence: cl.length >= c.failThreshold * 3 ? 'high' : 'medium', severityBoost: cl.length >= 20 ? 1 : 0 });
       }
       return out;
@@ -1180,6 +1182,30 @@ export const RULES = [
     run(evs) {
       return Object.entries(group(evs.filter(e => appPowers(e).length), e => e.user || 'unknown')).map(([user, items]) => { const apps = uniq(items.map(e => e.fields.app)); return { key: user, title: `${apps.length === 1 ? `App "${apps[0]}"` : `${items.length} apps`} given access by ${user}`, evidence: items, srcs: uniq(items.map(e => e.src)),
         summary: `It can ${uniq(items.flatMap(appPowers)).join(', ')}${items.some(e => e.fields.everyone) ? ', for everyone in the company' : ''}. Permissions: ${uniq(items.flatMap(e => e.fields.scopes)).join(', ')}.`, confidence: 'medium', severityBoost: items.some(e => e.fields.everyone) ? 1 : 0 }; });
+    }
+  },
+  {
+    id: 'mail-blast', name: 'Mailbox sending bulk email', severity: 3, entity: 'user',
+    attack: { id: 'T1496', name: 'Resource Hijacking', tactic: 'Impact' },
+    logic: () => `one account sends email to ${BLAST} or more people within an hour (Postfix)`,
+    benign: ['A newsletter or a mailing program', 'A printer, shop or app that sends notices'],
+    next: ['Ask the owner, by phone, whether they sent it', 'Compare the address it was sent from with the ones the owner uses'],
+    run(evs) {
+      return Object.entries(group(evs.filter(e => e.category === 'mail' && e.time), e => e.user)).flatMap(([user, items]) => {
+        let most = null;
+        for (const sent of Object.values(group(items.filter(e => e.type === 'Email sent'), e => e.time.clock))) {
+          sent.sort((a, b) => a.time.time - b.time.time || a.n - b.n);
+          for (let i = 0, j = 0, people = 0; j < sent.length; j++) {
+            people += sent[j].fields.recipients;
+            while (sent[j].time.time - sent[i].time.time > 3600000) people -= sent[i++].fields.recipients;
+            if (people >= BLAST && people > (most?.people ?? 0)) most = { people, emails: sent.slice(i, j + 1) };
+          }
+        }
+        if (!most) return [];
+        const ids = new Set(most.emails.map(e => e.fields.queue)), back = items.filter(e => e.type === 'Email refused' && ids.has(e.fields.queue)), srcs = uniq(most.emails.map(e => e.src));
+        return { key: user, srcs, title: `${user} sent email to ${most.people.toLocaleString('en-US')} people`, evidence: [...most.emails, ...back], focus: most.emails, confidence: back.length >= 5 ? 'high' : 'medium',
+          summary: `${most.emails.length} email(s) in ${fmtSpan(span(most.emails))} from ${srcs.slice(0, 3).join(', ')}${srcs.length > 3 ? ` and ${srcs.length - 3} more` : ''}.${back.length ? ` ${back.length} came back as undeliverable, which is common when the list is bought or stolen.` : ''}` };
+      });
     }
   },
   {

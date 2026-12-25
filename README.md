@@ -17,7 +17,7 @@ Computers write down what happens on them in logs. Signal reads those logs and a
 
 ## What it can do
 
-- **Read** Linux, Windows (Microsoft Defender and Sysmon too), web server (IIS and CloudFront too), firewall, DNS, Cisco, Suricata and Snort logs, plus AWS, Google Cloud, Kubernetes, Okta, Microsoft 365, Microsoft Entra and GitHub.
+- **Read** Linux, Windows (Microsoft Defender and Sysmon too), web server (IIS and CloudFront too), firewall, DNS, email server (Postfix and Dovecot), Cisco, Suricata and Snort logs, plus AWS, Google Cloud, Kubernetes, Okta, Microsoft 365, Microsoft Entra and GitHub.
 - **Spot** break-ins from the first password guess to data leaving, each mapped to [MITRE ATT&CK](https://attack.mitre.org/).
 - **Check** the logs against a list of known-bad addresses from a security warning.
 - **Explain** the attack in plain English, replay it step by step, draft a response plan, and suggest how to stop it next time.
@@ -54,4 +54,4 @@ npm test                                       # needs Node 20+ and Python 3
 
 ## Limits
 
-Signal is for learning and first checks, not a replacement for a SIEM, the tool security teams use to watch logs around the clock. It can miss things and be wrong: a finding is a place to look, not proof of a break-in. The Windows, Defender, Sysmon, IIS, CloudFront, DNS, Cisco, Suricata, Snort, Google Cloud, Microsoft 365, Entra, Okta and GitHub imports were tested with made-up events in the documented formats, not with real files yet.
+Signal is for learning and first checks, not a replacement for a SIEM, the tool security teams use to watch logs around the clock. It can miss things and be wrong: a finding is a place to look, not proof of a break-in. The Windows, Defender, Sysmon, IIS, CloudFront, DNS, email server, Cisco, Suricata, Snort, Google Cloud, Microsoft 365, Entra, Okta and GitHub imports were tested with made-up events in the documented formats, not with real files yet.

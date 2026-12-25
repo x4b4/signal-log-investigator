@@ -19,8 +19,8 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90' fill='%23c9ef89'>✳</text></svg>">
 <script>try{const t=localStorage.getItem("signal.theme")||(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");document.documentElement.dataset.theme=t}catch{}</script>
-<link rel="stylesheet" href="css/app.css?v=139">
-<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=139", "./js/badlist.js": "./js/badlist.js?v=139", "./js/cases.js": "./js/cases.js?v=139", "./js/collect.js": "./js/collect.js?v=139", "./js/commands.js": "./js/commands.js?v=139", "./js/desktop.js": "./js/desktop.js?v=139", "./js/evidence.js": "./js/evidence.js?v=139", "./js/hunts.js": "./js/hunts.js?v=139", "./js/lab.js": "./js/lab.js?v=139", "./js/narrative.js": "./js/narrative.js?v=139", "./js/navigator.js": "./js/navigator.js?v=139", "./js/parse.js": "./js/parse.js?v=139", "./js/path.js": "./js/path.js?v=139", "./js/plain.js": "./js/plain.js?v=139", "./js/practice.js": "./js/practice.js?v=139", "./js/prevent.js": "./js/prevent.js?v=139", "./js/query.js": "./js/query.js?v=139", "./js/replay.js": "./js/replay.js?v=139", "./js/report.js": "./js/report.js?v=139", "./js/route.js": "./js/route.js?v=139", "./js/rules.js": "./js/rules.js?v=139", "./js/samples.js": "./js/samples.js?v=139", "./js/sigma.js": "./js/sigma.js?v=139"}}</script>
+<link rel="stylesheet" href="css/app.css?v=140">
+<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=140", "./js/badlist.js": "./js/badlist.js?v=140", "./js/cases.js": "./js/cases.js?v=140", "./js/collect.js": "./js/collect.js?v=140", "./js/commands.js": "./js/commands.js?v=140", "./js/desktop.js": "./js/desktop.js?v=140", "./js/evidence.js": "./js/evidence.js?v=140", "./js/hunts.js": "./js/hunts.js?v=140", "./js/lab.js": "./js/lab.js?v=140", "./js/narrative.js": "./js/narrative.js?v=140", "./js/navigator.js": "./js/navigator.js?v=140", "./js/parse.js": "./js/parse.js?v=140", "./js/path.js": "./js/path.js?v=140", "./js/plain.js": "./js/plain.js?v=140", "./js/practice.js": "./js/practice.js?v=140", "./js/prevent.js": "./js/prevent.js?v=140", "./js/query.js": "./js/query.js?v=140", "./js/replay.js": "./js/replay.js?v=140", "./js/report.js": "./js/report.js?v=140", "./js/route.js": "./js/route.js?v=140", "./js/rules.js": "./js/rules.js?v=140", "./js/samples.js": "./js/samples.js?v=140", "./js/sigma.js": "./js/sigma.js?v=140"}}</script>
 </head>
 <body class="simple">
 <a class="skip" href="#main">Skip to content</a>
@@ -76,6 +76,7 @@
           <dt>Linux logins and admin commands</dt><dd>Usually in <code>/var/log/auth.log</code> or <code>/var/log/secure</code>. Text or JSON from <code>journalctl</code> works too</dd>
           <dt>Website visits</dt><dd>Access logs from Apache, Nginx, Caddy, Traefik or Amazon CloudFront, like <code>/var/log/nginx/access.log</code>. For IIS on Windows, <code>C:\inetpub\logs\LogFiles</code></dd>
           <dt>Linux activity recording</dt><dd><code>/var/log/audit/audit.log</code></dd>
+          <dt>Email servers</dt><dd>Postfix and Dovecot, usually <code>/var/log/mail.log</code></dd>
           <dt>Firewall</dt><dd>iptables or UFW, like <code>/var/log/ufw.log</code>, or the Windows Firewall's <code>pfirewall.log</code></dd>
           <dt>Name lookups (DNS)</dt><dd>Pi-hole's <code>/var/log/pihole/pihole.log</code>, dnsmasq, or BIND's query log</dd>
           <dt>Network alerts from Suricata or Snort</dt><dd><code>/var/log/suricata/eve.json</code>, or <code>fast.log</code></dd>
