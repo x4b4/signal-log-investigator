@@ -49,3 +49,9 @@ export function prevention(story, verdicts = {}) {
   }).sort((a, b) => b.finding.severity - a.finding.severity || byTime(a.finding, b.finding)).slice(0, LIMIT)
     .sort((a, b) => byTime(a.finding, b.finding));
 }
+
+/** The matching safeguard for one finding, including those outside a storyline.
+ *  A harmless decision must never suggest changes. */
+export function findingSafeguard(finding, verdict) {
+  return prevention({ findings: [finding] }, { [finding.id]: verdict })[0]?.text ?? null;
+}

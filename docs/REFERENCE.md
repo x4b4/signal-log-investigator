@@ -107,7 +107,7 @@ Signal only infers a follow-on event or a handoff to another source when all rel
 
 ### Stop it next time
 
-Up to three safeguards for each storyline, picked from its most serious findings and linked to them, such as turning off password logins or keeping a backup out of reach. They make a repeat harder, not impossible. Findings you mark benign are left out. The report lists them too.
+Up to three safeguards for each storyline, picked from its most serious findings and linked to them, such as turning off password logins or keeping a backup out of reach. They make a repeat harder, not impossible. Findings you mark benign are left out. The report lists them too. Open a finding for its own applicable safeguard, even if no storyline formed. Undecided findings label it conditional; harmless findings show no safeguard.
 
 ### The path
 
