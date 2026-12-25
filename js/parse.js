@@ -91,8 +91,8 @@ function cisco(line, cfg) {
  * Most ASAs write no time zone, so their own time is "local".
  */
 const ASA_NAME = String.raw`[\w.:-]{0,200}\w`, ADDR = String.raw`[\da-fA-F.:]{2,45}`;
-const ASA = new RegExp(String.raw`^(?:<\d{1,3}>)?\s*(?:([A-Z][a-z]{2}\s+\d{1,2} \d\d:\d\d:\d\d|\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:?\d\d)?)(?:\s+local\d\.\w+)?(?:\s+(?![A-Z][a-z]{2}\s+\d{1,2} \d{4} )(${ASA_NAME}))?(?:\s*:)?\s+)?`
-  + String.raw`(?:([A-Z][a-z]{2})\s+(\d{1,2}) (\d{4}) (\d\d:\d\d:\d\d)(?: ([A-Z]{3,5})(?=\s*:|\s+\S+\s*:))?(?:\s+(?!%)(${ASA_NAME}))?\s*:?\s+)?%(?:ASA|FTD)-(?:[a-z]+-)?[0-7]-(\d{6}):?\s*(.*)$`);
+const ASA = new RegExp(String.raw`^(?:<\d{1,3}>)?\s*(?:([A-Z][a-z]{2}\s+\d{1,2} \d\d:\d\d:\d\d|\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:?\d\d)?)(?:\s{1,4}local\d\.\w+)?(?:\s{1,4}(?![A-Z][a-z]{2}\s+\d{1,2} \d{4} )(${ASA_NAME}))?(?:\s{0,4}:)?\s{1,4})?`
+  + String.raw`(?:([A-Z][a-z]{2})\s+(\d{1,2}) (\d{4}) (\d\d:\d\d:\d\d)(?: ([A-Z]{3,5})(?=\s{0,4}:|\s{1,4}\S{1,200}\s{0,4}:))?(?:\s{1,4}(?!%)(${ASA_NAME}))?\s{0,4}:?\s{1,4})?%(?:ASA|FTD)-(?:[a-z]+-)?[0-7]-(\d{6}):?\s*(.*)$`);
 const ASA_LINE = Object.fromEntries(Object.entries({
   admin: String.raw`^Login (denied|permitted) from (?:serial|(${ADDR})\/\d+) to \S+ for user ["'\\]*(.*?)["'\\]*\s*$`,
   // Greedy: a typed name can't add its own address, because the last one counts.
@@ -119,7 +119,8 @@ function asa(line, cfg, ctx) {
   const inside = ctx.asaVpn ??= new Map();
   const event = (type, category, outcome, more = {}, fields = {}) => ({ time, ...(host && { host }), type, category, outcome, ...more, fields: { action, ...(inside.has(more.src) && { vpn: true }), ...fields } });
   const from = ip => ip && ip !== '0.0.0.0' ? ip : undefined, name = u => /^\**$/.test(u.trim()) ? undefined : u.trim(); // the ASA hides names it doesn't know
-  const is = (kind, ...codes) => codes.includes(code) ? msg.match(ASA_LINE[kind]) : null;
+  // An ASA message is never this long. A made-up one could take minutes to match, so it's only listed.
+  const is = (kind, ...codes) => codes.includes(code) && msg.length <= 2000 ? msg.match(ASA_LINE[kind]) : null;
   const allow = (src, dst, dport, more) => event('Firewall allow', 'network', 'success', { src }, { dst, dport: Number(dport) || undefined, ...more });
   const deny = (src, dst, dport, more) => event('Firewall deny', 'network', 'failure', { src }, { dst, dport: Number(dport) || undefined, ...more });
   let p;

@@ -2497,10 +2497,14 @@ test('Cisco ASA: connections name who started them', () => {
   assert.deepEqual(see(106001, 'Inbound TCP connection denied from 203.0.113.9/40112 to 192.0.2.2/23 flags SYN on interface outside'), ['Firewall deny', '203.0.113.9', '192.0.2.2', 23]);
   const c2 = way => ids(analyze(asa(1, 302013, `Built ${way} TCP connection 7 for outside:203.0.113.9/4444 (203.0.113.9/4444) to inside:10.0.4.15/4444 (192.0.2.2/4444)`))).includes('c2-port');
   assert.equal(c2('outbound'), true); assert.equal(c2('inbound'), false);
-  const slow = asa(1, 302013, 'Built inbound TCP connection 1 for outside:' + '1.'.repeat(20000)), t = performance.now(); one(slow); one(asa(1, 113039, 'Group <' + '> User <'.repeat(4000))); one(' '.repeat(40000) + msgTail);
-  assert.ok(performance.now() - t < 500, 'a very long line stays quick');
 });
-const msgTail = '%ASA-6-1';
+
+test('Cisco ASA: made-up lines meant to stall the page stay quick', () => {
+  const pad = ' '.repeat(40000), h = 'Dec 23 2026 02:13:04';
+  for (const line of [`${h}${pad}x`, `${h} fw1${pad}x`, `Dec 23 02:13:04${pad}%ASA`, `${pad}%ASA-6-1`, `Dec 23 02:13:04 ${'a.'.repeat(20000)}`, asa(1, 113039, 'Group <' + '> User <'.repeat(5000)), asa(1, 113039, 'Group <' + '> User <a> IP <1.1.1.1> AnyConnect '.repeat(55)), asa(1, 302013, 'Built inbound TCP connection 1 for outside:' + '1.'.repeat(20000))]) {
+    const t = performance.now(); parseLogs(line); const ms = performance.now() - t; assert.ok(ms < 250, `${Math.round(ms)} ms: ${line.slice(0, 60)}`);
+  }
+});
 
 test('remote access opened to everyone fires; ordinary access list lines do not', () => {
   const opened = line => analyze(line).findings.find(f => f.rule.id === 'remote-opened');
