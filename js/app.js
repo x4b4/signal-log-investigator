@@ -156,7 +156,13 @@ $('scenarioList').addEventListener('click', e => {
 const SOLO_KEY = 'signal.solo.v1';
 try { $('soloPick').checked = localStorage.getItem(SOLO_KEY) === 'yes'; } catch {}
 $('soloPick').onchange = e => { try { localStorage.setItem(SOLO_KEY, e.target.checked ? 'yes' : 'no'); } catch {} };
-function setSolo(on) { state.solo = on; closeDrawer(); analyze({ keepView: true }); selectTab(on ? 'events' : 'overview'); window.scrollTo({ top: 0 }); $(on ? 'q0' : 'tab-overview').focus({ preventScroll: true }); }
+let decided = null; // your decisions so far, put back when Signal's findings return
+function setSolo(on) {
+  closeDrawer(); if (on) { decided = { verdicts: state.verdicts, plan: state.plan }; state.verdicts = {}; state.plan = {}; }
+  state.solo = on; analyze({ keepView: true });
+  if (!on && decided) { Object.assign(state, decided); renderAll(); }
+  selectTab(on ? 'events' : 'overview'); window.scrollTo({ top: 0 }); $(on ? 'q0' : 'tab-overview').focus({ preventScroll: true });
+}
 function openExample(id, step = null, solo = step === null && $('soloPick').checked) {
   replay.close();
   const s = SCENARIOS.find(x => x.id === id); logs.value = s.text; $('baselineLogs').value = s.baseline || ''; updateBaselineCount(); updateCount(); state.scenario = s; state.own = state.desk = false; intakeNote(''); $('caseName').value = s.title; analyze({ link: true, solo });
@@ -174,7 +180,7 @@ function analyze({ keepView = false, stay = false, link = false, solo = false } 
   const priorPlan = keepView ? planCompletionProofs(state.storylines, state.plan) : null;
   const { events, unparsed, lines } = parseLogs(logs.value, { syslogYear: state.anchorYear ?? undefined });
   if (lines.length > 100000) { alert('Signal handles up to 100,000 lines per case in the browser.'); return false; }
-  if (!keepView) state.solo = solo;
+  if (!keepView) { state.solo = solo; decided = null; }
   state.aiDirty = false;
   invalidateAi(keepView ? 'Logs or checks changed. Ask again for a current opinion.' : '');
   Object.assign(state, { events, unparsed, lines });
