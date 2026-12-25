@@ -50,7 +50,7 @@
     <div class="intake-copy">
       <h1>Did someone break in?</h1>
       <p>Computers write down what happens on them in logs. Signal reads those logs, tells you in plain English if something looks wrong, and shows you the exact lines that prove it.</p>
-      <div class="row hero-actions"><button class="primary big" id="example">Show me an example</button><button class="secondary big" id="own" aria-haspopup="dialog">Check my own computer</button><span class="muted small">No setup or account needed</span></div>
+      <div class="row hero-actions"><button class="primary big" id="example">Show me an example</button><button class="secondary big" id="own" aria-haspopup="dialog">Check my own computer</button><span class="muted small">No account needed. Works offline.</span></div>
       <ol class="how">
         <li><b>Add your logs</b><span>Paste them in or drop a file.</span></li>
         <li><b>Get a short answer</b><span>See what happened, in order.</span></li>
@@ -284,5 +284,6 @@
 
 <footer class="foot">Signal is a learning project. It shows you where to look, but it can miss things and it can be wrong, so always check the proof yourself.</footer>
 <script type="module">import "./js/app.js";</script>
+<script>navigator.serviceWorker?.register("sw.js").catch(() => {});</script>
 </body>
 </html>

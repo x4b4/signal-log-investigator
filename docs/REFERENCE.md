@@ -276,6 +276,7 @@ The suite covers timestamp clocks, every parser, each scenario's expected findin
 ```
 index.html        UI shell
 css/app.css       styles
+sw.js             keeps a copy of the page so it opens offline
 js/archive.js     opens .zip, .tar.gz and .gz files
 js/collect.js     how to get logs off your own computer; turns Windows XML into lines
 js/evtx.js        opens Windows .evtx files

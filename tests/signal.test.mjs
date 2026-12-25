@@ -3242,3 +3242,62 @@ test('mail proof does not cross clock groups, missing server context or reversed
   assert.ok(!reversed.findings.some(f=>f.rule.id==='mail-blast'),'out-of-order reused ID is ambiguous');
 
 });
+
+// sw.js in a stand-in browser: `online` is the network, and `cache` is what it saved.
+async function offlineWorker(site) {
+  const { runInNewContext } = await import('node:vm'), at = 'https://signal.test/app/', cache = new Map(), on = {}, net = { online: true, site };
+  const fetch = async request => {
+    const url = request.url ?? request, name = url.slice(at.length);
+    if (!net.online) throw new TypeError('offline');
+    return new Response(net.site[name] ?? 'missing', { status: name in net.site ? 200 : 404 });
+  };
+  const store = {
+    keys: async () => [...cache.keys()].map(url => ({ url })), delete: async url => cache.delete(url),
+    match: async url => cache.get(url)?.clone(), put: async (url, page) => { cache.set(url, page); },
+    addAll: async urls => {
+      const got = await Promise.all(urls.map(fetch));
+      if (got.some(page => !page.ok)) throw new TypeError('missing file');
+      urls.forEach((url, i) => cache.set(url, got[i]));
+    },
+  };
+  runInNewContext(readFileSync(new URL('../sw.js', import.meta.url), 'utf8'), {
+    self: { location: at + 'sw.js', addEventListener: (name, run) => { on[name] = run; }, skipWaiting() {}, clients: { claim() {} } },
+    caches: { open: async () => store }, fetch, URL, Response, Set, Promise,
+  });
+  const send = async (name, request) => {
+    const waits = []; let answer;
+    on[name]({ request, waitUntil: work => waits.push(work), respondWith: page => { answer = page; } });
+    const page = await answer; await Promise.all(waits);
+    return page && (page.type === 'error' ? 'error' : page.text());
+  };
+  const get = (name, extra) => send('fetch', { method: 'GET', mode: 'no-cors', url: new URL(name, at).href, ...extra });
+  return { net, cache, get, install: () => send('install'), open: (name = '') => get(name, { mode: 'navigate' }), names: () => [...cache.keys()].map(url => url.slice(at.length)).sort() };
+}
+
+test('after one visit Signal opens offline, with every script it loads', async () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const files = ['css/app.css', ...readdirSync(new URL('../js/', import.meta.url)).map(name => 'js/' + name)];
+  const version = html.match(/app\.css(\?v=\d+)/)[1], site = { '': html, ...Object.fromEntries(files.map(name => [name + version, name])) };
+  const worker = await offlineWorker(site); await worker.install();
+  assert.deepEqual(worker.names(), Object.keys(site).sort());
+  worker.net.online = false;
+  assert.equal(await worker.open(), html); assert.equal(await worker.open('?from=link'), html); assert.equal(await worker.open('index.html'), html);
+  for (const name of files) assert.equal(await worker.get(name + version), name);
+});
+
+test('a new version of Signal is used at once, and a broken download keeps the old copy', async () => {
+  const v1 = { '': 'js/app.js?v=1', 'js/app.js?v=1': 'one' }, v2 = { '': 'js/app.js?v=2', 'js/app.js?v=2': 'two' };
+  const worker = await offlineWorker(v1); await worker.install();
+  worker.net.site = { '': v2[''] }; assert.equal(await worker.open(), v2['']); // the script isn't there yet
+  worker.net.online = false; assert.equal(await worker.open(), v1['']); assert.equal(await worker.get('js/app.js?v=1'), 'one');
+  worker.net.online = true; worker.net.site = v2; assert.equal(await worker.open(), v2['']);
+  worker.net.online = false; assert.equal(await worker.open(), v2['']); assert.equal(await worker.get('js/app.js?v=2'), 'two');
+  assert.deepEqual(worker.names(), Object.keys(v2).sort());
+});
+
+test('the offline copy never holds logs, other pages or other sites', async () => {
+  const worker = await offlineWorker({ '': 'js/app.js?v=1', 'js/app.js?v=1': 'one', 'docs/screenshot.jpg': 'picture' }); await worker.install();
+  const before = worker.names();
+  for (const ask of [['api/scan', { method: 'POST' }], ['docs/screenshot.jpg'], ['docs/', { mode: 'navigate' }], ['https://other.test/js/app.js?v=1'], ['js/app.js']]) assert.equal(await worker.get(...ask), undefined);
+  assert.deepEqual(worker.names(), before);
+});

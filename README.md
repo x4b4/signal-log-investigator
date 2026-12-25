@@ -13,7 +13,7 @@ Computers write down what happens on them in logs. Signal reads those logs and a
 - **It shows the proof.** Every finding links to the exact log lines behind it.
 - **You decide.** Signal gives the innocent explanations too, and the report records your decision.
 - **It's honest about what it can't see.** It lists every line it couldn't read. "Nothing found" is never treated as proof that nothing happened.
-- **Your logs stay private.** It all runs in your browser, with no server or tracking.
+- **Your logs stay private.** It all runs in your browser, with no server or tracking. After your first visit, it opens without internet too.
 
 ## What it can do
 
