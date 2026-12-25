@@ -164,7 +164,7 @@ Any query-based custom rule exports to Sigma YAML (copy or download), with field
 
 ### Detection lab
 
-Every rule (built-in, custom, Sigma) runs against all training scenarios, shown as a matrix with the harmless scenario as the false-positive column and a verdict per rule. Drafts preview their training-data hits as you type.
+Every rule (built-in, custom, Sigma) runs against all training scenarios, shown as a matrix with the harmless scenario as the false-positive column and a verdict per rule. Drafts preview their training-data hits as you type. **Needs review** shows rules that errored, fired on harmless activity, or did not fire in any attack example. These are leads for checking the rule or adding missing test data, not proof of a broken rule.
 
 ## Saving and sharing
 

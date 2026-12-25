@@ -684,7 +684,7 @@ test('CSV keeps UTC, unzoned, yearless and unknown times in separate clock group
   assert.equal(invalid.trim().split('\r\n')[1].split(',').slice(0, 4).join(','), '1,,unknown,');
 });
 
-import { labRow, labVerdict } from '../js/lab.js';
+import { labRow, labVerdict, labNeedsReview } from '../js/lab.js';
 test('detection lab: rows per scenario, false-positive column, draft rules', () => {
   const by = id => labRow(RULES.find(r => r.id === id));
   const v = labVerdict(by('k8s-priv-pod')); assert.equal(v.attacks, 1); assert.equal(v.falsePositives, 0);
@@ -692,6 +692,19 @@ test('detection lab: rows per scenario, false-positive column, draft rules', () 
   assert.match(labVerdict(by('root-login')).text, /never fires/);
   const draft = customRule({ id: 'd', name: 'wget', query: 'wget', groupBy: 'src', threshold: 1, windowMin: 0 });
   const row = labRow(draft); assert.ok(row.find(c => c.id === 'webshell').n >= 1); assert.equal(row.find(c => c.harmless).n, 0);
+});
+
+test('lab review includes errors, harmless activity, and unexercised rules, not clean attack hits', () => {
+  const verdict = (attack, harmless, extra = []) => labVerdict([{ n: attack, harmless: false }, { n: harmless, harmless: true }, ...extra]);
+  assert.equal(labNeedsReview(verdict(1, 0)), false);
+  assert.equal(labNeedsReview(verdict(1, 1)), true);
+  assert.equal(labNeedsReview(verdict(0, 1)), true);
+  assert.equal(labNeedsReview(verdict(0, 0)), true);
+  assert.equal(labNeedsReview(verdict(1, 0, [{ n: null, harmless: false }])), true);
+  assert.equal(labNeedsReview(verdict(null, 0)), true);
+  for (const [id, expected] of [['k8s-priv-pod', false], ['web-burst', true], ['root-login', true]]) {
+    assert.equal(labNeedsReview(labVerdict(labRow(RULES.find(r => r.id === id)))), expected);
+  }
 });
 
 import { toSigma } from '../js/sigma.js';
