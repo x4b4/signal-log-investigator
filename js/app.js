@@ -944,8 +944,11 @@ function inspectLine(n, direction = null, inMatches = false) {
   const scoped = Boolean(inMatches && (state.query.trim() || state.timeRange || state.evidenceFinding));
   const matches = inMatches && (scoped || state.lastFirst)
     ? eventMatchNavigation(orderEventRows(eventSelection().rows, state.lastFirst), n) : null;
-  const fieldLabel = k => e?.parser === 'dns' && k === 'name' ? 'DNS name' :
-    e?.parser === 'dns' && k === 'kind' ? 'Record type' : k;
+  const dns = e?.parser === 'dns' || (e?.parser === 'ids' && e.type === 'Name looked up');
+  const alert = e?.parser === 'ids' && e.type === 'Network alert';
+  const fieldLabel = k => dns && k === 'name' ? 'DNS name' : dns && k === 'kind' ? 'Record type' :
+    alert && k === 'alert' ? 'Alert name' : alert && k === 'kind' ? 'Alert class' :
+    alert && k === 'priority' ? 'Priority' : k;
   const fieldCell = (k, v) => {
     const value = esc(typeof v === 'object' ? JSON.stringify(v) : v);
     const filter = eventFieldFilter(e, k, v);
