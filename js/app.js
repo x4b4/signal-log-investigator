@@ -119,9 +119,9 @@ async function addFiles(files) {
   for (const f of files) {
     if (f.size > MAX_BYTES) { say(`${f.name} is larger than 40 MB, so Signal skipped it. Try fewer days.`); continue; }
     const unpacked = await unpack(await f.arrayBuffer(), f.name);
-    const { text: raw, problem } = unpacked.problem ? unpacked : decodeFile(unpacked.buffer);
+    const opened = unpacked.problem ? unpacked : decodeFile(unpacked.buffer), { problem } = opened;
     if (problem) { say(problem); continue; }
-    const { text, note } = prepare(raw); if (note) say(files.length > 1 ? `${f.name}: ${note}` : note);
+    const { text, note } = opened.ready ? opened : prepare(opened.text); if (note) say(files.length > 1 ? `${f.name}: ${note}` : note);
     if (/\.json$/i.test(f.name)) { try { const c = importedCase(JSON.parse(text)); if (c) { openCase(c); return false; } } catch {} }
     parts.push(text.trimEnd());
   }

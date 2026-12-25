@@ -11,6 +11,7 @@ Everything Signal reads, detects and exports. New here? Start with the [README](
 - **IIS, Windows Firewall and Amazon CloudFront:** logs whose `#Fields:` line names the columns, in any order. Without that line, the usual IIS and Windows Firewall columns are assumed. Lines starting with `#` that only describe the file aren't counted. IIS and CloudFront write UTC; the Windows Firewall writes local time. Tested with made-up lines, not real files yet.
 - **Wrapped lines:** the systemd journal as JSON (`journalctl -o json`) and Docker's log files. Signal reads the line inside.
 - **Windows Security events:** 4624, 4625, 4672, 4688, 4697, 4720, 4728, 4732, 4740, 4769 and 1102, and new services (7045) from the System log, as XML from Event Viewer or PowerShell, or in key=value form. Windows logging itself in is kept apart from people logging in.
+- **Windows `.evtx` files:** the format Event Viewer saves by default, opened in your browser. Damaged events are counted and left out. Checked against two other readers with made-up files, not real ones yet.
 - **Microsoft Defender:** what it found, what it did about it, and when it was switched off or told to skip something, as XML from Event Viewer (Applications and Services Logs, Microsoft, Windows, Windows Defender, Operational). Tested with made-up events, not real files yet.
 - **Sysmon:** programs started and what started them, connections, address lookups, new files, startup entries and programs that look inside others, as XML from Event Viewer. It must be [installed first](https://learn.microsoft.com/sysinternals/downloads/sysmon). Tested with made-up events, not real files yet.
 - **DNS servers:** which computer looked up which name, from Pi-hole, dnsmasq with `log-queries`, or BIND's query log. Tested with made-up lines, not real files yet.
@@ -276,6 +277,7 @@ The suite covers timestamp clocks, every parser, each scenario's expected findin
 index.html        UI shell
 css/app.css       styles
 js/collect.js     how to get logs off your own computer; turns Windows XML into lines
+js/evtx.js        opens Windows .evtx files
 js/parse.js       parsers → normalized events, timestamp clocks, IP context
 js/rules.js       detection rules (data + logic), scoring, storyline correlation
 js/sigma.js       Sigma rule compiler (YAML subset, modifiers, conditions)

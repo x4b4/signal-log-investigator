@@ -1,6 +1,7 @@
 // Signal: getting logs off a real computer. Instructions for each system, and
 // turning what people actually end up with (Event Viewer XML, UTF-16 files,
-// compressed logs, AWS exports) into the one-event-per-line text the parsers read.
+// compressed logs, .evtx files, AWS exports) into the one-event-per-line text the parsers read.
+import { isEvtx, readEvtx } from './evtx.js';
 
 const entity = s => s.replace(/&(lt|gt|quot|apos|amp|#\d+|#x[0-9a-f]+);/gi, (m, e) => {
   const named = { lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' }[e.toLowerCase()]; if (named) return named;
@@ -101,10 +102,14 @@ export async function unpack(buffer, name = 'That file', limit = MAX_BYTES) {
   return { buffer: out.buffer };
 }
 
-/** Read a file's bytes as text. PowerShell often writes UTF-16, and .evtx files aren't text at all. */
+/** Read a file's bytes as text. PowerShell often writes UTF-16. Windows .evtx files aren't text, so their events come back `ready`, as lines. */
 export function decodeFile(buffer) {
   const b = new Uint8Array(buffer);
-  if (String.fromCharCode(...b.slice(0, 7)) === 'ElfFile') return { text: '', problem: "That's a Windows .evtx file, which Signal can't open. In Event Viewer, open it, choose Save All Events As, and pick XML." };
+  if (isEvtx(b)) {
+    const { events, damaged } = readEvtx(b, eventLine), many = n => `${n.toLocaleString('en-US')} Windows event${n === 1 ? '' : 's'}`;
+    if (!events.length) return { text: '', problem: damaged ? "Signal couldn't read that .evtx file. In Event Viewer, open it, choose Save All Events As, and pick XML." : 'That .evtx file has no events in it.' };
+    return { text: events.join('\n'), ready: true, note: `Read ${many(events.length)}.${damaged ? ` At least ${damaged.toLocaleString('en-US')} more ${damaged === 1 ? 'was' : 'were'} damaged and left out.` : ''}` };
+  }
   const kind = b[0] === 0xff && b[1] === 0xfe ? 'utf-16le' : b[0] === 0xfe && b[1] === 0xff ? 'utf-16be' : 'utf-8';
   return { text: new TextDecoder(kind).decode(b).replace(/^\uFEFF/, '') };
 }
@@ -115,7 +120,7 @@ export const SYSTEMS = [
     ['Paste this and press Enter', 'It copies the last 7 days of logins, account changes, new services and antivirus alerts into a file. It only reads. It doesn\'t change anything.'],
     ['Add the file here', 'Look for signal-logs.xml in your Downloads folder.']],
     command: `& { Get-WinEvent -FilterHashtable @{LogName='Security','System'; Id=4624,4625,4672,4688,4697,4720,4728,4732,4740,1102,7045; StartTime=(Get-Date).AddDays(-7)} -MaxEvents 5000; Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational'; Id=1116,1117,1118,1119,5001,5007,5010,5012; StartTime=(Get-Date).AddDays(-7)} -MaxEvents 1000 -ErrorAction SilentlyContinue } | ForEach-Object { $_.ToXml() } | Set-Content "$HOME\\Downloads\\signal-logs.xml" -Encoding UTF8`,
-    note: 'You can also use Event Viewer: open Windows Logs, then Security, choose Save All Events As and pick XML. Some Windows computers don\'t record failed logins, so finding none doesn\'t prove there weren\'t any. If you use Sysmon, save its log the same way: Applications and Services Logs, Microsoft, Windows, Sysmon, Operational.' },
+    note: 'You can also use Event Viewer: open Windows Logs, then Security, choose Save All Events As, then add that file. Some Windows computers don\'t record failed logins, so finding none doesn\'t prove there weren\'t any. If you use Sysmon, save its log the same way: Applications and Services Logs, Microsoft, Windows, Sysmon, Operational.' },
   { id: 'mac', name: 'Mac', steps: [
     ['Open Terminal', 'Press Command and Space, type Terminal and press Return.'],
     ['Paste this and press Return', 'It copies the last 3 days of admin commands and remote logins into a file. It can take a few minutes. It only reads.'],
