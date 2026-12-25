@@ -180,7 +180,7 @@ Export a case as a layer for [MITRE's ATT&CK Navigator](https://mitre-attack.git
 
 ### Solving an example yourself
 
-Tick **Hide the answer until I solve it** above the examples, or press **Solve it yourself** under an example's questions. You get only the log lines and the questions, and no rules run until you press **See what Signal found**.
+Tick **Hide the answer until I solve it** above the examples, or press **Solve it yourself** under an example's questions. You get only the log lines and the questions, and no rules run until you press **See what Signal found**. Use **Retry questions** to start just that example's questions over without clearing other practice progress.
 
 ### Links to examples
 

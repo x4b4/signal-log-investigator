@@ -1008,6 +1008,17 @@ test('practice progress survives a reload, holds only question numbers, and can 
   const again = startPractice(SCENARIOS, store); assert.equal(again.count(first), 1); assert.ok(again.answered(first, 0) && !again.solved(first));
   again.reset(); assert.deepEqual(store.m, {}); assert.equal(again.started(), false);
 });
+test('retrying one practice case clears only its questions and survives a reload', () => {
+  const store = memory(), [first] = inOrder(SCENARIOS), second = inOrder(SCENARIOS).find(s => s !== first && s.questions.length > 1), p = startPractice(SCENARIOS, store);
+  first.questions.forEach((_, i) => p.record(first, i)); p.record(second, 0);
+  assert.ok(p.solved(first)); assert.equal(p.total(), 1);
+  p.resetCase(first); p.resetCase(first);
+  assert.equal(p.count(first), 0); assert.equal(p.total(), 0); assert.equal(p.level(), first.level);
+  assert.deepEqual(JSON.parse(store.m['signal.practice.v1']), { [second.id]: [0] });
+  const again = startPractice(SCENARIOS, store);
+  assert.equal(again.answered(first, 0), false); assert.ok(again.answered(second, 0));
+  again.record(first, 0); assert.equal(again.count(first), 1);
+});
 test('practice opens on the easiest level with a case left', () => {
   const p = startPractice(SCENARIOS, memory()), solve = l => SCENARIOS.filter(s => s.level === l).forEach(s => s.questions.forEach((_, i) => p.record(s, i)));
   for (const l of LEVELS) { assert.equal(p.level(), l); solve(l); }

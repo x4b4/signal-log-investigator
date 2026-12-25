@@ -1038,9 +1038,11 @@ function renderQuiz() {
   const mine = typed[s.id] ??= {}, given = i => mine[i] ?? (practice.answered(s, i) ? s.questions[i].a : '');
   $('quiz').innerHTML = `<details class="quiz panel"${quizOpen === s.id || state.solo ? ' open' : ''}><summary><strong>${state.solo ? 'Solve it yourself' : simple ? 'Test yourself' : 'Scenario questions'}</strong> <span class="muted small" id="quizScore"></span></summary>
     <ol>${s.questions.map((q, i) => `<li><label for="q${i}">${esc(q.q)}</label><span class="qa"><input id="q${i}" data-q="${i}" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(given(i))}" aria-describedby="qr${i}"><span class="qres" id="qr${i}" aria-live="polite"></span></span></li>`).join('')}</ol>
-    <div class="quiz-end"><button class="secondary small" id="solo">${state.solo ? 'See what Signal found' : 'Solve it yourself'}</button><button class="ghost small" id="reveal">Reveal answers</button><span id="quizDone" role="status"></span></div></details>`;
+    <div class="quiz-end"><button class="secondary small" id="solo">${state.solo ? 'See what Signal found' : 'Solve it yourself'}</button><button class="ghost small" id="reveal">Reveal answers</button><button class="ghost small" id="retryQuiz" hidden>Retry questions</button><span id="quizDone" role="status"></span></div></details>`;
   const box = $('quiz').querySelector('details');
   box.ontoggle = () => { if (box.isConnected) quizOpen = box.open ? s.id : null; };
+  let revealed = false;
+  const syncRetry = () => { $('retryQuiz').hidden = !practice.count(s) && !Object.values(mine).some(value => value.trim()) && !revealed; };
   const result = (i, text, cls = '') => { $('qr' + i).textContent = text; $('qr' + i).className = `qres ${cls}`; };
   const check = (i, finished) => {
     const q = s.questions[i], value = $('q' + i).value;
@@ -1049,6 +1051,7 @@ function renderQuiz() {
   };
   const score = () => {
     $('quizScore').textContent = `${practice.count(s)} of ${s.questions.length} answered`;
+    syncRetry();
     if (practice.solved(s) && state.solo) $('solo').className = 'primary small';
     if (!practice.solved(s) || $('quizDone').innerHTML) return;
     const next = practice.next(s);
@@ -1061,7 +1064,16 @@ function renderQuiz() {
     inp.addEventListener('change', () => check(i, true));
   });
   $('solo').onclick = () => setSolo(!state.solo);
-  $('reveal').onclick = () => s.questions.forEach((q, i) => { if (!isRight(q, $('q' + i).value)) result(i, `Answer: ${q.a}${q.why ? `. ${q.why}` : ''}`); });
+  $('reveal').onclick = () => {
+    revealed = true;
+    s.questions.forEach((q, i) => { if (!isRight(q, $('q' + i).value)) result(i, `Answer: ${q.a}${q.why ? `. ${q.why}` : ''}`); });
+    syncRetry();
+  };
+  $('retryQuiz').onclick = () => {
+    if (!confirm('Start these questions over? Other examples keep their progress.')) return;
+    practice.resetCase(s); delete typed[s.id]; quizOpen = s.id;
+    renderQuiz(); $('q0').focus();
+  };
 }
 $('quiz').addEventListener('click', e => { const b = e.target.closest('[data-next-case]'); if (b) { quizOpen = null; openExample(b.dataset.nextCase, null, state.solo || $('soloPick').checked); $('backBtn').focus({ preventScroll: true }); } });
 
