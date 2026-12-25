@@ -1695,6 +1695,15 @@ test('finding metadata search combines with verdict filters and keyboard steppin
   assert.deepEqual(filterFindings(findings, verdicts, 'all', '<script>'), []);
   for (const term of ['dave', 'pc-7', '192.0.2.7']) assert.deepEqual(filterFindings(findings, verdicts, 'all', term).map(f => f.id), ['c']);
   assert.deepEqual(filterFindings(findings, verdicts, 'all', 'not-searched'), []);
+  assert.deepEqual(filterFindings(findings, verdicts, 'all', ' alice  locked ').map(f => f.id), ['b']);
+  assert.deepEqual(filterFindings(findings, verdicts, 'benign', 'locked ALICE').map(f => f.id), ['b']);
+  assert.deepEqual(filterFindings(findings, verdicts, 'pending', 'locked alice'), []);
+  assert.deepEqual(filterFindings(findings, verdicts, 'confirmed', 'pc-7 dave powershell').map(f => f.id), ['c']);
+  assert.deepEqual(filterFindings(findings, verdicts, 'all', 'dave not-searched'), []);
+  assert.deepEqual(filterFindings(findings, verdicts, 'all', 'alice powershell'), []);
+  assert.equal(stepFinding(findings, verdicts, 'all', 'a', 1, 'alice locked').id, 'b');
+  assert.equal(findingNavigation(findings, verdicts, 'all', 'b', 'alice locked').count, 1);
+
   assert.equal(stepFinding(findings, verdicts, 'all', 'a', 1, 'alice').id, 'b');
   assert.equal(stepFinding(findings, verdicts, 'all', 'b', 1, 'alice').id, 'd');
   assert.equal(stepFinding(findings, verdicts, 'all', 'd', 1, 'alice').id, 'b');
