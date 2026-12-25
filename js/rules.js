@@ -144,6 +144,12 @@ const winCommand = e => { const c = e.fields?.command; if (!c) return ''; const 
 const programName = path => String(path || '').split(/[\\/]/).pop();
 /** A request that runs commands through a script on the website. The upload before one doesn't count. */
 export const runsCommands = e => { const p = decodeSafe(e.fields?.path || ''); return /\.(php\d?|phtml|jsp|aspx?|cgi)(\?|$)/i.test(p) && (/[?&](cmd|exec|command|c|run|shell|q)=[^&]*(?:\b(id|whoami|uname|cat|ls|wget|curl|bash|sh|nc|python|perl|powershell|ipconfig|systeminfo|tasklist|certutil)\b|\/etc\/)/i.test(p) || /\/(uploads?|files|images|tmp|cache)\/[^?]*\.(php\d?|phtml|jsp|aspx?)(\?|$)/i.test(p) && /\?./.test(p)); };
+export const onWordPress = e => e.category === 'auth' && e.fields?.app === 'WordPress';
+/** One log can hold several sites. The folder WordPress sits in tells two on one server apart. */
+const wordpressSite = e => JSON.stringify([e.host, e.fields.site, e.fields.dst, e.fields.path.split('?')[0].replace(/\/(?:wp-login\.php|wp-admin\/.*)$/i, '')]);
+const ADDS_CODE = /^[^?]*\/wp-admin\/(?:network\/)?(?:update\.php\?(?:.*&)?action=(?:upload|install)-(?:plugin|theme)\b|(?:plugin|theme)-editor\.php|plugins\.php\?(?:.*&)?action=activate&)/i;
+/** The plugins a finding names. An upload never names its own, but switching one on does. */
+export const pluginNames = f => [...new Set(f.evidence.map(e => decodeSafe(e.fields.path).match(/[?&]plugin=([\w.-]{1,80})/)?.[1]).filter(Boolean))];
 /** A connection a computer on this network opened: seen by a firewall, or by Sysmon. */
 export const goesOut = e => (e.type === 'Firewall allow' && !e.fields.inbound) || e.type === 'Program connected out';
 // Office and PDF programs open files. They have no everyday reason to start a command window or a script.
@@ -301,7 +307,7 @@ const group = (arr, key) => arr.reduce((m, e) => { const k = key(e); if (k) (m[k
 const uniq = arr => [...new Set(arr.filter(Boolean))];
 // A source can knock on many doors. A success only proves access to its
 // own home app, not a password accepted by some other service or device.
-const sameHomeLoginScope = (a, b) => a.parser !== 'home' && b.parser !== 'home' ||
+const sameLoginScope = (a, b) => onWordPress(a) || onWordPress(b) ? onWordPress(a) && onWordPress(b) && wordpressSite(a) === wordpressSite(b) : a.parser !== 'home' && b.parser !== 'home' ||
   a.parser === 'home' && b.parser === 'home' && Boolean(a.fields?.app) &&
   a.fields.app === b.fields?.app && (!a.host || !b.host || a.host === b.host);
 /** Logins that worked soon after enough wrong passwords from the same address, with the failures before each.
@@ -315,11 +321,19 @@ function guessedLogins(evs, c, keyOf) {
       const clock = clockGroup(win.time), key = keyOf(win);
       if (!clock || !key || done.has(key)) continue;
       const prior = fails.filter(f => clockGroup(f.time) === clock && f.time.time <= win.time.time &&
-        win.time.time - f.time.time <= ms && sameHomeLoginScope(f, win));
+        win.time.time - f.time.time <= ms && sameLoginScope(f, win));
       if (prior.length >= c.failThreshold) { done.add(key); out.push({ src, win, prior }); }
     }
   }
   return out;
+}
+/** Code put on a WordPress site by an address that had just guessed its password: a plugin or theme uploaded, switched on or edited. */
+function codeAfterGuess(evs, c) {
+  const changes = evs.filter(e => e.category === 'web' && e.time && e.src && e.fields?.status < 400 && ADDS_CODE.test(e.fields.path) && (e.fields.method === 'POST' || /[?&]action=(?:install|activate)/.test(e.fields.path)));
+  if (!changes.length) return [];
+  const wins = group(guessedLogins(evs, c, w => onWordPress(w) && JSON.stringify([clockGroup(w.time), wordpressSite(w)])).map(g => g.win), w => w.src);
+  return changes.filter(e => wins[e.src]?.some(w => clockGroup(w.time) === clockGroup(e.time) && wordpressSite(w) === wordpressSite(e) &&
+    (e.time.time > w.time.time || e.time.time === w.time.time && e.n > w.n)));
 }
 /** Files opened with a guessed login: same address, account and clock, after it worked. */
 function openedAfterGuess(evs, c) {
@@ -328,7 +342,7 @@ function openedAfterGuess(evs, c) {
   const pair = e => JSON.stringify([e.src, e.user]), readers = new Set(files.map(pair));
   const wins = group(guessedLogins(evs, c, w => w.user && w.src && readers.has(pair(w)) && JSON.stringify([w.user, clockGroup(w.time), w.fields?.app, w.host])).map(g => g.win), pair);
   return files.filter(e => wins[pair(e)]?.some(w => clockGroup(w.time) === clockGroup(e.time) &&
-    (e.time.time > w.time.time || e.time.time === w.time.time && e.n > w.n) && sameHomeLoginScope(w, e)));
+    (e.time.time > w.time.time || e.time.time === w.time.time && e.n > w.n) && sameLoginScope(w, e)));
 }
 export const isPrivate = ip => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.|f[cd][0-9a-f]{2}:|fe80:)/i.test(String(ip || ''));
 export const minOf = a => { let m = Infinity; for (const x of a) if (x < m) m = x; return m; };
@@ -394,16 +408,16 @@ export const RULES = [
   {
     id: 'success-after-fail', name: 'Login succeeded after guessing', severity: 4, entity: 'src',
     attack: { id: 'T1078', name: 'Valid Accounts', tactic: 'Initial Access' },
-    logic: c => `a successful login from a source within ${c.windowMin} min after it reached ${c.failThreshold} failures on the same clock (for home servers, in the same app)`,
+    logic: c => `a successful login from a source within ${c.windowMin} min after it reached ${c.failThreshold} failures on the same clock (for home servers and WordPress, in the same app)`,
     benign: ['The real user finally typed the right password', 'A script retried with corrected credentials'],
     next: ['Treat the account as possibly compromised until verified with its owner', 'Review everything this account and source did afterward', 'Rotate the credential and check for added keys in ~/.ssh/authorized_keys'],
     run(evs, c) {
       const out = [];
       for (const { src, win: w, prior } of guessedLogins(evs, c, () => 'first')) {
         const sameUser = Boolean(w.user) && prior.some(f => f.user === w.user);
-        const app = w.parser === 'home' ? ` in ${w.fields.app}` : '';
+        const app = w.parser === 'home' ? ` in ${w.fields.app}` : onWordPress(w) ? ' to WordPress' : '', how = onWordPress(w) ? 'WordPress' : w.fields?.method;
         out.push({ key: src, title: `Login${w.user ? ' as "' + w.user + '"' : ''}${app} succeeded after ${prior.length} failures from ${src}`, evidence: [...prior, w],
-          summary: `${prior.length} failures then ${/^[aeiou]/i.test(w.fields?.method || '') ? 'an' : 'a'} ${w.fields?.method ? w.fields.method + ' ' : ''}success ${fmtSpan(w.time.time - prior[prior.length - 1].time.time)} later${app}${sameUser ? ' for an account that had also failed' : w.user && prior.every(f => f.user) ? ' for a different account than those that failed' : ' with incomplete account details'}.`,
+          summary: `${prior.length} failures then ${/^[aeiou]/i.test(how || '') ? 'an' : 'a'} ${how ? how + ' ' : ''}success ${fmtSpan(w.time.time - prior[prior.length - 1].time.time)} later${w.parser === 'home' ? app : ''}${sameUser ? ' for an account that had also failed' : w.user && prior.every(f => f.user) ? ' for a different account than those that failed' : ' with incomplete account details'}.`,
           confidence: sameUser ? 'high' : 'medium' });
       }
       return out;
@@ -462,7 +476,8 @@ export const RULES = [
       const out = [];
       for (const [src, items] of Object.entries(group(evs.filter(e => e.category === 'web'), e => e.src))) {
         const misses = items.filter(e => e.fields?.status === 404);
-        const sensitive = items.filter(e => SENSITIVE_PATHS.test(e.fields?.path || ''));
+        // Opening a login page that exists is what its owner does. On its own it isn't a scan.
+        const probes = items.filter(e => SENSITIVE_PATHS.test(e.fields?.path || '')), sensitive = probes.every(e => /\/wp-login\.php(?:\?|$)/i.test(e.fields.path) && e.fields.status < 400) ? [] : probes;
         const distinct = uniq(misses.map(e => e.fields.path));
         if (distinct.length >= c.scan404 || sensitive.length) {
           const hits = sensitive.filter(e => e.fields.status < 400);
@@ -496,11 +511,11 @@ export const RULES = [
     logic: () => 'a script under an uploads or writable web directory is requested with command-style parameters, or a newly uploaded script is executed right after an upload',
     benign: ['A legitimate plugin that takes a "cmd" parameter (rare; check the file)', 'An authorized penetration test'],
     next: ['Find the file on disk and preserve a copy before removing it', 'Check which commands ran (decode the query strings) and what they downloaded', 'Look for cron jobs, new users, or outbound connections created afterward'],
-    run(evs) {
-      const web = evs.filter(e => e.category === 'web' && e.fields?.path);
+    run(evs, c) {
+      const web = evs.filter(e => e.category === 'web' && e.fields?.path), changes = new Set(codeAfterGuess(evs, c)); // these have a finding of their own
       const shellish = web.filter(runsCommands);
       return Object.entries(group(shellish, e => e.src)).map(([src, items]) => {
-        const uploads = web.filter(e => e.src === src && e.fields.method === 'POST' && e.n < items[0].n);
+        const uploads = web.filter(e => e.src === src && e.fields.method === 'POST' && e.n < items[0].n && !changes.has(e));
         const cmds = items.map(e => decodeSafe(e.fields.path).match(/[?&](?:cmd|exec|command|c|run|shell|q)=([^&]*)/i)?.[1]).filter(Boolean);
         return { key: src, title: `Web shell commands from ${src}`, evidence: [...uploads, ...items], confidence: cmds.length ? 'high' : 'medium',
           summary: `${items.length} request(s) to ${uniq(items.map(e => e.fields.path.split('?')[0])).join(', ')}${uploads.length ? ` after ${uploads.length} upload POST(s)` : ''}. Commands: ${cmds.slice(0, 5).map(c => `"${c}"`).join(', ')}${cmds.length > 5 ? '…' : ''}.` };
@@ -583,6 +598,20 @@ export const RULES = [
         const paths = uniq(items.map(e => e.fields?.path)), many = paths.length || items.length;
         return { key: user, title: `${user} opened ${many} file${many === 1 ? '' : 's'} after the guessed login`, evidence: items, srcs: uniq(items.map(e => e.src)), confidence: 'medium',
           summary: paths.length ? `${paths.slice(0, 4).join(', ')}${paths.length > 4 ? ` and ${paths.length - 4} more` : ''}.` : 'The log doesn\'t name them.' };
+      });
+    }
+  },
+  {
+    id: 'site-changed', name: 'Website code added after a guessed login', severity: 4, entity: 'src',
+    attack: { id: 'T1505', name: 'Server Software Component', tactic: 'Persistence' },
+    logic: () => 'a WordPress plugin or theme uploaded, switched on or edited by the address that had just guessed a password',
+    benign: ['The real owner mistyped the password, then updated the site'],
+    next: ['Ask everyone who runs the site if they made this change', 'If not, keep a copy of the files, then remove them'],
+    run(evs, c) {
+      return Object.entries(group(codeAfterGuess(evs, c), e => e.src)).map(([src, items]) => {
+        const names = pluginNames({ evidence: items });
+        return { key: src, title: `${src} added code to the website`, evidence: items, confidence: 'high',
+          summary: `${items.length} change(s) to plugins or themes after the guessed login${names.length ? `: ${names.slice(0, 4).join(', ')}` : ''}.` };
       });
     }
   },

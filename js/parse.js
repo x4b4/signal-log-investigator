@@ -954,6 +954,17 @@ const parsers = [
 
 export const PARSERS = parsers.map(({ id, name }) => ({ id, name }));
 
+/**
+ * WordPress shows its login page again (200) after a wrong password, and sends you on (302) after the right one.
+ * The log never says which account. Lost passwords and the like use the same page, with another action.
+ */
+function wordpressLogin(ev) {
+  const { method, path, status } = ev.fields || {};
+  if (ev.type !== 'Web request' || method !== 'POST' || !/^[^?]*\/wp-login\.php(?:\?|$)/i.test(path) || /[?&]action=(?!login(?:&|$))/i.test(path)) return ev;
+  const outcome = status === 302 ? 'success' : [200, 401, 403, 429].includes(status) ? 'failure' : null;
+  return outcome ? { ...ev, type: outcome === 'success' ? 'Successful login' : 'Failed login', category: 'auth', outcome, fields: { ...ev.fields, app: 'WordPress' } } : ev;
+}
+
 /** Parse all text. Returns { events, unparsed, lines } — nothing is dropped silently. Blank lines and W3C headings aren't log lines. */
 export function parseLogs(text, cfg = {}) {
   const lines = text.split(/\r?\n/).map((raw, i) => ({ n: i + 1, raw })).filter(l => l.raw.trim()), headings = new Set();
@@ -967,6 +978,7 @@ export function parseLogs(text, cfg = {}) {
     let ev = null, parser = null;
     for (const p of parsers) { ev = p.parse(text, ts, cfg, ctx); if (ev) { parser = p; break; } }
     if (!ev) { unparsed.push(l); continue; }
+    ev = wordpressLogin(ev);
     // The wrapper's time has a zone, so it beats a line that only says "Nov 30 08:12:04".
     const time = ev.time ?? ctx.recordTime;
     const host = inside?.host || (ts?.len ? (text.slice(ts.len).trim().match(/^([A-Za-z][\w.-]*)\s/)?.[1]) : undefined);
