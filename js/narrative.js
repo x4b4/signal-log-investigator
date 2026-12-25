@@ -1,6 +1,6 @@
 // Plain-English account of a storyline, and a response plan built from its evidence.
 // Both are drafts for the analyst: every sentence and step names the findings it rests on.
-import { TACTIC_ORDER, jobEvery, isPrivate, fmtSpan, decodePowerShell, outsideMail, dumpsDomain, newService, openedPorts, portWords, erases, appPowers, routerWeakened, letsAnyoneIn, fastTrips, placeOf, kmWords, lookupDomains, malware, alertNames, homes, targets, runsCommands, onWordPress, pluginNames } from './rules.js';
+import { TACTIC_ORDER, jobEvery, isPrivate, fmtSpan, decodePowerShell, outsideMail, dumpsDomain, newService, openedPorts, portWords, erases, appPowers, routerWeakened, letsAnyoneIn, fastTrips, placeOf, kmWords, lookupDomains, malware, alertNames, homes, targets, runsCommands, onWordPress, onDatabase, pluginNames, tablesOf } from './rules.js';
 import { commandsFor } from './commands.js';
 
 const uniq = a => [...new Set(a.filter(Boolean))];
@@ -51,6 +51,7 @@ const SENTENCE = {
     const win = f.evidence.at(-1);
     const who = win.user || 'Someone', where = win.host ? ` on ${win.host}` : '';
     if (onWordPress(win)) return `The guessing worked: ${win.user || 'someone'} logged in to WordPress from ${f.key}${where}.`;
+    if (onDatabase(win)) return `The guessing worked: ${who} logged in to the database from ${f.key}.`;
     return win.parser === 'home' ? `After failed logins to ${win.fields.app}, ${who} logged in from ${f.key}${where}.` :
       `The guessing worked: ${who} logged in from ${f.key}${where}.`;
   },
@@ -74,6 +75,9 @@ const SENTENCE = {
   'cron-job': f => { const runs = f.evidence.filter(e => e.type === 'Scheduled task ran'), c = runs[0].fields.command, often = jobEvery(runs.filter(e => e.fields.command === c)); return `A timed job ${runs.length < f.evidence.length ? 'was set up for' : 'started running as'} ${f.key}${often ? `, ${often}` : ''}: \`${c.length > 90 ? c.slice(0, 87) + '…' : c}\`.`; },
   'mfa-registered': f => `A new MFA device was registered for ${f.key}, which lets whoever added it pass future sign-in checks.`,
   'files-after-guess': f => { const paths = uniq(f.evidence.map(e => e.fields?.path)); return `${f.key} then opened ${paths.length ? list(clip(paths, 3)) : 'files'}.`; },
+  'db-program': f => `${f.key} ran ${list(clip(cmds(f), 2))} on the database's server.`,
+  'db-deleted': f => `${f.key} deleted ${list(clip(tablesOf(f), 3))} from the database.`,
+  'db-read': f => `${f.key} then read ${list(clip(tablesOf(f), 3))} from the database.`,
   'sensitive-data': f => `${f.key} opened or downloaded sensitive data.`,
   lateral: f => `Using ${f.key}, the attacker moved across the network: ${f.summary.replace(/\.$/, '')}.`,
   'archive-staging': f => `${f.key} packed data into an archive: ${list(clip(cmds(f), 1))}.`,
@@ -184,6 +188,7 @@ export function responsePlan(story) {
   for (const f of by('mfa-registered')) add('eradicate', `Remove the MFA device added for ${f.key} and confirm with the owner which devices are theirs.`, [f.id]);
   for (const u of uniq([...by('mail-forward'), ...by('mail-hide')].map(f => f.key))) add('eradicate', `Delete the email rules and forwarding on ${u} that the owner didn't make.`, [...by('mail-forward'), ...by('mail-hide')].filter(f => f.key === u).map(f => f.id), ['mailrules', u]);
   for (const f of by('site-changed')) add('eradicate', pluginNames(f).length ? `Delete the plugin ${list(clip(pluginNames(f), 3))}, unless someone can explain it.` : 'Replace the website\'s plugins and themes with fresh copies.', [f.id]);
+  for (const f of by('db-program')) add('eradicate', 'Rebuild the server the database runs on. Programs ran on it, so a new password isn\'t enough.', [f.id]);
   for (const f of by('web-shell')) add('eradicate', `Delete the web shell (${list(shellPages(f).slice(0, 2))}) and find how it was uploaded.`, [f.id]);
   for (const f of [...by('cryptominer'), ...by('risky-sudo')].filter(f => cmds(f).some(c => /cron|systemd|@reboot|authorized_keys/.test(c)))) add('eradicate', `Remove the persistence set up by ${f.key} (cron, systemd or SSH key entries in the commands).`, [f.id], ['cron', f.key]);
   for (const f of by('cryptominer')) add('eradicate', `Kill the miner run by ${f.key} and delete its binary.`, [f.id]);
@@ -200,10 +205,11 @@ export function responsePlan(story) {
   for (const f of by('defender-off')) add('recover', `Turn Microsoft Defender on again${hosts(f).length ? ` for ${list(hosts(f))}` : ''} and run a full scan.`, [f.id], ['defender', null]);
   for (const f of by('malware-found')) add('recover', `Run a full Microsoft Defender scan${hosts(f).length ? ` on ${list(clip(hosts(f)))}` : ''}.`, [f.id], ['defender', null]);
   for (const f of by('recovery-off')) add('recover', 'Restore from a backup that wasn\'t connected to this computer. Check it opens before you wipe anything.', [f.id]);
+  for (const f of by('db-deleted')) add('recover', `Restore ${list(clip(tablesOf(f), 3))} from a backup made before the break-in. Paying a ransom may not bring anything back.`, [f.id]);
   for (const f of by('repo-guard-off')) add('recover', `Turn ${list(uniq(f.evidence.map(e => `${e.fields.guard} on ${e.fields.target}`)))} back on, and review every change made since.`, [f.id]);
   const code = [...by('repo-copied'), ...by('repo-public')];
   if (code.length) add('recover', `Replace every password and key kept in ${list(clip(uniq(code.flatMap(repos)), 6))}, including in old versions.`, code.map(f => f.id));
-  const exfil = fs.filter(f => f.rule.attack.tactic === 'Exfiltration' || ['files-after-guess', 'sensitive-data', 'archive-staging', 'mail-forward', 'app-consent', 'repo-copied'].includes(f.rule.id));
+  const exfil = fs.filter(f => f.rule.attack.tactic === 'Exfiltration' || ['files-after-guess', 'db-read', 'sensitive-data', 'archive-staging', 'mail-forward', 'app-consent', 'repo-copied'].includes(f.rule.id));
   if (exfil.length) add('recover', 'Work out what data left and who it belongs to; data protection laws may require you to notify people within a deadline.', exfil.map(f => f.id));
   for (const f of by('mail-blast')) add('recover', `Warn the people who got email from ${f.key}, and check if spam lists now block your email server.`, [f.id]);
   for (const f of by('mail-hide')) add('recover', `Warn people who email ${f.key} about fake messages, and check recent payment requests by phone.`, [f.id]);

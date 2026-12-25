@@ -1120,5 +1120,43 @@ export const SCENARIOS = [
     "why": "The plugin holds a page that runs whatever follows cmd=. Next it read wp-config.php, which holds the database password."
    }
   ]
+ },
+ {
+  "id": "database",
+  "title": "The missing orders",
+  "level": "Intermediate",
+  "system": "Database",
+  "blurb": "An online shop's orders vanished overnight, and a note in its PostgreSQL database asks for money. Find out what happened.",
+  "text": "2026-12-21 01:12:03.118 UTC [3301] [unknown]@[unknown] LOG:  connection received: host=10.0.5.20 port=40112\n2026-12-21 01:12:03.139 UTC [3301] shop_app@shop LOG:  connection authorized: user=shop_app database=shop SSL enabled (protocol=TLSv1.3, cipher=TLS_AES_256_GCM_SHA384, bits=256)\n2026-12-21 01:12:03.160 UTC [3301] shop_app@shop LOG:  statement: SELECT id, total FROM orders WHERE customer_id = 4417;\n2026-12-21 01:12:03.402 UTC [3301] shop_app@shop LOG:  disconnection: session time: 0:00:00.284 user=shop_app database=shop host=10.0.5.20 port=40112\n2026-12-21 01:40:51.207 UTC [3318] [unknown]@[unknown] LOG:  connection received: host=10.0.5.20 port=40388\n2026-12-21 01:40:51.228 UTC [3318] shop_app@shop LOG:  connection authorized: user=shop_app database=shop SSL enabled (protocol=TLSv1.3, cipher=TLS_AES_256_GCM_SHA384, bits=256)\n2026-12-21 01:40:51.251 UTC [3318] shop_app@shop LOG:  statement: INSERT INTO orders (customer_id, total) VALUES (4502, 38.50);\n2026-12-21 01:40:51.390 UTC [3318] shop_app@shop LOG:  disconnection: session time: 0:00:00.183 user=shop_app database=shop host=10.0.5.20 port=40388\n2026-12-21 02:26:10.100 UTC [3340] [unknown]@[unknown] LOG:  connection received: host=203.0.113.140 port=51200\n2026-12-21 02:26:10.134 UTC [3340] admin@shop FATAL:  password authentication failed for user \"admin\"\n2026-12-21 02:26:12.107 UTC [3341] [unknown]@[unknown] LOG:  connection received: host=203.0.113.140 port=51203\n2026-12-21 02:26:12.141 UTC [3341] postgres@shop FATAL:  password authentication failed for user \"postgres\"\n2026-12-21 02:26:14.114 UTC [3342] [unknown]@[unknown] LOG:  connection received: host=203.0.113.140 port=51206\n2026-12-21 02:26:14.148 UTC [3342] postgres@shop FATAL:  password authentication failed for user \"postgres\"\n2026-12-21 02:26:17.121 UTC [3343] [unknown]@[unknown] LOG:  connection received: host=203.0.113.140 port=51209\n2026-12-21 02:26:17.155 UTC [3343] postgres@shop FATAL:  password authentication failed for user \"postgres\"\n2026-12-21 02:26:19.128 UTC [3344] [unknown]@[unknown] LOG:  connection received: host=203.0.113.140 port=51212\n2026-12-21 02:26:19.162 UTC [3344] postgres@shop FATAL:  password authentication failed for user \"postgres\"\n2026-12-21 02:26:21.135 UTC [3345] [unknown]@[unknown] LOG:  connection received: host=203.0.113.140 port=51215\n2026-12-21 02:26:21.169 UTC [3345] postgres@shop FATAL:  password authentication failed for user \"postgres\"\n2026-12-21 02:26:24.142 UTC [3346] [unknown]@[unknown] LOG:  connection received: host=203.0.113.140 port=51218\n2026-12-21 02:26:24.176 UTC [3346] postgres@shop FATAL:  password authentication failed for user \"postgres\"\n2026-12-21 02:26:27.311 UTC [3347] [unknown]@[unknown] LOG:  connection received: host=203.0.113.140 port=51224\n2026-12-21 02:26:27.332 UTC [3347] postgres@shop LOG:  connection authorized: user=postgres database=shop SSL enabled (protocol=TLSv1.3, cipher=TLS_AES_256_GCM_SHA384, bits=256)\n2026-12-21 02:27:02.514 UTC [3347] postgres@shop LOG:  statement: SELECT table_name FROM information_schema.tables WHERE table_schema = 'public';\n2026-12-21 02:27:40.092 UTC [3347] postgres@shop LOG:  statement: COPY public.customers TO STDOUT;\n2026-12-21 02:28:20.415 UTC [3347] postgres@shop LOG:  statement: CREATE TABLE tmp_out (line text);\n2026-12-21 02:28:31.777 UTC [3347] postgres@shop LOG:  statement: COPY tmp_out FROM PROGRAM 'id';\n2026-12-21 02:29:15.340 UTC [3347] postgres@shop LOG:  statement: DROP TABLE orders, customers;\n2026-12-21 02:29:16.021 UTC [3347] postgres@shop LOG:  statement: CREATE TABLE read_me (note text);\n2026-12-21 02:29:16.655 UTC [3347] postgres@shop LOG:  statement: INSERT INTO read_me VALUES ('We saved a copy of all your tables. Pay 0.05 BTC to get them back.');\n2026-12-21 02:29:17.200 UTC [3347] postgres@shop LOG:  disconnection: session time: 0:02:49.889 user=postgres database=shop host=203.0.113.140 port=51224\n2026-12-21 07:58:44.402 UTC [3391] [unknown]@[unknown] LOG:  connection received: host=10.0.5.20 port=41920\n2026-12-21 07:58:44.423 UTC [3391] shop_app@shop LOG:  connection authorized: user=shop_app database=shop SSL enabled (protocol=TLSv1.3, cipher=TLS_AES_256_GCM_SHA384, bits=256)\n2026-12-21 07:58:44.446 UTC [3391] shop_app@shop LOG:  statement: SELECT id, total FROM orders WHERE customer_id = 4417;\n2026-12-21 07:58:44.447 UTC [3391] shop_app@shop ERROR:  relation \"orders\" does not exist at character 23\n2026-12-21 07:58:44.447 UTC [3391] shop_app@shop STATEMENT:  SELECT id, total FROM orders WHERE customer_id = 4417;",
+  "questions": [
+   {
+    "q": "Which address got in by guessing?",
+    "a": "203.0.113.140",
+    "why": "Seven wrong passwords, then a login that worked. 10.0.5.20 is the shop's own website."
+   },
+   {
+    "q": "Which account did it use?",
+    "a": "postgres",
+    "why": "This is the account that can do anything, and it exists in every PostgreSQL database."
+   },
+   {
+    "q": "Which table did it copy?",
+    "a": "customers",
+    "also": [
+     "public.customers"
+    ],
+    "why": "COPY … TO STDOUT sends a whole table to whoever asked."
+   },
+   {
+    "q": "Which program did it run on the server?",
+    "a": "id",
+    "why": "COPY … FROM PROGRAM starts a program on the server itself. id shows which account it runs as, so the server needs a check too."
+   },
+   {
+    "q": "The note says it saved every table. Does the log show it copying orders?",
+    "a": "no",
+    "why": "It deleted orders without reading it. Paying couldn't bring it back, so a backup is the only way."
+   }
+  ]
  }
 ];

@@ -741,7 +741,72 @@ function selfHosted(raw, ts, cfg) {
   return null;
 }
 
+/**
+ * PostgreSQL's own log. Only the "connection received" line has the address, so the process number links it to the login
+ * and the commands that follow. Reads the usual start of a line (alone or with user@database), pgBadger's and Amazon RDS's.
+ */
+const PG_LEVEL = String.raw`(LOG|FATAL|ERROR|PANIC|WARNING|NOTICE|INFO|DEBUG[1-5]?|DETAIL|HINT|CONTEXT|STATEMENT|QUERY|LOCATION):  (.*)$`;
+const PG_TIME = String.raw`^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d{1,6})?) ([A-Z]{2,5}|[+-]\d\d(?::?\d\d)?)`;
+const PG_STARTS = [
+  [new RegExp(String.raw`${PG_TIME} \[(\d+)\] (?:([^\s@]*)@(\S*) )?${PG_LEVEL}`), ['date', 'zone', 'pid', 'user', 'db', 'level', 'text']],
+  [new RegExp(String.raw`${PG_TIME} \[(\d+)\]: (?:\[\d+-\d+\] )?(?:user=([^,]*),db=([^,]*),app=(.*?),client=(\S*) )?${PG_LEVEL}`), ['date', 'zone', 'pid', 'user', 'db', 'program', 'from', 'level', 'text']],
+  [new RegExp(String.raw`${PG_TIME}:([^\s@]*?)(?:\(\d+\))?:([^\s@]*)@(\S*?):\[(\d+)\]:${PG_LEVEL}`), ['date', 'zone', 'from', 'user', 'db', 'pid', 'level', 'text']]
+];
+function postgres(line, ctx) {
+  const log = ctx.postgres ??= { sessions: new Map(), open: false };
+  // A long command goes on over the next lines, which start with a tab.
+  if (log.open && line.startsWith('\t')) return { ...log.open, type: 'Other PostgreSQL event', category: 'system', outcome: null, fields: { message: line.trim().slice(0, 500) } };
+  log.open = false;
+  if (!/^\d{4}-\d\d-\d\d \d\d:/.test(line) || !line.includes(':  ')) return null;
+  let p; for (const [re, names] of PG_STARTS) { const m = line.match(re); if (m) { p = Object.fromEntries(names.map((name, i) => [name, m[i + 1]])); break; } }
+  if (!p) return null;
+  const known = v => v && v !== '[unknown]' ? v : undefined, ip = v => IP_RE.exec(v || '')?.[0] === v ? v : undefined;
+  const utc = /^(?:UTC|GMT)$/.test(p.zone), time = parseTimestamp(p.date + (utc ? 'Z' : /^[+-]/.test(p.zone) ? p.zone.padEnd(5, '0') : ''));
+  const session = log.sessions.get(p.pid) || {};
+  const base = { host: undefined, time: time && { ...time, label: `PostgreSQL (${p.zone})` }, user: known(p.user) || session.user, src: ip(p.from) || session.src };
+  const event = (type, category, outcome, fields = {}, more = {}) => ({ ...base, ...more, type, category, outcome, fields: { app: 'PostgreSQL', database: known(p.db) || session.db, ...fields } });
+  const { level, text } = p, other = () => event('Other PostgreSQL event', 'system', null, { message: `${level}: ${text}`.slice(0, 500) });
+  log.open = { host: undefined, time: base.time, user: base.user, src: base.src };
+  // A login name can hold anything, even the start of another message. A line with two starts can't be trusted.
+  if (/(?:LOG|FATAL):  \S/.test(text)) return /FATAL:  .*authentication failed for user/.test(text) ? event('Failed login', 'auth', 'failure', {}, { user: undefined, src: session.src }) : other();
+  let m;
+  if (level === 'LOG' && (m = text.match(/^connection received: host=(\S+)(?: port=\d+)?$/))) {
+    log.sessions.set(p.pid, { src: ip(m[1]) });
+    return event('Database connection opened', 'system', null, {}, { src: ip(m[1]), user: undefined });
+  }
+  if (level === 'LOG' && (m = text.match(/^connection authorized: user=(\S+)(?: database=(\S+))?(?: .*)?$/))) {
+    log.sessions.set(p.pid, { src: base.src, user: m[1], db: m[2] });
+    return event('Successful login', 'auth', 'success', { database: m[2] }, { user: m[1] });
+  }
+  if (level === 'LOG' && text.startsWith('disconnection: ')) { log.sessions.delete(p.pid); return event('Session closed', 'auth', null); }
+  if (level === 'FATAL' && (m = text.match(/^(?:[\w-]+ ){1,2}authentication failed for user "(.*)"$/) || text.match(/^role "(.*)" does not exist$/)))
+    return event('Failed login', 'auth', 'failure', {}, { user: m[1] || undefined });
+  if (level === 'FATAL' && (m = text.match(/^(?:no pg_hba\.conf entry|pg_hba\.conf rejects connection) for host "([^"\s]+)", user "([^"]*)"/)))
+    return event('Database connection refused', 'network', 'failure', {}, { src: ip(m[1]), user: m[2] });
+  if (level === 'LOG' && (m = text.match(/^(?:duration: [\d.]+ ms  )?(?:statement|execute [^:]{1,80}): (.*)$/))) {
+    const query = m[1], fields = { query, ...databaseAction(query) }, ev = event('Database command', 'database', null, fields);
+    if (log.sessions.has(p.pid)) Object.assign(session, { last: ev.fields });
+    return ev;
+  }
+  // PostgreSQL logs a command before running it, then repeats it if it failed.
+  if (level === 'STATEMENT' && session.last?.query === text) { session.last.refused = true; delete session.last.command; delete session.last.does; }
+  return other();
+}
+
+/** What a database command does that matters after a break-in: runs a program, deletes data or reads a table. */
+export function databaseAction(sql) {
+  // Text inside quotes and comments isn't part of the command.
+  const bare = sql.slice(0, 20000).replace(/'(?:[^']|'')*'|--.*$|\/\*.*?\*\//g, m => m[0] === "'" ? "''" : ' '), name = String.raw`((?:"[^"]*"|[\w$]+)(?:\.(?:"[^"]*"|[\w$]+))*)`;
+  const tidy = s => s.replace(/"/g, '').replace(/^public\./, '');
+  if (/^\s*COPY\b.*\b(?:FROM|TO)\s+PROGRAM\s+''/i.test(bare)) return { does: 'program', command: sql.match(/\bPROGRAM\s+'((?:[^']|'')*)'/i)?.[1].replace(/''/g, "'") };
+  const gone = [...bare.matchAll(new RegExp(String.raw`(?:^|;)\s*(?:DROP\s+(?:TABLE|DATABASE|SCHEMA)\s+(?:IF\s+EXISTS\s+)?|TRUNCATE\s+(?:TABLE\s+)?(?:ONLY\s+)?|DELETE\s+FROM\s+(?=\S+\s*(?:;|$)))${name}((?:\s*,\s*(?:"[^"]*"|[\w$.]+))*)`, 'gi'))].flatMap(m => (m[1] + m[2]).split(',').map(s => tidy(s.trim())));
+  if (gone.length) return { does: 'delete', tables: gone };
+  const read = bare.match(new RegExp(String.raw`^\s*COPY\s+${name}(?:\s*\([^)]*\))?\s+TO\s+STDOUT`, 'i')) || bare.match(new RegExp(String.raw`^\s*(?:COPY\s*\(\s*)?SELECT\b.*?\bFROM\s+(?:ONLY\s+)?${name}`, 'i'));
+  return read && !/^(?:pg_|information_schema\b)/i.test(tidy(read[1])) ? { does: 'read', tables: [tidy(read[1])] } : {};
+}
+
 const parsers = [
+  { id: 'postgres', name: 'PostgreSQL', parse: (line, ts, cfg, ctx) => postgres(line, ctx) },
   { id: 'home', name: 'Home servers (Home Assistant, Nextcloud, Jellyfin, Vaultwarden, Synology, Proxmox)', parse: selfHosted },
   { id: 'auditd', name: 'Linux auditd', parse: (line, ts, cfg, ctx) => auditd(line, ctx) },
   { id: 'ids', name: 'Network monitors (Suricata, Snort)', parse: networkMonitor },
