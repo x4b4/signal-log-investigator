@@ -136,6 +136,10 @@ function renderPractice() {
   const n = practice.total();
   $('practiceNote').textContent = n === SCENARIOS.length ? 'You solved them all. Nice work.' : n ? `You've solved ${n} of ${SCENARIOS.length}.` : '';
   $('practiceReset').hidden = !practice.started();
+  const next = practice.resume(), resume = $('practiceResume');
+  resume.hidden = !next;
+  if (next) resume.setAttribute('aria-label', 'Continue practice: ' + next.title);
+  else resume.removeAttribute('aria-label');
   $('levels').innerHTML = LEVELS.map(l => { const all = SCENARIOS.filter(s => s.level === l), got = all.filter(practice.solved).length; return `<button data-level="${l}" aria-pressed="${l === level}">${l} <span class="muted">${got === all.length ? '✓' : got ? `${got}/${all.length}` : all.length}</span></button>`; }).join('');
   $('scenarioList').innerHTML = SCENARIOS.filter(s => s.level === level).map(s => {
     const total = s.questions.length, got = practice.count(s);
@@ -144,6 +148,13 @@ function renderPractice() {
   }).join('');
 }
 $('practiceReset').onclick = () => { if (!confirm('Clear your progress on the examples?')) return; practice.reset(); for (const k in typed) delete typed[k]; renderPractice(); $('practiceNote').textContent = 'Progress cleared.'; };
+$('practiceResume').onclick = () => {
+  const next = practice.resume(); if (!next) return;
+  const question = next.questions.findIndex((_, i) => !practice.answered(next, i));
+  quizOpen = next.id;
+  openExample(next.id);
+  $('q' + question)?.focus();
+};
 renderPractice();
 $('levels').addEventListener('click', e => {
   const b = e.target.closest('[data-level]'); if (!b) return;

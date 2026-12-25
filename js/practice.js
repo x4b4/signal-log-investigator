@@ -29,6 +29,12 @@ export function startPractice(scenarios, storage = browserStorage()) {
     answered: (s, i) => Boolean(done[s.id]?.includes(i)),
     total: () => scenarios.filter(solved).length,
     started: () => scenarios.some(count),
+    /** Continue unfinished practice before starting an untouched case. */
+    resume() {
+      if (!scenarios.some(count)) return null;
+      const unfinished = inOrder(scenarios).filter(s => !solved(s));
+      return unfinished.find(s => count(s) > 0) || unfinished[0] || null;
+    },
     record(s, i) { if (!done[s.id]?.includes(i)) { done[s.id] = [...(done[s.id] || []), i]; save(); } },
     resetCase(s) { if (Object.hasOwn(done, s.id)) { delete done[s.id]; save(); } },
     reset() { done = {}; try { storage.removeItem(KEY); } catch {} },
