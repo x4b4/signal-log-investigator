@@ -871,5 +871,46 @@ export const SCENARIOS = [
     "why": "EICAR is a harmless file made for testing antivirus."
    }
   ]
+ },
+ {
+  "id": "dns",
+  "title": "Strange names",
+  "level": "Intermediate",
+  "system": "DNS",
+  "blurb": "A small office keeps a list of every website name its computers look up. One of them is asking for very odd ones. Find out why.",
+  "text": "Dec 24 09:02:11 dnsmasq[812]: query[A] mail.example.com from 192.168.1.22\nDec 24 09:02:11 dnsmasq[812]: forwarded mail.example.com to 192.0.2.53\nDec 24 09:02:11 dnsmasq[812]: reply mail.example.com is 192.0.2.80\nDec 24 09:02:12 dnsmasq[812]: query[A] ads.example.net from 192.168.1.22\nDec 24 09:02:12 dnsmasq[812]: gravity blocked ads.example.net is 0.0.0.0\nDec 24 09:14:40 dnsmasq[812]: query[A] www.example.org from 192.168.1.34\nDec 24 09:14:40 dnsmasq[812]: forwarded www.example.org to 192.0.2.53\nDec 24 09:14:40 dnsmasq[812]: reply www.example.org is 192.0.2.80\nDec 24 09:31:05 dnsmasq[812]: query[A] a91f6c0be27d4d5f8e13c7702b9e4d61.files.example.net from 192.168.1.22\nDec 24 09:31:05 dnsmasq[812]: forwarded a91f6c0be27d4d5f8e13c7702b9e4d61.files.example.net to 192.0.2.53\nDec 24 09:31:05 dnsmasq[812]: reply a91f6c0be27d4d5f8e13c7702b9e4d61.files.example.net is 192.0.2.91\nDec 24 10:03:27 dnsmasq[812]: query[A] free-invoice-maker.example from 192.168.1.34\nDec 24 10:03:27 dnsmasq[812]: forwarded free-invoice-maker.example to 192.0.2.53\nDec 24 10:03:27 dnsmasq[812]: reply free-invoice-maker.example is 198.51.100.77\nDec 24 10:03:51 dnsmasq[812]: query[A] download.free-invoice-maker.example from 192.168.1.34\nDec 24 10:03:51 dnsmasq[812]: forwarded download.free-invoice-maker.example to 192.0.2.53\nDec 24 10:03:51 dnsmasq[812]: reply download.free-invoice-maker.example is 198.51.100.77\nDec 24 10:05:02 dnsmasq[812]: query[A] tracker.example.net from 192.168.1.40\nDec 24 10:05:02 dnsmasq[812]: gravity blocked tracker.example.net is 0.0.0.0\nDec 24 10:21:04 dnsmasq[812]: query[TXT] 00.46494c4520637573746f6d6572732e6373760a69642c6e616d652c656d61.sync-cdn.example from 192.168.1.34\nDec 24 10:21:11 dnsmasq[812]: query[TXT] 01.696c2c70686f6e650a312c416e612052657965732c616e61406578616d70.sync-cdn.example from 192.168.1.34\nDec 24 10:21:18 dnsmasq[812]: query[TXT] 02.6c652e636f6d2c3535352d303134310a322c42656e204f6b6f726f2c6265.sync-cdn.example from 192.168.1.34\nDec 24 10:21:25 dnsmasq[812]: query[TXT] 03.6e406578616d706c652e636f6d2c3535352d303134320a332c4361726c61.sync-cdn.example from 192.168.1.34\nDec 24 10:21:32 dnsmasq[812]: query[TXT] 04.204469617a2c6361726c61406578616d706c652e636f6d2c3535352d3031.sync-cdn.example from 192.168.1.34\nDec 24 10:21:34 dnsmasq[812]: query[A] calendar.example.com from 192.168.1.22\nDec 24 10:21:34 dnsmasq[812]: forwarded calendar.example.com to 192.0.2.53\nDec 24 10:21:34 dnsmasq[812]: reply calendar.example.com is 192.0.2.80\nDec 24 10:21:39 dnsmasq[812]: query[TXT] 05.34330a342c44657620506174656c2c646576406578616d706c652e636f6d.sync-cdn.example from 192.168.1.34\nDec 24 10:21:46 dnsmasq[812]: query[TXT] 06.2c3535352d303134340a352c456c69204e6f76616b2c656c69406578616d.sync-cdn.example from 192.168.1.34\nDec 24 10:21:53 dnsmasq[812]: query[TXT] 07.706c652e636f6d2c3535352d303134350a362c466179204c696e64717669.sync-cdn.example from 192.168.1.34\nDec 24 10:22:00 dnsmasq[812]: query[TXT] 08.73742c666179406578616d706c652e636f6d2c3535352d303134360a372c.sync-cdn.example from 192.168.1.34\nDec 24 10:22:07 dnsmasq[812]: query[TXT] 09.477573204d6f726561752c677573406578616d706c652e636f6d2c353535.sync-cdn.example from 192.168.1.34\nDec 24 10:22:14 dnsmasq[812]: query[TXT] 10.2d303134370a382c48616e61205361746f2c68616e61406578616d706c65.sync-cdn.example from 192.168.1.34\nDec 24 10:22:21 dnsmasq[812]: query[TXT] 11.2e636f6d2c3535352d303134380a392c49766f204d6172696e2c69766f40.sync-cdn.example from 192.168.1.34\nDec 24 10:22:28 dnsmasq[812]: query[TXT] 12.6578616d706c652e636f6d2c3535352d303134390a31302c4a6f79204164.sync-cdn.example from 192.168.1.34\nDec 24 10:22:35 dnsmasq[812]: query[TXT] 13.6579656d692c6a6f79406578616d706c652e636f6d2c3535352d30313530.sync-cdn.example from 192.168.1.34\nDec 24 10:22:42 dnsmasq[812]: query[TXT] 14.0a454e44.sync-cdn.example from 192.168.1.34\nDec 24 10:40:09 dnsmasq[812]: query[A] weather.example.org from 192.168.1.40\nDec 24 10:40:09 dnsmasq[812]: forwarded weather.example.org to 192.0.2.53\nDec 24 10:40:09 dnsmasq[812]: reply weather.example.org is 192.0.2.80",
+  "questions": [
+   {
+    "q": "Which computer looked up the strange names?",
+    "a": "192.168.1.34",
+    "why": "It asked for more than a dozen long names in two minutes, all under one domain."
+   },
+   {
+    "q": "Which domain received them?",
+    "a": "sync-cdn.example",
+    "why": "Whoever owns the domain gets every name that is looked up under it, so the name itself can carry data."
+   },
+   {
+    "q": "Which file was being sent?",
+    "a": "customers.csv",
+    "also": [
+     "customers"
+    ],
+    "why": "The letters and numbers are text written as hex. Open the finding to read it."
+   },
+   {
+    "q": "Which new site did that computer visit earlier that morning?",
+    "a": "free-invoice-maker.example",
+    "also": [
+     "download.free-invoice-maker.example"
+    ],
+    "why": "It downloaded something there 17 minutes before. That's a place to look, not proof."
+   },
+   {
+    "q": "192.168.1.22 looked up a long name too. Was that an attack?",
+    "a": "no",
+    "why": "It was one name, once. Many services use long names. Sending a file takes a lot of them."
+   }
+  ]
  }
 ];
