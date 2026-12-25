@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, customRule, DEFAULTS, kmApart } from '../js/rules.js';
 import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview } from '../js/query.js';
-import { makeRedactor, extractIndicators, copyRawLine, createEvidenceRequestGate } from '../js/evidence.js';
+import { makeRedactor, extractIndicators, pageIndicators, copyRawLine, createEvidenceRequestGate } from '../js/evidence.js';
 import { toMarkdown, toJSON, findingEvidenceText, numberedLogText } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
 import { attackSteps, stepTime } from '../js/narrative.js';
@@ -350,6 +350,23 @@ test('indicators skip findings marked benign', () => {
   assert.ok(all.urls.includes('http://198.51.100.200/x.sh')); assert.ok(all.files.includes('/tmp/.x')); assert.ok(all.accounts.includes('sysupdate'));
   const verdicts = Object.fromEntries(r.findings.map(f => [f.id, 'benign']));
   assert.equal(extractIndicators(r.findings, verdicts).addresses.length, 0);
+});
+
+test('indicator pages reveal every distinct value and clamp when findings change', () => {
+  const evidence = Array.from({ length: 121 }, (_, i) => ({
+    n: i + 1, src: '203.0.113.' + (i + 1), category: 'web', fields: { path: '/test', agent: 'TrainingAgent/' + i }
+  }));
+  const finding = { id: 'test', rule: { id: 'test' }, evidence };
+  const all = extractIndicators([finding], {});
+  for (const values of [all.addresses, all.agents]) {
+    assert.equal(values.length, 121);
+    assert.deepEqual([0, 1, 2].flatMap(p => pageIndicators(values, p).rows), values);
+    assert.deepEqual([pageIndicators(values, 1).start, pageIndicators(values, 1).end], [50, 100]);
+    assert.equal(pageIndicators(values, 999).rows.length, 21);
+    assert.equal(pageIndicators(values, -1).index, 0);
+  }
+  assert.deepEqual(pageIndicators(extractIndicators([finding], { test: 'benign' }).addresses, 2).rows, []);
+  assert.deepEqual(pageIndicators(['single'], 2), { count: 1, index: 0, start: 0, end: 1, rows: ['single'] });
 });
 
 test('finding evidence limits Events to exact physical line numbers across pages', () => {
