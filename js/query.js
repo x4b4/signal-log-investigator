@@ -99,6 +99,15 @@ export function filterEntities(entities, search = '') {
   return term ? entities.filter(entity => String(entity.key).toLowerCase().includes(term)) : entities;
 }
 
+/** Page a single entity group without changing its existing risk ranking. */
+export function pageEntities(entities, kind, requested = 0) {
+  const list = entities.filter(x => x.kind === kind), size = 200;
+  const count = Math.max(1, Math.ceil(list.length / size));
+  const index = Math.max(0, Math.min(count - 1, Number.isInteger(requested) ? requested : 0));
+  const start = index * size, end = Math.min(list.length, start + size);
+  return { count, index, start, end, total: list.length, rows: list.slice(start, end) };
+}
+
 // Separate uncertain clocks; never claim a single first/last across them.
 // Cap the preview while showing every available clock group.
 export function entityTimeline(events, limit = 200, reverse = false) {

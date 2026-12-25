@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, customRule, DEFAULTS, kmApart } from '../js/rules.js';
-import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview } from '../js/query.js';
+import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview } from '../js/query.js';
 import { makeRedactor, extractIndicators, copyRawLine, createEvidenceRequestGate } from '../js/evidence.js';
 import { toMarkdown, toJSON, findingEvidenceText, numberedLogText } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
@@ -1925,6 +1925,23 @@ test('entity search finds accounts, sources and hosts before a display cap', () 
   assert.deepEqual(filterEntities(entries, '"<tag>"'), [entries.at(-1)]);
   assert.deepEqual(filterEntities(entries, 'not there'), []);
   assert.equal(filterEntities(entries, ' '), entries);
+});
+
+test('entity pages reach every ranked result independently after filtering', () => {
+  const build = (kind, n) => Array.from({ length: n }, (_, i) => ({ kind, key: kind + '-' + i, risk: n - i }));
+  const users = build('user', 405), sources = build('src', 201), hosts = build('host', 5);
+  const entities = [...users, ...sources, ...hosts];
+  const first = pageEntities(entities, 'user', 0), second = pageEntities(entities, 'user', 1), last = pageEntities(entities, 'user', 2);
+  assert.equal(first.total, 405);
+  assert.equal(first.count, 3);
+  assert.deepEqual([...first.rows, ...second.rows, ...last.rows], users);
+  assert.equal(last.start, 400); assert.equal(last.end, 405);
+  assert.equal(pageEntities(entities, 'user', 100).index, 2);
+  assert.equal(pageEntities(entities, 'user', -1).index, 0);
+  assert.equal(pageEntities(entities, 'src', 1).rows[0], sources[200]);
+  assert.deepEqual(pageEntities(entities, 'host', 8).rows, hosts);
+  assert.deepEqual(pageEntities(filterEntities(entities, 'user-404'), 'user', 2).rows, [users[404]]);
+  assert.deepEqual(pageEntities(filterEntities(entities, 'missing'), 'user', 2).rows, []);
 });
 
 test('line jump resolves physical lines including unread, not blank line or row index', () => {

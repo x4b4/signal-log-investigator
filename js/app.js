@@ -4,7 +4,7 @@ import { SCENARIOS } from './samples.js';
 import { toMarkdown, toMessage, toJSON, download, toHTML, toCSV, findingEvidenceText, numberedLogText } from './report.js';
 import { HUNTS, huntLeadMode } from './hunts.js';
 import { labData, labRow, labVerdict, labNeedsReview } from './lab.js';
-import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
+import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
 import { prevention, findingSafeguard } from './prevent.js';
 import { narrate, responsePlan, PHASES, attackSteps, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
 import { compileSigma, toSigma } from './sigma.js';
@@ -26,7 +26,7 @@ const SETTINGS_KEY = 'signal.settings.v1';
 const state = {
   cfg: { ...DEFAULTS }, enabled: {}, anchorYear: null,
   events: [], unparsed: [], lines: [], findings: [], storylines: [],
-  verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, evidenceFinding: null, eventPage: 0, lastFirst: false, blindPage: 0, blindQuery: '', findingFilter: 'all', findingSearch: '', entitySearch: '', huntLeadsOnly: false, custom: [], caseId: null
+  verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, evidenceFinding: null, eventPage: 0, lastFirst: false, blindPage: 0, blindQuery: '', findingFilter: 'all', findingSearch: '', entitySearch: '', entityPages: {}, huntLeadsOnly: false, custom: [], caseId: null
 };
 
 const aiGate = createEvidenceRequestGate();
@@ -213,7 +213,7 @@ function analyze({ keepView = false, stay = false, link = false, solo = false } 
   } else state.planNotice = 0;
   state.near = state.solo ? [] : nearMisses(events, { ...state.cfg, baseline: null }, enabledNow(), state.findings);
   state.ms = performance.now() - t0;
-  if (!keepView) { state.caseId = null; state.triage = { seen: {}, saved: false, near: false }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); state.chartClock = null; state.lastFirst = false; state.blindPage = 0; state.blindQuery = ''; Object.assign(state, emptyFindingFilters()); state.entitySearch = ''; state.huntLeadsOnly = false; $('query').value = ''; }
+  if (!keepView) { state.caseId = null; state.triage = { seen: {}, saved: false, near: false }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); state.chartClock = null; state.lastFirst = false; state.blindPage = 0; state.blindQuery = ''; Object.assign(state, emptyFindingFilters()); state.entitySearch = ''; state.entityPages = {}; state.huntLeadsOnly = false; $('query').value = ''; }
   if (!keepView || !$('intake').hidden) {
     if (!$('intake').hidden) startScroll = scrollY;
     state.linked = link ? state.scenario.id : null; state.routeId = routes.opened(state.linked, !$('intake').hidden);
@@ -794,8 +794,18 @@ function jumpToLine(n, preserveSelection = false) {
 // ---------- entities ----------
 function renderEntities() {
   const all = entityStats(state.events, state.findings); const maxRisk = Math.max(1, maxOf(all.map(x => x.risk)));
-  const table = (kind, matches) => { const list = matches.filter(x => x.kind === kind); return list.length ? `<table class="ents"><thead><tr><th>${{ src: 'Source', user: 'Account', host: 'Host' }[kind]}</th><th>Risk</th><th>Events</th><th>Findings</th>${kind === 'src' ? '<th>Range</th>' : ''}</tr></thead><tbody>${list.slice(0, 200).map(x => `
-    <tr><td><button class="link" data-entity="${kind}:${esc(x.key)}">${esc(x.key)}</button></td><td><span class="riskbar"><i style="width:${(x.risk / maxRisk * 100).toFixed(0)}%"></i></span> ${x.risk}</td><td>${x.events.length}</td><td>${x.findings.size}</td>${kind === 'src' ? `<td class="muted">${ipContext(x.key)}</td>` : ''}</tr>`).join('')}</tbody></table>${list.length > 200 ? '<p class="muted small">Top 200 of ' + list.length.toLocaleString() + '</p>' : ''}` : '<p class="muted">None found.</p>'; };
+  const table = (kind, matches) => {
+    const page = pageEntities(matches, kind, state.entityPages[kind]);
+    state.entityPages[kind] = page.index;
+    const label = { src: 'sources', user: 'accounts', host: 'hosts' }[kind];
+    const pager = page.count > 1 ? `<div class="row event-pager" role="group" aria-label="Browse ${label}">
+      <button type="button" class="secondary small" data-entity-page="${kind}" data-step="-1" aria-label="Previous ${label} page" ${page.index === 0 ? 'disabled' : ''}>← Previous</button>
+      <span class="muted small" role="status">${(page.start + 1).toLocaleString()}–${page.end.toLocaleString()} of ${page.total.toLocaleString()}</span>
+      <button type="button" class="secondary small" data-entity-page="${kind}" data-step="1" aria-label="Next ${label} page" ${page.index + 1 === page.count ? 'disabled' : ''}>Next →</button>
+    </div>` : '';
+    return page.rows.length ? pager + `<table class="ents"><thead><tr><th>${{ src: 'Source', user: 'Account', host: 'Host' }[kind]}</th><th>Risk</th><th>Events</th><th>Findings</th>${kind === 'src' ? '<th>Range</th>' : ''}</tr></thead><tbody>${page.rows.map(x => `
+    <tr><td><button class="link" data-entity="${kind}:${esc(x.key)}">${esc(x.key)}</button></td><td><span class="riskbar"><i style="width:${(x.risk / maxRisk * 100).toFixed(0)}%"></i></span> ${x.risk}</td><td>${x.events.length}</td><td>${x.findings.size}</td>${kind === 'src' ? `<td class="muted">${ipContext(x.key)}</td>` : ''}</tr>`).join('')}</tbody></table>` : '<p class="muted">None found.</p>';
+  };
   const ioc = indicators(); const labels = { addresses: 'External addresses', urls: 'URLs', files: 'Files', accounts: 'Accounts of interest', agents: 'User agents' };
   const iocHtml = Object.entries(ioc).filter(([, v]) => v.length).map(([k, v]) => `<div class="ioc"><h3>${labels[k]} <span class="pill">${v.length}</span></h3><ul>${v.slice(0, 50).map(x => `<li class="mono">${esc(x)}</li>`).join('')}</ul></div>`).join('');
   $('view-entities').innerHTML = `<h2 class="section">Indicators <span class="muted small" style="text-transform:none;letter-spacing:0">from findings not marked benign</span> ${iocHtml ? '<button class="ghost small" id="copyIoc">Copy all</button>' : ''}</h2>
@@ -812,7 +822,17 @@ function renderEntities() {
       <section><h2 class="section">Hosts</h2><div class="panel">${table('host', matches)}</div></section>`;
   };
   const search = $('entitySearch');
-  if (search) search.oninput = () => { state.entitySearch = search.value; renderResults(); };
+  if (search) search.oninput = () => { state.entitySearch = search.value; state.entityPages = {}; renderResults(); };
+  $('entityResults').onclick = e => {
+    const button = e.target.closest('[data-entity-page]');
+    if (!button) return;
+    const kind = button.dataset.entityPage, step = Number(button.dataset.step);
+    state.entityPages[kind] += step;
+    renderResults();
+    const target = $('entityResults').querySelector(`[data-entity-page="${kind}"][data-step="${step}"]:not(:disabled)`)
+      || $('entityResults').querySelector(`[data-entity-page="${kind}"]:not(:disabled)`);
+    target?.focus();
+  };
   renderResults();
 }
 function openEntity(ref) {
