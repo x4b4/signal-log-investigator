@@ -150,7 +150,7 @@ function renderPractice() {
   const n = practice.total();
   $('practiceNote').textContent = n === SCENARIOS.length ? 'You solved them all. Nice work.' : n ? `You've solved ${n} of ${SCENARIOS.length}.` : '';
   $('practiceReset').hidden = !practice.started();
-  const next = practice.resume(), resume = $('practiceResume');
+  const next = practice.resume(kind), resume = $('practiceResume');
   resume.hidden = !next;
   if (next) resume.setAttribute('aria-label', 'Continue practice: ' + next.title);
   else resume.removeAttribute('aria-label');
@@ -164,7 +164,7 @@ function renderPractice() {
 }
 $('practiceReset').onclick = () => { if (!confirm('Clear your progress on the examples?')) return; practice.reset(); for (const k in typed) delete typed[k]; renderPractice(); $('practiceNote').textContent = 'Progress cleared.'; };
 $('practiceResume').onclick = () => {
-  const next = practice.resume(); if (!next) return;
+  const next = practice.resume(kind); if (!next) return;
   const question = next.questions.findIndex((_, i) => !practice.answered(next, i));
   quizOpen = next.id;
   openExample(next.id);
@@ -1196,8 +1196,9 @@ function renderQuiz() {
     syncRetry();
     if (practice.solved(s) && state.solo) $('solo').className = 'primary small';
     if (!practice.solved(s) || $('quizDone').innerHTML) return;
-    const next = practice.next(s);
-    $('quizDone').innerHTML = next ? `<b>Case solved.</b> Next: <button class="link" data-next-case="${next.id}">${esc(next.title)} →</button>` : '<b>Case solved.</b> That\'s all of them. Nice work.';
+    const scope = kind && ofKind([s], kind).length ? kind : '';
+    const next = practice.next(s, scope);
+    $('quizDone').innerHTML = next ? `<b>Case solved.</b> Next: <button class="link" data-next-case="${next.id}">${esc(next.title)} →</button>` : scope ? '<b>Case solved.</b> All cases in this category are solved.' : '<b>Case solved.</b> That\'s all of them. Nice work.';
   };
   s.questions.forEach((q, i) => { if (given(i)) check(i, true); }); score();
   box.querySelectorAll('input[data-q]').forEach(inp => {

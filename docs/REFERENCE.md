@@ -203,7 +203,7 @@ Export a case as a layer for [MITRE's ATT&CK Navigator](https://mitre-attack.git
 
 ### Solving an example yourself
 
-Pick a kind of log above the examples to see just those, easiest first. Tick **Hide the answer until I solve it** above the examples, or press **Solve it yourself** under an example's questions. You get only the log lines and the questions, and no rules run until you press **See what Signal found**. Use **Retry questions** to start just that example's questions over without clearing other practice progress. **Continue practice** opens a partially answered example first, or the easiest unfinished example if none are underway, and takes you to its first unanswered question.
+Pick a kind of log above the examples to see just those, easiest first. Tick **Hide the answer until I solve it** above the examples, or press **Solve it yourself** under an example's questions. You get only the log lines and the questions, and no rules run until you press **See what Signal found**. Use **Retry questions** to start just that example's questions over without clearing other practice progress. **Continue practice** opens a partially answered example first, or the easiest unfinished example if none are underway, and takes you to its first unanswered question. Continue and Next stay in the chosen kind of log; choose All logs to practice across kinds.
 
 ### Links to examples
 

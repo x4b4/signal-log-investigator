@@ -1111,6 +1111,28 @@ test('the next case is the next unsolved one, easiest first', () => {
   assert.equal(p.next(all[0]).id, all[2].id); assert.equal(p.next(all.at(-1)).id, all[0].id);
 });
 
+test('practice navigation stays in the chosen kind until that category is solved', () => {
+  const windows = ofKind(SCENARIOS, 'Windows'), linux = ofKind(SCENARIOS, 'Linux');
+  const store = memory(), p = startPractice(SCENARIOS, store);
+  p.record(linux[0], 0);
+  assert.equal(p.resume('Windows'), null, 'progress in another kind does not start Windows practice');
+  assert.equal(p.resume(), linux[0], 'All logs continues globally');
+  p.record(windows[1], 0);
+  assert.equal(p.resume('Windows'), windows[1]);
+  const solve = s => s.questions.forEach((_, i) => p.record(s, i));
+  solve(windows[1]);
+  assert.equal(p.resume('Windows'), windows[0]);
+  assert.equal(p.next(windows[0], 'Windows'), windows[2]);
+  assert.equal(p.next(windows.at(-1), 'Windows'), windows[0]);
+  assert.equal(p.next(linux[0], 'Windows'), p.next(linux[0]), 'an unrelated direct link uses All logs');
+  windows.forEach(solve);
+  assert.equal(p.next(windows.at(-1), 'Windows'), null);
+  assert.equal(p.resume('Windows'), null);
+  assert.equal(p.resume(), linux[0], 'other progress remains available');
+  const again = startPractice(SCENARIOS, store);
+  assert.equal(again.resume('Windows'), null);
+  assert.equal(again.resume(), linux[0]);
+});
 test('continue practice prefers partially answered cases, survives reload, and ends when finished', () => {
   const all = inOrder(SCENARIOS).filter(s => s.questions.length > 1);
   const [first, second, third] = all, store = memory(), p = startPractice(all, store);
