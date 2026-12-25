@@ -31,6 +31,7 @@ export const FIELDS = {
   edgedetail: e => webResponseFields(e, 'cloudfront') ? e.fields?.edgeDetail : undefined,
   mailqueue: e => e.parser === 'mail' ? e.fields?.queue : undefined,
   mailsubmission: e => e.parser === 'mail' ? e.fields?.submission : undefined,
+  dbsession: e => e.parser === 'postgres' ? e.fields?.dbSession : undefined,
   clock: e => clockGroup(e.time) || "untimed"
 };
 
@@ -86,7 +87,7 @@ export function eventFieldFilter(event, field, value) {
     outcome: 'outcome', path: 'path', status: 'status', method: 'method', command: 'cmd',
     dport: 'port', eventId: 'event', dst: 'dst', action: 'action', service: 'service', agent: 'agent',
     substatus: 'substatus', winstatus: 'winstatus', edgeLocation: 'edgelocation', edgeResult: 'edgeresult',
-    edgeResponse: 'edgeresponse', edgeDetail: 'edgedetail', queue: 'mailqueue', submission: 'mailsubmission' };
+    edgeResponse: 'edgeresponse', edgeDetail: 'edgedetail', queue: 'mailqueue', submission: 'mailsubmission', dbSession: 'dbsession' };
   const kind = event && dnsFields(event) && field === 'name' ? 'dnsname' :
     event && dnsFields(event) && field === 'kind' ? 'dnstype' :
     event && (alertFields(event) || fortiAlert(event)) && field === 'alert' ? 'alertname' :

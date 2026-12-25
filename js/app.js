@@ -972,7 +972,7 @@ function inspectLine(n, direction = null, inMatches = false) {
   const dns = e?.parser === 'dns' || (e?.parser === 'ids' && e.type === 'Name looked up');
   const alert = (e?.parser === 'ids' || e?.parser === 'fortigate') && e.type === 'Network alert';
   const forti = e?.parser === 'fortigate';
-  const fieldLabels = { substatus: 'HTTP substatus', winstatus: 'Win32 status', edgeLocation: 'Edge location', edgeResult: 'Edge result', edgeResponse: 'Edge response result', edgeDetail: 'Edge detailed result', queue: 'Mail queue ID', submission: 'Submission line' };
+  const fieldLabels = { substatus: 'HTTP substatus', winstatus: 'Win32 status', edgeLocation: 'Edge location', edgeResult: 'Edge result', edgeResponse: 'Edge response result', edgeDetail: 'Edge detailed result', queue: 'Mail queue ID', submission: 'Submission line', dbSession: 'Authorization line' };
   const fieldLabel = k => dns && k === 'name' ? 'DNS name' : dns && k === 'kind' ? 'Record type' :
     alert && k === 'alert' ? 'Alert name' : alert && k === 'kind' ? 'Alert class' :
     alert && k === 'priority' ? 'Priority' : forti && alert && k === 'severity' ? 'Alert severity' :

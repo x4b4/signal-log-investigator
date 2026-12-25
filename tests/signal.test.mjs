@@ -3810,3 +3810,43 @@ test('the missing orders case finds who got in, what they took and what to do', 
   assert.deepEqual(plan.flatMap(p => p.commands.map(x => x.text)), ["sudo -u postgres psql -c '\\password postgres'"]);
   assert.equal(shortAnswer(c).title, 'This looks like a break-in');
 });
+
+test('PostgreSQL PID reuse and explicit local context never inherit an old remote address', () => {
+  const authorized = pgLine(10, 100, 'LOG:  connection authorized: user=postgres database=shop', 'postgres@shop ');
+  const afterFatal = parseLogs([...pgWrong(1), authorized].join('\n')).events;
+  assert.equal(afterFatal[1].src, '203.0.113.9', 'the failed login still has its own connection address');
+  assert.equal(afterFatal[2].src, undefined, 'FATAL ended the prior connection');
+  const repeated = parseLogs([...pgIn(5, 100), authorized].join('\n')).events;
+  assert.equal(repeated[2].src, undefined, 'another authorization without its connection record is a new session');
+  const local = '2026-12-21 02:10:06 UTC [100]: [4-1] user=postgres,db=shop,app=psql,client=[local] LOG:  statement: SELECT * FROM inventory;';
+  const localEvent = parseLogs([...pgIn(5, 100), local].join('\n')).events.at(-1);
+  assert.equal(localEvent.src, undefined, 'the log explicitly identifies a non-IP client');
+  assert.equal(localEvent.fields.dbSession, undefined);
+  const otherClock = parseLogs([...pgIn(5, 100), pgLine(6, 100, 'LOG:  statement: SELECT * FROM inventory;', 'postgres@shop ', 'CET')].join('\n')).events.at(-1);
+  assert.equal(otherClock.src, undefined, 'a different unzoned clock is not the same pending session');
+  const otherDatabase = parseLogs([...pgIn(5, 100), pgLine(6, 100, 'LOG:  statement: SELECT * FROM inventory;', 'postgres@other ')].join('\n')).events.at(-1);
+  assert.equal(otherDatabase.src, undefined, 'a different explicit database does not inherit the remote address');
+  assert.equal(otherDatabase.fields.database, 'other');
+  const original = parseLogs([...pgIn(5, 100), pgRun(6, 100, 'SELECT * FROM inventory;')].join('\n')).events;
+  assert.deepEqual(original.slice(1).map(e => [e.src, e.fields.dbSession]), [['203.0.113.9', 2], ['203.0.113.9', 2]]);
+});
+
+test('PostgreSQL reads after guessing belong to the same recorded authorized session', () => {
+  const start = [...pgWrong(6), ...pgIn(20, 7)];
+  const read = pgRun(25, 7, 'SELECT * FROM inventory;');
+  const close = pgLine(30, 7, 'LOG:  disconnection: session time: 0:00:10 user=postgres database=shop host=203.0.113.9 port=50122', 'postgres@shop ');
+  const next = [...pgIn(400, 7), pgRun(401, 7, 'SELECT * FROM catalog;')];
+  const r = analyze([...start, read, close, ...next].join('\n'));
+  const f = r.findings.find(f => f.rule.id === 'db-read');
+  assert.ok(f);
+  assert.deepEqual(f.evidence.map(e => [e.n, e.fields.tables]), [[15, ['inventory']]]);
+  assert.equal(r.events.find(e => e.n === 14).fields.dbSession, 14);
+  assert.equal(r.events.find(e => e.n === 15).fields.dbSession, 14);
+  assert.equal(r.events.find(e => e.n === 19).fields.dbSession, 18);
+  const readEvent = r.events.find(e => e.n === 15);
+  assert.equal(eventFieldFilter(readEvent, 'dbSession', 14), 'dbsession:14');
+  assert.deepEqual(r.events.filter(compile('dbsession:=14')).map(e => e.n), [14, 15, 16]);
+  assert.deepEqual(r.events.filter(compile('dbsession:=18')).map(e => e.n), [18, 19]);
+  assert.equal(eventFieldFilter({ ...readEvent, parser: 'json' }, 'dbSession', 14), null);
+  assert.ok(!pgFind([...start, close, ...next], 'db-read'), 'another connection from the same address and account is not proof about the guessed login');
+});
