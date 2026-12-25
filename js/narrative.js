@@ -47,7 +47,12 @@ const SENTENCE = {
   'brute-force': f => `${f.key} started guessing passwords: ${f.evidence.length} failed logins${users(f).length ? ` against ${list(clip(users(f)))}` : ''}.`,
   spray: f => `${f.key} tried a few passwords against many accounts (${list(clip(users(f)))}), a password spray.`,
   distributed: f => `Several sources took turns guessing the password for ${f.key}.`,
-  'success-after-fail': f => `The guessing worked: ${f.evidence.at(-1).user} logged in from ${f.key}${f.evidence.at(-1).host ? ` on ${f.evidence.at(-1).host}` : ''}.`,
+  'success-after-fail': f => {
+    const win = f.evidence.at(-1);
+    const who = win.user || 'Someone', where = win.host ? ` on ${win.host}` : '';
+    return win.parser === 'home' ? `After failed logins to ${win.fields.app}, ${who} logged in from ${f.key}${where}.` :
+      `The guessing worked: ${who} logged in from ${f.key}${where}.`;
+  },
   'mfa-prompts': f => `Someone kept trying to sign in as ${f.key}, sending prompts to their phone. The owner refused ${f.evidence.filter(e => e.type === 'Sign-in prompt refused').length}.`,
   'mfa-worn-down': f => `Then ${f.key} approved one, which let ${f.srcs?.[0] || 'the attacker'} in.`,
   'impossible-travel': f => { const { from, to, km } = fastTrips(f.evidence)[0]; return `${f.key} signed in from ${placeOf(from)}, then from ${placeOf(to)} ${fmtSpan(to.time.time - from.time.time)} later. They are ${kmWords(km)} apart, too far to travel in that time.`; },

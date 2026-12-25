@@ -293,6 +293,11 @@ function slide(events, ms, min, key = null) {
 }
 const group = (arr, key) => arr.reduce((m, e) => { const k = key(e); if (k) (m[k] ??= []).push(e); return m; }, Object.create(null));
 const uniq = arr => [...new Set(arr.filter(Boolean))];
+// A source can knock on many doors. A success only proves access to its
+// own home app, not a password accepted by some other service or device.
+const sameHomeLoginScope = (a, b) => a.parser !== 'home' && b.parser !== 'home' ||
+  a.parser === 'home' && b.parser === 'home' && Boolean(a.fields?.app) &&
+  a.fields.app === b.fields?.app && (!a.host || !b.host || a.host === b.host);
 export const isPrivate = ip => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.|f[cd][0-9a-f]{2}:|fe80:)/i.test(String(ip || ''));
 export const minOf = a => { let m = Infinity; for (const x of a) if (x < m) m = x; return m; };
 export const maxOf = a => { let m = -Infinity; for (const x of a) if (x > m) m = x; return m; };
@@ -357,7 +362,7 @@ export const RULES = [
   {
     id: 'success-after-fail', name: 'Login succeeded after guessing', severity: 4, entity: 'src',
     attack: { id: 'T1078', name: 'Valid Accounts', tactic: 'Initial Access' },
-    logic: c => `a successful login from a source within ${c.windowMin} min after it reached ${c.failThreshold} failures`,
+    logic: c => `a successful login from a source within ${c.windowMin} min after it reached ${c.failThreshold} failures on the same clock (for home servers, in the same app)`,
     benign: ['The real user finally typed the right password', 'A script retried with corrected credentials'],
     next: ['Treat the account as possibly compromised until verified with its owner', 'Review everything this account and source did afterward', 'Rotate the credential and check for added keys in ~/.ssh/authorized_keys'],
     run(evs, c) {
@@ -366,11 +371,15 @@ export const RULES = [
         const fails = items.filter(e => e.outcome === 'failure').sort((a, b) => a.time.time - b.time.time);
         const wins = items.filter(e => e.outcome === 'success' && e.type === 'Successful login');
         for (const w of wins) {
-          const prior = fails.filter(f => f.time.clock === w.time.clock && f.time.time <= w.time.time && w.time.time - f.time.time <= ms);
+          const clock = clockGroup(w.time);
+          if (!clock) continue;
+          const prior = fails.filter(f => clockGroup(f.time) === clock && f.time.time <= w.time.time &&
+            w.time.time - f.time.time <= ms && sameHomeLoginScope(f, w));
           if (prior.length >= c.failThreshold) {
-            const sameUser = prior.some(f => f.user === w.user);
-            out.push({ key: src, title: `Login as "${w.user}" succeeded after ${prior.length} failures from ${src}`, evidence: [...prior, w],
-              summary: `${prior.length} failures then ${/^[aeiou]/i.test(w.fields?.method || '') ? 'an' : 'a'} ${w.fields?.method ? w.fields.method + ' ' : ''}success ${fmtSpan(w.time.time - prior[prior.length - 1].time.time)} later${sameUser ? ' for an account that had also failed' : ' for a different account than those that failed'}.`,
+            const sameUser = Boolean(w.user) && prior.some(f => f.user === w.user);
+            const app = w.parser === 'home' ? ` in ${w.fields.app}` : '';
+            out.push({ key: src, title: `Login${w.user ? ' as "' + w.user + '"' : ''}${app} succeeded after ${prior.length} failures from ${src}`, evidence: [...prior, w],
+              summary: `${prior.length} failures then ${/^[aeiou]/i.test(w.fields?.method || '') ? 'an' : 'a'} ${w.fields?.method ? w.fields.method + ' ' : ''}success ${fmtSpan(w.time.time - prior[prior.length - 1].time.time)} later${app}${sameUser ? ' for an account that had also failed' : w.user && prior.every(f => f.user) ? ' for a different account than those that failed' : ' with incomplete account details'}.`,
               confidence: sameUser ? 'high' : 'medium' });
             break;
           }
