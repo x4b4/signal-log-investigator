@@ -426,7 +426,7 @@ function groupRow({ title, findings: all }) {
   return `<button class="finding-row${harmless ? ' v-benign' : ''}" data-rule-findings="${esc(all[0].rule.id)}">${sevBadge(Math.max(...all.map(f => f.severity)))}<span class="fr-title">${esc(title)}</span><span class="fr-meta">${lines.toLocaleString('en-US')} lines${harmless ? ' · harmless' : ''}</span></button>`;
 }
 
-const CATEGORY_WORDS = { auth: 'logins', web: 'website visits', network: 'network', priv: 'admin commands', account: 'account changes', data: 'files and data', cloud: 'cloud activity', defense: 'security settings', other: 'other' };
+const CATEGORY_WORDS = { auth: 'logins', web: 'website visits', network: 'network', priv: 'admin commands', account: 'account changes', data: 'files and data', cloud: 'cloud activity', mail: 'email', defense: 'security settings', other: 'other' };
 const CLOCK_NAMES = { abs: 'UTC', 'dated-local': 'Local · no zone', yearless: 'Local · no year or zone', untimed: 'No known timestamp' };
 const chartTime = (time, group) => new Date(time).toISOString().slice(group === 'yearless' ? 5 : 0, time % 1000 ? 23 : 19).replace('T', ' ');
 const chartRangeLabel = range => {
@@ -442,7 +442,7 @@ function histogram() {
   state.chartClock = group.id;
   const chart = state.hist = activityHistogram(group);
   const { min, bins: data } = chart;
-  const cats = ['auth', 'web', 'network', 'priv', 'account', 'data', 'cloud', 'defense', 'other'];
+  const cats = ['auth', 'web', 'network', 'priv', 'account', 'data', 'cloud', 'mail', 'defense', 'other'];
   const bins = data.map(rows => {
     const counts = Object.fromEntries(cats.map(c => [c, 0]));
     for (const e of rows) counts[cats.includes(e.category) ? e.category : 'other']++;

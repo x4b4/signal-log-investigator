@@ -77,6 +77,7 @@ export const MEANING = {
   'remote-opened': ['The firewall was told to let any address reach a computer\'s remote controls.', 'Programs try passwords on open ports like this all day, from all over the world.'],
   'cloud-firewall': ['A cloud firewall was set to let any address in.', 'Programs scan the whole internet for open ports, so strangers usually find one within hours.'],
   'app-consent': ['Someone let an app into this account\'s email or files.', 'Attackers use fake apps because they don\'t need the password. The app stays connected after the password is changed.'],
+  'mail-blast': ['One mailbox sent email to a lot of people in a short time.', 'Attackers who get into a mailbox use it to send scams, because people trust the name on it.'],
   'mail-forward': ['Email from this account is being sent on to an address outside the company.', 'Attackers do this to keep reading someone\'s email, even after the password is changed.'],
   'mail-hide': ['A rule is hiding some of this person\'s email from them.', 'Attackers do this so the owner misses replies and warnings while they pretend to be them.'],
   'log-cleared': ['A log was wiped.', 'There\'s rarely a good reason to do this, and it hides what happened before it.']
@@ -109,6 +110,8 @@ export function describeEvent(e) {
     case 'Antivirus switched off': return `Microsoft Defender's protection was switched off${on}.`;
     case 'Antivirus change refused': return `Microsoft Defender refused a change to its settings${on}.`;
     case 'Antivirus settings changed': return skipped(e) ? `Microsoft Defender was told to skip ${skipped(e)}${on}.` : `A Microsoft Defender setting changed${on}${f.value ? `: ${f.value}` : ''}.`;
+    case 'Email sent': return `${who} sent an email to ${f.recipients === 1 ? 'one person' : `${f.recipients} people`}${from}${on}.`;
+    case 'Email refused': return `An email from ${who} to ${f.to || 'someone'} came back as undeliverable${on}.`;
     case 'Routine message': return `A routine message from ${f.program}${on}: ${f.message}`;
     case 'Failed login closed': return `${e.host || 'The firewall'} closed the failed login${from}. The line before it already counted.`;
     case 'Account locked out': return `${who} was locked out${on} after too many wrong passwords.`;
@@ -185,7 +188,7 @@ export function describeEvent(e) {
 }
 
 // Findings that mean someone was already inside, not only trying.
-const INSIDE = new Set(['success-after-fail', 'mfa-worn-down', 'web-shell', 'c2-port', 'dns-tunnel', 'ids-infected', 'mfa-registered', 'risky-sudo', 'account-change', 'cron-job', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'router-guard-off', 'remote-opened', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared', 'traces-erased', 'recovery-off', 'defender-off', 'malware-found', 'hidden-powershell', 'document-script', 'win-service', 'credential-dump', 'kerberoast', 'app-consent', 'mail-forward', 'mail-hide', 'repo-copied']);
+const INSIDE = new Set(['success-after-fail', 'mfa-worn-down', 'web-shell', 'c2-port', 'dns-tunnel', 'ids-infected', 'mfa-registered', 'risky-sudo', 'account-change', 'cron-job', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'router-guard-off', 'remote-opened', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared', 'traces-erased', 'recovery-off', 'defender-off', 'malware-found', 'hidden-powershell', 'document-script', 'win-service', 'credential-dump', 'kerberoast', 'app-consent', 'mail-blast', 'mail-forward', 'mail-hide', 'repo-copied']);
 // Opening something to everyone is usually a mistake, unless other steps around it look like an attack.
 const OPENED = new Set(['storage-public', 'cloud-firewall', 'repo-public', 'repo-guard-off', 'repo-key']);
 const attacked = story => attackSteps(story).some(f => !OPENED.has(f.rule.id) && f.rule.id !== 'sensitive-data');
@@ -245,6 +248,9 @@ export function shortAnswer({ findings, storylines, events, lines, unparsed, ver
   const caught = open.find(f => f.rule.id === 'ids-infected');
   if (caught && !inside.length) return { level: 'high', title: 'A computer may be infected', text: `${caught.key} was in touch with ${homes(caught).join(' and ')}, and your network monitor knows that traffic as malware: ${alertNames(caught)[0]}.${unread}`,
     next: [`Disconnect ${caught.key} from the network, but leave it on.`, `Block ${homes(caught).join(' and ')} at your firewall.`, 'Find out how it got in before you clean it.'], focus: caught.id };
+  const blast = open.find(f => f.rule.id === 'mail-blast');
+  if (blast && !inside.length) return { level: 'medium', title: 'A mailbox may be sending spam', text: `${blast.title} within an hour. It could be a newsletter.${unread}`,
+    next: [`Ask the owner of ${blast.key}, by phone, if they sent it.`, 'If they didn\'t, reset the password now.'], focus: blast.id };
   const known = open.filter(f => f.rule.id === 'on-list' && f.severity >= 3);
   if (known.length && !inside.length) return { level: 'high', title: 'Something on your list is in these logs', text: `Look at ${known.slice(0, 2).map(f => f.key).join(' and ')} first.${unread}`,
     next: ['Open the proof to see which computer or account is involved.', `Check why ${known[0].key} is on the list. It may be old.`, 'If you can\'t explain it, disconnect that computer from the network, but leave it on.'], focus: known[0].id };
@@ -274,7 +280,7 @@ export function shortAnswer({ findings, storylines, events, lines, unparsed, ver
 /** One-click filters for the log table. Only the ones that match something are shown. */
 export const QUICK_FILTERS = [
   ['Failed logins', 'type:"Failed login"'], ['Successful logins', 'type:"Successful login"'], ['Admin commands', 'cat:priv'], ['Account changes', 'cat:account'],
-  ['Website requests', 'cat:web'], ['Blocked by firewall', 'type:"Firewall deny"'], ['Cloud activity', 'cat:cloud'], ['Programs started', 'type:"Process created"'], ['Files opened', 'cat:data']
+  ['Website requests', 'cat:web'], ['Email sent', 'type:"Email sent"'], ['Blocked by firewall', 'type:"Firewall deny"'], ['Cloud activity', 'cat:cloud'], ['Programs started', 'type:"Process created"'], ['Files opened', 'cat:data']
 ];
 
 export const GLOSSARY = [

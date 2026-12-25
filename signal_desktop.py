@@ -53,6 +53,7 @@ def sources(system=sys.platform):
         files('auth', 'Login files', 'The older place for logins. It can repeat what the first one has, so you only need one of them.', '/var/log/auth.log', '/var/log/secure'),
         files('audit', 'Activity recording', 'Programs and changes recorded by auditd.', '/var/log/audit/audit.log'),
         files('firewall', 'Firewall', 'Connections your firewall blocked.', '/var/log/ufw.log'),
+        files('mail', 'Email server', 'Only if you run an email server. It lists who emailed whom, not what they wrote.', '/var/log/mail.log', '/var/log/maillog'),
         files('web', 'Website visits', 'Only if you run a web server.', '/var/log/nginx/access.log', '/var/log/apache2/access.log', '/var/log/httpd/access_log'),
     ]
 

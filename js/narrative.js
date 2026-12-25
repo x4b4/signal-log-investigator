@@ -44,7 +44,7 @@ function when(ms, multiDay) {
 }
 
 const SENTENCE = {
-  'brute-force': f => `${f.key} started guessing passwords: ${f.evidence.length} failed logins against ${list(clip(users(f)))}.`,
+  'brute-force': f => `${f.key} started guessing passwords: ${f.evidence.length} failed logins${users(f).length ? ` against ${list(clip(users(f)))}` : ''}.`,
   spray: f => `${f.key} tried a few passwords against many accounts (${list(clip(users(f)))}), a password spray.`,
   distributed: f => `Several sources took turns guessing the password for ${f.key}.`,
   'success-after-fail': f => `The guessing worked: ${f.evidence.at(-1).user} logged in from ${f.key}${f.evidence.at(-1).host ? ` on ${f.evidence.at(-1).host}` : ''}.`,
@@ -92,6 +92,7 @@ const SENTENCE = {
   'credential-dump': f => `${f.key} ${f.evidence.every(e => e.type === 'Program opened another') ? 'read' : 'copied'} ${f.evidence.some(dumpsDomain) ? 'the password database for the whole company' : 'stored passwords'}${hosts(f).length ? ` from ${list(hosts(f))}` : ''}.`,
   kerberoast: f => `${f.key} collected sign-in tickets for service accounts (${list(clip(services(f)))}). Their passwords can be guessed from those tickets without any failed logins.`,
   'app-consent': f => `${f.key} let the app ${list(appNames(f))} ${list(uniq(f.evidence.flatMap(appPowers)))}. It keeps that access after a password change.`,
+  'mail-blast': f => { const back = f.evidence.filter(e => e.type === 'Email refused').length; return `${f.title}${back ? `, and ${back} of them couldn't be reached` : ''}.`; },
   'mail-forward': f => `${f.key} was set to send email on to ${list(clip(uniq(f.evidence.flatMap(outsideMail)), 2))}, outside the company.`,
   'mail-hide': f => { const w = uniq(f.evidence.map(e => e.fields?.words)); return `A rule on ${f.key} started hiding email${w.length ? ` that mentions ${w.join(', ')}` : ''}, so the owner wouldn't see it.`; },
   'k8s-exec': f => `${f.key} ran commands inside running containers.`,
@@ -165,8 +166,9 @@ export function responsePlan(story) {
   for (const u of uniq(fs.filter(onGitHub).map(f => f.evidence.find(e => e.user)?.user))) add('contain', `On GitHub, remove every token, SSH key and session ${u} has, then reset the password.`, fs.filter(f => onGitHub(f) && users(f).includes(u)).map(f => f.id));
   for (const f of by('repo-key')) add('contain', `Delete ${list(uniq(f.evidence.map(e => e.fields.key)).map(k => `the key "${k}"`)) || 'the new key'} from ${list(repos(f))}.`, [f.id]);
   for (const f of by('repo-public')) for (const r of stillPublic(f)) add('contain', `Make ${r} private again.`, [f.id]);
-  const accounts = uniq([...by('success-after-fail').map(f => f.evidence.at(-1).user), ...by('mfa-prompts').map(f => f.key), ...by('impossible-travel').map(f => f.key), ...by('lateral').map(f => f.key), ...by('cloud-enum').map(f => f.key), ...by('k8s-exec').map(f => f.key), ...by('mfa-registered').map(f => f.key), ...by('kerberoast').map(f => f.key), ...by('credential-dump').map(f => f.key), ...by('document-script').map(f => f.key), ...by('mail-forward').map(f => f.key), ...by('mail-hide').map(f => f.key), ...by('app-consent').map(f => f.key), ...story.handoffs?.filter(h => h.kind !== 'key').map(h => h.via) || []]);
+  const accounts = uniq([...by('success-after-fail').map(f => f.evidence.at(-1).user), ...by('mfa-prompts').map(f => f.key), ...by('impossible-travel').map(f => f.key), ...by('lateral').map(f => f.key), ...by('cloud-enum').map(f => f.key), ...by('k8s-exec').map(f => f.key), ...by('mfa-registered').map(f => f.key), ...by('kerberoast').map(f => f.key), ...by('credential-dump').map(f => f.key), ...by('document-script').map(f => f.key), ...by('mail-blast').map(f => f.key), ...by('mail-forward').map(f => f.key), ...by('mail-hide').map(f => f.key), ...by('app-consent').map(f => f.key), ...story.handoffs?.filter(h => h.kind !== 'key').map(h => h.via) || []]);
   for (const u of accounts) add('contain', /\.gserviceaccount\.com$/.test(u) ? `Switch off the keys for ${u}, and give the program that uses it a new one.` : `Reset the password and sessions for ${u}, and anywhere else that password is used.`, fs.filter(f => f.key === u || users(f).includes(u)).map(f => f.id), ['reset', u]);
+  for (const f of by('mail-blast')) add('contain', `Pause the email still waiting to go out, then delete what ${f.key} didn't write.`, [f.id], ['hold', null]);
   for (const f of by('app-consent')) add('contain', `Remove the app ${list(appNames(f)) || `${f.key} connected`} in Microsoft Entra, under Enterprise applications. A new password doesn't stop it.`, [f.id], ['apps', f.key]);
   for (const f of by('account-change')) add('eradicate', `Disable or remove the account ${f.key} unless it was a planned change.`, [f.id], ['disable', f.key]);
   for (const f of by('mfa-registered')) add('eradicate', `Remove the MFA device added for ${f.key} and confirm with the owner which devices are theirs.`, [f.id]);
@@ -180,7 +182,7 @@ export function responsePlan(story) {
   for (const f of by('startup-entry')) add('eradicate', `Remove ${startupNames(f).length ? list(clip(startupNames(f))) : 'the new program'} from the startup list, then the file it opens.`, [f.id]);
   for (const f of by('cron-job')) add('contain', `Remove the timed job from ${f.key}'s crontab or /etc/cron.d, then the file it runs.`, [f.id], ['cron', f.key]);
   for (const f of by('k8s-priv-pod')) add('eradicate', `Delete the privileged pod started by ${f.key} and treat its node as compromised.`, [f.id]);
-  const touched = uniq(fs.filter(f => ['Execution', 'Privilege Escalation', 'Persistence', 'Defense Evasion', 'Impact', 'Collection'].includes(f.rule.attack.tactic) || f.rule.id === 'credential-dump').flatMap(hosts));
+  const touched = uniq(fs.filter(f => f.rule.id !== 'mail-blast' && ['Execution', 'Privilege Escalation', 'Persistence', 'Defense Evasion', 'Impact', 'Collection'].includes(f.rule.attack.tactic) || f.rule.id === 'credential-dump').flatMap(hosts));
   if (touched.length) add('eradicate', `Image, then rebuild or clean ${list(clip(touched, 6))}: suspicious commands ran there.`, fs.filter(f => hosts(f).some(h => touched.includes(h))).map(f => f.id));
   for (const f of [...by('log-cleared'), ...by('traces-erased'), ...by('audit-disabled'), ...by('cloud-logging-off')]) add('recover', `Turn logging back on${hosts(f).length ? ` for ${list(hosts(f))}` : ''} and pull logs from another source (SIEM, EDR, cloud) for the gap.`, [f.id], f.rule.id === 'audit-disabled' ? ['audit', null] : null);
   for (const f of by('router-guard-off')) add('recover', `Put back the last good settings${hosts(f).length ? ` on ${list(hosts(f))}` : ''}, and check that its logs arrive again.`, [f.id], ['settings', null]);
@@ -192,6 +194,7 @@ export function responsePlan(story) {
   if (code.length) add('recover', `Replace every password and key kept in ${list(clip(uniq(code.flatMap(repos)), 6))}, including in old versions.`, code.map(f => f.id));
   const exfil = fs.filter(f => f.rule.attack.tactic === 'Exfiltration' || ['sensitive-data', 'archive-staging', 'mail-forward', 'app-consent', 'repo-copied'].includes(f.rule.id));
   if (exfil.length) add('recover', 'Work out what data left and who it belongs to; data protection laws may require you to notify people within a deadline.', exfil.map(f => f.id));
+  for (const f of by('mail-blast')) add('recover', `Warn the people who got email from ${f.key}, and check if spam lists now block your email server.`, [f.id]);
   for (const f of by('mail-hide')) add('recover', `Warn people who email ${f.key} about fake messages, and check recent payment requests by phone.`, [f.id]);
   for (const f of by('mfa-prompts')) add('recover', 'Turn on number matching for sign-in prompts, so nobody can approve one with a single tap.', [f.id]);
   add('recover', 'Watch for the same sources, accounts and commands for at least two weeks (save the queries from this case as custom rules).', []);

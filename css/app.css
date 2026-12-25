@@ -348,6 +348,7 @@ fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 0 0 12px; 
 pre.rawline { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 var(--mono); background: var(--bg); border: 1px solid var(--line); padding: 10px 12px; border-radius: 8px; }
 .kv th { position: static; width: 34%; background: none; text-transform: none; letter-spacing: 0; font-size: 12px; }
 
+:root { --c-mail: #dcc39a; } :root[data-theme=light] { --c-mail: #8a6a3b; } .c-mail { fill: var(--c-mail); background: var(--c-mail); }
 :root { --c-data: #6fe3d0; } :root[data-theme=light] { --c-data: #1f9e8a; } .c-data { fill: var(--c-data); background: var(--c-data); }
 
 .chain { display: grid; grid-template-columns: repeat(13, 1fr); gap: 3px; margin: 14px 0 6px; }

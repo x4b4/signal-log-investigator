@@ -478,6 +478,44 @@ function auditd(line, ctx) {
 }
 
 /**
+ * Email servers: Postfix, and Dovecot through syslog or in its own file. The whole start has to match, as for DNS below.
+ * Postfix writes who sent an email and how many people it goes to on different lines, joined by the email's queue ID.
+ */
+const MAIL = /^\s*(?:([A-Za-z][\w.-]{0,200}) )?(?:postfix(?:-[\w.-]+)?((?:\/[\w-]+)+)\[\d+\]|dovecot(?:\[\d+\])?): (.*)$/, OWN_FILE = /^\s*(?:imap|pop3|submission|managesieve)-login: Info: /;
+const MAIL_ID = '([0-9A-Za-z]{5,20})';
+const MAIL_REFUSED = new RegExp(String.raw`^warning: [^\s\[]*\[(${ADDR})\](?::\d+)?: SASL [\w-]+ authentication failed:?(?:.*, sasl_username=(\S+))?`);
+const MAIL_FROM = new RegExp(String.raw`^${MAIL_ID}: client=[^\s\[]*\[(${ADDR})\](?::\d+)?(?:, sasl_method=[\w-]+, sasl_username=([^\s,]+))?`);
+const MAIL_QUEUED = new RegExp(String.raw`^${MAIL_ID}: from=<[^>]*>, size=(\d+), nrcpt=(\d+) \(queue active\)`);
+const MAIL_DONE = new RegExp(String.raw`^${MAIL_ID}: to=<([^>]*)>, .*?\bstatus=(sent|bounced|deferred|expired)\b`);
+// A made-up account name can hold anything, so the address is read from the last place Dovecot writes one.
+const DOVECOT = new RegExp(String.raw`^(?:imap|pop3|submission|managesieve)-login: (?:Info: )?(Login|Logged in|(?:Disconnected|Aborted login|Login aborted)\b.*?\(auth failed\b.*?\)[^:]*): user=<(.*)>, (?:method=[\w-]*, )?rip=(${ADDR}), lip=`);
+function mail(line, ts, cfg, ctx) {
+  const text = line.slice(ts?.len || 0), m = OWN_FILE.test(text) ? [text, undefined, undefined, text.trimStart()] : text.match(MAIL); if (!m) return null;
+  const [, host, part, says] = m, seen = ctx.mail ??= new Map(), key = id => `${host}/${id}`, event = (type, category, outcome, who, fields) => ({ type, category, outcome, host, ...who, fields });
+  let p;
+  if (!part) {
+    if ((p = says.match(DOVECOT))) {
+      const ok = /^Log(?:in|ged in)$/.test(p[1]);
+      return event(ok ? 'Successful login' : 'Failed login', 'auth', ok ? 'success' : 'failure', { user: p[2] || undefined, src: p[3] }, { service: 'dovecot' });
+    }
+  } else if (part.endsWith('/smtpd')) {
+    if ((p = says.match(MAIL_REFUSED))) return event('Failed login', 'auth', 'failure', { user: p[2], src: p[1] }, { service: 'postfix' });
+    if ((p = says.match(MAIL_FROM))) {
+      seen.delete(key(p[1]));
+      if (p[3]) { seen.set(key(p[1]), { user: p[3], src: p[2] }); return event('Successful login', 'auth', 'success', { user: p[3], src: p[2] }, { service: 'postfix', queue: p[1] }); }
+    }
+  } else if (part.endsWith('/qmgr')) {
+    const by = seen.get(key(says.split(':')[0]));
+    // Postfix writes this line again each time it retries, so only the first one counts.
+    if (by && !by.counted && (p = says.match(MAIL_QUEUED))) { by.counted = true; return event('Email sent', 'mail', 'success', { user: by.user, src: by.src }, { service: 'postfix', recipients: Number(p[3]), bytes: Number(p[2]), queue: p[1] }); }
+  } else if ((p = says.match(MAIL_DONE)) && /^(?:bounced|expired)$/.test(p[3]) && seen.has(key(p[1]))) {
+    const by = seen.get(key(p[1]));
+    return event('Email refused', 'mail', 'failure', { user: by.user, src: by.src }, { service: 'postfix', to: p[2], queue: p[1] });
+  }
+  return event('Routine message', 'system', null, {}, { program: part ? 'Postfix' : 'Dovecot', message: says });
+}
+
+/**
  * DNS servers: dnsmasq and Pi-hole (query logging on), and BIND's query log, on its own or through syslog.
  * The whole start has to match, so text inside another program's line can't pass as a lookup.
  */
@@ -697,6 +735,7 @@ const parsers = [
     id: 'asa', name: 'Cisco firewalls (ASA)',
     parse(line, ts, cfg, ctx) { return asa(line, cfg, ctx); }
   },
+  { id: 'mail', name: 'Email servers (Postfix, Dovecot)', parse: mail },
   { id: 'dns', name: 'DNS lookups (dnsmasq, Pi-hole, BIND)', parse: dns },
   {
     id: 'firewall', name: 'Firewall (iptables / key=value)',
