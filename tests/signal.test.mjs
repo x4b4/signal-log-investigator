@@ -3685,3 +3685,48 @@ test('the bakery case finds who got in, what they added and what to do', () => {
   assert.deepEqual(attackPath(s).map(stop => stop.items.map(i => [i.name, i.did.map(d => d.text).sort()])), [[['203.0.113.58', []]], [['Website', ['Code added', 'Exploit got through', 'Login worked', 'Web shell used']]]]);
   assert.equal(shortAnswer(c).title, 'This looks like a break-in');
 });
+
+const transferLine = (time, bytes, path = '/training/report', status = 200, src = '203.0.113.9') => JSON.stringify({
+  timestamp: time, remote_addr: src, request_method: 'GET', request_uri: path, status, body_bytes_sent: bytes
+});
+
+test('web transfer windows do not total bytes from different or unknown clocks', () => {
+  const lines = [
+    transferLine('Dec 19 21:43:01', 60e6, '/yearless'),
+    transferLine('2000-12-19T21:43:02', 60e6, '/dated'),
+    transferLine('not a date', 60e6, '/untimed'),
+    transferLine('Dec 19 21:43:03', 60e6, '/error', 404),
+    transferLine('Dec 19 21:43:04', 60e6, '/different-client', 200, '203.0.113.10')
+  ];
+  const real = analyze(lines.join('\n'));
+  assert.deepEqual(real.events.map(e => clockGroup(e.time)), ['yearless', 'dated-local', null, 'yearless', 'yearless']);
+  assert.ok(!ids(real).includes('exfil-web'), 'no comparable clock has the minimum 100 MB');
+});
+
+test('web transfer windows can find a real same-clock total across intervening other-clock lines', () => {
+  const lines = [
+    transferLine('2026-12-19T21:43:01Z', 60e6, '/actual-a'),
+    transferLine('2026-12-19T21:43:02', 90e6, '/local-other'),
+    transferLine('2026-12-19T21:43:03Z', 60e6, '/actual-b'),
+    transferLine('2026-12-19T22:44:05Z', 20e6, '/too-late'),
+    transferLine('2026-12-19T21:43:04Z', 40e6, '/failed', 500)
+  ];
+  const r = analyze(lines.join('\n'));
+  const f = r.findings.find(f => f.rule.id === 'exfil-web');
+  assert.ok(f);
+  assert.deepEqual(f.evidence.map(e => e.n), [1, 3]);
+  assert.match(f.title, /^120 MB /);
+  assert.match(f.summary, /2 responses totalling 120\.0 MB/);
+  assert.doesNotMatch(f.summary, /local-other|too-late|failed/);
+  // Two groups qualify: choose the greater observed total, not a sum of clocks.
+  const stronger = analyze([...lines, transferLine('2026-12-19T21:43:03', 70e6, '/local-b')].join('\n')).findings.find(f => f.rule.id === 'exfil-web');
+  assert.deepEqual(stronger.evidence.map(e => e.n), [2, 6]);
+  assert.match(stronger.title, /^160 MB /);
+  const yearless = analyze([
+    transferLine('Dec 19 21:43:01', 55e6, '/first'),
+    transferLine('2000-12-19T21:43:02', 10e6, '/actual-date'),
+    transferLine('Dec 19 21:43:03', 55e6, '/second')
+  ].join('\n')).findings.find(f => f.rule.id === 'exfil-web');
+  assert.deepEqual(yearless.evidence.map(e => e.n), [1, 3]);
+  assert.match(yearless.title, /^110 MB /);
+});

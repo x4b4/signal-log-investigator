@@ -1027,22 +1027,28 @@ export const RULES = [
   {
     id: 'exfil-web', name: 'Large data transfer to one client', severity: 3, entity: 'src',
     attack: { id: 'T1041', name: 'Exfiltration Over C2 Channel', tactic: 'Exfiltration' },
-    logic: c => `the web server sends ≥ ${c.exfilMB} MB in successful responses to one client within ${c.windowMin * 12} min`,
+    logic: c => `the web server sends ≥ ${c.exfilMB} MB in successful responses to one client within ${c.windowMin * 12} min on the same clock`,
     benign: ['A legitimate large download (installer, backup, media)', 'A crawler or sync client'],
     next: ['Check which paths made up most of the bytes', 'If they are exports or data files, check whether this client should have them'],
     run(evs, c) {
       const out = [], limit = c.exfilMB * 1e6, ms = c.windowMin * 12 * 60000;
       const web = evs.filter(e => e.src && e.time && e.fields?.method && e.fields.bytes > 0 && e.fields.status >= 200 && e.fields.status < 300);
       for (const [src, items] of Object.entries(group(web, e => e.src))) {
-        items.sort((a, b) => a.time.time - b.time.time);
-        let sum = 0, j = 0, best = null, bestSum = 0;
-        for (let i = 0; i < items.length; i++) {
-          sum += items[i].fields.bytes;
-          while (items[i].time.time - items[j].time.time > ms || items[i].time.clock !== items[j].time.clock) sum -= items[j++].fields.bytes;
-          if (sum > bestSum) { bestSum = sum; best = [j, i]; }
+        // There is no shared timeline between these clocks. Scan each one
+        // independently so an intervening other-clock line cannot split a
+        // real transfer or fill its byte total with unrelated evidence.
+        let best = null, bestSum = 0;
+        for (const same of Object.values(group(items, e => clockGroup(e.time)))) {
+          same.sort((a, b) => a.time.time - b.time.time);
+          let sum = 0, j = 0;
+          for (let i = 0; i < same.length; i++) {
+            sum += same[i].fields.bytes;
+            while (same[i].time.time - same[j].time.time > ms) sum -= same[j++].fields.bytes;
+            if (sum > bestSum) { bestSum = sum; best = [same, j, i]; }
+          }
         }
-        if (bestSum < limit) continue;
-        const cl = items.slice(best[0], best[1] + 1);
+        if (!best || bestSum < limit) continue;
+        const cl = best[0].slice(best[1], best[2] + 1);
         const byPath = {}; for (const e of cl) { const p = String(e.fields.path || '').split('?')[0]; byPath[p] = (byPath[p] || 0) + e.fields.bytes; }
         const top = Object.entries(byPath).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([p, b]) => `${p} (${(b / 1e6).toFixed(0)} MB)`);
         out.push({ key: src, title: `${(bestSum / 1e6).toFixed(0)} MB sent to ${src}`, evidence: cl,
