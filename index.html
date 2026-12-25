@@ -19,8 +19,8 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90' fill='%23c9ef89'>✳</text></svg>">
 <script>try{const t=localStorage.getItem("signal.theme")||(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");document.documentElement.dataset.theme=t}catch{}</script>
-<link rel="stylesheet" href="css/app.css?v=135">
-<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=135", "./js/cases.js": "./js/cases.js?v=135", "./js/collect.js": "./js/collect.js?v=135", "./js/commands.js": "./js/commands.js?v=135", "./js/desktop.js": "./js/desktop.js?v=135", "./js/evidence.js": "./js/evidence.js?v=135", "./js/hunts.js": "./js/hunts.js?v=135", "./js/lab.js": "./js/lab.js?v=135", "./js/narrative.js": "./js/narrative.js?v=135", "./js/navigator.js": "./js/navigator.js?v=135", "./js/parse.js": "./js/parse.js?v=135", "./js/path.js": "./js/path.js?v=135", "./js/plain.js": "./js/plain.js?v=135", "./js/practice.js": "./js/practice.js?v=135", "./js/prevent.js": "./js/prevent.js?v=135", "./js/query.js": "./js/query.js?v=135", "./js/replay.js": "./js/replay.js?v=135", "./js/report.js": "./js/report.js?v=135", "./js/route.js": "./js/route.js?v=135", "./js/rules.js": "./js/rules.js?v=135", "./js/samples.js": "./js/samples.js?v=135", "./js/sigma.js": "./js/sigma.js?v=135"}}</script>
+<link rel="stylesheet" href="css/app.css?v=136">
+<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=136", "./js/badlist.js": "./js/badlist.js?v=136", "./js/cases.js": "./js/cases.js?v=136", "./js/collect.js": "./js/collect.js?v=136", "./js/commands.js": "./js/commands.js?v=136", "./js/desktop.js": "./js/desktop.js?v=136", "./js/evidence.js": "./js/evidence.js?v=136", "./js/hunts.js": "./js/hunts.js?v=136", "./js/lab.js": "./js/lab.js?v=136", "./js/narrative.js": "./js/narrative.js?v=136", "./js/navigator.js": "./js/navigator.js?v=136", "./js/parse.js": "./js/parse.js?v=136", "./js/path.js": "./js/path.js?v=136", "./js/plain.js": "./js/plain.js?v=136", "./js/practice.js": "./js/practice.js?v=136", "./js/prevent.js": "./js/prevent.js?v=136", "./js/query.js": "./js/query.js?v=136", "./js/replay.js": "./js/replay.js?v=136", "./js/report.js": "./js/report.js?v=136", "./js/route.js": "./js/route.js?v=136", "./js/rules.js": "./js/rules.js?v=136", "./js/samples.js": "./js/samples.js?v=136", "./js/sigma.js": "./js/sigma.js?v=136"}}</script>
 </head>
 <body class="simple">
 <a class="skip" href="#main">Skip to content</a>
@@ -85,9 +85,14 @@
         </dl>
         <p class="muted small">You can mix different kinds together, and add compressed <code>.gz</code> files such as <code>auth.log.2.gz</code>. If Signal can't read a line, it tells you.</p>
       </details>
+      <details class="advanced" id="badListBox">
+        <summary>Look for known-bad addresses <span class="muted" id="badListCount" role="status"></span></summary>
+        <p class="muted small">Paste addresses, websites or file hashes from a security warning, one per line.</p>
+        <textarea id="badList" class="baseline" spellcheck="false" aria-label="Known-bad addresses, websites and file hashes" placeholder="203.0.113.42&#10;bad-site[.]example"></textarea>
+      </details>
       <details class="advanced" id="baselineBox">
         <summary>Compare with logs from a normal day <span class="muted" id="baselineCount"></span></summary>
-        <p class="muted small">Paste logs from a period you trust. Signal flags logins, privileged programs, and outbound destinations that never appear in them. Baselines stay in this tab like everything else.</p>
+        <p class="muted small">Paste logs from a period you trust. Signal flags logins, privileged programs, and outbound destinations that never appear in them.</p>
         <textarea id="baselineLogs" class="baseline" spellcheck="false" placeholder="Known-good log lines…"></textarea>
       </details>
       <details class="advanced">

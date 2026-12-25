@@ -33,6 +33,10 @@ Drop in several files at once, including compressed ones such as `auth.log.2.gz`
 
 Paste logs from a period you trust. Three rules then flag logins (account + source), privileged programs, and outbound destinations that never appear in them. Coverage says what the baseline contains. Two scenarios ship with one.
 
+### Known-bad list
+
+Paste addresses, network ranges (IPv4), websites or file hashes from a security warning or blocklist. Signal compares them with every line it could read and nothing leaves the browser. Broken-up addresses such as `hxxp://bad[.]example` work, and so do tables. A website also covers the names under it, and a web address counts for its whole site. An address that was blocked, or that came in and never logged in, counts for less. Lines Signal couldn't read aren't compared. A match is a reason to look, not a step in a storyline.
+
 ### Blind spots
 
 The Simple view shows the first five lines Signal couldn't read, and says what to add instead when it recognizes the file. Search all unread lines by literal text or exact physical line number (`line:123`), page through them, and click any line to confirm why it was not evaluated. No unread lines are treated as findings automatically.
@@ -53,6 +57,7 @@ Every ATT&CK tactic in the matrix has at least one rule.
 - **Linux and hosts:** high-risk sudo commands, denied sudo, account creation and privilege grants, SSH keys added to an account (T1098.004) and then used from a new address (T1078.003), cron jobs that run downloaded, disguised, hidden or temporary files (T1053.003), sensitive file access, privileged activity outside configurable working hours, cryptocurrency miners (T1496), audit-system tampering (T1562.012), and logs or command history erased (T1070.002). Deleting old rotated logs doesn't count.
 - **Moving and taking data:** one account reaching several hosts from inside the network (T1021), uploads with scp, rsync, rclone, curl or cloud CLIs (T1048), and archive staging (T1560.001).
 - **Windows:** audit log clearing, deleted backups or recovery (T1490), weakened antivirus (T1562.001), hidden PowerShell, shown decoded (T1059.001), new scheduled tasks (T1053.005), services that run a script or a program from an odd folder (T1543.003), programs added to startup (T1547.001), and copied passwords (T1003). Also a document that starts a command (T1204.002), and anything Microsoft Defender found, which counts as more serious when no line says it was removed. The command rules need Windows to record program starts with their command lines (event 4688), or Sysmon. Service account tickets collected for cracking (Kerberoasting, T1558.003) need event 4769 from a domain controller.
+- **Your own list:** any [known-bad](#known-bad-list) address, website or file you added (T1071, T1595 or T1204.002).
 - **Cisco:** logging, an access list or sign-in protection removed (T1562), remote access opened to every address (T1562.004), and accounts added or changed. The password rules work here too.
 - **AWS:** permission probing (T1580), logging disabled (T1562.008), root console login (T1078.004), S3 buckets and snapshots opened to everyone (T1537), and security groups opened to any address (T1562.007). Downloads only show if S3 data events are on. A bucket policy with a condition isn't judged, and neither is an account-wide setting.
 - **Kubernetes:** commands run in pods (T1609), and privileged pods that can reach the host (T1611).

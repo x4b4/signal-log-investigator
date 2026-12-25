@@ -29,7 +29,7 @@ export function toNavigator({ name, findings, verdicts = {}, rules = null }, fn 
       return { ...base, score, color: FOUND[score], comment: fn(t.found.map(f => `${f.title} (${SEVERITY[f.severity]}, ${verdicts[f.id] || 'undecided'}): ${lines(f.evidence)}`).join('\n')) };
     }
     return t.on.length ? { ...base, color: WATCHED, comment: fn(`Not found in these logs. Checked by: ${t.on.map(r => r.name).join(', ')}`) }
-      : { ...base, color: OFF, comment: fn(`Not checked. Turned off or needs a baseline: ${t.off.map(r => r.name).join(', ')}`) };
+      : { ...base, color: OFF, comment: fn(`Not checked. Turned off, or needs a baseline or list: ${t.off.map(r => r.name).join(', ')}`) };
   });
   const about = ['Made by Signal. Comments list the log lines behind each technique.',
     rules ? 'A technique that was not found, or is not colored, may still have happened.' : 'Only what Signal found is colored. Anything else may still have happened.',

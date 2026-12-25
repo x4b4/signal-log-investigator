@@ -17,6 +17,7 @@ import { startPractice, LEVELS, isRight } from './practice.js';
 import { startReplay } from './replay.js';
 import { toNavigator, NAVIGATOR_URL } from './navigator.js';
 import { makeRedactor, redactDeep, extractIndicators, pageIndicators, checkCitations, copyRawLine, createEvidenceRequestGate } from './evidence.js';
+import { readBadList } from './badlist.js';
 import { upsertSavedCase, copySavedCase, filterSavedCases, reviewProofs, recheckVerdicts, importedCase } from './cases.js';
 
 const $ = id => document.getElementById(id);
@@ -85,7 +86,10 @@ const updateCount = () => { const n = logs.value ? logs.value.split(/\r?\n/).fil
 logs.addEventListener('input', () => { state.scenario = null; state.own = state.desk = false; invalidateAi('Logs changed. Investigate again first.', true); updateCount(); });
 const updateBaselineCount = () => { const n = $('baselineLogs').value.split(/\r?\n/).filter(l => l.trim()).length; $('baselineCount').textContent = n ? `· ${n.toLocaleString()} lines` : ''; };
 $('baselineLogs').addEventListener('input', () => { invalidateAi('Logs changed. Investigate again first.', true); updateBaselineCount(); });
-$('clear').onclick = () => { logs.value = ''; $('baselineLogs').value = ''; invalidateAi('Logs changed. Investigate again first.', true); updateBaselineCount(); state.scenario = null; state.own = state.desk = false; intakeNote(''); updateCount(); logs.focus(); };
+const setBadList = text => { $('badList').value = text; updateBadListCount(); };
+function updateBadListCount() { const { size, skipped } = readBadList($('badList').value); $('badListCount').textContent = size || skipped ? `· ${size.toLocaleString()} entr${size === 1 ? 'y' : 'ies'}${skipped ? `, ${skipped.toLocaleString()} line${skipped === 1 ? '' : 's'} not understood` : ''}` : ''; }
+$('badList').addEventListener('input', () => { invalidateAi('Your list changed. Investigate again first.', true); updateBadListCount(); });
+$('clear').onclick = () => { logs.value = ''; $('baselineLogs').value = ''; setBadList(''); invalidateAi('Logs changed. Investigate again first.', true); updateBaselineCount(); state.scenario = null; state.own = state.desk = false; intakeNote(''); updateCount(); logs.focus(); };
 $('example').onclick = () => openExample('breach', null, false);
 $('glossaryList').innerHTML = GLOSSARY.map(([t, d]) => `<dt>${esc(t)}</dt><dd>${esc(d)}</dd>`).join('');
 $('glossaryBtn').onclick = () => $('glossary').showModal();
@@ -176,7 +180,7 @@ function setSolo(on) {
 }
 function openExample(id, step = null, solo = step === null && $('soloPick').checked) {
   replay.close();
-  const s = SCENARIOS.find(x => x.id === id); logs.value = s.text; $('baselineLogs').value = s.baseline || ''; updateBaselineCount(); updateCount(); state.scenario = s; state.own = state.desk = false; intakeNote(''); $('caseName').value = s.title; analyze({ link: true, solo });
+  const s = SCENARIOS.find(x => x.id === id); logs.value = s.text; $('baselineLogs').value = s.baseline || ''; updateBaselineCount(); setBadList(''); updateCount(); state.scenario = s; state.own = state.desk = false; intakeNote(''); $('caseName').value = s.title; analyze({ link: true, solo });
   if (step !== null) openReplay(step);
 }
 
@@ -199,7 +203,8 @@ function analyze({ keepView = false, stay = false, link = false, solo = false } 
   const baseRaw = prepare($('baselineLogs').value).text.trim();
   state.baselineParsed = baseRaw ? parseLogs(baseRaw, { syslogYear: state.anchorYear ?? undefined }) : null;
   state.baseline = state.baselineParsed ? buildBaseline(state.baselineParsed.events) : null;
-  state.findings = state.solo ? [] : runRules(events, { ...state.cfg, baseline: state.baseline }, enabledNow(), state.custom.filter(r => state.enabled['custom-' + r.id] !== false));
+  const badList = readBadList($('badList').value); state.badList = badList.size && enabledNow()['on-list'] !== false && !state.solo ? badList : null;
+  state.findings = state.solo ? [] : runRules(events, { ...state.cfg, baseline: state.baseline, badList: state.badList }, enabledNow(), state.custom.filter(r => state.enabled['custom-' + r.id] !== false));
   if (prior) {
     const checked = recheckVerdicts(state.findings, state.verdicts, prior, true);
     state.verdicts = checked.verdicts;
@@ -308,7 +313,7 @@ const planProofHtml = (step, findings) => {
 };
 const commandHtml = p => p.commands.length ? `<details class="plan-command"><summary>Show command</summary>${p.commands.map(c => `<p class="muted small">${esc(c.system)}</p><div><pre tabindex="0" aria-label="${esc(c.system)} command">${esc(c.text)}</pre><button class="secondary small" data-copy-command aria-label="Copy the ${esc(c.system)} command">Copy</button></div>`).join('')}</details>` : '';
 const code = t => esc(t).replace(/`([^`]+)`/g, '<code>$1</code>');
-const answer = () => shortAnswer(state);
+const answer = () => shortAnswer({ ...state, listed: state.badList?.size });
 function answerHtml() {
   const a = answer();
   return `<section class="answer panel lv-${a.level}" aria-label="The short answer"><p class="eyebrow">The short answer</p><h2>${esc(a.title)}</h2><p class="answer-text">${esc(a.text)}</p>
@@ -1046,7 +1051,7 @@ function renderCoverage() {
         <input class="blind-query" id="blindQuery" type="search" autocomplete="off" spellcheck="false" value="${esc(state.blindQuery)}">
         <div class="row event-pager"><button class="secondary small" id="blindPrev">Previous</button><button class="secondary small" id="blindNext">Next</button><button class="secondary small" id="blindSave" type="button" aria-describedby="blindStatus blindSaveHint">Save raw matches (.txt)</button><span class="small muted" id="blindStatus" role="status"></span><span class="sr-only" id="blindSaveHint">Raw logs may contain private details. Saves all matches, not only this page.</span></div>
         <div class="blind-lines" id="blindRows"></div>` : '<p>Every line was recognized.</p>'}
-        <details class="ran"><summary><strong>Rules that ran</strong> <span class="muted">· ${RULES.filter(r => state.enabled[r.id] !== false && (!r.needsBaseline || state.baseline)).length} of ${RULES.length} built-in, ${state.custom.length} custom</span></summary><ul class="small">${RULES.filter(r => state.enabled[r.id] !== false && (!r.needsBaseline || state.baseline)).map(r => `<li><strong>${esc(r.name)}</strong> · ${esc(r.logic(state.cfg))}</li>`).join('')}</ul></details>
+        <details class="ran"><summary><strong>Rules that ran</strong> <span class="muted">· ${RULES.filter(r => state.enabled[r.id] !== false && (!r.needsBaseline || state.baseline) && (!r.needsList || state.badList)).length} of ${RULES.length} built-in, ${state.custom.length} custom</span></summary><ul class="small">${RULES.filter(r => state.enabled[r.id] !== false && (!r.needsBaseline || state.baseline) && (!r.needsList || state.badList)).map(r => `<li><strong>${esc(r.name)}</strong> · ${esc(r.logic(state.cfg))}</li>`).join('')}</ul></details>
       </div></section>
     </div>
     <h2 class="section">ATT&amp;CK coverage <span class="muted small" style="text-transform:none;letter-spacing:0">what this setup can see, and what fired</span></h2>
@@ -1083,7 +1088,7 @@ function renderBlindSpots() {
 
 /** Every rule with whether it ran, as the coverage map and its download both show it. */
 function coverageRules() {
-  return [...RULES.map(r => ({ r, on: state.enabled[r.id] !== false && (!r.needsBaseline || state.baseline) })),
+  return [...RULES.map(r => ({ r, on: state.enabled[r.id] !== false && (!r.needsBaseline || state.baseline) && (!r.needsList || state.badList) })),
     ...state.custom.map(c => { try { const r = customRule(c); return { r, on: state.enabled['custom-' + c.id] !== false }; } catch { return null; } }).filter(Boolean)];
 }
 
@@ -1105,10 +1110,10 @@ function attackMatrix() {
     const label = `<b>${esc(x.id)}</b>${esc(x.name.replace(/^[^:]+: /, ''))}`;
     return count
       ? `<button type="button" class="mcell fired" data-technique="${esc(x.id)}" aria-label="${esc(x.id)}: view ${count} finding${count === 1 ? '' : 's'}" title="${esc(x.rules.join(', '))} · view findings">${label}<small>${count} finding${count === 1 ? '' : 's'} →</small></button>`
-      : `<a class="mcell ${x.on ? 'on' : 'off'}" href="https://attack.mitre.org/techniques/${esc(x.id.replace('.', '/'))}/" target="_blank" rel="noopener" title="${esc(x.rules.join(', '))}${x.on ? '' : ' · disabled or needs a baseline'}">${label}</a>`;
+      : `<a class="mcell ${x.on ? 'on' : 'off'}" href="https://attack.mitre.org/techniques/${esc(x.id.replace('.', '/'))}/" target="_blank" rel="noopener" title="${esc(x.rules.join(', '))}${x.on ? '' : ' · disabled, or needs a baseline or list'}">${label}</a>`;
   };
   return `<div class="matrix">${cols.map(c => `<div class="mcol"><h4>${esc(c.t)}</h4>${c.techs.map(cell).join('') || '<p class="mgap">No rules</p>'}</div>`).join('')}</div>
-    <div class="legend"><span><i class="lg-fired"></i>fired · select to view findings</span><span><i class="lg-on"></i>rule active</span><span><i class="lg-off"></i>disabled or waiting for a baseline</span></div>
+    <div class="legend"><span><i class="lg-fired"></i>fired · select to view findings</span><span><i class="lg-on"></i>rule active</span><span><i class="lg-off"></i>disabled, or needs a baseline or list</span></div>
     ${gaps.length ? `<p class="note small">No rule covers ${gaps.join(', ')}. Activity in those tactics would only show up through other findings or a custom rule.</p>` : ''}`;
 }
 
@@ -1246,7 +1251,7 @@ syncTheme();
 applyView();
 
 // ---------- export, redaction, indicators ----------
-const caseData = () => ({ name: $('caseName').value || 'Untitled case', cfg: state.cfg, events: state.events, unparsed: state.unparsed, lines: state.lines, findings: state.findings, storylines: state.storylines, plan: state.plan, verdicts: state.verdicts, notes: state.notes, caseNotes: state.caseNotes, log: logs.value, ai: state.ai });
+const caseData = () => ({ name: $('caseName').value || 'Untitled case', cfg: state.cfg, events: state.events, unparsed: state.unparsed, lines: state.lines, findings: state.findings, storylines: state.storylines, plan: state.plan, verdicts: state.verdicts, notes: state.notes, caseNotes: state.caseNotes, listed: state.badList?.size || 0, log: logs.value, ai: state.ai });
 const slug = () => ($('caseName').value || 'signal-case').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'signal-case';
 
 const redactor = () => makeRedactor([...state.events, ...(state.baselineParsed?.events || [])], [...state.lines, ...(state.baselineParsed?.lines || [])]);
@@ -1346,7 +1351,7 @@ function printHTML(html) {
 const CASES_KEY = 'signal.cases.v1';
 const loadCases = () => { try { return JSON.parse(localStorage.getItem(CASES_KEY) || '[]'); } catch { return []; } };
 function saveCase(copy = false) {
-  const data = { name: $('caseName').value || 'Untitled case', raw: logs.value, baseline: $('baselineLogs').value, verdicts: state.verdicts, notes: state.notes, plan: state.plan, planProofs: planCompletionProofs(state.storylines, state.plan), caseNotes: state.caseNotes, reviewProofs: reviewProofs(state.findings, state.verdicts, false, logs.value), scenario: state.scenario?.id || null, own: Boolean(state.own), lines: state.lines.length, findings: state.findings.length };
+  const data = { name: $('caseName').value || 'Untitled case', raw: logs.value, baseline: $('baselineLogs').value, badList: $('badList').value, verdicts: state.verdicts, notes: state.notes, plan: state.plan, planProofs: planCompletionProofs(state.storylines, state.plan), caseNotes: state.caseNotes, reviewProofs: reviewProofs(state.findings, state.verdicts, false, logs.value), scenario: state.scenario?.id || null, own: Boolean(state.own), lines: state.lines.length, findings: state.findings.length };
   const existing = loadCases();
   const { id, cases } = copy ? copySavedCase(existing, data) : upsertSavedCase(existing, state.caseId, data);
   try {
@@ -1364,7 +1369,7 @@ function flash(btn, text) { const o = btn.textContent, had = document.activeElem
 function openCase(c) {
   if (!c) return;
   state.desk = false; state.own = c.own === true;
-  logs.value = c.raw; $('baselineLogs').value = c.baseline || ''; updateBaselineCount(); updateCount(); state.scenario = SCENARIOS.find(s => s.id === c.scenario) || null; $('caseName').value = c.name || 'Untitled case';
+  logs.value = c.raw; $('baselineLogs').value = c.baseline || ''; updateBaselineCount(); setBadList(c.badList || ''); updateCount(); state.scenario = SCENARIOS.find(s => s.id === c.scenario) || null; $('caseName').value = c.name || 'Untitled case';
   if (!analyze()) return;
   state.caseId = c.id || null; state.verdicts = c.verdicts || {}; state.notes = c.notes || {}; state.caseNotes = c.caseNotes || '';
   const plan = recheckPlanCompletions(state.storylines, c.plan, c.planProofs);
