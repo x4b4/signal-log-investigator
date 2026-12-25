@@ -633,6 +633,62 @@ function webJson(o, f, time) {
     fields: { method: text(w.method), path: String(w.path), status, bytes: Number(w.bytes) || 0, referrer: text(w.referrer), agent: text(w.agent) } };
 }
 
+/**
+ * FortiGate firewalls: key="value" pairs, always with a date, a time and a ten-digit logid.
+ * eventtime is UTC. Without it, or a tz, the firewall's own time is "local".
+ */
+const FORTI = /^[^"]{0,200}?\bdate=(\d{4}-\d\d-\d\d) time=(\d\d:\d\d:\d\d)\b(?=.{0,1000}?\blogid="?\d{10}\b)(?=.{0,1000}?\btype="?(?:traffic|event|utm|anomaly)\b)/;
+const FORTI_PASSED = /^(?:accept|start|close|timeout|(?:client|server)-rst)$/;
+function fortigate(line, cfg, ctx) {
+  const m = line.match(FORTI); if (!m) return null;
+  const f = {}, twice = new Set();
+  // Someone can type quotes into a login box. A field that appears twice with different values can't be trusted, so it's left out.
+  for (const [, key, quoted, bare] of line.slice(0, 20000).matchAll(/(?<=^|\s|>)([a-z_]{2,30})=(?:"([^"]*)"|([^\s"]*))/g)) {
+    const value = quoted ?? bare;
+    if (key in f && f[key] !== value) twice.add(key); else f[key] = value;
+  }
+  for (const key of twice) delete f[key];
+  const has = key => f[key] && f[key] !== 'N/A' ? f[key] : undefined;
+  const epoch = /^\d{10}(?:\d{3}|\d{6}|\d{9})?$/.test(f.eventtime || '') && Number(f.eventtime.padEnd(13, '0').slice(0, 13));
+  const time = epoch ? { time: epoch, clock: 'abs', label: 'FortiGate (UTC)' } : parseTimestamp(`${m[1]}T${m[2]}${/^[+-]\d{4}$/.test(f.tz || '') ? f.tz : ''}`, cfg);
+  const host = has('devname') || has('devid'), user = has('user'), ip = v => v && IP_RE.exec(v)?.[0] === v ? v : undefined;
+  // Admin lines name the screen used, such as "https(192.0.2.7)".
+  const src = ip(has('remip')) || ip(has('srcip')) || ip(has('ui')?.match(/\(([^()]*)\)$/)?.[1]);
+  // An address the VPN gave someone stays theirs until they disconnect.
+  const inside = ctx.fortiVpn ??= new Map(), web = ctx.fortiWeb ??= new Set(), who = `${host} ${user} ${src}`;
+  const event = (type, category, outcome, fields = {}, more = {}) => ({ time, host, type, category, outcome, user, src, ...more, fields: { action: has('action'), ...(inside.has(src) && { vpn: true }), ...fields } });
+  const { type, subtype, action } = f;
+  if (type === 'traffic') {
+    const to = { dst: has('dstip'), dport: Number(f.dstport) || undefined, proto: { 1: 'icmp', 6: 'tcp', 17: 'udp' }[f.proto], policy: has('policyid') };
+    if (action === 'deny') return event('Firewall deny', 'network', 'failure', to);
+    if (FORTI_PASSED.test(action)) return event('Firewall allow', 'network', 'success', { ...to, ...(ipContext(src) !== 'private' && { inbound: true }) });
+  }
+  if (type === 'utm' && subtype === 'ips' && has('attack') && src) return event('Network alert', 'network', /^(?:dropped|reset|blocked|clear_session)/.test(action) ? 'failure' : null,
+    { alert: f.attack, severity: has('severity'), dst: has('dstip'), dport: Number(f.dstport) || undefined, blocked: /^(?:dropped|reset|blocked|clear_session)/.test(action) }, { user: undefined });
+  if (type === 'event' && subtype === 'vpn' && (user || src)) {
+    if (action === 'ssl-login-fail') return event('Failed login', 'auth', 'failure', { method: 'VPN' });
+    if (action === 'tunnel-up' && user) {
+      const address = ip(has('tunnelip'));
+      if (address) inside.set(address, who);
+      // Signing in writes one line for the login and another for the connection. That's one login.
+      if (f.tunneltype === 'ssl-web') web.add(who);
+      else if (web.delete(who) && address) return event('VPN address given', 'system', null, { address });
+      return event('Successful login', 'auth', 'success', { method: 'VPN' });
+    }
+    if (action === 'tunnel-down' && user) { web.delete(who); for (const [address, whose] of inside) if (whose === who) inside.delete(address); return event('Session closed', 'auth', null); }
+  }
+  if (type === 'event' && subtype === 'system') {
+    if (action === 'login' && /^(?:success|failed)$/.test(f.status)) return event(f.status === 'success' ? 'Successful login' : 'Failed login', 'auth', f.status === 'success' ? 'success' : 'failure', { method: 'admin' });
+    if (action === 'logout') return event('Session closed', 'auth', null);
+    if (has('cfgpath') && /^(?:Add|Edit|Delete)$/i.test(action)) {
+      const command = [action, f.cfgpath, has('cfgobj'), has('cfgattr')].filter(Boolean).join(' ').slice(0, 500), target = has('cfgobj'), change = { command, path: f.cfgpath, target, change: has('cfgattr') };
+      if (/^(?:system\.admin|user\.local)$/.test(f.cfgpath) && target && !/^delete$/i.test(action))
+        return event('Firewall account changed', 'account', null, { ...change, people: [target], ...(/\baccprofile\[(?:[^\]]*->)?super_admin\]/.test(f.cfgattr || '') && { group: 'full admin' }) });
+      return event('Firewall setting changed', 'system', null, change);
+    }
+  }
+  return event('Other FortiGate event', 'system', null, { message: has('msg') || has('logdesc') || [type, subtype, action].filter(Boolean).join(' ') });
+}
 const parsers = [
   { id: 'auditd', name: 'Linux auditd', parse: (line, ts, cfg, ctx) => auditd(line, ctx) },
   { id: 'ids', name: 'Network monitors (Suricata, Snort)', parse: networkMonitor },
@@ -757,6 +813,10 @@ const parsers = [
   {
     id: 'cisco', name: 'Cisco routers and switches (IOS)',
     parse(line, ts, cfg) { return cisco(line, cfg); }
+  },
+  {
+    id: 'fortigate', name: 'FortiGate firewalls',
+    parse: (line, ts, cfg, ctx) => fortigate(line, cfg, ctx)
   },
   {
     id: 'asa', name: 'Cisco firewalls (ASA)',

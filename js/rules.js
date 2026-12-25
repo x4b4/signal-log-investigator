@@ -102,8 +102,12 @@ export function erases(e) {
 // Cisco commands that take away a protection. Quieter console messages and other tidying don't count.
 const ROUTER_GUARDS = [[/^no logging(?: (?:on|enable|host|buffered|trap|\d)\b.*)?$|^clear configure logging\b/, 'logging'], [/^(?:no (?:ip )?|clear configure )access-(?:list|group|class)\b/, 'an access list'], [/^no (?:aaa new-model|login block-for)\b/, 'sign-in protection']];
 const typedOnCisco = e => e.type === 'Router command' || e.type === 'Firewall command';
+// FortiGate writes what changed, such as status[enable->disable].
+const fortiQuiet = e => e.type === 'Firewall setting changed' && (/^log\.[\w.-]+$/.test(e.fields.path) ? /\bstatus\[enable->disable\]/ : /\blogtraffic\[\w+->disable\]/).test(e.fields.change || '');
 /** Which protection a router or firewall command removed, or undefined. */
-export const routerWeakened = e => typedOnCisco(e) ? ROUTER_GUARDS.find(([re]) => re.test(e.fields.command))?.[1] : undefined;
+export const routerWeakened = e => typedOnCisco(e) ? ROUTER_GUARDS.find(([re]) => re.test(e.fields.command))?.[1] : fortiQuiet(e) ? 'logging' : undefined;
+/** Written by a firewall, not a router. */
+export const byFirewall = e => e.parser === 'asa' || e.parser === 'fortigate';
 // Risky when typed by a person, normal for a timed job: every Debian computer runs /etc/cron.hourly.
 const EVERYDAY_JOB = /^(?:creates persistence|downloads remote content)$/;
 const badJob = e => e.type === 'Scheduled task ran' ? BAD_JOB.find(([re]) => re.test(e.fields.command)) : undefined;
@@ -366,7 +370,7 @@ export const RULES = [
           if (prior.length >= c.failThreshold) {
             const sameUser = prior.some(f => f.user === w.user);
             out.push({ key: src, title: `Login as "${w.user}" succeeded after ${prior.length} failures from ${src}`, evidence: [...prior, w],
-              summary: `${prior.length} failures then a ${w.fields?.method ? w.fields.method + ' ' : ''}success ${fmtSpan(w.time.time - prior[prior.length - 1].time.time)} later${sameUser ? ' for an account that had also failed' : ' for a different account than those that failed'}.`,
+              summary: `${prior.length} failures then ${/^[aeiou]/i.test(w.fields?.method || '') ? 'an' : 'a'} ${w.fields?.method ? w.fields.method + ' ' : ''}success ${fmtSpan(w.time.time - prior[prior.length - 1].time.time)} later${sameUser ? ' for an account that had also failed' : ' for a different account than those that failed'}.`,
               confidence: sameUser ? 'high' : 'medium' });
             break;
           }
@@ -505,11 +509,11 @@ export const RULES = [
   {
     id: 'ids-attack', name: 'Attack seen on the network', severity: 3, entity: 'src', inside: true,
     attack: { id: 'T1190', name: 'Exploit Public-Facing Application', tactic: 'Initial Access' },
-    logic: () => 'Suricata or Snort raised a top-priority alert about an attack from one address',
+    logic: () => 'Suricata or Snort raised a top-priority alert about an attack from one address, or a FortiGate rated one critical',
     benign: ['A rule that matches harmless traffic, which is common', 'A security scan you ordered'],
     next: ['Check whether the target even runs the software the alert names', 'See what the target did next: a new connection out is a bad sign'],
     run(evs) {
-      return Object.entries(group(evs.filter(e => e.type === 'Network alert' && e.fields.priority === 1 && HIT.test(e.fields.kind || '') && !calledHome(e)), e => e.src)).map(([src, items]) => {
+      return Object.entries(group(evs.filter(e => e.type === 'Network alert' && (e.fields.severity === 'critical' || e.fields.priority === 1 && HIT.test(e.fields.kind || '')) && !calledHome(e)), e => e.src)).map(([src, items]) => {
         const through = items.filter(e => !e.fields.blocked).length;
         return { key: src, title: `${src} attacked ${uniq(items.map(e => e.fields.dst)).slice(0, 3).join(', ')}`, evidence: items, confidence: 'medium', severityBoost: through ? 0 : -1,
           summary: `${items.length} alert(s): ${uniq(items.map(e => e.fields.alert)).slice(0, 3).join('; ')}. ${through ? `${through} not blocked. That doesn't prove the attack worked.` : 'All were blocked.'}` };
@@ -1011,13 +1015,13 @@ export const RULES = [
   {
     id: 'router-guard-off', name: 'Router or firewall protection removed', severity: 3, entity: 'user',
     attack: { id: 'T1562', name: 'Impair Defenses', tactic: 'Defense Evasion' },
-    logic: () => 'a Cisco router, switch or firewall was told to stop sending or keeping logs, or an access list or sign-in protection was removed',
+    logic: () => 'a Cisco device or FortiGate was told to stop sending or keeping logs, or an access list or sign-in protection was removed',
     benign: ['Moving to a new log server', 'Replacing an access list with a newer one'],
     next: ['Compare the settings with your last saved copy', 'Check the log server for gaps after this time'],
     run(evs) {
       const cmds = evs.filter(routerWeakened), who = e => cmds.find(c => c.host === e.host)?.user;
       const hits = [...cmds, ...evs.filter(e => e.type === 'Router logging stopped').map(e => ({ ...e, user: who(e) }))];
-      return Object.entries(group(hits, e => e.user || e.host || 'unknown')).map(([u, items]) => ({ key: u, title: `${items.every(e => e.parser === 'asa') ? 'Firewall' : 'Router'} protection removed by ${u}`, evidence: items,
+      return Object.entries(group(hits, e => e.user || e.host || 'unknown')).map(([u, items]) => ({ key: u, title: `${items.every(byFirewall) ? 'Firewall' : 'Router'} protection removed by ${u}`, evidence: items,
         summary: cmds.length ? quoteCmds(items.filter(routerWeakened)) || 'Logging stopped.' : 'It stopped sending logs to the log server.', confidence: 'medium' }));
     }
   },
