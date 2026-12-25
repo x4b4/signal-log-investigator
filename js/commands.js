@@ -16,6 +16,7 @@ function systemsOf(events) {
     if (LINUX.has(e.parser)) out.add('Linux');
     else if (e.parser === 'windows' || e.parser === 'sysmon') out.add('Windows');
     else if (e.parser === 'cisco') out.add('Cisco');
+    else if (e.parser === 'asa') out.add('Cisco ASA');
     else if (e.parser === 'json' && e.fields?.service === 'kubernetes') out.add('Kubernetes');
     else if (e.parser === 'json' && e.fields?.service === 'microsoft365') out.add('Microsoft 365');
     else if (e.parser === 'json' && e.fields?.cloud) out.add(e.fields.cloud);
@@ -31,10 +32,12 @@ const COMMANDS = {
     Linux: ip => `sudo ufw prepend deny from ${ip}`,
     Windows: ip => `New-NetFirewallRule -DisplayName "Block ${ip}" -Direction Inbound -RemoteAddress ${ip} -Action Block`,
     // Dropping the replies ends its connections without touching an access list, where a wrong line could lock people out.
-    Cisco: ip => `configure terminal\n${ip.includes(':') ? `ipv6 route ${ip}/128` : `ip route ${ip} 255.255.255.255`} Null0\nend`
+    Cisco: ip => `configure terminal\n${ip.includes(':') ? `ipv6 route ${ip}/128` : `ip route ${ip} 255.255.255.255`} Null0\nend`,
+    'Cisco ASA': ip => IPV4.test(ip) ? `shun ${ip}` : null
   },
   blockout: { Windows: ip => `New-NetFirewallRule -DisplayName "Block ${ip}" -Direction Outbound -RemoteAddress ${ip} -Action Block` },
   reset: {
+    'Cisco ASA': user => `vpn-sessiondb logoff name ${user} noconfirm`,
     Linux: user => `sudo passwd ${user}\nsudo loginctl terminate-user ${user}`,
     Windows: user => `net user ${user} *`,
     'Google Cloud': robot(user => `gcloud iam service-accounts keys list --iam-account=${user}\ngcloud iam service-accounts disable ${user}`),
@@ -51,6 +54,7 @@ const COMMANDS = {
     AWS: user => `aws iam delete-login-profile --user-name ${user}\naws iam list-access-keys --user-name ${user}`,
     'Google Cloud': robot(user => `gcloud iam service-accounts disable ${user}`),
     Cisco: user => `configure terminal\nno username ${user}\nend`,
+    'Cisco ASA': user => `configure terminal\nno username ${user}\nend`,
     Kubernetes: user => {
       const [, ns, name] = user.match(/^system:serviceaccount:([^:]+):([^:]+)$/) || [];
       return K8S_NAME.test(ns || '') && K8S_NAME.test(name || '') ? `kubectl delete serviceaccount ${name} -n ${ns}` : null;
@@ -65,6 +69,11 @@ const COMMANDS = {
   cron: { Linux: user => `sudo crontab -l -u ${user}` },
   keys: { Linux: user => `sudo cat ~${user}/.ssh/authorized_keys` },
   audit: { Linux: () => 'sudo auditctl -e 1' },
+  // The exact line the log recorded, taken back. Anything but plain list words gets no command.
+  acl: { 'Cisco ASA': (_, events) => {
+    const lines = [...new Set(events.map(e => e.fields?.command).filter(c => /^access-list [\w.-]+ (?:extended )?permit [\w .:\/-]+$/.test(c || '')))];
+    return lines.length ? `configure terminal\n${lines.map(c => `no ${c}`).join('\n')}\nend` : null;
+  } },
   settings: {
     Cisco: (_, events) => {
       const servers = new Set(events.map(e => e.fields?.command?.match(/^no logging host (\S+)$/)?.[1]).filter(ip => IPV4.test(ip)));
@@ -77,13 +86,13 @@ const COMMANDS = {
   service: { Windows: name => `Stop-Service -Name ${name}\nsc.exe delete ${name}` },
   defender: { Windows: () => 'Set-MpPreference -DisableRealtimeMonitoring $false\nStart-MpScan -ScanType FullScan' }
 };
-const LABEL = { Cisco: { block: 'Cisco: drop replies to it', settings: 'Cisco: lines marked + are missing now' }, Linux: { block: 'Linux with ufw' }, Windows: { block: 'Windows PowerShell', blockout: 'Windows PowerShell', task: 'Windows PowerShell', service: 'Windows PowerShell', defender: 'Windows PowerShell' }, 'Microsoft 365': { reset: 'Microsoft Graph PowerShell', apps: 'Microsoft Graph PowerShell', mailrules: 'Exchange Online PowerShell' } };
+const LABEL = { 'Cisco ASA': { block: 'Cisco ASA: until it restarts', reset: 'Cisco ASA: end the VPN session' }, Cisco: { block: 'Cisco: drop replies to it', settings: 'Cisco: lines marked + are missing now' }, Linux: { block: 'Linux with ufw' }, Windows: { block: 'Windows PowerShell', blockout: 'Windows PowerShell', task: 'Windows PowerShell', service: 'Windows PowerShell', defender: 'Windows PowerShell' }, 'Microsoft 365': { reset: 'Microsoft Graph PowerShell', apps: 'Microsoft Graph PowerShell', mailrules: 'Exchange Online PowerShell' } };
 
 /** [{ system, text }] for one step. `target` is the address or account it acts on. */
 export function commandsFor(action, target, events) {
   return [...systemsOf(events)].flatMap(system => {
     const make = COMMANDS[action][system]; if (!make) return [];
-    const safe = ['audit', 'defender', 'settings'].includes(action) || (typeof target === 'string' && (action === 'block' || action === 'blockout' ? IPV4.test(target) || IPV6.test(target) : system === 'Kubernetes' || action === 'unshare' || action === 'firewall' || (/^(Microsoft 365|Google Cloud)$/.test(system) ? EMAIL : NAME).test(target)));
+    const safe = ['audit', 'defender', 'settings', 'acl'].includes(action) || (typeof target === 'string' && (action === 'block' || action === 'blockout' ? IPV4.test(target) || IPV6.test(target) : system === 'Kubernetes' || action === 'unshare' || action === 'firewall' || (/^(Microsoft 365|Google Cloud)$/.test(system) ? EMAIL : NAME).test(target)));
     const text = safe && make(target, events);
     return text ? [{ system: LABEL[system]?.[action] || system, text }] : [];
   });

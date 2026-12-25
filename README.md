@@ -17,7 +17,7 @@ Computers write down what happens on them in logs. Signal reads those logs and a
 
 ## What it can do
 
-- **Read** Linux, Windows (Sysmon too), web server, firewall and Cisco router logs, plus AWS, Google Cloud, Kubernetes, Okta, Microsoft 365, Microsoft Entra and GitHub.
+- **Read** Linux, Windows (Sysmon too), web server, firewall and Cisco logs, plus AWS, Google Cloud, Kubernetes, Okta, Microsoft 365, Microsoft Entra and GitHub.
 - **Spot** break-ins from the first password guess to data leaving, each mapped to [MITRE ATT&CK](https://attack.mitre.org/).
 - **Explain** the attack in plain English, replay it step by step, draft a response plan, and suggest how to stop it next time.
 - **Dig deeper** in the Expert view: guided hunts, relationship maps, your own rules, and Sigma import and export.

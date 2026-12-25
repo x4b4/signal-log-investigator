@@ -1,6 +1,6 @@
 // Plain-English account of a storyline, and a response plan built from its evidence.
 // Both are drafts for the analyst: every sentence and step names the findings it rests on.
-import { TACTIC_ORDER, jobEvery, isPrivate, fmtSpan, decodePowerShell, outsideMail, dumpsDomain, newService, openedPorts, portWords, erases, appPowers, routerWeakened, fastTrips, placeOf, kmWords } from './rules.js';
+import { TACTIC_ORDER, jobEvery, isPrivate, fmtSpan, decodePowerShell, outsideMail, dumpsDomain, newService, openedPorts, portWords, erases, appPowers, routerWeakened, letsAnyoneIn, fastTrips, placeOf, kmWords } from './rules.js';
 import { commandsFor } from './commands.js';
 
 const uniq = a => [...new Set(a.filter(Boolean))];
@@ -94,6 +94,7 @@ const SENTENCE = {
   'repo-public': f => `${f.key} made ${list(clip(repos(f)))} public, so anyone could copy the code.`,
   'repo-guard-off': f => `${f.key} turned off ${list(clip(uniq(f.evidence.map(e => `${e.fields.guard} on ${e.fields.target}`))))}.`,
   'repo-key': f => `${f.key} added a key to ${list(clip(repos(f)))}, which opens it without an account.`,
+  'remote-opened': f => `${f.key} let any address reach ${list(uniq(f.evidence.map(e => { const o = letsAnyoneIn(e); return `port ${o.port} on ${o.to}`; })))}${hosts(f).length ? ` through ${list(clip(hosts(f)))}` : ''}.`,
   'cloud-firewall': f => `${f.key} opened ${portWords(uniq(f.evidence.flatMap(openedPorts)))} to the whole internet.`,
   'cloud-enum': f => `${f.key} probed which cloud or cluster permissions it had.`,
 };
@@ -138,12 +139,14 @@ export function responsePlan(story) {
     if (ids.length && fs.filter(f => ids.includes(f.id)).every(onGitHub)) continue; // the access is what to stop there, not the address
     const opened = by('document-script').filter(f => f.srcs.includes(src)).map(f => f.id);
     if (opened.length) { add('contain', `Stop your computers from reaching ${src}.`, opened, ['blockout', src]); continue; }
+    if (fs.some(f => f.evidence.some(e => e.src === src && e.fields?.vpn))) { add('contain', `End the VPN session that used ${src}. It was the attacker's address inside the network.`, ids); continue; }
     add('contain', isPrivate(src) ? `Find and isolate the internal machine at ${src}: the attacker worked from it.` : fs.filter(f => ids.includes(f.id)).every(f => f.evidence.every(e => e.fields?.service === 'microsoft365')) ? `Block ${src} in Microsoft Entra Conditional Access.` : fs.filter(f => ids.includes(f.id)).every(f => f.evidence.every(e => e.fields?.service === 'okta')) ? `Block ${src} with an Okta network zone.` : `Block ${src} at the firewall or web application firewall.`, ids, isPrivate(src) ? null : ['block', src]);
   }
   for (const f of by('ssh-key-added')) add(by('ssh-key-used').some(u => u.key === f.key) ? 'contain' : 'eradicate', `Remove the SSH key added to ${f.key}. Changing the password doesn't stop it.`, [f.id], ['keys', f.key]);
   for (const f of by('credential-dump')) add('contain', f.evidence.some(dumpsDomain) ? 'Treat every company password as stolen. Plan to reset them all, and the krbtgt account twice.' : `Reset the password of everyone who has signed in to ${hosts(f).length ? list(hosts(f)) : 'this computer'}.`, [f.id]);
   for (const f of by('kerberoast')) add('contain', `Give ${list(clip(services(f), 6))} long, random new passwords.`, [f.id]);
   for (const f of by('storage-public')) for (const s of stillOpen(f)) add('contain', `Make ${s} private again.`, [f.id], ['unshare', s]);
+  for (const f of by('remote-opened')) add('contain', `Close ${portWords(uniq(f.evidence.map(e => letsAnyoneIn(e).port)))}${hosts(f).length ? ` on ${list(hosts(f))}` : ''} to everyone who doesn't need it.`, [f.id], ['acl', null]);
   for (const f of by('cloud-firewall')) for (const g of uniq(f.evidence.map(e => e.fields.target))) add('contain', `Close ${portWords(uniq(f.evidence.filter(e => e.fields.target === g).flatMap(openedPorts)))} on ${g} to everyone who doesn't need it.`, [f.id], ['firewall', g]);
   for (const u of uniq(fs.filter(onGitHub).map(f => f.evidence.find(e => e.user)?.user))) add('contain', `On GitHub, remove every token, SSH key and session ${u} has, then reset the password.`, fs.filter(f => onGitHub(f) && users(f).includes(u)).map(f => f.id));
   for (const f of by('repo-key')) add('contain', `Delete ${list(uniq(f.evidence.map(e => e.fields.key)).map(k => `the key "${k}"`)) || 'the new key'} from ${list(repos(f))}.`, [f.id]);

@@ -87,13 +87,20 @@ export function erases(e) {
   return wiped.length || stopped ? { wiped, stopped } : null;
 }
 // Cisco commands that take away a protection. Quieter console messages and other tidying don't count.
-const ROUTER_GUARDS = [[/^no logging(?: (?:on|host|buffered|trap|\d)\b.*)?$/, 'logging'], [/^no (?:ip )?access-(?:list|group|class)\b/, 'an access list'], [/^no (?:aaa new-model|login block-for)\b/, 'sign-in protection']];
-/** Which protection a router command or message removed, or undefined. */
-export const routerWeakened = e => e.type === 'Router command' ? ROUTER_GUARDS.find(([re]) => re.test(e.fields.command))?.[1] : undefined;
+const ROUTER_GUARDS = [[/^no logging(?: (?:on|enable|host|buffered|trap|\d)\b.*)?$|^clear configure logging\b/, 'logging'], [/^(?:no (?:ip )?|clear configure )access-(?:list|group|class)\b/, 'an access list'], [/^no (?:aaa new-model|login block-for)\b/, 'sign-in protection']];
+const typedOnCisco = e => e.type === 'Router command' || e.type === 'Firewall command';
+/** Which protection a router or firewall command removed, or undefined. */
+export const routerWeakened = e => typedOnCisco(e) ? ROUTER_GUARDS.find(([re]) => re.test(e.fields.command))?.[1] : undefined;
 // Risky when typed by a person, normal for a timed job: every Debian computer runs /etc/cron.hourly.
 const EVERYDAY_JOB = /^(?:creates persistence|downloads remote content)$/;
 const badJob = e => e.type === 'Scheduled task ran' ? BAD_JOB.find(([re]) => re.test(e.fields.command)) : undefined;
 /** How often a job ran, from the middle gap between runs. Null when there are too few to tell. */
+const ADMIN_PORTS = { ssh: '22', telnet: '23' };
+/** { port, to } when an access list line lets any address reach a port used to control computers. Website ports don't count. */
+export function letsAnyoneIn(e) {
+  const m = typedOnCisco(e) && e.fields.command.match(/^(?:access-list \S+ )?(?:line \d+ )?(?:\d+ )?(?:extended )?permit (?:tcp|udp|object-group \S+) any[46]? (any[46]?|(?:host|object|object-group) \S+|[\d.]+ [\d.]+) eq (22|ssh|23|telnet|445|3389|5900|5985|5986)\b/);
+  return m ? { port: ADMIN_PORTS[m[2]] || m[2], to: /^any/.test(m[1]) ? 'every computer behind it' : m[1].replace(/^\S+ (?=\S+$)/, w => /^\d/.test(w) ? w : '') } : null;
+}
 export function jobEvery(runs) {
   const t = runs.filter(e => e.time).map(e => e.time.time).sort((a, b) => a - b), gaps = t.slice(1).map((x, i) => x - t[i]).sort((a, b) => a - b);
   if (gaps.length < 2 || new Set(runs.map(e => e.time?.clock)).size > 1) return null;
@@ -119,7 +126,7 @@ export function decodePowerShell(command) {
 const winCommand = e => { const c = e.fields?.command; if (!c) return ''; const hidden = decodePowerShell(c); return hidden ? `${c}\n${hidden}` : c; };
 const programName = path => String(path || '').split(/[\\/]/).pop();
 /** A connection a computer on this network opened: seen by a firewall, or by Sysmon. */
-export const goesOut = e => e.type === 'Firewall allow' || e.type === 'Program connected out';
+export const goesOut = e => (e.type === 'Firewall allow' && !e.fields.inbound) || e.type === 'Program connected out';
 // Office and PDF programs open files. They have no everyday reason to start a command window or a script.
 const DOCUMENT_APP = /^(?:winword|excel|powerpnt|outlook|onenote|msaccess|mspub|eqnedt32|acrord32|acrobat)\.exe$/i;
 const COMMAND_APP = /^(?:cmd|powershell|pwsh|wscript|cscript|mshta|certutil|bitsadmin|regsvr32)\.exe$/i;
@@ -886,16 +893,27 @@ export const RULES = [
     run(evs) { return Object.entries(group(evs.filter(e => e.type === 'Audit log cleared'), e => e.user || e.host || 'unknown')).map(([k, items]) => ({ key: k, title: `Security log cleared (${k})`, evidence: items, summary: `${items.length} log-clear event(s).`, confidence: 'high' })); }
   },
   {
-    id: 'router-guard-off', name: 'Router protection removed', severity: 3, entity: 'user',
+    id: 'router-guard-off', name: 'Router or firewall protection removed', severity: 3, entity: 'user',
     attack: { id: 'T1562', name: 'Impair Defenses', tactic: 'Defense Evasion' },
-    logic: () => 'a Cisco router or switch was told to stop sending or keeping logs, or an access list or sign-in protection was removed',
+    logic: () => 'a Cisco router, switch or firewall was told to stop sending or keeping logs, or an access list or sign-in protection was removed',
     benign: ['Moving to a new log server', 'Replacing an access list with a newer one'],
     next: ['Compare the settings with your last saved copy', 'Check the log server for gaps after this time'],
     run(evs) {
       const cmds = evs.filter(routerWeakened), who = e => cmds.find(c => c.host === e.host)?.user;
       const hits = [...cmds, ...evs.filter(e => e.type === 'Router logging stopped').map(e => ({ ...e, user: who(e) }))];
-      return Object.entries(group(hits, e => e.user || e.host || 'unknown')).map(([u, items]) => ({ key: u, title: `Router protection removed by ${u}`, evidence: items,
+      return Object.entries(group(hits, e => e.user || e.host || 'unknown')).map(([u, items]) => ({ key: u, title: `${items.every(e => e.parser === 'asa') ? 'Firewall' : 'Router'} protection removed by ${u}`, evidence: items,
         summary: cmds.length ? quoteCmds(items.filter(routerWeakened)) || 'Logging stopped.' : 'It stopped sending logs to the log server.', confidence: 'medium' }));
+    }
+  },
+  {
+    id: 'remote-opened', name: 'Remote access opened to everyone', severity: 3, entity: 'user',
+    attack: { id: 'T1562.004', name: 'Impair Defenses: Disable or Modify System Firewall', tactic: 'Defense Evasion' },
+    logic: () => 'an access list on a Cisco router or firewall was told to let any address reach a remote control or file sharing port: 22, 23, 445, 3389, 5900, 5985 or 5986',
+    benign: ['The list guards traffic from inside your own network', 'A jump server that is meant to be reached from anywhere'],
+    next: ['Limit it to the addresses that need it', 'Look for logins to that computer since then'],
+    run(evs) {
+      return Object.entries(group(evs.filter(letsAnyoneIn), e => e.user || e.host || 'unknown')).map(([u, items]) => ({ key: u, title: `${u} opened ${portWords(uniq(items.map(e => letsAnyoneIn(e).port)))} to everyone`, evidence: items,
+        summary: `Any address can now reach ${uniq(items.map(e => { const o = letsAnyoneIn(e); return `port ${o.port} on ${o.to}`; })).slice(0, 5).join(', ')}.`, confidence: 'medium' }));
     }
   },
   {
