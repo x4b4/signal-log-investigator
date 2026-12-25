@@ -222,7 +222,7 @@ Dark and light, following your system setting by default.
 
 ## Timestamps, honestly
 
-Events carry a *clock*. Zoned ISO 8601, web logs, epoch times, and anchored syslog are absolute. Yearless syslog and unzoned ISO are "local" and are only compared with each other. Signal never silently mixes them, so it can't build a false sequence from logs in different time zones.
+Events carry a *clock*. Zoned ISO 8601, web logs, epoch times, and anchored syslog are absolute. Yearless syslog and dated but unzoned ISO have separate clocks. Shared threshold windows (password guessing, port sweeps, timed custom rules) keep them separate, as does sign-in prompt evidence. Untimed events cannot establish these windows.
 
 ## Desktop version
 

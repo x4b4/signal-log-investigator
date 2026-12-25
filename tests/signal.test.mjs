@@ -3577,3 +3577,48 @@ test('the family server case says which files were opened', () => {
   assert.ok(responsePlan(s).some(p => /what data left/.test(p.text) && p.ids.includes(f.id)));
   assert.ok(attackPath(s).some(stop => stop.items.some(i => i.name === 'grandpa' && i.did.some(d => d.text === 'Files opened'))));
 });
+
+test('shared detection windows never combine yearless logs with actual dated-local events', () => {
+  const line = (stamp, user, src = '203.0.113.9') => `${stamp} host sshd[8]: Failed password for ${user} from ${src} port 5 ssh2`;
+  const yearless = i => 'Dec 19 21:43:0' + i;
+  const dated = i => '2000-12-19T21:43:0' + i;
+  const lines = [line(yearless(1), 'alice'), line(dated(2), 'bob'), line(yearless(3), 'carol')];
+  const mixed = analyze(lines.join('\n'));
+  assert.deepEqual(mixed.events.map(e => clockGroup(e.time)), ['yearless', 'dated-local', 'yearless']);
+  assert.ok(!ids(mixed).includes('brute-force'));
+  assert.ok(!ids(mixed).includes('spray'));
+  const count = customRule({ id: 'training', name: 'Failed logins', query: 'type:="Failed login"', groupBy: 'src', threshold: 3, windowMin: 5 });
+  assert.deepEqual(count.run(mixed.events), [], 'custom windows use the same clock guard');
+  assert.deepEqual(count.run([mixed.events[0], mixed.events[2], { ...mixed.events[1], time: null }]), [], 'untimed rows cannot fill a window');
+  const untimedCount = customRule({ id: 'training-all', name: 'Failed logins', query: 'type:="Failed login"', groupBy: 'src', threshold: 3, windowMin: 0 });
+  assert.equal(untimedCount.run(mixed.events)[0].evidence.length, 3, 'non-windowed counts still include all matching events');
+  const real = analyze([...lines, line(yearless(4), 'dan')].join('\n'));
+  for (const rule of ['brute-force', 'spray']) assert.deepEqual(real.findings.find(f => f.rule.id === rule).evidence.map(e => e.n), [1, 3, 4], rule);
+  assert.deepEqual(count.run(real.events)[0].evidence.map(e => e.n), [1, 3, 4]);
+  const distinct = [line(yearless(1), 'alice', '203.0.113.1'), line(dated(2), 'alice', '203.0.113.2'), line(yearless(3), 'alice', '203.0.113.3')];
+  assert.ok(!ids(analyze(distinct.join('\n'))).includes('distributed'));
+  const same = analyze([...distinct, line(yearless(4), 'alice', '203.0.113.4')].join('\n'));
+  assert.deepEqual(same.findings.find(f => f.rule.id === 'distributed').evidence.map(e => e.n), [1, 3, 4]);
+  const block = (stamp, port) => `${stamp} fw kernel: [UFW BLOCK] IN=eth0 OUT= SRC=203.0.113.9 DST=192.0.2.10 PROTO=TCP SPT=40000 DPT=${port}`;
+  const ports = [block(yearless(1), 1), block(dated(2), 2), block(yearless(3), 3), block(dated(4), 4), block(yearless(5), 5)];
+  assert.ok(!ids(analyze(ports.join('\n'))).includes('port-sweep'));
+  const actualPorts = analyze([...ports, block(yearless(6), 6), block(yearless(7), 7)].join('\n'));
+  assert.deepEqual(actualPorts.findings.find(f => f.rule.id === 'port-sweep').evidence.map(e => e.n), [1, 3, 5, 6, 7]);
+  const anchored = parseLogs([line(yearless(1), 'alice'), line('2000-12-19T21:43:02Z', 'bob'), line(yearless(3), 'carol')].join('\n'), { syslogYear: 2000 });
+  assert.ok(anchored.events.every(e => clockGroup(e.time) === 'abs'));
+  assert.deepEqual(RULES.find(r => r.id === 'brute-force').run(anchored.events, DEFAULTS)[0].evidence.map(e => e.n), [1, 2, 3], 'explicitly anchored UTC can be combined');
+});
+
+test('MFA window evidence does not attach sent prompts or an approval from another clock', () => {
+  const event = (line, stamp, n) => ({ ...one(line), n, time: parseTimestamp(stamp) });
+  const refuse = i => event(deny('00:00'), 'Dec 19 21:43:0' + i, i);
+  const sent = event(okta('00:00', 'system.push.send_factor_verify_push'), '2000-12-19T21:43:00', 4);
+  const win = event(okta('00:00', 'user.session.start'), '2000-12-19T21:43:05', 5);
+  const refs = [refuse(1), refuse(2), refuse(3)], all = [...refs, sent, win];
+  const prompts = RULES.find(r => r.id === 'mfa-prompts'), approval = RULES.find(r => r.id === 'mfa-worn-down');
+  assert.deepEqual(prompts.run(all, DEFAULTS)[0].evidence.map(e => e.n), [1, 2, 3]);
+  assert.deepEqual(approval.run(all, DEFAULTS), []);
+  const proven = [...refs, { ...sent, time: parseTimestamp('Dec 19 21:43:00') }, { ...win, time: parseTimestamp('Dec 19 21:43:05') }];
+  assert.deepEqual(prompts.run(proven, DEFAULTS)[0].evidence.map(e => e.n), [4, 1, 2, 3]);
+  assert.deepEqual(approval.run(proven, DEFAULTS)[0].evidence.map(e => e.n), [1, 2, 3, 5]);
+});
