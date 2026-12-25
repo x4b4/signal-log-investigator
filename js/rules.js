@@ -94,13 +94,13 @@ export const routerWeakened = e => typedOnCisco(e) ? ROUTER_GUARDS.find(([re]) =
 // Risky when typed by a person, normal for a timed job: every Debian computer runs /etc/cron.hourly.
 const EVERYDAY_JOB = /^(?:creates persistence|downloads remote content)$/;
 const badJob = e => e.type === 'Scheduled task ran' ? BAD_JOB.find(([re]) => re.test(e.fields.command)) : undefined;
-/** How often a job ran, from the middle gap between runs. Null when there are too few to tell. */
 const ADMIN_PORTS = { ssh: '22', telnet: '23' };
 /** { port, to } when an access list line lets any address reach a port used to control computers. Website ports don't count. */
 export function letsAnyoneIn(e) {
   const m = typedOnCisco(e) && e.fields.command.match(/^(?:access-list \S+ )?(?:line \d+ )?(?:\d+ )?(?:extended )?permit (?:tcp|udp|object-group \S+) any[46]? (any[46]?|(?:host|object|object-group) \S+|[\d.]+ [\d.]+) eq (22|ssh|23|telnet|445|3389|5900|5985|5986)\b/);
   return m ? { port: ADMIN_PORTS[m[2]] || m[2], to: /^any/.test(m[1]) ? 'every computer behind it' : m[1].replace(/^\S+ (?=\S+$)/, w => /^\d/.test(w) ? w : '') } : null;
 }
+/** How often a job ran, from the middle gap between runs. Null when there are too few to tell. */
 export function jobEvery(runs) {
   const t = runs.filter(e => e.time).map(e => e.time.time).sort((a, b) => a - b), gaps = t.slice(1).map((x, i) => x - t[i]).sort((a, b) => a - b);
   if (gaps.length < 2 || new Set(runs.map(e => e.time?.clock)).size > 1) return null;
