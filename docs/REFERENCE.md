@@ -35,7 +35,7 @@ Paste logs from a period you trust. Three rules then flag logins (account + sour
 
 ### Known-bad list
 
-Paste addresses, network ranges (IPv4), websites or file hashes from a security warning or blocklist. Signal compares them with every line it could read and nothing leaves the browser. Broken-up addresses such as `hxxp://bad[.]example` work, and so do tables. A website also covers the names under it, and a web address counts for its whole site. An address that was blocked, or that came in and never logged in, counts for less. Lines Signal couldn't read aren't compared. A match is a reason to look, not a step in a storyline.
+Paste addresses, network ranges (IPv4), websites or file hashes from a security warning or blocklist. Signal compares them with every line it could read and nothing leaves the browser. Broken-up addresses such as `hxxp://bad[.]example` work, and so do tables. A website also covers the names under it, and a web address counts for its whole site. An address that was blocked, or that came in and never logged in, counts for less. Lines Signal couldn't read aren't compared. A match is a reason to look, not a step in a storyline. Coverage → List check shows each recognized entry (matched first), with direct links to the matching finding and exact evidence. No match means only that the entry was not found in readable lines; an inactive check says Not checked.
 
 ### Blind spots
 

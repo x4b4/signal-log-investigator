@@ -562,3 +562,8 @@ button.did { cursor: pointer; } button.did:hover { text-decoration: underline; }
 
 @media (max-width: 540px) { .near-row { grid-template-columns: auto minmax(0, 1fr); } .near-row > button[data-relax] { grid-column: 2; justify-self: start; } }
 @media (max-width: 340px) { #levels button { padding-inline: 5px; } }
+
+/* Long hashes remain in the compact list-check table at phone widths. */
+.list-check { table-layout: fixed; width: 100%; }
+.list-check td:first-child { overflow-wrap: anywhere; }
+.list-check td:last-child, .list-check th:last-child { width: 102px; }
