@@ -31,6 +31,7 @@ export const MEANING = {
   'ids-attack': ['The network monitor recognized an attack on one of your computers.', 'An alert shows someone tried. What that computer did next shows if it worked.'],
   'ids-infected': ['A computer on your network sent or received traffic that belongs to known malware.', 'Malware calls home for orders. If the call was blocked, the malware is still there.'],
   'mfa-registered': ['A new device was added for approving sign-ins on this account.', 'If an attacker added it, they can approve their own logins from now on.'],
+  'files-after-guess': ['Files were opened right after someone guessed their way in.', 'Whoever guessed the password can keep a copy of everything they opened.'],
   'sensitive-data': ['This account opened files or records that look sensitive.', 'It may be part of someone\'s job. It matters more if the login before it looked suspicious.'],
   'web-burst': ['One address sent a lot of web requests in a short time.', 'It could be a busy visitor or a search engine, or it could be a scanner.'],
   'port-sweep': ['One address knocked on several different ports, and the firewall blocked it.', 'It\'s like trying every door on a building. The block worked, but it shows someone was looking.'],
@@ -194,7 +195,7 @@ export function describeEvent(e) {
 const INSIDE = new Set(['success-after-fail', 'mfa-worn-down', 'web-shell', 'c2-port', 'dns-tunnel', 'ids-infected', 'mfa-registered', 'risky-sudo', 'account-change', 'cron-job', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'router-guard-off', 'remote-opened', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared', 'traces-erased', 'recovery-off', 'defender-off', 'malware-found', 'hidden-powershell', 'document-script', 'win-service', 'credential-dump', 'kerberoast', 'app-consent', 'mail-blast', 'mail-forward', 'mail-hide', 'repo-copied']);
 // Opening something to everyone is usually a mistake, unless other steps around it look like an attack.
 const OPENED = new Set(['storage-public', 'cloud-firewall', 'repo-public', 'repo-guard-off', 'repo-key']);
-const attacked = story => attackSteps(story).some(f => !OPENED.has(f.rule.id) && f.rule.id !== 'sensitive-data');
+const attacked = story => attackSteps(story).some(f => !OPENED.has(f.rule.id) && !['files-after-guess', 'sensitive-data'].includes(f.rule.id));
 const n = (c, one, many = one + 's') => `${c.toLocaleString('en-US')} ${c === 1 ? one : many}`;
 
 const ENTITIES = { src: ['address', 'addresses'], user: ['account'], host: ['computer'] };

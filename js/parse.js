@@ -715,6 +715,7 @@ function selfHosted(raw, ts, cfg) {
     if ((m = o.message.match(/^Login failed: ([\s\S]*) \(Remote IP: [^()]*\)$/))) return login('Nextcloud', false, m[1], o.remoteAddr, { time });
     // Only its auditing app records logins that worked.
     if (o.app === 'admin_audit' && (m = o.message.match(/^Login successful: "([\s\S]*)"$/))) return login('Nextcloud', true, m[1], o.remoteAddr, { time });
+    if (o.app === 'admin_audit' && (m = o.message.match(/^File (?:with id "[^"]{0,40}" )?accessed: "([\s\S]*)"$/))) return { type: 'File accessed', category: 'data', outcome: 'success', time, src: ip(o.remoteAddr), user: o.user && o.user !== '--' ? String(o.user) : undefined, fields: { app: 'Nextcloud', path: m[1].slice(0, 500) } };
     return other('Nextcloud', o.message, { time, src: ip(o.remoteAddr), user: o.user && o.user !== '--' ? String(o.user) : undefined });
   }
   if ((m = line.match(/^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)?) ([+-]\d\d:\d\d)\] \[[A-Z]{3}\] \[\d+\] ((?:Jellyfin|MediaBrowser|Emby)\.[\w.]{1,200}): (.*)$/))) {

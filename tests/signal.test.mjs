@@ -3542,3 +3542,38 @@ test('a successful login must follow failures on the same comparable clock', () 
   assert.doesNotMatch(f.title, /undefined/);
   assert.match(f.summary, /incomplete account details/);
 });
+
+test('files opened with a guessed login are named, and only those', () => {
+  const at = s => ({ time: `2026-12-19T21:47:${String(s).padStart(2, '0')}+00:00` });
+  const fails = [1, 2, 3, 4, 5].map(s => nextcloud('Login failed: bob (Remote IP: 203.0.113.9)', 'core', at(s)));
+  const win = nextcloud('Login successful: "bob"', 'admin_audit', at(10));
+  const open = (path, s, more = {}) => nextcloud(`File with id "7" accessed: "${path}"`, 'admin_audit', { user: 'bob', ...at(s), ...more });
+  const found = lines => analyze(lines.join('\n')).findings.find(f => f.rule.id === 'files-after-guess');
+
+  const e = one(open('/Taxes "2025".pdf', 20));
+  assert.deepEqual([e.type, e.category, e.user, e.src, e.fields.path], ['File accessed', 'data', 'bob', '203.0.113.9', '/Taxes "2025".pdf']);
+  assert.equal(one(nextcloud('File accessed: "/a.txt"', 'admin_audit')).fields.path, '/a.txt', 'older versions leave out the id');
+  assert.equal(one(nextcloud('File accessed: "/a.txt"')).type, 'Other app message', 'only the auditing app records files');
+
+  const f = found([...fails, win, open('/a.pdf', 20), open('/a.pdf', 21), open('/b.pdf', 22)]);
+  assert.equal(f.title, 'bob opened 2 files after the guessed login'); assert.equal(f.evidence.length, 3); assert.deepEqual(f.srcs, ['203.0.113.9']);
+  assert.ok(!found([win, open('/a.pdf', 20)]), 'a normal login');
+  assert.ok(!found([...fails, open('/a.pdf', 8), win]), 'opened before the login worked');
+  assert.ok(!found([...fails, win, open('/a.pdf', 20, { remoteAddr: '192.168.1.5' })]), 'the owner, at home');
+  assert.ok(!found([...fails, win, open('/a.pdf', 20, { user: 'ann' })]), 'another account');
+  assert.ok(!found([...fails, win, open('/a.pdf', 20, { time: '2026-12-19 21:47:20' })]), 'a clock that can\'t be compared');
+  assert.ok(!ids(analyze([win, open('/passwords backup.txt', 20)].join('\n'))).includes('sensitive-data'), 'people open their own files at home');
+
+  // Any log that names the account, the address and the file works, with one finding per file.
+  const json = (event, status, s, more) => JSON.stringify({ timestamp: at(s).time, event, status, user: 'bob', src: '203.0.113.9', ...more });
+  const shared = [...[1, 2, 3, 4, 5].map(s => json('login', 'failed', s)), json('login', 'success', 10), json('file.download', 'success', 20, { path: '/hr/payroll.xlsx' })];
+  assert.ok(found(shared)); assert.ok(!ids(analyze(shared.join('\n'))).includes('sensitive-data'));
+});
+
+test('the family server case says which files were opened', () => {
+  const c = caseOf('homeserver'), s = c.storylines[0], f = c.findings.find(f => f.rule.id === 'files-after-guess');
+  assert.deepEqual(f.evidence.map(e => e.user), ['grandpa', 'grandpa']); assert.ok(s.findings.includes(f));
+  assert.match(narrate(s).map(l => l.text).join(' '), /grandpa then opened \/Family\/passport-scans\.pdf and \/Family\/bank-letters\.zip\./);
+  assert.ok(responsePlan(s).some(p => /what data left/.test(p.text) && p.ids.includes(f.id)));
+  assert.ok(attackPath(s).some(stop => stop.items.some(i => i.name === 'grandpa' && i.did.some(d => d.text === 'Files opened'))));
+});
