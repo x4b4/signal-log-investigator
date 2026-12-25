@@ -178,6 +178,10 @@ Addresses, URLs, dropped files, accounts of interest, and user agents pulled fro
 
 Export a case as a layer for [MITRE's ATT&CK Navigator](https://mitre-attack.github.io/attack-navigator/), a free map of attack techniques. Each technique Signal found is colored by severity, with the log lines and your verdicts in its comment. **Download this map** in Coverage adds what Signal checked without finding and what it didn't check. Layers use ATT&CK 18 names.
 
+### Solving an example yourself
+
+Tick **Hide the answer until I solve it** above the examples, or press **Solve it yourself** under an example's questions. You get only the log lines and the questions, and no rules run until you press **See what Signal found**.
+
 ### Links to examples
 
 Each example has its own address, like [`#example=breach`](https://x4b4.github.io/signal-log-investigator/#example=breach), and a Copy link button. Add `&replay` to [play the attack](https://x4b4.github.io/signal-log-investigator/#example=breach&replay) as soon as it opens, or press **Copy step link** in a replay to share one exact moment. The browser's Back and Forward buttons move between the start page and the open case. Links only name an example and a step in it, never anything from your own logs.
