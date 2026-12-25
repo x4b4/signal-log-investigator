@@ -799,5 +799,35 @@ export const SCENARIOS = [
     "why": "On a Cisco device, putting no in front of a setting removes it."
    }
   ]
+ },
+ {
+  "id": "vpn",
+  "title": "The 3 am VPN login",
+  "level": "Intermediate",
+  "system": "Cisco",
+  "blurb": "Someone joined the company VPN in the middle of the night. Read the firewall's log and find out what they left behind.",
+  "text": "Dec 22 2026 08:02:11 fw-edge : %ASA-6-113015: AAA user authentication Rejected : reason = Invalid password : local database : user = n.silva : user IP = 198.51.100.31\nDec 22 2026 08:02:26 fw-edge : %ASA-6-113039: Group <StaffVPN> User <n.silva> IP <198.51.100.31> AnyConnect parent session started.\nDec 22 2026 08:02:27 fw-edge : %ASA-6-722051: Group <StaffVPN> User <n.silva> IP <198.51.100.31> IPv4 Address <10.9.0.21> IPv6 address <::> assigned to session\nDec 22 2026 08:05:40 fw-edge : %ASA-6-302013: Built inbound TCP connection 88120 for outside:10.9.0.21/51144 (10.9.0.21/51144)(LOCAL\\n.silva) to inside:10.0.5.10/443 (10.0.5.10/443) (n.silva)\nDec 22 2026 11:17:03 fw-edge : %ASA-6-302013: Built outbound TCP connection 88341 for outside:192.0.2.80/443 (192.0.2.80/443) to inside:10.0.4.15/50212 (192.0.2.2/50212)\nDec 22 2026 16:48:52 fw-edge : %ASA-4-113019: Group = StaffVPN, Username = n.silva, IP = 198.51.100.31, Session disconnected. Session Type: AnyConnect-Parent, Duration: 8h:46m:26s, Bytes xmt: 48211930, Bytes rcv: 9120455, Reason: User Requested\nDec 22 2026 21:30:15 fw-edge : %ASA-4-106023: Deny tcp src outside:198.51.100.77/40112 dst inside:192.0.2.2/23 by access-group \"outside_in\" [0x0, 0x0]\nDec 23 2026 02:58:04 fw-edge : %ASA-6-113015: AAA user authentication Rejected : reason = Invalid password : local database : user = admin : user IP = 203.0.113.140\nDec 23 2026 02:58:19 fw-edge : %ASA-6-113015: AAA user authentication Rejected : reason = Invalid password : local database : user = vpnuser : user IP = 203.0.113.140\nDec 23 2026 02:58:33 fw-edge : %ASA-6-113015: AAA user authentication Rejected : reason = Invalid password : local database : user = t.brandt : user IP = 203.0.113.140\nDec 23 2026 02:58:47 fw-edge : %ASA-6-113015: AAA user authentication Rejected : reason = Invalid password : local database : user = t.brandt : user IP = 203.0.113.140\nDec 23 2026 02:59:02 fw-edge : %ASA-6-113015: AAA user authentication Rejected : reason = Invalid password : local database : user = t.brandt : user IP = 203.0.113.140\nDec 23 2026 02:59:20 fw-edge : %ASA-6-113039: Group <StaffVPN> User <t.brandt> IP <203.0.113.140> AnyConnect parent session started.\nDec 23 2026 02:59:21 fw-edge : %ASA-6-722051: Group <StaffVPN> User <t.brandt> IP <203.0.113.140> IPv4 Address <10.9.0.23> IPv6 address <::> assigned to session\nDec 23 2026 03:04:12 fw-edge : %ASA-6-605005: Login permitted from 10.9.0.23/50877 to inside:10.0.0.1/ssh for user \"t.brandt\"\nDec 23 2026 03:06:38 fw-edge : %ASA-5-111008: User 't.brandt' executed the 'access-list outside_in extended permit tcp any host 10.0.5.20 eq 3389' command.\nDec 23 2026 03:06:38 fw-edge : %ASA-5-111010: User 't.brandt', running 'CLI' from IP 10.9.0.23, executed 'access-list outside_in extended permit tcp any host 10.0.5.20 eq 3389'\nDec 23 2026 03:06:51 fw-edge : %ASA-5-111008: User 't.brandt' executed the 'write memory' command.\nDec 23 2026 03:06:51 fw-edge : %ASA-5-111010: User 't.brandt', running 'CLI' from IP 10.9.0.23, executed 'write memory'\nDec 23 2026 03:09:27 fw-edge : %ASA-6-302013: Built inbound TCP connection 90417 for outside:203.0.113.201/49830 (203.0.113.201/49830) to inside:10.0.5.20/3389 (192.0.2.20/3389)\nDec 23 2026 03:41:55 fw-edge : %ASA-4-113019: Group = StaffVPN, Username = t.brandt, IP = 203.0.113.140, Session disconnected. Session Type: AnyConnect-Parent, Duration: 0h:42m:35s, Bytes xmt: 1204410, Bytes rcv: 388102, Reason: User Requested",
+  "questions": [
+   {
+    "q": "Whose password was guessed?",
+    "a": "t.brandt",
+    "why": "Three wrong passwords, then a right one from the same address."
+   },
+   {
+    "q": "Which address did the VPN give the attacker inside the network?",
+    "a": "10.9.0.23",
+    "why": "From here on, the log shows this address instead of the one they came from."
+   },
+   {
+    "q": "Which computer did they open to the internet?",
+    "a": "10.0.5.20",
+    "why": "The new access list line lets any address reach it on port 3389, which is Remote Desktop."
+   },
+   {
+    "q": "Which address used that opening first?",
+    "a": "203.0.113.201",
+    "why": "It connected three minutes later, without the VPN. Changing the password won't close this way in."
+   }
+  ]
  }
 ];

@@ -47,7 +47,7 @@ export const MEANING = {
   'k8s-exec': ['Someone ran a command inside a running container.', 'Developers do this to fix problems, but it\'s also how attackers look around once they\'re in.'],
   'k8s-priv-pod': ['Someone started a container that can control the machine it runs on.', 'Containers are supposed to be sealed off. This one isn\'t, so it can reach everything else on that machine.'],
   cryptominer: ['A program that mines cryptocurrency was running.', 'It uses your electricity and computer power to make someone else money, and it means they could run programs here.'],
-  'router-guard-off': ['Someone switched off a protection on a router or switch.', 'With logging or access lists gone, an attacker can come and go without being seen or stopped.'],
+  'router-guard-off': ['Someone switched off a protection on a router, switch or firewall.', 'With logging or access lists gone, an attacker can come and go without being seen or stopped.'],
   'traces-erased': ['Someone erased or stopped the logs on a Linux computer.', 'Attackers do this to hide what they did. A copy kept somewhere else may still have it.'],
   'audit-disabled': ['The system that records activity on this Linux computer was changed or switched off.', 'Attackers do this so their next steps aren\'t recorded.'],
   lateral: ['One account logged in to several computers from inside the network.', 'After getting into one computer, attackers use it to reach others.'],
@@ -68,6 +68,7 @@ export const MEANING = {
   'repo-copied': ['One account copied a lot of private code in a few minutes.', 'People usually copy one project at a time. With a stolen login, attackers take everything they can reach.'],
   'repo-guard-off': ['Someone turned off a safety check on GitHub.', 'Without it, code can be changed without a review, or passwords can slip in.'],
   'repo-key': ['A key was added that opens a code repository without an account.', 'Servers use these. Attackers add one so they can come back after the password is changed.'],
+  'remote-opened': ['The firewall was told to let any address reach a computer\'s remote controls.', 'Programs try passwords on open ports like this all day, from all over the world.'],
   'cloud-firewall': ['A cloud firewall was set to let any address in.', 'Programs scan the whole internet for open ports, so strangers usually find one within hours.'],
   'app-consent': ['Someone let an app into this account\'s email or files.', 'Attackers use fake apps because they don\'t need the password. The app stays connected after the password is changed.'],
   'mail-forward': ['Email from this account is being sent on to an address outside the company.', 'Attackers do this to keep reading someone\'s email, even after the password is changed.'],
@@ -97,6 +98,9 @@ export function describeEvent(e) {
     case 'Windows background activity': return `Windows logged itself in to do background work${on}. This is normal.`;
     case 'Other Windows event': return `Windows recorded event ${f.eventId}${on}. Signal has no check for this one.`;
     case 'Routine message': return `A routine message from ${f.program}${on}: ${f.message}`;
+    case 'Failed login closed': return `${e.host || 'The firewall'} closed the failed login${from}. The line before it already counted.`;
+    case 'Account locked out': return `${who} was locked out${on} after too many wrong passwords.`;
+    case 'VPN address given': return `${who}, connected by VPN${from}, uses the address ${f.address} inside the network.`;
     case 'Session closed': return `${who} logged out${on}.`;
     case 'Web request': return `${e.src || 'Someone'} asked the website for ${f.path || 'a page'}${f.status ? `, and ${WEB(Number(f.status))}` : ''}.`;
     case 'Firewall deny': return `The firewall blocked ${e.src || 'a connection'} from reaching ${f.dst ? `${f.dst} on ` : ''}${port}.`;
@@ -151,8 +155,10 @@ export function describeEvent(e) {
     case 'Privileged pod created': return `${who} started a container that can control its host machine${from}.`;
     case 'Role binding created': return `${who} gave an account more cluster permissions${from}.`;
   }
-  if (e.parser === 'cisco') switch (e.type) {
+  if (e.parser === 'cisco' || e.parser === 'asa') switch (e.type) {
+    case 'Firewall account changed':
     case 'Router account changed': return `${who} added or changed the account "${f.target}"${on}${f.group ? `, with ${f.group} rights` : ''}.`;
+    case 'Firewall command':
     case 'Router command': return `${who} typed a command${on}: ${f.command}`;
     case 'Router settings changed': return `${who} changed the settings${on}${from}.`;
     case 'Router logging stopped': return `${e.host || 'The router'} stopped sending its logs to ${f.dst || 'the log server'}.`;
@@ -164,7 +170,7 @@ export function describeEvent(e) {
 }
 
 // Findings that mean someone was already inside, not only trying.
-const INSIDE = new Set(['success-after-fail', 'mfa-worn-down', 'web-shell', 'c2-port', 'mfa-registered', 'risky-sudo', 'account-change', 'cron-job', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'router-guard-off', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared', 'traces-erased', 'recovery-off', 'defender-off', 'hidden-powershell', 'document-script', 'win-service', 'credential-dump', 'kerberoast', 'app-consent', 'mail-forward', 'mail-hide', 'repo-copied']);
+const INSIDE = new Set(['success-after-fail', 'mfa-worn-down', 'web-shell', 'c2-port', 'mfa-registered', 'risky-sudo', 'account-change', 'cron-job', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'router-guard-off', 'remote-opened', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared', 'traces-erased', 'recovery-off', 'defender-off', 'hidden-powershell', 'document-script', 'win-service', 'credential-dump', 'kerberoast', 'app-consent', 'mail-forward', 'mail-hide', 'repo-copied']);
 // Opening something to everyone is usually a mistake, unless other steps around it look like an attack.
 const OPENED = new Set(['storage-public', 'cloud-firewall', 'repo-public', 'repo-guard-off', 'repo-key']);
 const attacked = story => attackSteps(story).some(f => !OPENED.has(f.rule.id) && f.rule.id !== 'sensitive-data');

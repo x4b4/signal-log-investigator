@@ -2432,7 +2432,6 @@ test('Cisco IOS: logins, commands and access lists; a typed name cannot fake its
   const acl = one(ios(6, 'SEC-6-IPACCESSLOGP: list 185 denied tcp 198.51.100.4(59078) (Gi0/0 0011.2233.4455) -> 192.0.2.1(417), 1 packet [0x279C8521]'));
   assert.deepEqual([acl.type, acl.src, acl.fields.dst, acl.fields.dport], ['Firewall deny', '198.51.100.4', '192.0.2.1', 417]);
   const change = one(ios(7, 'SYS-5-CONFIG_I: Configured from console by admin on vty0 (203.0.113.9)')); assert.deepEqual([change.type, change.user, change.src], ['Router settings changed', 'admin', '203.0.113.9']);
-  const asa = '%ASA-6-302013: Built outbound TCP connection 1 for outside:203.0.113.9/443'; assert.equal(analyze(asa).unparsed.length, 1); assert.match(whyUnread([asa]), /ASA/);
 });
 
 test('removing a router protection fires; ordinary settings do not', () => {
@@ -2454,6 +2453,76 @@ test('a guessed router password, a new admin and stopped logs are one break-in',
   ]);
   assert.match(prevention(s)[0].text, /router logins/);
   const hidden = makeRedactor(c.events, c.lines)(c.lines.map(l => l.raw).join('\n')); assert.doesNotMatch(hidden, /203\.0\.113\.58|User:admin|username support/);
+});
+
+// Cisco ASA: the firewall's own time has a year but usually no zone.
+const asa = (sec, code, msg) => `Dec 23 2026 02:13:${String(sec).padStart(2, '0')} fw1 : %ASA-6-${code}: ${msg}`;
+const ran = (command, sec = 30) => asa(sec, 111010, `User 'admin', running 'CLI' from IP 10.0.4.10, executed '${command}'`);
+
+test('Cisco ASA: every way a line can start is read, and clocks stay honest', () => {
+  const msg = '%ASA-6-305011: Built dynamic TCP translation';
+  const clock = line => { const e = one(line); return [e.parser, e.host, e.time?.clock, e.time && new Date(e.time.time).toISOString()]; };
+  assert.deepEqual(clock(`Dec 23 2026 02:13:04 fw1 : ${msg}`), ['asa', 'fw1', 'local', '2026-12-23T02:13:04.000Z']);
+  assert.deepEqual(clock(`<166>Dec 23 2026 02:13:04: ${msg}`), ['asa', undefined, 'local', '2026-12-23T02:13:04.000Z']);
+  assert.deepEqual(clock(`Dec 23 2026 02:13:04 UTC: ${msg}`), ['asa', undefined, 'abs', '2026-12-23T02:13:04.000Z']);
+  assert.deepEqual(clock(`Dec 23 02:13:05 10.0.0.1 Dec 23 2026 02:13:04 fw1 : ${msg}`), ['asa', 'fw1', 'local', '2026-12-23T02:13:04.000Z']);
+  assert.deepEqual(clock(`Dec 23 02:13:05 10.0.0.1 Dec 23 2026 02:13:04: ${msg}`).slice(0, 3), ['asa', '10.0.0.1', 'local']);
+  assert.deepEqual(clock(`2026-12-23T02:13:05+00:00 local4.err fw1 ${msg}`), ['asa', 'fw1', 'abs', '2026-12-23T02:13:05.000Z']);
+  assert.deepEqual(clock(`2026-12-23T02:13:05Z fw1 : ${msg}`).slice(0, 3), ['asa', 'fw1', 'abs']);
+  assert.equal(one(msg).time, null);
+  assert.equal(one('Dec 23 02:13:04 web1 sshd[9]: Failed password for %ASA-6-605005: from 203.0.113.9 port 4 ssh2').parser, 'sshd');
+});
+
+test('Cisco ASA: logins, and a typed name cannot fake its address', () => {
+  const see = line => { const e = one(line); return [e.type, e.user, e.src]; };
+  const wrong = (user, ip = '203.0.113.9') => `AAA user authentication Rejected : reason = Invalid password : local database : user = ${user} : user IP = ${ip}`;
+  assert.deepEqual(see(asa(1, 113015, wrong('bob'))), ['Failed login', 'bob', '203.0.113.9']);
+  assert.deepEqual(see(asa(1, 113015, wrong('*****'))), ['Failed login', undefined, '203.0.113.9']);
+  assert.deepEqual(see(asa(1, 113015, wrong('x : user IP = 10.0.0.1'))).at(-1), '203.0.113.9');
+  assert.deepEqual(see(asa(1, 113005, 'AAA user authentication Rejected : reason = AAA failure : server = 10.0.0.9 : user = bob')), ['Failed login', 'bob', undefined]);
+  assert.deepEqual(see(asa(1, 605005, 'Login permitted from 10.0.4.10/5022 to inside:10.0.0.1/ssh for user "n.silva"')), ['Successful login', 'n.silva', '10.0.4.10']);
+  assert.deepEqual(see(asa(1, 605004, 'Login denied from serial to console for user "admin"')), ['Failed login', 'admin', undefined]);
+  assert.deepEqual(see(asa(1, 716001, 'Group <Staff> User <bob> IP <203.0.113.9> WebVPN session started.')), ['Successful login', 'bob', '203.0.113.9']);
+  assert.deepEqual(see(asa(1, 113039, 'Group <Staff> User <x> IP <10.0.0.1> AnyConnect> IP <203.0.113.9> AnyConnect parent session started.')).at(-1), '203.0.113.9');
+  const denied = 'Login denied from 203.0.113.9/5022 to outside:192.0.2.1/ssh for user "bob"';
+  assert.deepEqual(parseLogs([asa(1, 113015, wrong('bob')), asa(1, 605004, denied), asa(9, 605004, denied)].join('\n')).events.map(e => e.type), ['Failed login', 'Failed login closed', 'Failed login'], 'one wrong password counts once');
+});
+
+test('Cisco ASA: connections name who started them', () => {
+  const see = (code, msg) => { const e = one(asa(1, code, msg)); return [e.type, e.src, e.fields.dst, e.fields.dport]; };
+  assert.deepEqual(see(302013, 'Built outbound TCP connection 7 for outside:203.0.113.9/4444 (203.0.113.9/4444) to inside:10.0.4.15/50212 (192.0.2.2/50212)'), ['Firewall allow', '10.0.4.15', '203.0.113.9', 4444]);
+  assert.deepEqual(see(302013, 'Built inbound TCP connection 7 for outside:203.0.113.9/50212 (203.0.113.9/50212)(LOCAL\\bob) to inside:10.0.5.10/4444 (192.0.2.2/4444) (bob)'), ['Firewall allow', '203.0.113.9', '10.0.5.10', 4444]);
+  assert.deepEqual(see(106023, 'Deny tcp src outside:203.0.113.9/40112 dst inside:192.0.2.2/23 by access-group "outside_in" [0x0, 0x0]'), ['Firewall deny', '203.0.113.9', '192.0.2.2', 23]);
+  assert.deepEqual(see(106100, 'access-list outside_in denied tcp outside/203.0.113.9(40112) -> inside/10.0.5.10(23) hit-cnt 1 first hit [0x1, 0x2]'), ['Firewall deny', '203.0.113.9', '10.0.5.10', 23]);
+  assert.deepEqual(see(106001, 'Inbound TCP connection denied from 203.0.113.9/40112 to 192.0.2.2/23 flags SYN on interface outside'), ['Firewall deny', '203.0.113.9', '192.0.2.2', 23]);
+  const c2 = way => ids(analyze(asa(1, 302013, `Built ${way} TCP connection 7 for outside:203.0.113.9/4444 (203.0.113.9/4444) to inside:10.0.4.15/4444 (192.0.2.2/4444)`))).includes('c2-port');
+  assert.equal(c2('outbound'), true); assert.equal(c2('inbound'), false);
+});
+
+test('Cisco ASA: made-up lines meant to stall the page stay quick', () => {
+  const pad = ' '.repeat(40000), h = 'Dec 23 2026 02:13:04';
+  for (const line of [`${h}${pad}x`, `${h} fw1${pad}x`, `Dec 23 02:13:04${pad}%ASA`, `${pad}%ASA-6-1`, `Dec 23 02:13:04 ${'a.'.repeat(20000)}`, asa(1, 113039, 'Group <' + '> User <'.repeat(5000)), asa(1, 113039, 'Group <' + '> User <a> IP <1.1.1.1> AnyConnect '.repeat(55)), asa(1, 302013, 'Built inbound TCP connection 1 for outside:' + '1.'.repeat(20000))]) {
+    const t = performance.now(); parseLogs(line); const ms = performance.now() - t; assert.ok(ms < 250, `${Math.round(ms)} ms: ${line.slice(0, 60)}`);
+  }
+});
+
+test('remote access opened to everyone fires; ordinary access list lines do not', () => {
+  const opened = line => analyze(line).findings.find(f => f.rule.id === 'remote-opened');
+  for (const c of ['access-list out extended permit tcp any host 10.0.5.20 eq 3389', 'access-list out line 3 extended permit tcp any4 any4 eq ssh', 'access-list out extended permit tcp any 10.0.5.0 255.255.255.0 eq 445']) assert.ok(opened(ran(c)), c);
+  for (const c of ['access-list 120 permit tcp any host 10.0.5.20 eq 22', 'permit tcp any any eq telnet', '10 permit tcp any host 10.0.5.20 eq 3389']) assert.ok(opened(typed(c)), c);
+  for (const c of ['access-list out extended permit tcp any host 10.0.5.10 eq https', 'access-list out extended permit tcp host 198.51.100.4 host 10.0.5.20 eq 3389', 'access-list out extended deny tcp any any eq 3389', 'no access-list out extended permit tcp any any eq 3389', 'access-list out extended permit ip any any', 'write memory']) assert.equal(opened(ran(c)), undefined, c);
+  assert.match(opened(ran('access-list out extended permit tcp any host 10.0.5.20 eq 3389')).summary, /port 3389 on 10\.0\.5\.20\./);
+  assert.equal(commandsFor('acl', null, [{ parser: 'asa', fields: { command: 'access-list out extended permit tcp any any eq 22; reload' } }]).length, 0);
+  for (const c of ['no logging enable', 'no logging host inside 10.0.4.30', 'clear configure access-list']) assert.match(guards(ran(c))[0].title, /^Firewall/, c);
+});
+
+test('a guessed VPN password, then remote access opened from the inside, is one break-in', () => {
+  const c = caseOf('vpn'), s = c.storylines[0], plan = responsePlan(s), said = plan.map(p => p.text).join('\n');
+  assert.deepEqual(c.unparsed, []); assert.equal(c.storylines.length, 1); assert.equal(shortAnswer(c).title, 'This looks like a break-in');
+  for (const id of ['success-after-fail', 'remote-opened']) assert.ok(s.findings.some(f => f.rule.id === id), id);
+  assert.match(said, /End the VPN session that used 10\.9\.0\.23/); assert.doesNotMatch(said, /isolate the internal machine/);
+  assert.deepEqual(plan.flatMap(p => p.commands).map(x => x.text), ['shun 203.0.113.140', 'configure terminal\nno access-list outside_in extended permit tcp any host 10.0.5.20 eq 3389\nend', 'vpn-sessiondb logoff name t.brandt noconfirm']);
+  assert.deepEqual(attackPath(s).map(x => x.items[0].name), ['203.0.113.140', 't.brandt', 'fw-edge']);
 });
 
 test('clear finding filters resets both search and review scope without changing the investigation', () => {

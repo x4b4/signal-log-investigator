@@ -11,7 +11,7 @@ const DID = {
   'cloud-logging-off': 'Logging switched off', cryptominer: 'Miner started', 'archive-staging': 'Files packed', 'exfil-tool': 'Files sent out',
   'exfil-web': 'Large download', 'sensitive-data': 'Sensitive data opened', 'mail-forward': 'Email sent on', 'app-consent': 'App given access', 'mail-hide': 'Email hidden',
   'repo-copied': 'Code copied', 'repo-public': 'Code made public', 'repo-guard-off': 'Protection removed', 'repo-key': 'Key added',
-  'storage-public': 'Files made public', 'cloud-firewall': 'Firewall opened',
+  'storage-public': 'Files made public', 'cloud-firewall': 'Firewall opened', 'remote-opened': 'Remote access opened',
   'k8s-exec': 'Commands run', 'k8s-priv-pod': 'Risky pod started', 'c2-port': 'Called out'
 };
 /** What happened to the account itself, even when the log names a computer. */
@@ -43,7 +43,7 @@ export function attackPath(story) {
     return item;
   };
   for (const { e, f } of seen) {
-    const from = e.src && (story.also.includes(e.src) || f.rule.id === 'ssh-key-used') ? visit('src', e.src) : null;
+    const from = e.src && !e.fields?.vpn && (story.also.includes(e.src) || f.rule.id === 'ssh-key-used') ? visit('src', e.src) : null;
     const web = e.category === 'web' && !e.user ? visit('web', 'Website') : null;
     const user = e.user ? visit('user', e.user) : null, host = e.host ? visit('host', e.host) : null;
     const subject = f.rule.entity === 'user' && f.key && !same(f.key, e.user) ? visit('user', f.key) : user;

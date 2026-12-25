@@ -54,7 +54,7 @@ const pick = (o, ...keys) => { for (const k of keys) { const v = o[k.toLowerCase
 /**
  * Cisco IOS: an optional log server's time and name, a sequence number, the device's own time, then %AREA-LEVEL-NAME: message.
  * The whole start has to match, so text inside another program's line can't pass as a router's.
- * Cisco ASA firewalls write different messages, so their lines stay unread.
+ * Cisco ASA firewalls write different messages, read by asa() below.
  */
 const IOS = new RegExp(String.raw`^(?:<\d{1,3}>)?\s*(?:([A-Z][a-z]{2}\s+\d{1,2} \d\d:\d\d:\d\d|\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:?\d\d)?)\s+([\w.:-]{0,200}\w)(?:\s*:)?\s+)?`
   + String.raw`(?:\d+:\s*)?(?:([*.]?)([A-Z][a-z]{2})\s+(\d{1,2})\s+(?:(\d{4})\s+)?(\d\d:\d\d:\d\d)(\.\d{1,3})?(?:\s+([A-Z][\w+-]{1,7}))?:\s*)?%(?!ASA|FTD|PIX)([A-Z][A-Z0-9_-]{0,60}-[0-7]-[A-Z0-9_]{1,60}):\s*(.*)$`);
@@ -83,6 +83,70 @@ function cisco(line, cfg) {
     const denied = p[2] === 'denied';
     return event(denied ? 'Firewall deny' : 'Firewall allow', 'network', denied ? 'failure' : 'success', { src: p[4] }, { list: p[1], proto: p[3], dst: p[6], dport: Number(p[7]) || undefined });
   }
+  return event('Other Cisco event', 'system', null, {}, { message: msg });
+}
+
+/**
+ * Cisco ASA firewalls: an optional log server's time and name, the firewall's own time and name, then %ASA-LEVEL-NUMBER: message.
+ * Most ASAs write no time zone, so their own time is "local".
+ */
+const ASA_NAME = String.raw`[\w.:-]{0,200}\w`, ADDR = String.raw`[\da-fA-F.:]{2,45}`;
+const ASA = new RegExp(String.raw`^(?:<\d{1,3}>)?\s*(?:([A-Z][a-z]{2}\s+\d{1,2} \d\d:\d\d:\d\d|\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:?\d\d)?)(?:\s{1,4}local\d\.\w+)?(?:\s{1,4}(?![A-Z][a-z]{2}\s+\d{1,2} \d{4} )(${ASA_NAME}))?(?:\s{0,4}:)?\s{1,4})?`
+  + String.raw`(?:([A-Z][a-z]{2})\s+(\d{1,2}) (\d{4}) (\d\d:\d\d:\d\d)(?: ([A-Z]{3,5})(?=\s{0,4}:|\s{1,4}\S{1,200}\s{0,4}:))?(?:\s{1,4}(?!%)(${ASA_NAME}))?\s{0,4}:?\s{1,4})?%(?:ASA|FTD)-(?:[a-z]+-)?[0-7]-(\d{6}):?\s*(.*)$`);
+const ASA_LINE = Object.fromEntries(Object.entries({
+  admin: String.raw`^Login (denied|permitted) from (?:serial|(${ADDR})\/\d+) to \S+ for user ["'\\]*(.*?)["'\\]*\s*$`,
+  // Greedy: a typed name can't add its own address, because the last one counts.
+  refused: String.raw`^AAA user authentication Rejected ?: reason = [^:]*: (?:local database|server = \S+) ?: user ?= ?(.*?)(?: ?: user IP ?= ?(${ADDR}))?\s*$`,
+  vpn: String.raw`^Group <?(?:.*?)>? User <?(.*[^>\s])>? IP <?(${ADDR})>? (?:AnyConnect|WebVPN|SVC|Secure Client)\b.* session started\.?\s*$`,
+  given: String.raw`^Group <?(?:.*?)>? User <?(.*[^>\s])>? IP <?(${ADDR})>? IPv4 Address <?([\d.]+)>? .*assigned to session\s*$`,
+  left: String.raw`^Group = .*?, Username = (.*), IP = (${ADDR}), Session disconnected\.`,
+  ran: String.raw`^User '(.*?)', running '.*?' from IP (${ADDR}), executed '(.*)'\s*$`,
+  did: String.raw`^User '(.*?)' executed the '(.*)' command\.?\s*$`,
+  locked: String.raw`^User '(.*)' locked out on exceeding`,
+  added: String.raw`^New user added to local dbase: Uname: (\S+) Priv: (\d+)`,
+  deny: String.raw`^Deny (?:inbound )?(\S+) (?:\(no connection\) )?src [^:\s]+:(${ADDR})(?:\/(\d+))?.{0,200}? dst [^:\s]+:(${ADDR})(?:\/(\d+))?(?=[\s(]|$)`,
+  denied: String.raw`^(?:Inbound (\S+) connection denied|Deny inbound (\S+)) from (${ADDR})\/\d+ to (${ADDR})\/(\d+)`,
+  list: String.raw`^access-list (\S+) (denied|permitted) (\S+) [^\/\s]+\/(${ADDR})\(\d+\).{0,200}? -> [^\/\s]+\/(${ADDR})\((\d+)\)`,
+  built: String.raw`^Built (inbound|outbound) (?:Probe )?(\S+) connection \d+ for [^:\s]+:(${ADDR})\/(\d+).{0,300}? to [^:\s]+:(${ADDR})\/(\d+)`
+}).map(([k, v]) => [k, new RegExp(v)]));
+function asa(line, cfg, ctx) {
+  const m = line.match(ASA); if (!m) return null;
+  const [, received, relay, mon, day, year, clock, zone, named, code, msg] = m, utc = /^(UTC|GMT)$/.test(zone || '');
+  const own = mon && parseTimestamp(`${mon} ${day} ${clock}`, { syslogYear: +year }), got = received && parseTimestamp(received, cfg);
+  const time = own && (utc || got?.clock !== 'abs') ? { ...own, clock: utc ? 'abs' : 'local', label: `Cisco ASA (${zone || 'no zone'})` } : got || null;
+  const host = named || relay, action = `ASA-${code}`;
+  // An address the VPN gave someone stays theirs until they disconnect.
+  const inside = ctx.asaVpn ??= new Map();
+  const event = (type, category, outcome, more = {}, fields = {}) => ({ time, ...(host && { host }), type, category, outcome, ...more, fields: { action, ...(inside.has(more.src) && { vpn: true }), ...fields } });
+  const from = ip => ip && ip !== '0.0.0.0' ? ip : undefined, name = u => /^\**$/.test(u.trim()) ? undefined : u.trim(); // the ASA hides names it doesn't know
+  // An ASA message is never this long. A made-up one could take minutes to match, so it's only listed.
+  const is = (kind, ...codes) => codes.includes(code) && msg.length <= 2000 ? msg.match(ASA_LINE[kind]) : null;
+  const allow = (src, dst, dport, more) => event('Firewall allow', 'network', 'success', { src }, { dst, dport: Number(dport) || undefined, ...more });
+  const deny = (src, dst, dport, more) => event('Firewall deny', 'network', 'failure', { src }, { dst, dport: Number(dport) || undefined, ...more });
+  let p;
+  if ((p = is('refused', '113005', '113015'))) { ctx.asaRefused = { src: p[2], host, time: time?.time }; return event('Failed login', 'auth', 'failure', { user: name(p[1]), src: from(p[2]) }); }
+  if ((p = is('admin', '605004', '605005'))) {
+    if (p[1] === 'permitted') return event('Successful login', 'auth', 'success', { user: name(p[3]), src: from(p[2]) }, { method: 'admin' });
+    // One wrong admin password writes two lines. The second one isn't another try.
+    const last = ctx.asaRefused; ctx.asaRefused = null;
+    const again = last?.src && last.src === p[2] && last.host === host && Math.abs(last.time - time?.time) <= 2000;
+    return event(again ? 'Failed login closed' : 'Failed login', 'auth', again ? null : 'failure', { user: name(p[3]), src: from(p[2]) });
+  }
+  if ((p = is('vpn', '113039', '716001'))) return event('Successful login', 'auth', 'success', { user: name(p[1]), src: from(p[2]) }, { method: 'VPN' });
+  if ((p = is('given', '722051'))) { inside.set(p[3], `${p[1]} ${p[2]}`); return event('VPN address given', 'system', null, { user: name(p[1]), src: from(p[2]) }, { address: p[3] }); }
+  if ((p = is('left', '113019'))) { for (const [ip, who] of inside) if (who === `${p[1]} ${p[2]}`) inside.delete(ip); return event('Session closed', 'auth', null, { user: name(p[1]), src: from(p[2]) }); }
+  if ((p = is('locked', '113006'))) return event('Account locked out', 'auth', 'failure', { user: name(p[1]) });
+  if ((p = is('added', '502101'))) return event('Account created', 'account', null, { user: p[1] }, { group: p[2] === '15' ? 'full admin' : undefined });
+  if ((p = is('ran', '111010') || is('did', '111008'))) {
+    const [command, src] = p[3] !== undefined ? [p[3].trim(), from(p[2])] : [p[2].trim()], account = command.match(/^username (\S+) (?!attributes)/)?.[1];
+    return account ? event('Firewall account changed', 'account', null, { user: p[1], src }, { command, target: account, people: [account], group: /\bprivilege 15\b/.test(command) ? 'full admin' : undefined })
+      : event('Firewall command', 'priv', null, { user: p[1], src }, { command });
+  }
+  if ((p = is('deny', '106023', '106014', '106010'))) return deny(p[2], p[4], p[5], { proto: p[1] });
+  if ((p = is('denied', '106001', '106006', '106007'))) return deny(p[3], p[4], p[5], { proto: p[1] || p[2] });
+  if ((p = is('list', '106100'))) return (p[2] === 'denied' ? deny : allow)(p[4], p[5], p[6], { list: p[1], proto: p[3] });
+  // The outside address comes first either way. "outbound" means the second one started it.
+  if ((p = is('built', '302013', '302015'))) return p[1] === 'inbound' ? allow(p[3], p[5], p[6], { proto: p[2], inbound: true }) : allow(p[5], p[3], p[4], { proto: p[2] });
   return event('Other Cisco event', 'system', null, {}, { message: msg });
 }
 
@@ -506,6 +570,10 @@ const parsers = [
   {
     id: 'cisco', name: 'Cisco routers and switches (IOS)',
     parse(line, ts, cfg) { return cisco(line, cfg); }
+  },
+  {
+    id: 'asa', name: 'Cisco firewalls (ASA)',
+    parse(line, ts, cfg, ctx) { return asa(line, cfg, ctx); }
   },
   {
     id: 'firewall', name: 'Firewall (iptables / key=value)',
