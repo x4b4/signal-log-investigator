@@ -144,6 +144,7 @@ const winCommand = e => { const c = e.fields?.command; if (!c) return ''; const 
 const programName = path => String(path || '').split(/[\\/]/).pop();
 /** A request that runs commands through a script on the website. The upload before one doesn't count. */
 export const runsCommands = e => { const p = decodeSafe(e.fields?.path || ''); return /\.(php\d?|phtml|jsp|aspx?|cgi)(\?|$)/i.test(p) && (/[?&](cmd|exec|command|c|run|shell|q)=[^&]*(?:\b(id|whoami|uname|cat|ls|wget|curl|bash|sh|nc|python|perl|powershell|ipconfig|systeminfo|tasklist|certutil)\b|\/etc\/)/i.test(p) || /\/(uploads?|files|images|tmp|cache)\/[^?]*\.(php\d?|phtml|jsp|aspx?)(\?|$)/i.test(p) && /\?./.test(p)); };
+export const onDatabase = e => e.parser === 'postgres';
 export const onWordPress = e => e.category === 'auth' && e.fields?.app === 'WordPress';
 /** One log can hold several sites. The folder WordPress sits in tells two on one server apart. */
 const wordpressSite = e => JSON.stringify([e.host, e.fields.site, e.fields.dst, e.fields.path.split('?')[0].replace(/\/(?:wp-login\.php|wp-admin\/.*)$/i, '')]);
@@ -307,7 +308,7 @@ const group = (arr, key) => arr.reduce((m, e) => { const k = key(e); if (k) (m[k
 const uniq = arr => [...new Set(arr.filter(Boolean))];
 // A source can knock on many doors. A success only proves access to its
 // own home app, not a password accepted by some other service or device.
-const sameLoginScope = (a, b) => onWordPress(a) || onWordPress(b) ? onWordPress(a) && onWordPress(b) && wordpressSite(a) === wordpressSite(b) : a.parser !== 'home' && b.parser !== 'home' ||
+const sameLoginScope = (a, b) => onDatabase(a) || onDatabase(b) ? onDatabase(a) && onDatabase(b) : onWordPress(a) || onWordPress(b) ? onWordPress(a) && onWordPress(b) && wordpressSite(a) === wordpressSite(b) : a.parser !== 'home' && b.parser !== 'home' ||
   a.parser === 'home' && b.parser === 'home' && Boolean(a.fields?.app) &&
   a.fields.app === b.fields?.app && (!a.host || !b.host || a.host === b.host);
 /** Logins that worked soon after enough wrong passwords from the same address, with the failures before each.
@@ -335,15 +336,19 @@ function codeAfterGuess(evs, c) {
   return changes.filter(e => wins[e.src]?.some(w => clockGroup(w.time) === clockGroup(e.time) && wordpressSite(w) === wordpressSite(e) &&
     (e.time.time > w.time.time || e.time.time === w.time.time && e.n > w.n)));
 }
-/** Files opened with a guessed login: same address, account and clock, after it worked. */
-function openedAfterGuess(evs, c) {
-  const files = evs.filter(e => e.type === 'File accessed' && e.time && e.user && e.src);
+/** What was done with a guessed login: same address, account and clock, after it worked. */
+function afterGuess(evs, c, wanted) {
+  const files = evs.filter(e => wanted(e) && e.time && e.user && e.src);
   if (!files.length) return [];
   const pair = e => JSON.stringify([e.src, e.user]), readers = new Set(files.map(pair));
   const wins = group(guessedLogins(evs, c, w => w.user && w.src && readers.has(pair(w)) && JSON.stringify([w.user, clockGroup(w.time), w.fields?.app, w.host])).map(g => g.win), pair);
   return files.filter(e => wins[pair(e)]?.some(w => clockGroup(w.time) === clockGroup(e.time) &&
     (e.time.time > w.time.time || e.time.time === w.time.time && e.n > w.n) && sameLoginScope(w, e)));
 }
+const openedAfterGuess = (evs, c) => afterGuess(evs, c, e => e.type === 'File accessed');
+/** The tables a finding is about. */
+export const tablesOf = f => uniq(f.evidence.flatMap(e => e.fields?.tables || []));
+const someTables = f => { const all = tablesOf(f); return all.slice(0, 4).join(', ') + (all.length > 4 ? ` and ${all.length - 4} more` : ''); };
 export const isPrivate = ip => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.|f[cd][0-9a-f]{2}:|fe80:)/i.test(String(ip || ''));
 export const minOf = a => { let m = Infinity; for (const x of a) if (x < m) m = x; return m; };
 export const maxOf = a => { let m = -Infinity; for (const x of a) if (x > m) m = x; return m; };
@@ -408,14 +413,14 @@ export const RULES = [
   {
     id: 'success-after-fail', name: 'Login succeeded after guessing', severity: 4, entity: 'src',
     attack: { id: 'T1078', name: 'Valid Accounts', tactic: 'Initial Access' },
-    logic: c => `a successful login from a source within ${c.windowMin} min after it reached ${c.failThreshold} failures on the same clock (for home servers and WordPress, in the same app)`,
+    logic: c => `a successful login from a source within ${c.windowMin} min after it reached ${c.failThreshold} failures on the same clock (for home servers, WordPress and PostgreSQL, in the same app)`,
     benign: ['The real user finally typed the right password', 'A script retried with corrected credentials'],
     next: ['Treat the account as possibly compromised until verified with its owner', 'Review everything this account and source did afterward', 'Rotate the credential and check for added keys in ~/.ssh/authorized_keys'],
     run(evs, c) {
       const out = [];
       for (const { src, win: w, prior } of guessedLogins(evs, c, () => 'first')) {
         const sameUser = Boolean(w.user) && prior.some(f => f.user === w.user);
-        const app = w.parser === 'home' ? ` in ${w.fields.app}` : onWordPress(w) ? ' to WordPress' : '', how = onWordPress(w) ? 'WordPress' : w.fields?.method;
+        const app = w.parser === 'home' ? ` in ${w.fields.app}` : onWordPress(w) || onDatabase(w) ? ` to ${w.fields.app}` : '', how = onWordPress(w) || onDatabase(w) ? w.fields.app : w.fields?.method;
         out.push({ key: src, title: `Login${w.user ? ' as "' + w.user + '"' : ''}${app} succeeded after ${prior.length} failures from ${src}`, evidence: [...prior, w],
           summary: `${prior.length} failures then ${/^[aeiou]/i.test(how || '') ? 'an' : 'a'} ${how ? how + ' ' : ''}success ${fmtSpan(w.time.time - prior[prior.length - 1].time.time)} later${w.parser === 'home' ? app : ''}${sameUser ? ' for an account that had also failed' : w.user && prior.every(f => f.user) ? ' for a different account than those that failed' : ' with incomplete account details'}.`,
           confidence: sameUser ? 'high' : 'medium' });
@@ -602,6 +607,39 @@ export const RULES = [
     }
   },
   {
+    id: 'db-program', name: 'Database ran a program', severity: 4, entity: 'user',
+    attack: { id: 'T1059', name: 'Command and Scripting Interpreter', tactic: 'Execution' },
+    logic: () => 'a PostgreSQL COPY command that starts a program on the server and wasn\'t refused',
+    benign: ['An import or export job that an administrator set up this way'],
+    next: ['Ask whoever runs the database if they know this program', 'If not, treat the whole server as broken into, not only the database'],
+    run(evs) {
+      return Object.entries(group(evs.filter(e => onDatabase(e) && e.fields.does === 'program'), e => e.user || 'unknown')).map(([user, items]) => ({ key: user, title: `${user} ran ${items.length === 1 ? 'a program' : `${items.length} programs`} through the database`,
+        evidence: items, srcs: uniq(items.map(e => e.src)), confidence: 'high', summary: items.slice(0, 3).map(e => `"${String(e.fields.command).slice(0, 120)}"`).join('; ') + '.' }));
+    }
+  },
+  {
+    id: 'db-deleted', name: 'Database emptied after a guessed login', severity: 4, entity: 'user',
+    attack: { id: 'T1485', name: 'Data Destruction', tactic: 'Impact' },
+    logic: () => 'PostgreSQL tables, schemas or databases deleted or emptied by an account from the address that had just guessed its password',
+    benign: ['The real owner mistyped the password, then cleaned up'],
+    next: ['Find your newest backup, and don\'t connect it to this server yet', 'Look for a ransom note in a new table. Check the logs before you believe it'],
+    run(evs, c) {
+      return Object.entries(group(afterGuess(evs, c, e => onDatabase(e) && e.fields.does === 'delete'), e => e.user)).map(([user, items]) => ({ key: user, title: `${user} deleted data after the guessed login`,
+        evidence: items, srcs: uniq(items.map(e => e.src)), confidence: 'high', summary: `${someTables({ evidence: items })}.` }));
+    }
+  },
+  {
+    id: 'db-read', name: 'Database read after a guessed login', severity: 3, entity: 'user',
+    attack: { id: 'T1213', name: 'Data from Information Repositories', tactic: 'Collection' },
+    logic: () => 'PostgreSQL tables read by an account from the address that had just guessed its password',
+    benign: ['The real owner mistyped the password, then carried on working'],
+    next: ['Ask the owner if this was them', 'If not, treat every table listed as copied'],
+    run(evs, c) {
+      return Object.entries(group(afterGuess(evs, c, e => onDatabase(e) && e.fields.does === 'read'), e => e.user)).map(([user, items]) => ({ key: user, title: `${user} read ${tablesOf({ evidence: items }).length === 1 ? 'a table' : `${tablesOf({ evidence: items }).length} tables`} after the guessed login`,
+        evidence: items, srcs: uniq(items.map(e => e.src)), confidence: 'medium', summary: `${someTables({ evidence: items })}.` }));
+    }
+  },
+  {
     id: 'site-changed', name: 'Website code added after a guessed login', severity: 4, entity: 'src',
     attack: { id: 'T1505', name: 'Server Software Component', tactic: 'Persistence' },
     logic: () => 'a WordPress plugin or theme uploaded, switched on or edited by the address that had just guessed a password',
@@ -774,7 +812,7 @@ export const RULES = [
     next: ['Check the on-call schedule or change calendar', 'Look at what the session did'],
     run(evs, c) {
       // People use their apps at home in the evening, so a home server has no working hours.
-      const off = evs.filter(e => e.time && e.user && e.parser !== 'home' && (e.type === 'Successful login' || e.category === 'priv') && (() => {
+      const off = evs.filter(e => e.time && e.user && e.parser !== 'home' && !onDatabase(e) && (e.type === 'Successful login' || e.category === 'priv') && (() => {
         const d = new Date(e.time.time + (e.time.clock === 'abs' ? c.utcOffset * 3600000 : 0)); const h = d.getUTCHours(), wd = d.getUTCDay();
         return h < c.workStart || h >= c.workEnd || (e.time.clock === 'abs' && (wd === 0 || wd === 6));
       })());

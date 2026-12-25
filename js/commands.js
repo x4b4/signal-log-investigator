@@ -16,6 +16,7 @@ function systemsOf(events) {
     if (LINUX.has(e.parser)) out.add('Linux');
     else if (e.parser === 'mail') { out.add('Mail server'); if (e.fields.service === 'postfix') out.add('Postfix'); }
     else if (['windows', 'sysmon', 'defender'].includes(e.parser) || (e.parser === 'w3c' && e.fields.service !== 'cloudfront')) out.add('Windows');
+    else if (e.parser === 'postgres') out.add('PostgreSQL');
     else if (e.parser === 'cisco') out.add('Cisco');
     else if (e.parser === 'asa') out.add('Cisco ASA');
     else if (e.parser === 'fortigate') out.add('FortiGate');
@@ -40,6 +41,7 @@ const COMMANDS = {
   },
   blockout: { Windows: ip => `New-NetFirewallRule -DisplayName "Block ${ip}" -Direction Outbound -RemoteAddress ${ip} -Action Block` },
   reset: {
+    PostgreSQL: user => `sudo -u postgres psql -c '\\password ${user}'`,
     'Cisco ASA': user => `vpn-sessiondb logoff name ${user} noconfirm`,
     Linux: user => `sudo passwd ${user}\nsudo loginctl terminate-user ${user}`,
     Windows: user => `net user ${user} *`,

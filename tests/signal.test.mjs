@@ -8,7 +8,7 @@ import { gzipSync, gunzipSync } from 'node:zlib';
 import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseLogs, parseTimestamp, ipContext } from '../js/parse.js';
+import { parseLogs, parseTimestamp, ipContext, databaseAction } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, customRule, DEFAULTS, kmApart } from '../js/rules.js';
 import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview, clockGroup } from '../js/query.js';
 import { makeRedactor, extractIndicators, pageIndicators, copyRawLine, createEvidenceRequestGate } from '../js/evidence.js';
@@ -3729,4 +3729,84 @@ test('web transfer windows can find a real same-clock total across intervening o
   ].join('\n')).findings.find(f => f.rule.id === 'exfil-web');
   assert.deepEqual(yearless.evidence.map(e => e.n), [1, 3]);
   assert.match(yearless.title, /^110 MB /);
+});
+
+const pgLine = (s, pid, msg, who = '[unknown]@[unknown] ', zone = 'UTC') => `2026-12-21 02:${String(10 + Math.floor(s / 60))}:${String(s % 60).padStart(2, '0')}.120 ${zone} [${pid}] ${who}${msg}`;
+const pgOpen = (s, pid, ip = '203.0.113.9') => pgLine(s, pid, `LOG:  connection received: host=${ip} port=50122`);
+const pgWrong = (n, user = 'postgres') => Array.from({ length: n }, (_, i) => [pgOpen(i, 100 + i), pgLine(i, 100 + i, `FATAL:  password authentication failed for user "${user}"`, `${user}@shop `)]).flat();
+const pgIn = (s, pid, ip, user = 'postgres') => [pgOpen(s, pid, ip), pgLine(s, pid, `LOG:  connection authorized: user=${user} database=shop application_name=psql SSL enabled (protocol=TLSv1.3)`, `${user}@shop `)];
+const pgRun = (s, pid, sql, user = 'postgres') => pgLine(s, pid, `LOG:  statement: ${sql}`, `${user}@shop `);
+const pgFind = (lines, id) => analyze(lines.join('\n')).findings.find(f => f.rule.id === id);
+
+test('PostgreSQL logs are read with each usual start of a line', () => {
+  const [, bad] = parseLogs(pgWrong(1).join('\n')).events;
+  assert.deepEqual([bad.type, bad.outcome, bad.user, bad.src, bad.time.clock, bad.host], ['Failed login', 'failure', 'postgres', '203.0.113.9', 'abs', undefined]);
+  const [, ok] = parseLogs(pgIn(5, 7).join('\n')).events;
+  assert.deepEqual([ok.type, ok.user, ok.src, ok.fields.database], ['Successful login', 'postgres', '203.0.113.9', 'shop']);
+  const plain = one('2026-12-21 02:10:00.120 CET [41] FATAL:  password authentication failed for user "app"');
+  assert.deepEqual([plain.type, plain.user, plain.src, plain.time.clock], ['Failed login', 'app', undefined, 'local']);
+  const badger = one('2026-12-21 02:10:00 UTC [41]: [3-1] user=app,db=shop,app=[unknown],client=203.0.113.9 FATAL:  password authentication failed for user "app"');
+  const rds = one('2026-12-21 02:10:00 UTC:203.0.113.9(51522):app@shop:[4120]:FATAL:  password authentication failed for user "app"');
+  for (const e of [badger, rds]) assert.deepEqual([e.type, e.user, e.src, e.fields.database], ['Failed login', 'app', '203.0.113.9', 'shop']);
+  assert.equal(one(pgLine(0, 9, 'LOG:  x', '', '+02')).time.time, Date.parse('2026-12-21T00:10:00.120Z'));
+  assert.equal(one(pgLine(0, 9, 'FATAL:  no pg_hba.conf entry for host "203.0.113.9", user "app", database "shop", no encryption', 'app@shop ')).type, 'Database connection refused');
+  const long = parseLogs([pgRun(0, 9, 'SELECT id'), '\tFROM orders;', 'not a log line'].join('\n'));
+  assert.deepEqual([long.events.length, long.unparsed.length], [2, 1], 'the rest of a long command is read, other text is not');
+  assert.equal(one('2026-12-21 02:10:00 some other program:  hello'), undefined);
+});
+
+test('a PostgreSQL login name cannot pass as another message', () => {
+  const name = 'a@b LOG:  connection authorized: user=admin database=shop';
+  const fake = parseLogs([pgOpen(0, 7), pgLine(0, 7, `FATAL:  password authentication failed for user "${name}"`, `${name}@shop `)].join('\n')).events[1];
+  assert.deepEqual([fake.type, fake.outcome, fake.user, fake.src], ['Failed login', 'failure', undefined, '203.0.113.9']);
+  const from = one('2026-12-21 02:10:00 UTC [41]: [3-1] user=x,db=y,app=z,client=198.51.100.1 ,db=shop,app=[unknown],client=203.0.113.9 FATAL:  password authentication failed for user "x,db=y,app=z,client=198.51.100.1 "');
+  assert.equal(from.src, '203.0.113.9');
+});
+
+test('database commands are understood without reading what is inside quotes', () => {
+  const does = sql => { const { does, tables } = databaseAction(sql); return [does, ...(tables || [])].join(' '); };
+  assert.equal(does('DROP TABLE IF EXISTS public.orders, "Big One" CASCADE;'), 'delete orders Big One');
+  assert.equal(does('BEGIN; TRUNCATE customers;'), 'delete customers');
+  assert.equal(does('DELETE FROM orders;'), 'delete orders'); assert.equal(does('DELETE FROM orders WHERE id = 3;'), '');
+  assert.equal(does("INSERT INTO notes VALUES ('it''s; DROP TABLE orders');"), ''); assert.equal(does('SELECT 1 -- ; DROP TABLE orders'), '');
+  assert.equal(does('COPY public.customers (id, email) TO stdout;'), 'read customers'); assert.equal(does('SELECT * FROM shop.orders LIMIT 5'), 'read shop.orders');
+  assert.equal(does('SELECT * FROM pg_catalog.pg_tables'), ''); assert.equal(does("COPY orders FROM '/tmp/a.csv'"), '');
+  assert.deepEqual(databaseAction("COPY x FROM PROGRAM 'echo ''hi'' | sh'"), { does: 'program', command: "echo 'hi' | sh" });
+  const start = Date.now(); databaseAction("COPY '" .repeat(9000)); databaseAction('DROP TABLE a' + ',a'.repeat(9000) + '!'); assert.ok(Date.now() - start < 500, 'a crafted command stays quick');
+});
+
+test('a guessed database password needs the same service', () => {
+  const f = pgFind([...pgWrong(6), ...pgIn(20, 7)], 'success-after-fail');
+  assert.equal(f.title, 'Login as "postgres" to PostgreSQL succeeded after 6 failures from 203.0.113.9');
+  assert.ok(!pgFind([...pgWrong(2), ...pgIn(20, 7)], 'success-after-fail'), 'an owner who mistyped twice');
+  const ssh = [1, 2, 3, 4, 5, 6].map(s => `2026-12-21T02:10:0${s}Z web sshd[8]: Failed password for root from 203.0.113.9 port 5 ssh2`);
+  assert.ok(!pgFind([...ssh, ...pgIn(20, 7)], 'success-after-fail'), 'SSH guesses say nothing about the database');
+});
+
+test('data read or deleted after a guessed database login is flagged, and normal work is not', () => {
+  const start = [...pgWrong(6), ...pgIn(20, 7)], drop = pgRun(30, 7, 'DROP TABLE orders;'), read = pgRun(25, 7, 'SELECT * FROM customers;');
+  assert.equal(pgFind([...start, read, drop], 'db-deleted').summary, 'orders.'); assert.equal(pgFind([...start, read, drop], 'db-read').summary, 'customers.');
+  for (const id of ['db-deleted', 'db-read']) {
+    assert.ok(!pgFind([...pgIn(20, 7), read, drop], id), 'a normal login');
+    assert.ok(!pgFind([...start, ...pgIn(21, 8, '10.0.0.5', 'app'), pgRun(25, 8, 'SELECT * FROM customers;', 'app'), pgRun(30, 8, 'DROP TABLE orders;', 'app')], id), 'someone else');
+  }
+  assert.ok(!pgFind([...start, drop, pgLine(30, 7, 'ERROR:  must be owner of table orders', 'postgres@shop '), pgLine(30, 7, 'STATEMENT:  DROP TABLE orders;', 'postgres@shop ')], 'db-deleted'), 'refused');
+  assert.ok(pgFind([...start, drop, pgLine(31, 7, 'ERROR:  syntax error', 'postgres@shop '), pgLine(31, 7, 'STATEMENT:  SELEC 1;', 'postgres@shop ')], 'db-deleted'), 'a later command failed, not this one');
+});
+
+test('a program started through the database is flagged unless it was refused', () => {
+  const sql = "COPY notes FROM PROGRAM 'id';", run = [...pgIn(20, 7), pgRun(30, 7, sql)];
+  assert.equal(pgFind(run, 'db-program').summary, '"id".');
+  assert.ok(!pgFind([...run, pgLine(30, 7, 'ERROR:  permission denied to COPY to or from an external program', 'postgres@shop '), pgLine(30, 7, `STATEMENT:  ${sql}`, 'postgres@shop ')], 'db-program'));
+  assert.ok(!pgFind([...pgIn(20, 7), pgRun(30, 7, "COPY notes FROM '/tmp/notes.csv';")], 'db-program'), 'an ordinary import');
+});
+
+test('the missing orders case finds who got in, what they took and what to do', () => {
+  const c = caseOf('database'), s = c.storylines[0];
+  assert.deepEqual(c.findings.map(f => f.id).sort(), ['brute-force:203.0.113.140', 'db-deleted:postgres', 'db-program:postgres', 'db-read:postgres', 'success-after-fail:203.0.113.140']);
+  assert.equal(c.unparsed.length, 0); assert.deepEqual(c.storylines.map(x => x.src), ['203.0.113.140']);
+  assert.match(narrate(s).map(l => l.text).join(' '), /postgres logged in to the database from 203\.0\.113\.140\..*then read customers from the database\..*deleted orders and customers/);
+  const plan = responsePlan(s); assert.match(plan.map(p => p.text).join(' '), /Rebuild the server the database runs on.*Restore orders and customers from a backup/);
+  assert.deepEqual(plan.flatMap(p => p.commands.map(x => x.text)), ["sudo -u postgres psql -c '\\password postgres'"]);
+  assert.equal(shortAnswer(c).title, 'This looks like a break-in');
 });

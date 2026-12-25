@@ -31,6 +31,9 @@ export const MEANING = {
   'ids-attack': ['The network monitor recognized an attack on one of your computers.', 'An alert shows someone tried. What that computer did next shows if it worked.'],
   'ids-infected': ['A computer on your network sent or received traffic that belongs to known malware.', 'Malware calls home for orders. If the call was blocked, the malware is still there.'],
   'mfa-registered': ['A new device was added for approving sign-ins on this account.', 'If an attacker added it, they can approve their own logins from now on.'],
+  'db-program': ['The database was told to run a program on its own server.', 'Few people need this. It turns a stolen database password into control of the whole computer.'],
+  'db-deleted': ['Data was deleted right after someone guessed their way into the database.', 'Attackers empty open databases and leave a ransom note. Often they never kept a copy.'],
+  'db-read': ['Tables were read right after someone guessed their way into the database.', 'Whoever read them may have kept a copy.'],
   'site-changed': ['A plugin or theme was added or changed right after someone guessed their way in.', 'Plugins and themes run code on the website, so a bad one gives the attacker control of it.'],
   'files-after-guess': ['Files were opened right after someone guessed their way in.', 'Whoever guessed the password can keep a copy of everything they opened.'],
   'sensitive-data': ['This account opened files or records that look sensitive.', 'It may be part of someone\'s job. It matters more if the login before it looked suspicious.'],
@@ -187,16 +190,22 @@ export function describeEvent(e) {
     case 'Other FortiGate event': return `The firewall${on} recorded "${f.message}". Signal has no check for this one.`;
     case 'Other Cisco event': return `A Cisco device recorded ${f.action}${on}. Signal has no check for this one.`;
   }
+  if (e.parser === 'postgres') switch (e.type) {
+    case 'Database connection opened': return `${e.src || 'Someone on the server'} connected to the database.`;
+    case 'Database connection refused': return `The database turned away ${e.src || 'a connection'}, which isn't on its list of allowed addresses.`;
+    case 'Database command': return `${who} ${f.refused ? 'tried a database command that failed' : f.does === 'program' ? 'used the database to run a program' : f.does === 'delete' ? `deleted ${f.tables.join(', ')} in the database` : f.does === 'read' ? `read ${f.tables.join(', ')} in the database` : 'ran a database command'}${from}: ${f.query}`;
+    case 'Other PostgreSQL event': return `The database recorded "${f.message}". Signal has no check for this one.`;
+  }
   if (/API denied$/.test(e.type)) return `${who} asked ${f.service || 'the cloud'} to do "${f.action || 'something'}"${from} and was refused.`;
   if (/API call$/.test(e.type)) return `${who} asked ${f.service || 'the cloud'} to do "${f.action || 'something'}"${from}.`;
   return `${e.type}${e.user ? ` by ${who}` : ''}${from}${on}.`;
 }
 
 // Findings that mean someone was already inside, not only trying.
-const INSIDE = new Set(['success-after-fail', 'mfa-worn-down', 'web-shell', 'site-changed', 'c2-port', 'dns-tunnel', 'ids-infected', 'mfa-registered', 'risky-sudo', 'account-change', 'cron-job', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'router-guard-off', 'remote-opened', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared', 'traces-erased', 'recovery-off', 'defender-off', 'malware-found', 'hidden-powershell', 'document-script', 'win-service', 'credential-dump', 'kerberoast', 'app-consent', 'mail-blast', 'mail-forward', 'mail-hide', 'repo-copied']);
+const INSIDE = new Set(['success-after-fail', 'mfa-worn-down', 'web-shell', 'site-changed', 'db-program', 'db-deleted', 'c2-port', 'dns-tunnel', 'ids-infected', 'mfa-registered', 'risky-sudo', 'account-change', 'cron-job', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'router-guard-off', 'remote-opened', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared', 'traces-erased', 'recovery-off', 'defender-off', 'malware-found', 'hidden-powershell', 'document-script', 'win-service', 'credential-dump', 'kerberoast', 'app-consent', 'mail-blast', 'mail-forward', 'mail-hide', 'repo-copied']);
 // Opening something to everyone is usually a mistake, unless other steps around it look like an attack.
 const OPENED = new Set(['storage-public', 'cloud-firewall', 'repo-public', 'repo-guard-off', 'repo-key']);
-const attacked = story => attackSteps(story).some(f => !OPENED.has(f.rule.id) && !['files-after-guess', 'sensitive-data'].includes(f.rule.id));
+const attacked = story => attackSteps(story).some(f => !OPENED.has(f.rule.id) && !['files-after-guess', 'db-read', 'sensitive-data'].includes(f.rule.id));
 const n = (c, one, many = one + 's') => `${c.toLocaleString('en-US')} ${c === 1 ? one : many}`;
 
 const ENTITIES = { src: ['address', 'addresses'], user: ['account'], host: ['computer'] };
