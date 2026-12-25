@@ -6,7 +6,7 @@ import { HUNTS, huntLeadMode } from './hunts.js';
 import { labData, labRow, labVerdict, labNeedsReview } from './lab.js';
 import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
 import { prevention, findingSafeguard } from './prevent.js';
-import { narrate, responsePlan, PHASES, attackSteps, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
+import { narrate, responsePlan, planProofFindings, PHASES, attackSteps, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
 import { compileSigma, toSigma } from './sigma.js';
 import { attackPath, shortName } from './path.js';
 import { STAGES, URGENCY, GLOSSARY, QUICK_FILTERS, meaning, describeEvent, shortAnswer } from './plain.js';
@@ -293,12 +293,19 @@ function storyBrief(s, si) {
   return `<details class="brief" id="plan-${si}"${si === 0 ? ' open' : ''}><summary>What happened, and what to do <span class="muted small">${done}/${plan.length} steps done</span></summary>
     <div class="narrative">${narrate(s).map(p => `<p class="${p.caveat ? 'caveat' : ''}">${esc(p.text).replace(/`([^`]+)`/g, '<code>$1</code>')} ${cite(p.ids)}</p>`).join('')}</div>
     <h4>Response plan <span class="muted small">a draft from the evidence: adapt it to your environment</span></h4>
-    ${Object.entries(PHASES).map(([ph, label]) => { const items = plan.map((p, i) => ({ ...p, i })).filter(p => p.phase === ph); return items.length ? `<p class="phase">${label}</p><ul class="plan">${items.map(p => `<li><label><input type="checkbox" data-plan="${esc(s.src)}:${p.i}" ${state.plan[`${s.src}:${p.i}`] ? 'checked' : ''}> <span>${esc(p.text)}</span></label> ${cite(p.ids.slice(0, 3))}${commandHtml(p)}</li>`).join('')}</ul>` : ''; }).join('')}
+    ${Object.entries(PHASES).map(([ph, label]) => { const items = plan.map((p, i) => ({ ...p, i })).filter(p => p.phase === ph); return items.length ? `<p class="phase">${label}</p><ul class="plan">${items.map(p => `<li><label><input type="checkbox" data-plan="${esc(s.src)}:${p.i}" ${state.plan[`${s.src}:${p.i}`] ? 'checked' : ''}> <span>${esc(p.text)}</span></label>${planProofHtml(p, s.findings)}${commandHtml(p)}</li>`).join('')}</ul>` : ''; }).join('')}
     ${preventHtml(s, '<h4>Stop it next time</h4>', cite)}
   </details>`;
 }
 
 const preventHtml = (s, heading, proof, cls = '') => { const items = prevention(s, state.verdicts); return items.length ? `${heading}<ul class="prevent${cls}">${items.map(p => `<li>${esc(p.text)} ${proof([p.finding.id])}</li>`).join('')}</ul>` : ''; };
+const planProofHtml = (step, findings) => {
+  const cited = planProofFindings(step, findings);
+  if (!cited.length) return '';
+  const link = (f, label) => `<button type="button" class="link small plan-proof-link" data-plan-proof data-finding="${esc(f.id)}" aria-label="Open proof: ${esc(f.title)}" title="${esc(f.title)}">${esc(label)}</button>`;
+  if (cited.length === 1) return link(cited[0], 'Proof');
+  return `<details class="plan-proof"><summary>Proof (${cited.length})</summary><div class="plan-proof-links">${cited.map(f => link(f, f.title)).join('')}</div></details>`;
+};
 const commandHtml = p => p.commands.length ? `<details class="plan-command"><summary>Show command</summary>${p.commands.map(c => `<p class="muted small">${esc(c.system)}</p><div><pre tabindex="0" aria-label="${esc(c.system)} command">${esc(c.text)}</pre><button class="secondary small" data-copy-command aria-label="Copy the ${esc(c.system)} command">Copy</button></div>`).join('')}</details>` : '';
 const code = t => esc(t).replace(/`([^`]+)`/g, '<code>$1</code>');
 const answer = () => shortAnswer(state);
@@ -350,7 +357,7 @@ function renderSimpleOverview() {
         ${missing.length ? `<p class="muted small">Not seen in these logs: ${missing.join(' or ')}. Signal can only see what the logs recorded.</p>` : ''}
       </div></section>
       <section id="plan-${si}" tabindex="-1"><h2 class="section">What to do next</h2><div class="panel"><details class="brief flat" open><summary>Response plan <span class="muted small">${done}/${plan.length} steps done</span></summary>
-        ${Object.entries(PHASES).map(([ph, label]) => { const items = plan.map((p, i) => ({ ...p, i })).filter(p => p.phase === ph); return items.length ? `<p class="phase">${label}</p><ul class="plan">${items.map(p => `<li><label><input type="checkbox" data-plan="${esc(s.src)}:${p.i}" ${state.plan[`${s.src}:${p.i}`] ? 'checked' : ''}> <span>${esc(p.text)}</span></label>${commandHtml(p)}</li>`).join('')}</ul>` : ''; }).join('')}
+        ${Object.entries(PHASES).map(([ph, label]) => { const items = plan.map((p, i) => ({ ...p, i })).filter(p => p.phase === ph); return items.length ? `<p class="phase">${label}</p><ul class="plan">${items.map(p => `<li><label><input type="checkbox" data-plan="${esc(s.src)}:${p.i}" ${state.plan[`${s.src}:${p.i}`] ? 'checked' : ''}> <span>${esc(p.text)}</span></label>${planProofHtml(p, s.findings)}${commandHtml(p)}</li>`).join('')}</ul>` : ''; }).join('')}
       </details><p class="muted small">This is a draft. Check with whoever runs these computers before you block or remove anything.</p></div></section>${prevent ? `<section>${prevent}</section>` : ''}</div>`;
   }).join('');
   const flagged = findings.length ? `<h2 class="section">Everything it flagged</h2><div class="panel list">${findings.slice(0, 6).map(findingRow).join('')}${findings.length > 6 ? `<button class="ghost small" data-tab="findings">See all ${findings.length}</button>` : ''}</div>` : '';

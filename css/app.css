@@ -426,6 +426,11 @@ button.mcell { width: 100%; text-align: left; font-weight: 400; min-height: 44px
 .plan label { display: flex; gap: 8px; align-items: flex-start; flex: 1; cursor: pointer; } .plan input { margin-top: 3px; }
 .plan li { flex-wrap: wrap; } .plan-command { flex-basis: 100%; margin-left: 21px; } .plan-command summary { width: fit-content; font-size: 12px; color: var(--accent); cursor: pointer; padding: 2px 0; } .plan-command p { margin: 6px 0 3px; }
 .plan-command div { display: flex; align-items: flex-start; gap: 6px; } .plan-command pre { flex: 1; min-width: 0; margin: 0; padding: 8px 10px; font: 12px/1.55 var(--mono); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.plan-proof { min-width: 0; }
+.plan-proof summary { width: fit-content; font-size: 12px; color: var(--accent); cursor: pointer; padding: 2px 0; }
+.plan-proof[open] { flex-basis: calc(100% - 21px); margin-left: 21px; }
+.plan-proof-links { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin: 4px 0; }
+.plan-proof-link { text-align: left; white-space: normal; overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
 .plan input:checked + span { text-decoration: line-through; color: var(--muted); }
 
 /* start screen */
