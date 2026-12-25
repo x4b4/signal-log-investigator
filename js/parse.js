@@ -438,6 +438,26 @@ function auditd(line, ctx) {
   return { ...base, type: 'Audit record', category: 'system', outcome: null, user: who(f.AUID) || who(f.auid) };
 }
 
+/**
+ * DNS servers: dnsmasq and Pi-hole (query logging on), and BIND's query log, on its own or through syslog.
+ * The whole start has to match, so text inside another program's line can't pass as a lookup.
+ */
+const DNSMASQ = new RegExp(String.raw`^\s*(?:([A-Za-z][\w.-]{0,200}) )?dnsmasq(?:\[\d+\])?: (?:\d+ (?:${ADDR})/\d+ )?(query\[([\w=]+)\]|forwarded|reply|cached(?:-stale)?|config|/\S+|(?:gravity|(?:exactly|regex)(?: \w+)?) (?:blocked|denied|blacklisted)|special domain) (\S+) (from|to|is) (\S+)`);
+const BIND = new RegExp(String.raw`^\s*(?:([A-Za-z][\w.-]{0,200}) named(?:\[\d+\])?: |(\d\d)-([A-Z][a-z]{2})-(\d{4}) (\d\d:\d\d:\d\d(?:\.\d+)?) )(?:queries: )?(?:info: )?client (?:@0x[\da-f]+ )?(${ADDR})#\d+(?: \(\S+\))?: (?:view \S+: )?query: (\S+) IN (\w+) `);
+function dns(line, ts, cfg) {
+  const text = line.slice(ts?.len || 0), looked = (host, src, name, kind) => ({ type: 'Name looked up', category: 'network', host, src, fields: { name, kind } });
+  let m = text.match(DNSMASQ);
+  if (m) {
+    const [, host, did, kind, name, way, to] = m;
+    if (kind) return way === 'from' ? looked(host, to, name, kind) : null;
+    if (/blocked|denied|blacklisted/.test(did)) return { type: 'Name lookup blocked', category: 'network', outcome: 'failure', host, fields: { name } };
+    return { type: 'Routine message', category: 'system', host, fields: { program: 'dnsmasq', message: `${did} ${name} ${way} ${to}` } };
+  }
+  m = text.match(BIND); if (!m) return null;
+  const month = String(MONTHS.indexOf(m[3]) + 1).padStart(2, '0');
+  return { ...looked(m[1], m[6], m[7], m[8]), ...(m[2] && { time: parseTimestamp(`${m[4]}-${month}-${m[2]} ${m[5]}`, cfg) }) };
+}
+
 /** Some tools wrap each log line in JSON. Returns the line inside, so the usual parsers can read it, or null. */
 function unwrap(raw) {
   if (!/^\s*\{/.test(raw)) return null;
@@ -596,6 +616,7 @@ const parsers = [
     id: 'asa', name: 'Cisco firewalls (ASA)',
     parse(line, ts, cfg, ctx) { return asa(line, cfg, ctx); }
   },
+  { id: 'dns', name: 'DNS lookups (dnsmasq, Pi-hole, BIND)', parse: dns },
   {
     id: 'firewall', name: 'Firewall (iptables / key=value)',
     parse(line) {

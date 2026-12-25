@@ -2,7 +2,7 @@
 // what a single log line says, and a glossary. Pure functions, no DOM.
 import { attackSteps, responsePlan } from './narrative.js';
 import { whyUnread } from './collect.js';
-import { appPowers, isPrivate, malware, openedPorts, portWords, skipped } from './rules.js';
+import { appPowers, decodeLookup, isPrivate, lookupDomains, malware, openedPorts, portWords, skipped } from './rules.js';
 
 /** Everyday names for the ATT&CK tactics, used by the Simple view. */
 export const STAGES = {
@@ -26,6 +26,7 @@ export const MEANING = {
   'web-exploit': ['Someone sent the website a request built to break it.', 'If the site has the weakness they were aiming for, they could read files or run commands on it.'],
   'web-shell': ['A page on the website is being used to run commands on the server.', 'A web shell gives an attacker a remote control for the server through a normal web browser.'],
   'c2-port': ['A computer connected out to the internet on a port that hacking tools often use.', 'Infected computers often call back to the attacker to ask for instructions.'],
+  'dns-tunnel': ['A computer kept asking for long, strange names under one domain.', 'Data can be hidden in the names themselves. Whoever owns the domain receives it, and most firewalls let it through.'],
   'mfa-registered': ['A new device was added for approving sign-ins on this account.', 'If an attacker added it, they can approve their own logins from now on.'],
   'sensitive-data': ['This account opened files or records that look sensitive.', 'It may be part of someone\'s job. It matters more if the login before it looked suspicious.'],
   'web-burst': ['One address sent a lot of web requests in a short time.', 'It could be a busy visitor or a search engine, or it could be a scanner.'],
@@ -128,7 +129,8 @@ export function describeEvent(e) {
     case 'Program opened another': return `${program(f.process)} looked inside ${program(f.target)}${on}${/\\lsass\.exe$/i.test(f.target || '') ? ', which handles sign-ins and holds passwords' : ''}.`;
     case 'File created': return `${program(f.process)} saved a file${on}: ${f.path || 'not recorded'}`;
     case 'Registry changed': return `${program(f.process)} changed a Windows setting${on}: ${f.path || 'not recorded'}`;
-    case 'Name looked up': return `${program(f.process)}${on} looked up the address of ${f.name || 'a website'}.`;
+    case 'Name lookup blocked': return `The DNS server blocked a lookup of ${f.name}${on}.`;
+    case 'Name looked up': if (e.parser === 'dns') return `${e.src} looked up ${f.name}.${decodeLookup(e) ? ` Hidden in that name: "${decodeLookup(e)}"` : ''}`; return `${program(f.process)}${on} looked up the address of ${f.name || 'a website'}.`;
     case 'Service installed': return `${e.user ? `${who} installed` : 'Someone installed'} the service ${f.service ? `"${f.service}"` : '(no name)'}${on}. It runs: ${f.command || 'not recorded'}`;
     case 'Service ticket requested': return `${who} asked${e.host ? ` ${e.host}` : ''} for a ticket to use ${f.service ? `"${f.service}"` : 'a service'}${from}.`;
     case 'Sign-in prompt sent': return `${who} was asked to approve a sign-in${from}.`;
@@ -177,7 +179,7 @@ export function describeEvent(e) {
 }
 
 // Findings that mean someone was already inside, not only trying.
-const INSIDE = new Set(['success-after-fail', 'mfa-worn-down', 'web-shell', 'c2-port', 'mfa-registered', 'risky-sudo', 'account-change', 'cron-job', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'router-guard-off', 'remote-opened', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared', 'traces-erased', 'recovery-off', 'defender-off', 'malware-found', 'hidden-powershell', 'document-script', 'win-service', 'credential-dump', 'kerberoast', 'app-consent', 'mail-forward', 'mail-hide', 'repo-copied']);
+const INSIDE = new Set(['success-after-fail', 'mfa-worn-down', 'web-shell', 'c2-port', 'dns-tunnel', 'mfa-registered', 'risky-sudo', 'account-change', 'cron-job', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'router-guard-off', 'remote-opened', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared', 'traces-erased', 'recovery-off', 'defender-off', 'malware-found', 'hidden-powershell', 'document-script', 'win-service', 'credential-dump', 'kerberoast', 'app-consent', 'mail-forward', 'mail-hide', 'repo-copied']);
 // Opening something to everyone is usually a mistake, unless other steps around it look like an attack.
 const OPENED = new Set(['storage-public', 'cloud-firewall', 'repo-public', 'repo-guard-off', 'repo-key']);
 const attacked = story => attackSteps(story).some(f => !OPENED.has(f.rule.id) && f.rule.id !== 'sensitive-data');
@@ -202,6 +204,9 @@ export function shortAnswer({ findings, storylines, events, lines, unparsed, ver
   const sick = open.find(f => f.rule.id === 'malware-found' && f.severity >= 3);
   if (sick && !inside.length) { const { host, threat } = malware(sick.evidence).find(m => m.left); return { level: 'high', title: 'Malware may still be on this computer', text: `Microsoft Defender found ${threat}${host ? ` on ${host}` : ''}, and no line says it was removed.${unread}`,
     next: [`Disconnect ${host || 'the computer'} from the network.`, 'Run a full scan with Microsoft Defender.', 'Change passwords used on it, from another computer.'], focus: sick.id }; }
+  const leak = open.find(f => f.rule.id === 'dns-tunnel');
+  if (leak && !inside.length) return { level: 'high', title: 'A computer may be sending data out', text: `${leak.key} looked up many long names under ${lookupDomains(leak).join(' and ')}. Data can be hidden in names like these.${unread}`,
+    next: [`Disconnect ${leak.key} from the network, but leave it on.`, `Block ${lookupDomains(leak).join(' and ')} on your DNS server.`, 'Open the proof to see what the names say.'], focus: leak.id };
   const files = open.find(f => f.rule.id === 'storage-public');
   if (files && !inside.length) {
     const is = type => files.evidence.filter(e => e.type === type), names = [...new Set(is('Cloud files made public').map(e => e.fields.target || 'Cloud storage'))], what = names.length > 1 ? `${names[0]} and ${names.length - 1} more` : names[0];
@@ -237,6 +242,7 @@ export const GLOSSARY = [
   ['Harmless', 'It really happened, but there\'s a normal reason for it. Analysts call this benign or a false positive.'],
   ['Brute force', 'Guessing passwords over and over until one works.'],
   ['Password spray', 'Trying a few common passwords on lots of accounts, so no single account gets locked.'],
+  ['DNS', 'The phone book of the internet. It turns a name like example.com into an IP address.'],
   ['Port', 'A numbered door on a computer. Different services use different ones, like 443 for secure websites.'],
   ['Firewall', 'A guard that decides which network connections are allowed.'],
   ['SSH', 'A way to log in to a computer remotely by typing commands. Very common on Linux servers.'],

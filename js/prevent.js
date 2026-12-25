@@ -29,6 +29,7 @@ const SAFEGUARDS = [
   { rules: ['document-script'], say: () => 'Block Office files from the internet from running macros or starting other programs.' },
   { rules: ['hidden-powershell', 'win-service', 'startup-entry', 'new-task'], say: () => 'Let Windows run only approved programs and scripts.' },
   { rules: ['c2-port', 'exfil-tool', 'cryptominer'], say: f => `Block outgoing connections that ${hosts(f).length === 1 ? hosts(f)[0] : 'your servers'} ${hosts(f).length === 1 ? 'doesn\'t' : 'don\'t'} need.` },
+  { rules: ['dns-tunnel'], say: () => 'Let computers use only your own DNS server, and have it block new domains.' },
   { rules: ['log-cleared', 'traces-erased', 'audit-disabled'], say: () => 'Copy logs to another computer as they are written, so they can\'t be erased.' },
   { rules: ['router-guard-off'], say: f => `Get an alert whenever a ${f.evidence.every(e => e.parser === 'asa') ? 'firewall' : 'router'}\'s settings change.` },
   { rules: ['remote-opened'], say: () => 'Reach computers through the VPN, never straight from the internet.' },

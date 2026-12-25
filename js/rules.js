@@ -154,6 +154,30 @@ const readsPasswords = e => e.type === 'Program opened another' && /\\lsass\.exe
 const ODD_START = /\\(?:Users\\Public|Windows\\Temp|AppData\\Local\\Temp|PerfLogs)\\|\b(?:powershell|pwsh|mshta|wscript|cscript)(?:\.exe)?\b|\.(?:vbs|vbe|js|jse|hta|ps1|bat|cmd)\b/i;
 const startsLater = e => e.type === 'Registry changed' ? /\\CurrentVersion\\Run(?:Once)?\\[^\\]+$/i.test(e.fields.path || '') && ODD_START.test(e.fields.value || '')
   : e.type === 'File created' && /\\Start Menu\\Programs\\Startup\\[^\\]+\.(?:exe|scr|vbs|vbe|js|jse|hta|ps1|bat|cmd)$/i.test(e.fields.path || '');
+// Only these companies can run name servers under these domains, so nobody else can collect data through them. Their own services use long names.
+const OWN_LOOKUPS = /^(?:googlesyndication|gstatic|googlevideo|amazonaws|akamaiedge|cloudfront|windows|office|azure|sophosxl|mcafee|e5|in-addr|ip6|trendmicro|spamhaus)\.(?:com|net|sk|arpa|org)$/;
+const LONG_NAME = 30, MANY_NAMES = 12;
+/** { domain, hidden }: the domain someone had to register, and what was written in front of it. Null for an ordinary name. */
+export function longLookup(e) {
+  if (e.type !== 'Name looked up') return null;
+  const parts = String(e.fields.name || '').toLowerCase().replace(/\.$/, '').split('.'), own = /^(?:co|com|org|net|gov|ac|edu)$/.test(parts.at(-2)) && parts.at(-1).length === 2 ? 3 : 2;
+  const domain = parts.slice(-own).join('.'), hidden = parts.slice(0, -own);
+  return hidden.join('').length >= LONG_NAME && !OWN_LOOKUPS.test(domain) ? { domain, hidden } : null;
+}
+/** The domains a finding's long lookups went to. */
+export const lookupDomains = f => uniq(f.evidence.map(e => longLookup(e)?.domain));
+/** Readable text written as hex or base32 in a long lookup, or '' when there is none. */
+export function decodeLookup(e) {
+  const code = longLookup(e)?.hidden.filter(p => p.length >= 8).join('') || '';
+  let bytes = [];
+  if (/^(?:[\da-f]{2})+$/.test(code)) bytes = code.match(/../g).map(h => parseInt(h, 16));
+  else if (/^[a-z2-7]+$/.test(code)) { let held = 0, bits = 0; for (const c of code) { held = (held << 5 | 'abcdefghijklmnopqrstuvwxyz234567'.indexOf(c)) & 0xfff; bits += 5; if (bits >= 8) { bits -= 8; bytes.push(held >> bits & 255); } } }
+  const text = new TextDecoder().decode(Uint8Array.from(bytes)).replace(/[\r\n\t]+/g, ' ');
+  return /^[^\p{C}\uFFFD]{8,}$/u.test(text) ? text : '';
+}
+/** The text a finding's lookups carried, put back together in order. */
+export const lookupText = f => f.rule.id === 'dns-tunnel' ? [...new Map(f.evidence.map(e => [e.fields.name.toLowerCase(), decodeLookup(e)])).values()].join('').slice(0, 1000) : '';
+
 const quoteCmds = items => uniq(items.map(e => `"${(decodePowerShell(e.fields.command) || e.fields.command || e.fields.value || e.fields.path).slice(0, 120)}"`)).slice(0, 3).join('; ') + '.';
 const byWho = (evs, re, also = () => false) => Object.entries(group(evs.filter(e => re.test(winCommand(e)) || also(e)), e => e.user || e.host || 'unknown'));
 
@@ -443,6 +467,22 @@ export const RULES = [
       return Object.entries(group(evs.filter(e => goesOut(e) && ports.has(e.fields?.dport)), e => e.src)).map(([src, items]) => ({
         key: src, title: `${src} connected out on port ${uniq(items.map(e => e.fields.dport)).join(', ')}`, evidence: items, srcs: [src],
         summary: `${items.length} allowed connection(s) to ${uniq(items.map(e => e.fields.dst)).join(', ')} on port ${uniq(items.map(e => e.fields.dport)).join(', ')}.`, confidence: items.length > 2 ? 'high' : 'medium' }));
+    }
+  },
+  {
+    id: 'dns-tunnel', name: 'Data hidden in name lookups', severity: 3, entity: 'src', inside: true,
+    attack: { id: 'T1071.004', name: 'Application Layer Protocol: DNS', tactic: 'Command and Control' },
+    logic: () => `one computer looks up ${MANY_NAMES} or more different names under one domain, each with ${LONG_NAME} or more characters in front of it`,
+    benign: ['Antivirus or spam filters that check files and addresses by looking up a name', 'An ad or video service that gives every visitor a long name'],
+    next: ['Find the program that made the lookups', 'Look up who owns the domain and when it was registered'],
+    run(evs) {
+      return Object.entries(group(evs.filter(longLookup), e => e.src || e.host || 'A computer')).flatMap(([from, all]) => {
+        const many = Object.entries(group(all, e => longLookup(e).domain)).filter(([, items]) => uniq(items.map(e => e.fields.name.toLowerCase())).length >= MANY_NAMES);
+        if (!many.length) return [];
+        const items = many.flatMap(([, x]) => x), domains = many.map(([d]) => d).join(', '), readable = items.filter(decodeLookup).length;
+        return { key: from, srcs: uniq(items.map(e => e.src)), title: `${from} may be hiding data in lookups for ${domains}`, evidence: items, confidence: readable ? 'high' : 'medium',
+          summary: `${uniq(items.map(e => e.fields.name.toLowerCase())).length} different long names under ${domains}${span(items) ? ` in ${fmtSpan(span(items))}` : ''}.${readable ? ` ${readable} of them hide readable text.` : ''}` };
+      });
     }
   },
   {
@@ -1299,7 +1339,7 @@ export function runRules(events, cfg, enabled = null, custom = []) {
       const ev = [...new Map(hit.evidence.map(e => [e.n, e])).values()].sort((a, b) => a.n - b.n);
       const times = (hit.focus || ev).filter(e => e.time).map(e => e.time.time);
       let confidence = hit.confidence, context = null;
-      if (rule.entity === 'src' && ['private', 'loopback', 'link-local'].includes(ipContext(hit.key))) {
+      if (rule.entity === 'src' && !rule.inside && ['private', 'loopback', 'link-local'].includes(ipContext(hit.key))) {
         confidence = { high: 'medium', medium: 'low', low: 'low' }[confidence]; context = `Source is a ${ipContext(hit.key)} address: often an internal system, so confidence was lowered.`;
       }
       findings.push({ id: `${rule.id}:${hit.key}`, rule, key: hit.key, srcs: hit.srcs, title: hit.title, summary: hit.summary, evidence: ev, confidence, context,

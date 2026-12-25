@@ -1296,7 +1296,7 @@ test('finding verdict filters preserve findings and navigate only visible result
   assert.equal(stepFinding(findings, verdicts, 'pending', 'a', 1), null);
 });
 
-import { decodePowerShell } from '../js/rules.js';
+import { decodePowerShell, lookupText } from '../js/rules.js';
 const proc = (cmd, user = 'pat', min = 0) => `2026-12-21T12:${String(min).padStart(2, '0')}:00+00:00 PC-1 EventID=4688 SubjectUserName=${user} CommandLine="${cmd}"`;
 const utf16 = s => Buffer.from(s, 'utf16le').toString('base64');
 test('ransomware signs: deleted backups, weakened antivirus, hidden PowerShell and scheduled tasks', () => {
@@ -2629,4 +2629,43 @@ test('the free PDF editor: the second copy got through, and the test file blames
   const c = caseOf('antivirus');
   assert.deepEqual(c.unparsed, []); assert.equal(shortAnswer(c).title, 'Malware may still be on this computer'); assert.match(shortAnswer(c).text, /on DESK-14/);
   assert.deepEqual(c.findings.map(f => [f.id, f.severity]), [['malware-found:j.park', 4], ['defender-off:j.park', 3], ['malware-found:n.silva', 2]]);
+});
+
+test('DNS server logs: lookups, blocks and answers are read, and nothing else passes as one', () => {
+  const r = analyze(['Dec 24 10:00:01 dnsmasq[812]: query[A] www.example.org from 192.168.1.20', 'Dec 24 10:00:01 dnsmasq[812]: 14 192.168.1.20/50122 query[HTTPS] www.example.org from 192.168.1.20',
+    'Dec 24 10:00:02 dnsmasq[812]: gravity blocked ads.example.net is 0.0.0.0', 'Dec 24 10:00:02 dnsmasq[812]: reply www.example.org is 192.0.2.80',
+    '24-Dec-2026 10:00:03.120 queries: info: client @0x7f2a 10.0.0.7#53211 (www.example.org): query: www.example.org IN AAAA +E(0)K (10.0.0.2)',
+    'Dec 24 10:00:04 ns-01 named[99]: client 10.0.0.8#53211: query: www.example.org IN TXT + (10.0.0.2)'].join('\n'));
+  assert.deepEqual(r.unparsed, []); assert.ok(r.events.every(e => e.parser === 'dns' && e.time)); assert.deepEqual(r.findings, []);
+  assert.deepEqual(r.events.map(e => e.type), ['Name looked up', 'Name looked up', 'Name lookup blocked', 'Routine message', 'Name looked up', 'Name looked up']);
+  assert.deepEqual(r.events.map(e => e.src), ['192.168.1.20', '192.168.1.20', undefined, undefined, '10.0.0.7', '10.0.0.8']);
+  assert.equal(new Date(r.events[4].time.time).toISOString(), '2026-12-24T10:00:03.120Z'); assert.equal(r.events[4].time.clock, 'local'); assert.equal(r.events[5].host, 'ns-01');
+  assert.ok(analyze('Dec 24 10:00:01 web-01 app[1]: said dnsmasq[812]: query[A] a.example from 10.0.0.1').events.every(e => e.parser !== 'dns'));
+});
+
+test('data hidden in lookups needs many different long names under one domain', () => {
+  const ask = (n, name) => analyze(Array.from({ length: n }, (_, i) => `Dec 24 10:00:${String(i).padStart(2, '0')} dnsmasq[8]: query[A] ${name(i)} from 10.0.0.9`).join('\n')).findings.filter(f => f.rule.id === 'dns-tunnel');
+  const long = i => `${String(i).padStart(2, '0')}${'q9x'.repeat(12)}`;
+  const [f] = ask(12, i => `${long(i)}.drop.example.co.uk`);
+  assert.match(f.title, /10\.0\.0\.9 may be hiding data in lookups for example\.co\.uk/); assert.equal(f.confidence, 'medium', 'nothing readable inside, and an inside address is no excuse here');
+  const both = ask(24, i => `${long(i)}.drop${i % 2}.example`); assert.equal(both.length, 1, 'one finding per computer'); assert.match(both[0].title, /drop0\.example, drop1\.example/);
+  assert.deepEqual(ask(11, i => `${long(i)}.drop.example`), [], 'too few');
+  assert.deepEqual(ask(40, () => `${long(1)}.drop.example`), [], 'one name again and again');
+  assert.deepEqual(ask(40, i => `host-${i}.drop.example`), [], 'short names');
+  assert.deepEqual(ask(40, i => `${long(i)}.safeframe.googlesyndication.com`), [], 'a service only its owner can run');
+  assert.deepEqual(ask(40, i => `${i}.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa`), [], 'reverse lookups');
+});
+
+test('text hidden in a lookup is shown decoded', () => {
+  const says = code => describeEvent(analyze(`Dec 24 10:00:01 dnsmasq[8]: query[TXT] 01.${code}.drop.example from 10.0.0.9`).events[0]);
+  assert.match(says(Buffer.from('FILE customers.csv').toString('hex')), /Hidden in that name: "FILE customers\.csv"/);
+  assert.match(says('nbswy3dpfqqhi2djomqgs4zaorugkidtmvrxezlu'), /Hidden in that name: "hello, this is the secret"/);
+  assert.doesNotMatch(says('ff00aa'.repeat(8)), /Hidden/); assert.doesNotMatch(says('q9x'.repeat(12)), /Hidden/);
+});
+
+test('strange names: one computer, one domain, and the lone long name is left alone', () => {
+  const c = caseOf('dns');
+  assert.deepEqual(c.unparsed, []); assert.deepEqual(c.findings.map(f => [f.id, f.severity, f.confidence]), [['dns-tunnel:192.168.1.34', 3, 'high']]);
+  assert.equal(shortAnswer(c).title, 'A computer may be sending data out');
+  assert.match(lookupText(c.findings[0]), /^FILE customers\.csv id,name,email,phone 1,Ana Reyes,ana@example\.com/);
 });

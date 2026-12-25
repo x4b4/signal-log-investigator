@@ -1,5 +1,5 @@
 import { parseLogs, PARSERS, ipContext } from './parse.js';
-import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, buildStorylines, fmtSpan, isPrivate, customRule, minOf, maxOf, buildBaseline, nearMisses, decodePowerShell } from './rules.js';
+import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, buildStorylines, fmtSpan, isPrivate, customRule, minOf, maxOf, buildBaseline, nearMisses, decodePowerShell, lookupText } from './rules.js';
 import { SCENARIOS } from './samples.js';
 import { toMarkdown, toMessage, toJSON, download, toHTML, toCSV, findingEvidenceText, numberedLogText } from './report.js';
 import { HUNTS, huntLeadMode } from './hunts.js';
@@ -584,6 +584,7 @@ function openFinding(id, focusDirection = null) {
   const safeguard = findingSafeguard(f, v);
   const { filter, search } = findingScope();
   const nav = findingNavigation(state.findings, state.verdicts, filter, id, search);
+  const says = lookupText(f);
   const contextRange = findingContextRange(f.evidence);
   const others = state.findings.filter(x => x !== f && x.evidence.some(e => f.evidence.some(g => g.n === e.n)));
   $('drawerBody').innerHTML = `
@@ -596,6 +597,7 @@ function openFinding(id, focusDirection = null) {
     </div>` : ''}
     <div class="plain-box panel"><h3>In plain English</h3><p>${esc(meaning(f)[0])}</p><p><strong>Why it matters:</strong> ${esc(meaning(f)[1])}</p></div>
     <p>${esc(f.summary)}</p>
+    ${says ? `<div class="plain-box panel"><h3>What the names say</h3><p><code>${esc(says)}</code></p></div>` : ''}
     ${f.context ? `<p class="note">ℹ ${esc(f.context)}</p>` : ''}${f.linkedVia ? `<p class="note">⛓ Linked into a storyline because it ${esc(f.linkedVia)}.</p>` : ''}
     ${simple ? '<details class="advanced rule-why"><summary>How Signal spotted this</summary>' : ''}<div class="why panel">
       <h3>Why this fired</h3>
