@@ -115,6 +115,10 @@ Every finding answers the questions an analyst would ask next, straight from the
 
 Signal only infers a follow-on event or a handoff to another source when all relevant evidence has a comparable known clock. Each storyline gets a plain-English account of the attack, oldest step first, with every sentence linked to the finding behind it and a line naming the stages that were *not* seen. Below it, a draft response plan in four phases (preserve evidence, contain, remove what the attacker left, recover) built from the evidence: which addresses to block or isolate, which accounts to reset, which hosts to rebuild, where logging needs restoring. Steps for Linux, Windows, Cisco, AWS, Microsoft and Kubernetes have a **Show command** you can copy. Signal never runs anything, and shows no command when a name in the log looks unusual. Use **Proof** on any evidence-based step in Simple or Expert view to open its supporting findings; multiple citations are grouped, with none omitted. Completed response steps are saved with the case and exported to the Markdown report. If the plan changes, Signal keeps checkmarks only for matching actions, not old list positions; older saves need those steps reviewed again.
 
+### Password guessing that went nowhere
+
+When strangers only guessed passwords, and none of their addresses logged in, the short answer says so. It names who did log in, so you can check them. Four or more findings from one rule share a row; open it to see them all.
+
 ### Stop it next time
 
 Up to three safeguards for each storyline, picked from its most serious findings and linked to them, such as turning off password logins or keeping a backup out of reach. They make a repeat harder, not impossible. Findings you mark benign are left out. The report lists them too. Open a finding for its own applicable safeguard, even if no storyline formed. Undecided findings label it conditional; harmless findings show no safeguard.

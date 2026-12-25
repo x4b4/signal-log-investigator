@@ -1,7 +1,7 @@
 import { SEVERITY } from './rules.js';
 import { narrate, responsePlan, attackSteps, stepTime, PHASES } from './narrative.js';
 import { prevention } from './prevent.js';
-import { shortAnswer, meaning } from './plain.js';
+import { shortAnswer, groupFindings, meaning } from './plain.js';
 import { clockGroup } from './query.js';
 import { reviewProofs } from './cases.js';
 
@@ -49,7 +49,7 @@ const MESSAGE_STEPS = 10;
  *  (hxxp), so nobody opens an attacker's link by accident. Log text can't add lines of its own. */
 export function toMessage(c) {
   const a = reportAnswer(c), chronological = a.story && comparableStoryClock(a.story), safe = s => String(s).replace(/\s+/g, ' ').replace(/`/g, '').replace(/\bhttp(s?):\/\//gi, 'hxxp$1://').trim();
-  const open = c.findings.filter(f => c.verdicts[f.id] !== 'benign'), steps = chronological ? narrate(a.story).filter(p => p.ids.length).map(p => p.text.replace(/^At (?:(an unknown time)|((?:\d\d-\d\d )?\d\d:\d\d)): /, (_, no, time) => no ? '' : `${time} `)) : open.map(f => f.title);
+  const open = c.findings.filter(f => c.verdicts[f.id] !== 'benign'), steps = chronological ? narrate(a.story).filter(p => p.ids.length).map(p => p.text.replace(/^At (?:(an unknown time)|((?:\d\d-\d\d )?\d\d:\d\d)): /, (_, no, time) => no ? '' : `${time} `)) : groupFindings(open).map(g => g.title);
   const time = chronological && attackSteps(a.story).flatMap(f => f.evidence.map(e => e.time).filter(t => t && t.time === stepTime(f))).sort((x, y) => x.time - y.time)[0];
   const dated = steps.some(s => /^\d\d-\d\d /.test(s)); // over several days, each step has its own date
   const day = time ? ` (${dated ? '' : `${new Date(time.time).toISOString().slice(time.label?.includes('no year') ? 5 : 0, 10)}, `}${time.clock === 'abs' ? 'UTC' : 'time zone not in the logs'})` : '';

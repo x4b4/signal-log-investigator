@@ -9,7 +9,7 @@ import { prevention, findingSafeguard } from './prevent.js';
 import { narrate, responsePlan, planProofFindings, PHASES, attackSteps, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
 import { compileSigma, toSigma } from './sigma.js';
 import { attackPath, shortName } from './path.js';
-import { STAGES, URGENCY, GLOSSARY, QUICK_FILTERS, meaning, describeEvent, shortAnswer } from './plain.js';
+import { STAGES, URGENCY, GLOSSARY, QUICK_FILTERS, meaning, describeEvent, shortAnswer, groupFindings } from './plain.js';
 import { prepare, decodeFile, unpack, MAX_BYTES, SYSTEMS, guessSystem } from './collect.js';
 import { desktopKey, startDesktop } from './desktop.js';
 import { startRoutes, addressFor } from './route.js';
@@ -360,7 +360,8 @@ function renderSimpleOverview() {
         ${Object.entries(PHASES).map(([ph, label]) => { const items = plan.map((p, i) => ({ ...p, i })).filter(p => p.phase === ph); return items.length ? `<p class="phase">${label}</p><ul class="plan">${items.map(p => `<li><label><input type="checkbox" data-plan="${esc(s.src)}:${p.i}" ${state.plan[`${s.src}:${p.i}`] ? 'checked' : ''}> <span>${esc(p.text)}</span></label>${planProofHtml(p, s.findings)}${commandHtml(p)}</li>`).join('')}</ul>` : ''; }).join('')}
       </details><p class="muted small">This is a draft. Check with whoever runs these computers before you block or remove anything.</p></div></section>${prevent ? `<section>${prevent}</section>` : ''}</div>`;
   }).join('');
-  const flagged = findings.length ? `<h2 class="section">Everything it flagged</h2><div class="panel list">${findings.slice(0, 6).map(findingRow).join('')}${findings.length > 6 ? `<button class="ghost small" data-tab="findings">See all ${findings.length}</button>` : ''}</div>` : '';
+  const groups = groupFindings(findings);
+  const flagged = findings.length ? `<h2 class="section">Everything it flagged</h2><div class="panel list">${groups.slice(0, 6).map(groupRow).join('')}${findings.length > 6 ? `<button class="ghost small" data-tab="findings">See all ${findings.length}</button>` : ''}</div>` : '';
   const { events, unparsed } = state;
   if (!events.length) { state.hist = null; $('view-overview').innerHTML = answerHtml() + unreadHtml(unparsed); return; }
   $('view-overview').innerHTML = `${answerHtml()}${stories}
@@ -411,6 +412,13 @@ function renderOverview() {
 function findingRow(f) {
   const v = state.verdicts[f.id];
   return `<button class="finding-row ${v ? 'v-' + v : ''}" data-finding="${esc(f.id)}">${sevBadge(f.severity)}<span class="fr-title">${esc(f.title)}</span><span class="fr-meta">${simple ? '' : esc(f.rule.attack.id) + ' · '}${f.evidence.length} line${f.evidence.length === 1 ? '' : 's'}${v ? ' · ' + (simple ? { confirmed: 'real problem', benign: 'harmless' }[v] : v) : ''}</span></button>`;
+}
+
+/** Many findings from one rule, as one row that opens the full list. */
+function groupRow({ title, findings: all }) {
+  if (all.length === 1) return findingRow(all[0]);
+  const lines = new Set(all.flatMap(f => f.evidence.map(e => e.n))).size, harmless = all.every(f => state.verdicts[f.id] === 'benign');
+  return `<button class="finding-row${harmless ? ' v-benign' : ''}" data-rule-findings="${esc(all[0].rule.id)}">${sevBadge(Math.max(...all.map(f => f.severity)))}<span class="fr-title">${esc(title)}</span><span class="fr-meta">${lines.toLocaleString('en-US')} lines${harmless ? ' · harmless' : ''}</span></button>`;
 }
 
 const CATEGORY_WORDS = { auth: 'logins', web: 'website visits', network: 'network', priv: 'admin commands', account: 'account changes', data: 'files and data', cloud: 'cloud activity', defense: 'security settings', other: 'other' };
@@ -1158,10 +1166,10 @@ document.addEventListener('click', e => {
     state.timeRange = range; clearTimeout(qTimer); state.query = ''; state.evidenceFinding = null; state.eventPage = 0; $('query').value = '';
     selectTab('events'); renderEvents(); resetTableScroll(); $('tab-events').focus({ preventScroll: true }); return;
   }
-  const technique = e.target.closest('[data-technique]');
-  if (technique) {
+  const some = e.target.closest('[data-technique], [data-rule-findings]');
+  if (some) {
     state.findingFilter = 'all';
-    state.findingSearch = 'technique:=' + technique.dataset.technique;
+    state.findingSearch = some.dataset.technique ? 'technique:=' + some.dataset.technique : 'rule:=' + some.dataset.ruleFindings;
     selectTab('findings'); renderFindings();
     $('tab-findings').focus(); return;
   }

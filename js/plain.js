@@ -2,6 +2,7 @@
 // what a single log line says, and a glossary. Pure functions, no DOM.
 import { attackSteps, responsePlan } from './narrative.js';
 import { whyUnread } from './collect.js';
+import { findingSafeguard } from './prevent.js';
 import { appPowers, decodeLookup, isPrivate, lookupDomains, malware, openedPorts, portWords, skipped } from './rules.js';
 
 /** Everyday names for the ATT&CK tactics, used by the Simple view. */
@@ -185,6 +186,33 @@ const OPENED = new Set(['storage-public', 'cloud-firewall', 'repo-public', 'repo
 const attacked = story => attackSteps(story).some(f => !OPENED.has(f.rule.id) && f.rule.id !== 'sensitive-data');
 const n = (c, one, many = one + 's') => `${c.toLocaleString('en-US')} ${c === 1 ? one : many}`;
 
+const ENTITIES = { src: ['address', 'addresses'], user: ['account'], host: ['computer'] };
+const GROUP_FROM = 4;
+/** Findings in the order given, with four or more from one rule folded into a single row. */
+export function groupFindings(findings) {
+  const byRule = new Map();
+  for (const f of findings) byRule.set(f.rule.id, [...(byRule.get(f.rule.id) || []), f]);
+  return [...byRule.values()].flatMap(all => all.length < GROUP_FROM ? all.map(f => ({ title: f.title, findings: [f] }))
+    : [{ title: `${all[0].rule.name}: ${n(new Set(all.map(f => f.key)).size, ...(ENTITIES[all[0].rule.entity] || ['source']))}`, findings: all }])
+    .map(g => ({ ...g, at: findings.indexOf(g.findings[0]) })).sort((a, b) => a.at - b.at);
+}
+
+const GUESSING = new Set(['brute-force', 'spray', 'distributed']);
+/** The usual state of anything on the internet: strangers guess passwords all day and get nowhere.
+ *  Null if a guesser ever logged in, is on your own network, or something else serious was found. */
+function onlyGuessing(open, events, unread) {
+  const guesses = open.filter(f => GUESSING.has(f.rule.id)), others = open.length - guesses.length;
+  if (!guesses.length || open.some(f => f.severity >= 3 && !GUESSING.has(f.rule.id))) return null;
+  const from = new Set(guesses.flatMap(f => f.evidence.map(e => e.src))), wins = events.filter(e => e.type === 'Successful login' && (e.src || e.user));
+  if ([...from].some(src => !src || isPrivate(src)) || wins.some(e => from.has(e.src))) return null;
+  const tries = events.filter(e => e.category === 'auth' && e.outcome === 'failure' && from.has(e.src)).length;
+  const who = [...new Set(wins.map(e => [e.user, e.src].filter(Boolean).join(' from ')))];
+  return { level: 'medium', title: 'Password guessing, but no sign it worked',
+    text: `${n(from.size, 'address', 'addresses')} failed to log in ${n(tries, 'time')}, and these logs don't show ${from.size === 1 ? 'it' : 'any of them'} getting in. Anything open to the internet gets this.${others ? ` Signal also flagged ${n(others, 'other thing')}.` : ''}${unread}`,
+    next: [findingSafeguard(guesses[0]), 'Let only addresses you know reach the login, if you can.',
+      ...(who.length ? [`Make sure you know who did log in: ${who.slice(0, 3).join(', ')}${who.length > 3 ? ` and ${who.length - 3} more` : ''}.`] : [])].filter(Boolean), focus: guesses[0].id };
+}
+
 /**
  * The answer a beginner is looking for: did something happen, how sure is that, what now?
  * Findings marked harmless are left out, so the answer follows the person's own decisions.
@@ -221,6 +249,8 @@ export function shortAnswer({ findings, storylines, events, lines, unparsed, ver
     next: responsePlan(story).filter(p => p.phase === 'contain').map(p => p.text).slice(0, 3), focus: inside.sort((a, b) => b.severity - a.severity || a.first - b.first)[0].id };
   if (story) return { story, level: 'medium', title: 'Someone tried to get in', text: `${story.src} did ${n(attackSteps(story).length, 'suspicious thing')}, but Signal found no sign that it worked.${unread}`,
     next: [`Block ${story.src} if you don't recognize it.`, 'Open each finding below and decide if it\'s a real problem.'], focus: story.findings.sort((a, b) => b.severity - a.severity)[0].id };
+  const guessing = onlyGuessing(open, events, unread);
+  if (guessing) return guessing;
   if (open.length) return { level: urgent.length ? 'medium' : 'low', title: urgent.length ? 'Something here needs a closer look' : 'Probably fine, but worth a quick look',
     text: `Signal flagged ${n(open.length, 'thing')}${open.length === 1 ? '. It' : ', but they don\'t add up to one clear attack. They'} could have a normal explanation.${unread}`,
     next: ['Open each finding and compare it with what you know about these computers.', 'Mark it harmless if you can explain it.'], focus: open[0].id };
