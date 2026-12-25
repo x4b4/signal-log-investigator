@@ -1079,6 +1079,11 @@ export const SCENARIOS = [
     "q": "Did it get into the password manager, Vaultwarden?",
     "a": "no",
     "why": "It tried three times and was refused each time."
+   },
+   {
+    "q": "Which file did it open first?",
+    "a": "passport-scans.pdf",
+    "why": "It opened two of grandpa's files. Assume it has a copy of both."
    }
   ]
  }

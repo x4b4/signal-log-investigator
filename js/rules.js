@@ -298,6 +298,32 @@ const uniq = arr => [...new Set(arr.filter(Boolean))];
 const sameHomeLoginScope = (a, b) => a.parser !== 'home' && b.parser !== 'home' ||
   a.parser === 'home' && b.parser === 'home' && Boolean(a.fields?.app) &&
   a.fields.app === b.fields?.app && (!a.host || !b.host || a.host === b.host);
+/** Logins that worked soon after enough wrong passwords from the same address, with the failures before each.
+ *  Only the first for each `keyOf(login)` counts. A login with no key is skipped. */
+function guessedLogins(evs, c, keyOf) {
+  const out = [], ms = c.windowMin * 60000;
+  for (const [src, items] of Object.entries(group(evs.filter(e => e.category === 'auth' && e.time), e => e.src))) {
+    const fails = items.filter(e => e.outcome === 'failure').sort((a, b) => a.time.time - b.time.time), done = new Set();
+    if (fails.length < c.failThreshold) continue;
+    for (const win of items.filter(e => e.outcome === 'success' && e.type === 'Successful login')) {
+      const clock = clockGroup(win.time), key = keyOf(win);
+      if (!clock || !key || done.has(key)) continue;
+      const prior = fails.filter(f => clockGroup(f.time) === clock && f.time.time <= win.time.time &&
+        win.time.time - f.time.time <= ms && sameHomeLoginScope(f, win));
+      if (prior.length >= c.failThreshold) { done.add(key); out.push({ src, win, prior }); }
+    }
+  }
+  return out;
+}
+/** Files opened with a guessed login: same address, account and clock, after it worked. */
+function openedAfterGuess(evs, c) {
+  const files = evs.filter(e => e.type === 'File accessed' && e.time && e.user && e.src);
+  if (!files.length) return [];
+  const pair = e => JSON.stringify([e.src, e.user]), readers = new Set(files.map(pair));
+  const wins = group(guessedLogins(evs, c, w => w.user && w.src && readers.has(pair(w)) && JSON.stringify([w.user, clockGroup(w.time), w.fields?.app, w.host])).map(g => g.win), pair);
+  return files.filter(e => wins[pair(e)]?.some(w => clockGroup(w.time) === clockGroup(e.time) &&
+    (e.time.time > w.time.time || e.time.time === w.time.time && e.n > w.n) && sameHomeLoginScope(w, e)));
+}
 export const isPrivate = ip => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.|f[cd][0-9a-f]{2}:|fe80:)/i.test(String(ip || ''));
 export const minOf = a => { let m = Infinity; for (const x of a) if (x < m) m = x; return m; };
 export const maxOf = a => { let m = -Infinity; for (const x of a) if (x > m) m = x; return m; };
@@ -366,24 +392,13 @@ export const RULES = [
     benign: ['The real user finally typed the right password', 'A script retried with corrected credentials'],
     next: ['Treat the account as possibly compromised until verified with its owner', 'Review everything this account and source did afterward', 'Rotate the credential and check for added keys in ~/.ssh/authorized_keys'],
     run(evs, c) {
-      const out = []; const ms = c.windowMin * 60000;
-      for (const [src, items] of Object.entries(group(evs.filter(e => e.category === 'auth' && e.time), e => e.src))) {
-        const fails = items.filter(e => e.outcome === 'failure').sort((a, b) => a.time.time - b.time.time);
-        const wins = items.filter(e => e.outcome === 'success' && e.type === 'Successful login');
-        for (const w of wins) {
-          const clock = clockGroup(w.time);
-          if (!clock) continue;
-          const prior = fails.filter(f => clockGroup(f.time) === clock && f.time.time <= w.time.time &&
-            w.time.time - f.time.time <= ms && sameHomeLoginScope(f, w));
-          if (prior.length >= c.failThreshold) {
-            const sameUser = Boolean(w.user) && prior.some(f => f.user === w.user);
-            const app = w.parser === 'home' ? ` in ${w.fields.app}` : '';
-            out.push({ key: src, title: `Login${w.user ? ' as "' + w.user + '"' : ''}${app} succeeded after ${prior.length} failures from ${src}`, evidence: [...prior, w],
-              summary: `${prior.length} failures then ${/^[aeiou]/i.test(w.fields?.method || '') ? 'an' : 'a'} ${w.fields?.method ? w.fields.method + ' ' : ''}success ${fmtSpan(w.time.time - prior[prior.length - 1].time.time)} later${app}${sameUser ? ' for an account that had also failed' : w.user && prior.every(f => f.user) ? ' for a different account than those that failed' : ' with incomplete account details'}.`,
-              confidence: sameUser ? 'high' : 'medium' });
-            break;
-          }
-        }
+      const out = [];
+      for (const { src, win: w, prior } of guessedLogins(evs, c, () => 'first')) {
+        const sameUser = Boolean(w.user) && prior.some(f => f.user === w.user);
+        const app = w.parser === 'home' ? ` in ${w.fields.app}` : '';
+        out.push({ key: src, title: `Login${w.user ? ' as "' + w.user + '"' : ''}${app} succeeded after ${prior.length} failures from ${src}`, evidence: [...prior, w],
+          summary: `${prior.length} failures then ${/^[aeiou]/i.test(w.fields?.method || '') ? 'an' : 'a'} ${w.fields?.method ? w.fields.method + ' ' : ''}success ${fmtSpan(w.time.time - prior[prior.length - 1].time.time)} later${app}${sameUser ? ' for an account that had also failed' : w.user && prior.every(f => f.user) ? ' for a different account than those that failed' : ' with incomplete account details'}.`,
+          confidence: sameUser ? 'high' : 'medium' });
       }
       return out;
     }
@@ -552,14 +567,29 @@ export const RULES = [
     }
   },
   {
+    id: 'files-after-guess', name: 'Files opened after a guessed login', severity: 3, entity: 'user',
+    attack: { id: 'T1213', name: 'Data from Information Repositories', tactic: 'Collection' },
+    logic: () => 'files opened by an account from the address that had just guessed its password',
+    benign: ['The real owner mistyped the password, then opened their own files'],
+    next: ['Ask the owner if they opened these files', 'If not, treat every file listed as copied'],
+    run(evs, c) {
+      return Object.entries(group(openedAfterGuess(evs, c), e => e.user)).map(([user, items]) => {
+        const paths = uniq(items.map(e => e.fields?.path)), many = paths.length || items.length;
+        return { key: user, title: `${user} opened ${many} file${many === 1 ? '' : 's'} after the guessed login`, evidence: items, srcs: uniq(items.map(e => e.src)), confidence: 'medium',
+          summary: paths.length ? `${paths.slice(0, 4).join(', ')}${paths.length > 4 ? ` and ${paths.length - 4} more` : ''}.` : 'The log doesn\'t name them.' };
+      });
+    }
+  },
+  {
     id: 'sensitive-data', name: 'Sensitive data accessed', severity: 2, entity: 'user',
     attack: { id: 'T1213', name: 'Data from Information Repositories', tactic: 'Collection' },
     logic: () => 'files with names suggesting payroll, finance, HR, credentials, customer data, or backups were downloaded or exported',
     benign: ['Normal work for people in finance or HR', 'Scheduled backups or reports'],
     next: ['Check whether this account normally touches these files', 'Combine with the login that preceded it: was it from a usual place?'],
-    run(evs) {
+    run(evs, c) {
+      const guessed = new Set(openedAfterGuess(evs, c)); // these have a finding of their own
       const re = /payroll|salar|finance|invoice|vendor|\bhr\b|employee|passw|secret|credential|customer|\.kdbx|\.sql\b|backup|dump/i;
-      return Object.entries(group(evs.filter(e => e.category === 'data' && re.test(e.fields?.path || e.raw)), e => e.user)).map(([user, items]) => ({ key: user, title: `Sensitive files accessed by ${user}`, evidence: items, srcs: uniq(items.map(e => e.src)),
+      return Object.entries(group(evs.filter(e => e.category === 'data' && e.parser !== 'home' && !guessed.has(e) && re.test(e.fields?.path || e.raw)), e => e.user)).map(([user, items]) => ({ key: user, title: `Sensitive files accessed by ${user}`, evidence: items, srcs: uniq(items.map(e => e.src)),
         summary: `${items.length} file(s): ${uniq(items.map(e => e.fields?.path)).slice(0, 4).join(', ')}.`, confidence: 'low', severityBoost: items.some(e => ipContext(e.src) === 'public' || ipContext(e.src) === 'documentation') ? 1 : 0 }));
     }
   },
