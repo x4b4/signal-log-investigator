@@ -2,7 +2,8 @@ import { scanSummary } from '../js/desktop.js';
 // Run with: node --test tests/
 import { readEvtx } from '../js/evtx.js';
 import { evtxFile } from './evtx-file.mjs';
-import { prepare, decodeFile, unpack, SYSTEMS, guessSystem, whyUnread } from '../js/collect.js';
+import { unpack } from '../js/archive.js';
+import { prepare, decodeFile, SYSTEMS, guessSystem, whyUnread } from '../js/collect.js';
 import { gzipSync } from 'node:zlib';
 import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
@@ -1140,8 +1141,62 @@ test('a compressed file that cannot be trusted adds nothing and says why', async
   assert.match(cut.problem, /^cut\.gz is damaged or incomplete/); assert.equal(cut.buffer, undefined);
   assert.match((await unpack(bytes(gzipSync(Buffer.alloc(3_000_000))), 'bomb.gz', 1_000_000)).problem, /larger than 1 MB once unpacked/);
   const tar = Buffer.alloc(1024); tar.write('auth.log', 0); tar.write('ustar', 257);
-  assert.match((await unpack(bytes(gzipSync(tar)), 'logs.tar.gz')).problem, /several files/);
-  assert.match((await unpack(bytes(Buffer.from([0x50, 0x4b, 3, 4, 0])), 'logs.zip')).problem, /Unzip it first/);
+  assert.match((await unpack(bytes(gzipSync(tar)), 'logs.tar.gz')).problem, /no files in it/);
+  assert.match((await unpack(bytes(Buffer.from([0x50, 0x4b, 3, 4, 0])), 'logs.zip')).problem, /damaged or incomplete/);
+});
+// Made by Python's own zip and tar code, so the reader isn't only tested against itself.
+const archive = code => bytes(execFileSync('python3', ['-c', `import io, sys, gzip, zipfile, tarfile
+log = b'Nov 30 08:15:03 web-01 sshd[1]: Failed password for root from 203.0.113.9 port 1 ssh2\\n' * 40
+out = io.BytesIO()
+def tar(mode, files, format=tarfile.PAX_FORMAT):
+    with tarfile.open(fileobj=out, mode=mode, format=format) as t:
+        d = tarfile.TarInfo('logs'); d.type = tarfile.DIRTYPE; t.addfile(d)
+        l = tarfile.TarInfo('logs/link'); l.type = tarfile.SYMTYPE; l.linkname = '/etc/passwd'; t.addfile(l)
+        for name, data in files:
+            i = tarfile.TarInfo(name); i.size = len(data); t.addfile(i, io.BytesIO(data))
+${code}
+sys.stdout.buffer.write(out.getvalue())`], { maxBuffer: 1e8 }));
+const LOG = 'Nov 30 08:15:03 web-01 sshd[1]: Failed password for root from 203.0.113.9 port 1 ssh2\n'.repeat(40);
+test('.zip files open, with every log inside and a word about the rest', async () => {
+  const zip = archive(`with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
+    z.writestr('logs/', '')
+    z.writestr('logs/auth.log', log)
+    z.writestr(zipfile.ZipInfo('stored.log'), log)
+    z.writestr('auth.log.2.gz', gzip.compress(log))
+    z.writestr('__MACOSX/logs/._auth.log', b'\\0x')
+    z.writestr('photo.png', b'\\x89PNG\\0\\0')
+    z.writestr('older.zip', b'PK\\x03\\x04')
+    z.writestr('empty.log', b'')`);
+  const r = await unpack(zip, 'logs.zip');
+  assert.deepEqual(r.files.map(f => f.name), ['logs/auth.log', 'stored.log', 'auth.log.2.gz']);
+  for (const f of r.files) assert.equal(decodeFile(f.buffer).text, LOG, f.name);
+  assert.equal(r.note, "Opened 3 files from logs.zip. Skipped, because they need unpacking first: older.zip. Skipped, because they aren't text: photo.png.");
+  // One changed byte inside a file, found by its checksum.
+  const bad = Buffer.from(zip), at = bad.indexOf('Failed password'); bad[at] ^= 1;
+  const b = await unpack(bytes(bad), 'logs.zip');
+  assert.deepEqual(b.files.map(f => f.name), ['logs/auth.log', 'auth.log.2.gz']); assert.match(b.note, /couldn't unpack them: stored\.log\./);
+  // Marked as needing a password, in the list at the end.
+  const locked = Buffer.from(zip); for (let i = locked.indexOf('PK\x01\x02'); i >= 0; i = locked.indexOf('PK\x01\x02', i + 4)) locked[i + 8] |= 1;
+  assert.match((await unpack(bytes(locked), 'logs.zip')).problem, /^Skipped, because they need a password: logs\/auth\.log, stored\.log, auth\.log\.2\.gz and 3 more\.$/);
+  assert.match((await unpack(zip.slice(0, zip.byteLength - 30), 'cut.zip')).problem, /damaged or incomplete/);
+});
+test('.tar and .tar.gz files open, long names and all', async () => {
+  const long = 'var/log/' + 'a'.repeat(120) + '/auth.log';
+  for (const [mode, format] of [['w', 'PAX_FORMAT'], ['w:gz', 'GNU_FORMAT'], ['w:gz', 'USTAR_FORMAT']]) {
+    const name = format === 'USTAR_FORMAT' ? 'var/' + 'b'.repeat(98) + '/auth.log' : long;
+    const r = await unpack(archive(`tar('${mode}', [('auth.log', log), ('${name}', log)], tarfile.${format})`), 'logs.tgz');
+    assert.deepEqual(r.files.map(f => [f.name, decodeFile(f.buffer).text]), [['auth.log', LOG], [name, LOG]], format);
+    assert.equal(r.note, 'Opened 2 files from logs.tgz.');
+  }
+  const cut = await unpack(archive(`tar('w', [('a.log', log), ('b.log', log)])`).slice(0, 7000), 'cut.tar');
+  assert.deepEqual(cut.files.map(f => f.name), ['a.log']); assert.match(cut.note, /cut short/);
+});
+test('an archive stops at the size limit, counting every file inside', async () => {
+  const r = await unpack(archive(`with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
+    for i in range(4): z.writestr(f'{i}.log', b'x' * 400_000)
+    z.writestr('hidden.log.gz', gzip.compress(b'x' * 5_000_000))`), 'bomb.zip', 1_000_000);
+  assert.deepEqual(r.files.map(f => f.name), ['0.log', '1.log']);
+  assert.match(r.note, /go over 1 MB in all: 2\.log, 3\.log, hidden\.log\.gz\.$/);
 });
 test('a CloudTrail file as AWS saves it gives the same findings as one record per line', () => {
   const cloud = SCENARIOS.find(s => /"eventSource"/.test(s.text)), records = cloud.text.split('\n').filter(l => l.includes('"eventSource"'));
