@@ -454,9 +454,11 @@ code { font-family: var(--mono); font-size: .92em; }
 .simple #metrics, .simple #tab-entities, .simple #tab-hunt, .simple #tab-coverage, .simple #tab-rules, .simple details.near, .simple .keys-btn, .simple .drawer kbd { display: none; }
 .simple .drawer .plain-box ~ p.note { font-size: 14px; }
 .plain-box { border-color: var(--line2); margin: 12px 0; } .plain-box h3 { margin: 0 0 6px; } .plain-box p { margin: 0 0 8px; } .plain-box p:last-child { margin: 0; }
-.plain-story { margin-bottom: 8px; } .plain-story .who { margin: 0 0 12px; }
+.plain-story { margin-bottom: 20px; } .plain-story .who { margin: 0 0 12px; }
 .stages { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 0 0 16px; font-weight: 600; font-size: 13px; }
 .stages { gap: 6px 8px; } .stages span:not(:last-child)::after { content: '→'; margin-left: 8px; color: var(--s3); }
+/* The response plan is the tall one: what happened and how to stop it share the column beside it. */
+@media (min-width: 981px) { .plain-story { grid-template-rows: auto 1fr; } .plain-story > section:nth-child(2) { grid-area: 1 / 2 / span 2; } }
 .plain-steps { list-style: none; margin: 0 0 12px; padding: 0; display: grid; }
 .plain-steps li { display: grid; grid-template-columns: 52px 1fr; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .plain-steps li:first-child { border-top: 0; padding-top: 0; }

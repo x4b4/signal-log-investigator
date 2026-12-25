@@ -341,6 +341,7 @@ function renderSimpleOverview() {
   const stories = storylines.slice(0, 3).map((s, si) => {
     const steps = narrate(s).slice(1), plan = responsePlan(s), done = plan.filter((p, i) => state.plan[`${s.src}:${i}`]).length;
     const path = attackPath(s);
+    const prevent = preventHtml(s, '<h2 class="section">Stop it next time</h2>', proof, ' panel');
     const missing = ['Persistence', 'Exfiltration'].filter(t => !stagesSeen(s).has(t)).map(t => ({ Persistence: 'leaving a way back in', Exfiltration: 'sending data out' })[t]);
     return `${path.length ? pathHtml(path, replayBtn(s, si)) : ''}<div class="grid-2 plain-story"><section><h2 class="section">What happened</h2><div class="panel">
         ${path.length ? '' : `<div class="who-row"><p class="who">All of this traces back to <button class="link mono" data-entity="src:${esc(s.src)}">${esc(s.src)}</button>${s.also.length ? `, then ${s.also.map(x => `<button class="link mono" data-entity="src:${esc(x)}">${esc(x)}</button>`).join(', ')}` : ''}.</p>${replayBtn(s, si)}</div>
@@ -350,7 +351,7 @@ function renderSimpleOverview() {
       </div></section>
       <section id="plan-${si}" tabindex="-1"><h2 class="section">What to do next</h2><div class="panel"><details class="brief flat" open><summary>Response plan <span class="muted small">${done}/${plan.length} steps done</span></summary>
         ${Object.entries(PHASES).map(([ph, label]) => { const items = plan.map((p, i) => ({ ...p, i })).filter(p => p.phase === ph); return items.length ? `<p class="phase">${label}</p><ul class="plan">${items.map(p => `<li><label><input type="checkbox" data-plan="${esc(s.src)}:${p.i}" ${state.plan[`${s.src}:${p.i}`] ? 'checked' : ''}> <span>${esc(p.text)}</span></label>${commandHtml(p)}</li>`).join('')}</ul>` : ''; }).join('')}
-      </details><p class="muted small">This is a draft. Check with whoever runs these computers before you block or remove anything.</p></div>${preventHtml(s, '<h2 class="section">Stop it next time</h2>', proof, ' panel')}</section></div>`;
+      </details><p class="muted small">This is a draft. Check with whoever runs these computers before you block or remove anything.</p></div></section>${prevent ? `<section>${prevent}</section>` : ''}</div>`;
   }).join('');
   const flagged = findings.length ? `<h2 class="section">Everything it flagged</h2><div class="panel list">${findings.slice(0, 6).map(findingRow).join('')}${findings.length > 6 ? `<button class="ghost small" data-tab="findings">See all ${findings.length}</button>` : ''}</div>` : '';
   const { events, unparsed } = state;
