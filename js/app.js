@@ -5,7 +5,7 @@ import { toMarkdown, toMessage, toJSON, download, toHTML, toCSV, findingEvidence
 import { HUNTS, huntLeadMode } from './hunts.js';
 import { labData, labRow, labVerdict } from './lab.js';
 import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
-import { prevention } from './prevent.js';
+import { prevention, findingSafeguard } from './prevent.js';
 import { narrate, responsePlan, PHASES, attackSteps, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
 import { compileSigma, toSigma } from './sigma.js';
 import { attackPath, shortName } from './path.js';
@@ -540,6 +540,7 @@ function openFinding(id, focusDirection = null) {
   const f = state.findings.find(x => x.id === id); if (!f) return;
   state.openFinding = id;
   const v = state.verdicts[id] || '';
+  const safeguard = findingSafeguard(f, v);
   const { filter, search } = findingScope();
   const nav = findingNavigation(state.findings, state.verdicts, filter, id, search);
   const contextRange = findingContextRange(f.evidence);
@@ -567,6 +568,7 @@ function openFinding(id, focusDirection = null) {
       <div><h3>${simple ? 'It could be harmless if…' : 'Could be benign if…'}</h3><ul>${f.rule.benign.map(b => `<li>${esc(b)}</li>`).join('')}</ul></div>
       <div><h3>${simple ? 'What to check' : 'Next steps'}</h3><ul>${f.rule.next.map(b => `<li>${esc(b)}</li>`).join('')}</ul></div>
     </div>
+    ${safeguard ? `<p class="note small" data-finding-safeguard><strong>Reduce repeat risk:</strong> ${v === 'confirmed' ? '' : 'If confirmed, consider: '}${esc(safeguard)} Check with the system owner before making changes.</p>` : ''}
     <h3>${simple ? 'Questions you might have' : 'Pivots'} <span class="muted small">${simple ? 'answered from these logs' : 'questions an analyst would ask next, answered from this case'}</span></h3>
     <div class="pivots">${pivots(f).map(p => `<div class="pivot"><span class="q">${esc(p.q)}</span><span class="a ${p.n ? '' : 'muted'}">${esc(p.a)}</span>${p.line ? `<button class="ghost small" data-line="${p.line}">Show L${p.line}</button>` : p.query ? `<button class="ghost small" data-filter-q="${esc(p.query)}">Show ${p.n}</button>` : ''}</div>`).join('')}</div>
     ${others.length ? `<h3>Related findings</h3><div class="list">${others.map(findingRow).join('')}</div>` : ''}

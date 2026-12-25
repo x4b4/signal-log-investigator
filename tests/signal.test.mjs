@@ -13,7 +13,7 @@ import { toMarkdown, toJSON, findingEvidenceText, numberedLogText } from '../js/
 import { SCENARIOS } from '../js/samples.js';
 import { attackSteps, stepTime } from '../js/narrative.js';
 import { replayFrames, pickLines, holdFor } from '../js/replay.js';
-import { prevention } from '../js/prevent.js';
+import { prevention, findingSafeguard } from '../js/prevent.js';
 import { attackPath, shortName } from '../js/path.js';
 import { toNavigator } from '../js/navigator.js';
 import { startPractice, inOrder, isRight, LEVELS } from '../js/practice.js';
@@ -2292,4 +2292,18 @@ test('stop it next time: harmless findings and blocked probing add nothing, and 
   const report = verdicts => toMarkdown({ name: 'Case', ...r, verdicts, notes: {}, caseNotes: '', cfg: DEFAULTS });
   assert.match(report({}), /#### Stop it next time\n\n- Keep the website's software/);
   assert.doesNotMatch(report(harmless), /Stop it next time/);
+});
+
+
+test('one finding offers only its own safeguard, even outside a storyline', () => {
+  const r = analyze(SCENARIOS.find(s => s.id === 'breach').text);
+  const f = r.findings.find(f => f.rule.id === 'success-after-fail');
+  assert.ok(f);
+  assert.match(findingSafeguard(f), /Turn off password logins for SSH/);
+  assert.equal(findingSafeguard(f, 'confirmed'), findingSafeguard(f));
+  assert.equal(findingSafeguard(f, 'benign'), null);
+  assert.equal(findingSafeguard({ ...f, rule: { ...f.rule, id: 'custom-unmapped' } }), null);
+  const web = r.findings.find(f => f.rule.id === 'web-exploit');
+  assert.match(findingSafeguard(web), /website/);
+  assert.notEqual(findingSafeguard(web), findingSafeguard(f));
 });
