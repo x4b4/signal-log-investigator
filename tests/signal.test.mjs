@@ -3446,3 +3446,58 @@ test('FortiGate traffic policy pivots match exact recorded IDs, including zero, 
   assert.equal(eventFieldFilter(events[5], 'policy', '7'), null);
   assert.deepEqual(match(narrowEventQuery('host:=FG2', eventFieldFilter(events[3], 'policy', '7'))), [4]);
 });
+
+const HA = 'homeassistant.components.http.ban] Login attempt or request with invalid authentication from';
+const nextcloud = (message, app = 'core', more = {}) => JSON.stringify({ reqId: 'a1', level: 2, time: '2026-12-19T21:47:03+00:00', remoteAddr: '203.0.113.9', user: '--', app, message, ...more });
+const jellyfin = says => `[2026-12-19 21:40:02.507 +01:00] [ERR] [31] Jellyfin.Server.Implementations.Users.UserManager: ${says}`;
+const vaultwarden = (says, level = 'ERROR') => `[2026-12-19 21:55:12.118][vaultwarden::api::identity][${level}] ${says}`;
+
+test('home servers: every app\'s logins are read, with their address and clock', () => {
+  const see = line => { const e = one(line); return [e.fields.app, e.type, e.user, e.src, e.time.clock, e.host]; };
+  const bad = 'Failed login', good = 'Successful login';
+  assert.deepEqual(see(`2026-12-19 21:43:10.214 WARNING (MainThread) [${HA} host.example (203.0.113.9). Requested URL: '/auth/login_flow'. (Mozilla/5.0)`), ['Home Assistant', bad, undefined, '203.0.113.9', 'local', undefined]);
+  assert.deepEqual(see(`2026-12-19 21:43:10 WARNING (MainThread) [${HA} 203.0.113.9`+'. '), ['Home Assistant', bad, undefined, '203.0.113.9', 'local', undefined]);
+  assert.deepEqual(see(nextcloud('Login failed: bob (Remote IP: 203.0.113.9)')), ['Nextcloud', bad, 'bob', '203.0.113.9', 'abs', undefined]);
+  assert.deepEqual(see(nextcloud('Login successful: "bob"', 'admin_audit')), ['Nextcloud', good, 'bob', '203.0.113.9', 'abs', undefined]);
+  assert.deepEqual(see(jellyfin('Authentication request for "bob" has been denied (IP: "203.0.113.9").')), ['Jellyfin', bad, 'bob', '203.0.113.9', 'abs', undefined]);
+  assert.equal(one(jellyfin('Authentication request for bob has been denied (IP: 203.0.113.9).')).time.time, Date.UTC(2026, 11, 19, 20, 40, 2, 507), 'its time zone counts');
+  assert.deepEqual(see(jellyfin('Authentication request for "bob" has succeeded.')), ['Jellyfin', good, 'bob', undefined, 'abs', undefined]);
+  assert.deepEqual(see(vaultwarden('Username or password is incorrect. Try again. IP: 203.0.113.9. Username: bob@home.example.')), ['Vaultwarden', bad, 'bob@home.example', '203.0.113.9', 'local', undefined]);
+  assert.deepEqual(see(vaultwarden('User bob@home.example logged in successfully. IP: 2001:db8::9', 'INFO')), ['Vaultwarden', good, 'bob@home.example', '2001:db8::9', 'local', undefined]);
+  for (const start of ['warn\t2026/12/19 21:40:02\tSYSTEM:\t', 'Warning,Connection,2026/12/19 21:40:02,bob,', 'Dec 19 21:40:02 nas Connection: ']) {
+    assert.deepEqual(see(`${start}User [bob] from [203.0.113.9] failed to sign in to [DSM] via [password] due to authorization failure.`).slice(0, 5), ['Synology', bad, 'bob', '203.0.113.9', 'local'], start);
+    assert.deepEqual(see(`${start}User [bob] from [203.0.113.9] logged in successfully via [DSM].`).slice(1, 4), [good, 'bob', '203.0.113.9'], start);
+  }
+  assert.deepEqual(see('2026-12-19T21:40:02+00:00 pve pvedaemon[812]: authentication failure; rhost=::ffff:203.0.113.9 user=root@pam msg=Authentication failure'), ['Proxmox', bad, 'root@pam', '203.0.113.9', 'abs', 'pve']);
+  assert.deepEqual(see("Dec 19 21:40:02 pve pvedaemon[812]: <root@pam> successful auth for user 'root@pam'"), ['Proxmox', good, 'root@pam', undefined, 'local', 'pve']);
+});
+
+test('home servers: a typed name cannot fake an address or a login', () => {
+  const see = line => { const e = one(line); return e && [e.type, e.src]; }, bad = ['Failed login', '203.0.113.9'];
+  assert.deepEqual(see(nextcloud('Login failed: x (Remote IP: 10.0.0.1) (Remote IP: 203.0.113.9)')), bad);
+  assert.equal(see(nextcloud('Login successful: "bob"'))[0], 'Other app message', 'only the auditing app says so');
+  assert.equal(see(jellyfin('Authentication request for "x" has been denied (IP: "10.0.0.1")." has been denied (IP: "203.0.113.9").'))[0], 'Other app message', 'two answers, so neither is believed');
+  assert.deepEqual(see(jellyfin('Authentication request for "x" has succeeded." has been denied (IP: "203.0.113.9").')), bad);
+  assert.deepEqual(see(vaultwarden('Username or password is incorrect. Try again. IP: 203.0.113.9. Username: x logged in successfully. IP: 10.0.0.1.')), bad);
+  assert.deepEqual(see('Dec 19 21:40:02 pve pvedaemon[8]: authentication failure; rhost=203.0.113.9 user=x rhost=10.0.0.1 msg=no such user'), bad);
+  const fake = 'User [bob] from [10.0.0.1] logged in successfully via [DSM].';
+  for (const line of [`Dec 19 21:40:02 web sshd[9]: Invalid user ${fake}`, `203.0.113.9 - - [19/Dec/2026:21:40:02 +0000] "GET /?${fake} HTTP/1.1" 200 5 "-" "${fake}"`, fake, `Dec 19 21:40:02 nas other: ${fake}`]) assert.notEqual(see(line)?.[0], 'Successful login', line);
+});
+
+test('home servers: other messages are listed, and made-up lines stay quick', () => {
+  assert.equal(one('2026-12-19 21:43:10.214 INFO (MainThread) [homeassistant.core] Starting Home Assistant').type, 'Other app message');
+  assert.equal(one(vaultwarden('Rocket has launched', 'INFO')).type, 'Other app message');
+  assert.notEqual(one('{"message":"Login failed: bob (Remote IP: 203.0.113.9)","app":"core"}')?.parser, 'home', 'not without the fields Nextcloud always writes');
+  for (const line of ['User ['.repeat(20000), nextcloud('Login failed: '.repeat(5000)), jellyfin('Authentication request for '.repeat(140)), `warn\t2026/12/19 21:40:02\t${':\tUser ['.repeat(600)}`, vaultwarden('Username or password is incorrect. Try again. IP: 1. Username: '.repeat(60))]) {
+    const t = performance.now(); parseLogs(line); const ms = performance.now() - t; assert.ok(ms < 250, `${Math.round(ms)} ms: ${line.slice(0, 60)}`);
+  }
+});
+
+test('one address guessing at a whole home server is one break-in, and the family is left alone', () => {
+  const c = caseOf('homeserver'), s = c.storylines[0];
+  assert.deepEqual(c.unparsed, []); assert.equal(c.storylines.length, 1); assert.equal(s.src, '203.0.113.90'); assert.equal(shortAnswer(c).title, 'This looks like a break-in');
+  assert.match(c.findings.find(f => f.rule.id === 'success-after-fail').title, /"grandpa"/);
+  assert.ok(!c.findings.some(f => /^192\.168\.|maria|sam/.test(f.key)));
+  assert.ok(ids(analyze('2026-12-19T03:00:00Z web sshd[1]: Accepted password for bob from 192.0.2.4 port 5 ssh2')).includes('off-hours'), 'an office server still has working hours');
+  for (const e of c.events) assert.doesNotMatch(describeEvent(e), /undefined|WARNING/);
+});

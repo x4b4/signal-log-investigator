@@ -4,7 +4,7 @@ const KEY = 'signal.practice.v1';
 export const LEVELS = ['Beginner', 'Intermediate', 'Advanced'];
 /** What the examples' logs come from, for the menu on the start page. */
 export const KINDS = {
-  Linux: ['Linux'],
+  Linux: ['Linux', 'Home server'],
   Windows: ['Windows', 'Windows web server', 'Windows and web'],
   Cloud: ['AWS', 'Google Cloud', 'Kubernetes'],
   'Online accounts': ['Microsoft 365', 'Microsoft Entra', 'Okta', 'GitHub'],

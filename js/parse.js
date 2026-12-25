@@ -689,7 +689,59 @@ function fortigate(line, cfg, ctx) {
   }
   return event('Other FortiGate event', 'system', null, { message: has('msg') || has('logdesc') || [type, subtype, action].filter(Boolean).join(' ') });
 }
+
+/**
+ * Apps people run at home: Home Assistant, Nextcloud, Jellyfin, Vaultwarden, Synology and Proxmox. Each writes its own
+ * login lines. People type the names in them, so every pattern is fixed at both ends and none takes an address from a typed name.
+ */
+const SELF_HOSTED = /homeassistant|"reqId"|\] (?:Jellyfin|MediaBrowser|Emby)\.|vaultwarden::|\bUser \[|\bpve(?:daemon|proxy)\[/;
+const SYNOLOGY = /^(?:(?:info|warn(?:ing)?|err(?:or)?)\t(\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d)\t[^\t]{1,80}:\t|"?(?:Info|Warning|Error)"?,"?Connection"?,"?(\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d)"?,[^,]{0,80},"?|(?:<\d{1,3}>)?\S{3} [ \d]\d \d\d:\d\d:\d\d [\w.-]{1,80} Connection: )User \[([^\]]*)\] from \[([^\]()]*)(?:\([^\]]*\))?\] (?:(failed to (?:sign|log) in )|(?:signed|logged) in )/;
+function selfHosted(raw, ts, cfg) {
+  if (raw.length > 4000 || !SELF_HOSTED.test(raw)) return null;
+  const line = raw.trimEnd(), ip = v => { const a = String(v ?? '').replace(/^::ffff:(?=\d+\.)/i, ''); return IP_RE.exec(a)?.[0] === a || /^(?=(?:[^:]*:){2})[\da-f:]{3,39}$/i.test(a) ? a : undefined; };
+  const login = (app, worked, user, src, more = {}) => ({ type: worked ? 'Successful login' : 'Failed login', category: 'auth', outcome: worked ? 'success' : 'failure', user: user || undefined, src: ip(src), ...more, fields: { app } });
+  const other = (app, message, more = {}) => ({ type: 'Other app message', category: 'system', outcome: null, ...more, fields: { app, message: message.slice(0, 500) } });
+  let m;
+
+  if (ts && (m = line.slice(ts.len).match(/^ [A-Z]+ \([^)]{1,80}\) \[(homeassistant[\w.]*)\] (.*)$/))) {
+    const bad = m[1] === 'homeassistant.components.http.ban' && m[2].match(/^Login attempt or request with invalid authentication from (?:\S+ \(([^\s)]+)\)|(\S+?))\.(?: |$)/);
+    // It never names the account. The word after the time is a level, not a computer.
+    return bad ? login('Home Assistant', false, undefined, bad[1] || bad[2], { host: undefined }) : other('Home Assistant', m[2], { host: undefined });
+  }
+  if (/^\s*\{/.test(line)) {
+    let o; try { o = JSON.parse(line); } catch { return null; }
+    if (!o.reqId || typeof o.message !== 'string' || typeof o.app !== 'string' || !('remoteAddr' in o)) return null;
+    const time = parseTimestamp(String(o.time || ''), cfg);
+    if ((m = o.message.match(/^Login failed: ([\s\S]*) \(Remote IP: [^()]*\)$/))) return login('Nextcloud', false, m[1], o.remoteAddr, { time });
+    // Only its auditing app records logins that worked.
+    if (o.app === 'admin_audit' && (m = o.message.match(/^Login successful: "([\s\S]*)"$/))) return login('Nextcloud', true, m[1], o.remoteAddr, { time });
+    return other('Nextcloud', o.message, { time, src: ip(o.remoteAddr), user: o.user && o.user !== '--' ? String(o.user) : undefined });
+  }
+  if ((m = line.match(/^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)?) ([+-]\d\d:\d\d)\] \[[A-Z]{3}\] \[\d+\] ((?:Jellyfin|MediaBrowser|Emby)\.[\w.]{1,200}): (.*)$/))) {
+    const time = parseTimestamp(m[1] + m[2], cfg), full = m[4], says = /\.UserManager$/.test(m[3]) ? full : '';
+    if ((m = says.match(/^Authentication request for "?(.*?)"? has been denied \(IP: "?([^\s"()]+)"?\)\.?$/)) && !/has been denied/.test(m[1])) return login('Jellyfin', false, m[1], m[2], { time });
+    if ((m = says.match(/^Authentication request for "?([^"]*?)"? has succeeded\.?$/))) return login('Jellyfin', true, m[1], undefined, { time });
+    return other('Jellyfin', full, { time });
+  }
+  if ((m = line.match(/^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)?)\]\[(vaultwarden::[\w:]{1,100})\]\[[A-Z]+\] (.*)$/))) {
+    const time = parseTimestamp(m[1], cfg), says = m[3];
+    if ((m = says.match(/^Username or password is incorrect\. Try again\. IP: ([0-9A-Fa-f.:]+)\. Username: (.*?)\.?$/))) return login('Vaultwarden', false, m[2], m[1], { time });
+    if ((m = says.match(/^User (\S+) logged in successfully\. IP: ([0-9A-Fa-f.:]+?)\.?$/))) return login('Vaultwarden', true, m[1], m[2], { time });
+    return other('Vaultwarden', says, { time });
+  }
+  if ((m = line.match(SYNOLOGY))) {
+    const at = m[1] || m[2];
+    return login('Synology', !m[5], m[3], m[4], at ? { time: parseTimestamp(at.replaceAll('/', '-'), cfg) } : {});
+  }
+  if (ts && (m = line.slice(ts.len).match(/^ [\w.-]{1,80} pve(?:daemon|proxy)\[\d+\]: (.*)$/))) {
+    const bad = m[1].match(/^authentication failure; rhost=(\S*) user=(.*?) msg=/), good = m[1].match(/^<([^<>\s]+)> successful auth for user '\1'$/);
+    return bad ? login('Proxmox', false, bad[2], bad[1]) : good ? login('Proxmox', true, good[1]) : other('Proxmox', m[1]);
+  }
+  return null;
+}
+
 const parsers = [
+  { id: 'home', name: 'Home servers (Home Assistant, Nextcloud, Jellyfin, Vaultwarden, Synology, Proxmox)', parse: selfHosted },
   { id: 'auditd', name: 'Linux auditd', parse: (line, ts, cfg, ctx) => auditd(line, ctx) },
   { id: 'ids', name: 'Network monitors (Suricata, Snort)', parse: networkMonitor },
   {
