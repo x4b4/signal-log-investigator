@@ -3407,3 +3407,42 @@ test('the offline copy never holds logs, other pages or other sites', async () =
   for (const ask of [['api/scan', { method: 'POST' }], ['docs/screenshot.jpg'], ['docs/', { mode: 'navigate' }], ['https://other.test/js/app.js?v=1'], ['js/app.js']]) assert.equal(await worker.get(...ask), undefined);
   assert.deepEqual(worker.names(), before);
 });
+
+test('FortiGate IPS pivots use the recorded name and severity, without inventing IDS priorities', () => {
+  const ips = (name, severity) => forti('utm', 'ips', `srcip=203.0.113.9 dstip=10.0.5.10 dstport=443 action="detected" attack="${name}" ${severity === undefined ? '' : `severity="${severity}"`}`);
+  const events = parseLogs([
+    ips('Training alert', 'critical'), ips('Training alert extra', 'critical'),
+    ips('Training alert', 'medium'), ips('Training alert', undefined),
+    eve('alert', { alert: { signature: 'Training alert', category: 'Test', severity: 1, action: 'allowed' } }),
+    forti('event', 'system', 'action="logout" user="bob" severity="critical" attack="Training alert"')
+  ].join('\n')).events;
+  const match = q => events.filter(compile(q)).map(e => e.n);
+  assert.deepEqual(match('alertname:="Training alert"'), [1, 3, 4, 5]);
+  assert.deepEqual(match('alertseverity:=critical'), [1, 2]);
+  assert.deepEqual(match('alertpriority:=1'), [5]);
+  assert.equal(eventFieldFilter(events[0], 'alert', 'Training alert'), 'alertname:Training alert');
+  assert.equal(eventFieldFilter(events[0], 'severity', 'critical'), 'alertseverity:critical');
+  assert.equal(eventFieldFilter(events[3], 'severity', 'critical'), null);
+  assert.equal(eventFieldFilter(events[4], 'severity', 'critical'), null);
+  const narrowed = narrowEventQuery('alertseverity:=critical', eventFieldFilter(events[0], 'alert', 'Training alert'));
+  assert.deepEqual(match(narrowed), [1]);
+});
+
+test('FortiGate traffic policy pivots match exact recorded IDs, including zero, without guessing missing IDs', () => {
+  const traffic = (policy, action = 'accept') => forti('traffic', 'forward', `srcip=10.0.4.15 dstip=203.0.113.9 dstport=443 action="${action}" ${policy}`);
+  const events = parseLogs([
+    traffic('policyid=7'), traffic('policyid=70'), traffic('policyid=0', 'deny'),
+    traffic('policyid=7', 'deny').replace('devname="FG1"', 'devname="FG2"'),
+    traffic(''), traffic('policyid=7 policyid=70'),
+    forti('event', 'system', 'action="logout" user="bob" policyid=7')
+  ].join('\n')).events;
+  const match = q => events.filter(compile(q)).map(e => e.n);
+  assert.deepEqual(match('firewallpolicy:=7'), [1, 4]);
+  assert.deepEqual(match('firewallpolicy:=0'), [3]);
+  assert.deepEqual(match('firewallpolicy:>=7'), [1, 2, 4]);
+  assert.equal(eventFieldFilter(events[0], 'policy', '7'), 'firewallpolicy:7');
+  assert.equal(eventFieldFilter(events[2], 'policy', '0'), 'firewallpolicy:0');
+  assert.equal(eventFieldFilter(events[4], 'policy', '7'), null);
+  assert.equal(eventFieldFilter(events[5], 'policy', '7'), null);
+  assert.deepEqual(match(narrowEventQuery('host:=FG2', eventFieldFilter(events[3], 'policy', '7'))), [4]);
+});
