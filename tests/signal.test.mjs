@@ -2919,3 +2919,40 @@ test('the poster that ran commands: the attacker is found, the customer is not',
   assert.match(remove, /poster\.aspx/); assert.doesNotMatch(remove, /\/upload\.aspx/);
   assert.deepEqual(commandsFor('block', '203.0.113.88', c.findings[0].evidence).map(x => x.system), ['Windows PowerShell']);
 });
+
+
+test('web response pivots preserve actual IIS codes and CloudFront results without inventing missing fields', () => {
+  const lines = [
+    '#Fields: date time c-ip cs-method cs-uri-stem sc-status sc-substatus sc-win32-status',
+    '2026-12-24 21:35:44 203.0.113.88 GET /test 404 3 5',
+    '2026-12-24 21:35:45 203.0.113.88 GET /test 404 0 0',
+    '2026-12-24 21:35:46 203.0.113.88 GET /test 404 - -',
+    '2026-12-24 21:35:47 203.0.113.88 GET /test 404 unknown nope',
+    '#Fields: date time c-ip cs-method cs-uri-stem sc-status x-edge-location x-edge-result-type x-edge-response-result-type x-edge-detailed-result-type',
+    '2026-12-24 21:36:01 203.0.113.88 GET /test 200 SEA19-C1 Hit Hit Hit',
+    '2026-12-24 21:36:02 203.0.113.88 GET /test 000 SEA19-C1 Error Miss ClientCommError',
+    '2026-12-24 21:36:03 198.51.100.23 GET /test 200 SEA19-C1 Hit Hit Hit',
+    '#Fields: date time c-ip cs-method cs-uri-stem sc-status x-edge-result-type',
+    '2026-12-24 21:36:04 203.0.113.88 GET /test 200 Miss',
+    '203.0.113.88 - - [24/Dec/2026:21:35:44 +0000] "GET /test HTTP/1.1" 404 42 "-" "TrainingAgent"'
+  ];
+  const events = parseLogs(lines.join('\n')).events;
+  const e = n => events.find(x => x.n === n), match = q => events.filter(compile(q)).map(x => x.n);
+  assert.equal(events.length, 9);
+  assert.deepEqual([e(2).fields.substatus, e(2).fields.winstatus], [3, 5]);
+  assert.deepEqual([e(3).fields.substatus, e(3).fields.winstatus], [0, 0]);
+  assert.deepEqual([e(4).fields.substatus, e(5).fields.winstatus], [undefined, undefined]);
+  assert.equal(e(8).outcome, null, '000 does not prove an HTTP response succeeded');
+  assert.equal(e(11).fields.service, 'cloudfront', 'recorded edge result identifies CloudFront without a location');
+  assert.deepEqual(match('status:=404 substatus:=0 winstatus:=0'), [3]);
+  assert.deepEqual(match('substatus:>=0'), [2, 3]);
+  assert.deepEqual(match('edgelocation:=SEA19-C1 edgeresult:=Hit'), [7, 9]);
+  assert.deepEqual(match('edgeresponse:=Miss edgedetail:=ClientCommError'), [8]);
+  assert.deepEqual(match('edgeresult:=Miss'), [11]);
+  assert.equal(eventFieldFilter(e(3), 'substatus', 0), 'substatus:0');
+  assert.equal(eventFieldFilter(e(4), 'winstatus', 0), null);
+  assert.equal(eventFieldFilter(e(8), 'edgeDetail', 'ClientCommError'), 'edgedetail:ClientCommError');
+  assert.equal(eventFieldFilter(e(11), 'edgeLocation', 'SEA19-C1'), null);
+  assert.equal(eventFieldFilter(e(12), 'substatus', 0), null);
+  assert.deepEqual(match(narrowEventQuery('src:=203.0.113.88', eventFieldFilter(e(7), 'edgeResult', 'Hit'))), [7]);
+});

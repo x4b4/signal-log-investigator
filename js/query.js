@@ -5,6 +5,7 @@
 
 const dnsFields = e => e.parser === 'dns' || (e.parser === 'ids' && e.type === 'Name looked up');
 const alertFields = e => e.parser === 'ids' && e.type === 'Network alert';
+const webResponseFields = (e, service) => e.parser === 'w3c' && e.type === 'Web request' && e.fields?.service === service;
 
 export const FIELDS = {
   src: e => e.src, ip: e => e.src, user: e => e.user, type: e => e.type, cat: e => e.category, category: e => e.category,
@@ -17,6 +18,12 @@ export const FIELDS = {
   alertname: e => alertFields(e) && e.fields?.alert !== 'Unnamed alert' ? e.fields?.alert : undefined,
   alertclass: e => alertFields(e) ? e.fields?.kind : undefined,
   alertpriority: e => alertFields(e) ? e.fields?.priority : undefined,
+  substatus: e => webResponseFields(e, 'iis') ? e.fields?.substatus : undefined,
+  winstatus: e => webResponseFields(e, 'iis') ? e.fields?.winstatus : undefined,
+  edgelocation: e => webResponseFields(e, 'cloudfront') ? e.fields?.edgeLocation : undefined,
+  edgeresult: e => webResponseFields(e, 'cloudfront') ? e.fields?.edgeResult : undefined,
+  edgeresponse: e => webResponseFields(e, 'cloudfront') ? e.fields?.edgeResponse : undefined,
+  edgedetail: e => webResponseFields(e, 'cloudfront') ? e.fields?.edgeDetail : undefined,
   clock: e => clockGroup(e.time) || "untimed"
 };
 
@@ -70,7 +77,9 @@ export function entityTypeQuery(kind, key, type) {
 export function eventFieldFilter(event, field, value) {
   const kinds = { source: 'src', account: 'user', host: 'host', type: 'type', category: 'cat',
     outcome: 'outcome', path: 'path', status: 'status', method: 'method', command: 'cmd',
-    dport: 'port', eventId: 'event', dst: 'dst', action: 'action', service: 'service', agent: 'agent' };
+    dport: 'port', eventId: 'event', dst: 'dst', action: 'action', service: 'service', agent: 'agent',
+    substatus: 'substatus', winstatus: 'winstatus', edgeLocation: 'edgelocation', edgeResult: 'edgeresult',
+    edgeResponse: 'edgeresponse', edgeDetail: 'edgedetail' };
   const kind = event && dnsFields(event) && field === 'name' ? 'dnsname' :
     event && dnsFields(event) && field === 'kind' ? 'dnstype' :
     event && alertFields(event) && field === 'alert' ? 'alertname' :
