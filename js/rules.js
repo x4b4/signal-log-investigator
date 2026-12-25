@@ -237,7 +237,8 @@ function promptStorms(evs, c) {
   const ms = c.windowMin * 2 * 60000, out = [];
   for (const [user, items] of Object.entries(group(evs.filter(e => /^Sign-in prompt|^Successful login$/.test(e.type) && e.time), e => e.user))) {
     const refused = slide(items.filter(e => e.type === 'Sign-in prompt refused'), ms, c.failThreshold); if (!refused) continue;
-    const from = refused[0].time.time, last = refused.at(-1).time.time, near = items.filter(e => e.time.clock === refused[0].time.clock && Math.abs(e.time.time - from) <= 2 * ms);
+    const from = refused[0].time.time, last = refused.at(-1).time.time, clock = clockGroup(refused[0].time);
+    const near = items.filter(e => clockGroup(e.time) === clock && Math.abs(e.time.time - from) <= 2 * ms);
     const sent = near.filter(e => e.type === 'Sign-in prompt sent' && e.time.time >= from - 60000 && e.time.time <= last);
     const srcs = uniq((sent.some(e => e.src) ? sent : refused).map(e => e.src));
     const win = near.filter(e => /approved$|^Successful login$/.test(e.type) && e.time.time >= refused[c.failThreshold - 1].time.time && e.time.time - last <= ms && (!e.src || !srcs.length || srcs.includes(e.src))).sort((a, b) => a.time.time - b.time.time)[0];
@@ -274,7 +275,12 @@ export const kmWords = km => `${(Math.round(km / 100) * 100).toLocaleString('en-
  */
 function slide(events, ms, min, key = null) {
   const byClock = {};
-  for (const e of events) if (e.time) (byClock[e.time.clock] ??= []).push(e);
+  // Yearless syslog uses a placeholder year; even if the number matches an
+  // actual unzoned date, it cannot prove the two events happened together.
+  for (const e of events) {
+    const clock = clockGroup(e.time);
+    if (clock) (byClock[clock] ??= []).push(e);
+  }
   let best = null, bestLen = 0;
   for (const list of Object.values(byClock)) {
     list.sort((a, b) => a.time.time - b.time.time);
