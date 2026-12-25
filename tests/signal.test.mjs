@@ -782,7 +782,7 @@ test('lateral movement and exfiltration: hops, uploads, big web transfer, one st
   }
 });
 
-import { narrate, responsePlan, planCompletionProofs, recheckPlanCompletions } from '../js/narrative.js';
+import { narrate, responsePlan, planProofFindings, planCompletionProofs, recheckPlanCompletions } from '../js/narrative.js';
 test('narrative and response plan: ordered, cited, honest about gaps', () => {
   const r = analyze(SCENARIOS.find(s => s.id === 'lateral').text), s = r.storylines[0];
   const n = narrate(s);
@@ -799,6 +799,19 @@ test('narrative and response plan: ordered, cited, honest about gaps', () => {
   assert.match(responsePlan(cloud).map(p => p.text).join('\n'), /Reset the password and sessions for dev-sam/);
   const md = toMarkdown({ name: 'x', cfg: DEFAULTS, events: r.events, unparsed: [], lines: r.lines, findings: r.findings, storylines: r.storylines, verdicts: {}, notes: {}, caseNotes: '', plan: { '203.0.113.88:1': true } });
   assert.match(md, /#### What happened/); assert.match(md, /- \[x\] Block 203\.0\.113\.88/); assert.match(md, /- \[ \] Find and isolate/);
+});
+
+test('response plan proof resolves every cited finding, with no unrelated or duplicate entries', () => {
+  const findings = ['a','b','c','d','e','unrelated'].map(id => ({ id, evidence: [{ n: id }] }));
+  assert.deepEqual(planProofFindings({ ids: ['d', 'a', 'c', 'e', 'b', 'a', 'missing'] }, findings), [findings[3], findings[0], findings[2], findings[4], findings[1]]);
+  assert.deepEqual(planProofFindings({ ids: [] }, findings), []);
+  const r = analyze(SCENARIOS.find(s => s.id === 'breach').text);
+  let sawMany = false;
+  for (const s of r.storylines) for (const step of responsePlan(s)) {
+    assert.deepEqual(planProofFindings(step, s.findings).map(f => f.id), step.ids);
+    if (step.ids.length > 3) sawMany = true;
+  }
+  assert.ok(sawMany, 'exercise a real step previously truncated to three');
 });
 
 import { MEANING, STAGES, GLOSSARY, QUICK_FILTERS, describeEvent, shortAnswer, meaning } from '../js/plain.js';

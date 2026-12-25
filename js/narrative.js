@@ -186,6 +186,12 @@ export function responsePlan(story) {
   return steps;
 }
 
+/** Resolve every exact finding cited by a response step, in citation order. */
+export function planProofFindings(step, findings) {
+  const byId = new Map(findings.map(f => [f.id, f]));
+  return [...new Set(step.ids)].map(id => byId.get(id)).filter(Boolean);
+}
+
 export const PHASES = { preserve: 'Preserve evidence', contain: 'Contain', eradicate: 'Remove what the attacker left', recover: 'Recover and follow up' };
 
 // A completion means this specific action was done, not whatever happens to
