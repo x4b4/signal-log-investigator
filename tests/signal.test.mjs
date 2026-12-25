@@ -1049,6 +1049,26 @@ test('the next case is the next unsolved one, easiest first', () => {
   assert.equal(p.next(all[0]).id, all[2].id); assert.equal(p.next(all.at(-1)).id, all[0].id);
 });
 
+test('continue practice prefers partially answered cases, survives reload, and ends when finished', () => {
+  const all = inOrder(SCENARIOS).filter(s => s.questions.length > 1);
+  const [first, second, third] = all, store = memory(), p = startPractice(all, store);
+  assert.equal(p.resume(), null);
+  p.record(third, 1);
+  assert.equal(p.resume(), third, 'resume partial even if earlier examples are untouched');
+  p.record(second, 0);
+  assert.equal(p.resume(), second, 'easiest partial first');
+  const again = startPractice(all, store);
+  assert.equal(again.resume(), second);
+  second.questions.forEach((_, i) => again.record(second, i));
+  assert.equal(again.resume(), third);
+  third.questions.forEach((_, i) => again.record(third, i));
+  assert.equal(again.resume(), first, 'after finishing partial cases, start the easiest fresh one');
+  all.forEach(s => s.questions.forEach((_, i) => again.record(s, i)));
+  assert.equal(again.resume(), null);
+  again.reset();
+  assert.equal(again.resume(), null);
+});
+
 const bytes = x => { const b = Buffer.from(x); return b.buffer.slice(b.byteOffset, b.byteOffset + b.length); };
 test('compressed logs unpack to exactly the original bytes, whatever the name', async () => {
   const text = 'Nov 30 08:15:03 web-01 sshd[1]: Failed password for root from 203.0.113.9 port 1 ssh2\nhéllo\n'.repeat(5000);
