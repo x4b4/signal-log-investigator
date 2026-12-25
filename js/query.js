@@ -3,14 +3,20 @@
 //   field:=value  exact match      -term  negate      "quoted text"  phrase      bare words match the raw line
 //   status:>=400  numeric compare on numeric fields (>, >=, <, <=)
 
+const dnsFields = e => e.parser === 'dns' || (e.parser === 'ids' && e.type === 'Name looked up');
+const alertFields = e => e.parser === 'ids' && e.type === 'Network alert';
+
 export const FIELDS = {
   src: e => e.src, ip: e => e.src, user: e => e.user, type: e => e.type, cat: e => e.category, category: e => e.category,
   outcome: e => e.outcome, host: e => e.host, parser: e => e.parser, line: e => e.n, status: e => e.fields?.status,
   path: e => e.fields?.path, port: e => e.fields?.dport, cmd: e => e.fields?.command, command: e => e.fields?.command,
   agent: e => e.fields?.agent, method: e => e.fields?.method, event: e => e.fields?.eventId,
   dst: e => e.fields?.dst, action: e => e.fields?.action, service: e => e.fields?.service,
-  dnsname: e => e.parser === 'dns' ? e.fields?.name : undefined,
-  dnstype: e => e.parser === 'dns' ? e.fields?.kind : undefined,
+  dnsname: e => dnsFields(e) ? e.fields?.name : undefined,
+  dnstype: e => dnsFields(e) ? e.fields?.kind : undefined,
+  alertname: e => alertFields(e) && e.fields?.alert !== 'Unnamed alert' ? e.fields?.alert : undefined,
+  alertclass: e => alertFields(e) ? e.fields?.kind : undefined,
+  alertpriority: e => alertFields(e) ? e.fields?.priority : undefined,
   clock: e => clockGroup(e.time) || "untimed"
 };
 
@@ -65,8 +71,12 @@ export function eventFieldFilter(event, field, value) {
   const kinds = { source: 'src', account: 'user', host: 'host', type: 'type', category: 'cat',
     outcome: 'outcome', path: 'path', status: 'status', method: 'method', command: 'cmd',
     dport: 'port', eventId: 'event', dst: 'dst', action: 'action', service: 'service', agent: 'agent' };
-  const kind = event?.parser === 'dns' && field === 'name' ? 'dnsname' :
-    event?.parser === 'dns' && field === 'kind' ? 'dnstype' : Object.hasOwn(kinds, field) ? kinds[field] : null;
+  const kind = event && dnsFields(event) && field === 'name' ? 'dnsname' :
+    event && dnsFields(event) && field === 'kind' ? 'dnstype' :
+    event && alertFields(event) && field === 'alert' ? 'alertname' :
+    event && alertFields(event) && field === 'kind' ? 'alertclass' :
+    event && alertFields(event) && field === 'priority' ? 'alertpriority' :
+    Object.hasOwn(kinds, field) ? kinds[field] : null;
   const scalar = typeof value === 'string' && value.length > 0 || typeof value === 'number' && Number.isFinite(value);
   return kind && scalar && FIELDS[kind](event) === value ? kind + ':' + value : null;
 }

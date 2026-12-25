@@ -2758,6 +2758,38 @@ test('Suricata eve.json: alerts, lookups, requests and drops are read, and the r
   assert.match(describeEvent(r.events[0]), /^The network monitor saw "Test Attempted Administrator Privilege Gain" from 203\.0\.113\.66 to 192\.168\.1\.50 .*and blocked it\.$/);
 });
 
+test('network monitor pivots distinguish exact alert name, class and priority from DNS', () => {
+  const a = 'Training: "Example"';
+  const alert = (signature, category, severity) => eve('alert', { alert: { signature, category, severity, action: 'allowed' } });
+  const lines = [
+    alert(a, 'Training class', 1), alert(a + ' extra', 'Training class', 2),
+    alert(a, 'Other class', 3), alert(undefined, 'Training class', 1),
+    eve('dns', { dns: { type: 'query', rrname: 'training.example', rrtype: 'TXT' } }),
+    eve('dns', { dns: { type: 'answer', rrname: 'training.example' } }),
+    '12/23/2026-02:09:01.120456 [**] [1:2100:3] Training log [**] [Classification: Training class] [Priority: 1] {TCP} 203.0.113.66:38112 -> 192.168.1.50:443'
+  ];
+  const events = parseLogs(lines.join('\n')).events;
+  const match = q => events.filter(compile(q)).map(e => e.n);
+  assert.equal(events.length, 7);
+  assert.deepEqual(match(exactEntityQuery('alertname', a)), [1, 3]);
+  assert.deepEqual(match('alertclass:="Training class" alertpriority:=1'), [1, 4, 7]);
+  assert.deepEqual(match('alertpriority:>=2'), [2, 3]);
+  assert.deepEqual(match('alertname:="Unnamed alert"'), []);
+  assert.deepEqual(match('dnsname:=training.example dnstype:=TXT'), [5]);
+  assert.equal(eventFieldFilter(events[0], 'alert', a), 'alertname:' + a);
+  assert.equal(eventFieldFilter(events[0], 'kind', 'Training class'), 'alertclass:Training class');
+  assert.equal(eventFieldFilter(events[0], 'priority', 1), 'alertpriority:1');
+  assert.equal(eventFieldFilter(events[3], 'alert', 'Unnamed alert'), null);
+  assert.equal(eventFieldFilter(events[4], 'kind', 'TXT'), 'dnstype:TXT');
+  assert.equal(eventFieldFilter(events[4], 'kind', 'Training class'), null);
+  assert.equal(eventFieldFilter(events[5], 'name', 'training.example'), null);
+  const scope = 'src:=203.0.113.66';
+  const narrowed = narrowEventQuery(scope, eventFieldFilter(events[0], 'alert', a));
+  assert.deepEqual(match(narrowed), [1, 3]);
+  assert.deepEqual(match(narrowEventQuery(narrowed, 'alertpriority:1')), [1]);
+  assert.equal(narrowEventQuery('type:"unfinished', 'alertpriority:1'), null);
+});
+
 test('one-line alerts from Suricata and Snort are read, alone or through syslog', () => {
   const tail = `[1:2100:3] BOT check-in [**] [Classification: ${C2}] [Priority: 1] {TCP} 192.168.1.50:38112 -> 198.51.100.140:8443`;
   const r = analyze([`12/23/2026-02:09:01.120456  [**] ${tail}`, `12/23-02:09:01.120456 [**] ${tail}`, `12/23/2026-02:09:02.120456  [Drop] [**] ${tail}`, `12/23/2026-02:09:03.120456  [wDrop] [**] ${tail}`,
