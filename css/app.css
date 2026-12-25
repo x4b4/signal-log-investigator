@@ -495,7 +495,9 @@ code { font-family: var(--mono); font-size: .92em; }
 @media (max-width: 600px) { #replay { padding: 16px; width: calc(100% - 16px); } .replay-text { font-size: 17px; } .replay-bar .link { margin: 4px 8px 4px 0 !important; } }
 
 .finding-filters { margin: 0 0 14px; }
+#view-findings .finding-search { flex-wrap: wrap; gap: 8px; }
 .finding-search input { min-width: 0; font: 14px var(--sans); }
+#view-findings .finding-search input { flex: 1 1 12rem; }
 .finding-search span { white-space: nowrap; }
 .events td:nth-child(2) { white-space: nowrap; }
 /* Findings are already under a severity heading, so rows don't repeat it. */

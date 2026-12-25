@@ -4,7 +4,7 @@ import { SCENARIOS } from './samples.js';
 import { toMarkdown, toMessage, toJSON, download, toHTML, toCSV, findingEvidenceText, numberedLogText } from './report.js';
 import { HUNTS, huntLeadMode } from './hunts.js';
 import { labData, labRow, labVerdict } from './lab.js';
-import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
+import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
 import { prevention, findingSafeguard } from './prevent.js';
 import { narrate, responsePlan, PHASES, attackSteps, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
 import { compileSigma, toSigma } from './sigma.js';
@@ -202,7 +202,7 @@ function analyze({ keepView = false, stay = false, link = false, solo = false } 
   } else state.planNotice = 0;
   state.near = state.solo ? [] : nearMisses(events, { ...state.cfg, baseline: null }, enabledNow(), state.findings);
   state.ms = performance.now() - t0;
-  if (!keepView) { state.caseId = null; state.triage = { seen: {}, saved: false, near: false }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); state.chartClock = null; state.lastFirst = false; state.blindPage = 0; state.blindQuery = ''; state.findingFilter = 'all'; state.findingSearch = ''; state.entitySearch = ''; state.huntLeadsOnly = false; $('query').value = ''; }
+  if (!keepView) { state.caseId = null; state.triage = { seen: {}, saved: false, near: false }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); state.chartClock = null; state.lastFirst = false; state.blindPage = 0; state.blindQuery = ''; Object.assign(state, emptyFindingFilters()); state.entitySearch = ''; state.huntLeadsOnly = false; $('query').value = ''; }
   if (!keepView || !$('intake').hidden) {
     if (!$('intake').hidden) startScroll = scrollY;
     state.linked = link ? state.scenario.id : null; state.routeId = routes.opened(state.linked, !$('intake').hidden);
@@ -508,6 +508,8 @@ function renderFindingResults() {
   }
   const count = $('findingSearchCount');
   if (count) count.textContent = `${visible.length} of ${state.findings.length}`;
+  const clear = $('clearFindingFilters');
+  if (clear) clear.hidden = !findingFiltersActive(state.findingFilter, state.findingSearch);
   const groups = [4, 3, 2, 1, 0].map(s => [s, visible.filter(f => f.severity === s)]).filter(([, l]) => l.length);
   $('findingResults').innerHTML = groups.length ? groups.map(([s, list]) => `<h2 class="section">${sevBadge(s)} ${list.length}</h2><div class="panel list">${list.map(findingRow).join('')}</div>`).join('')
     : state.findings.length ? '<p class="muted">No findings match these filters.</p>' : '<div class="panel quiet"><h3>No findings</h3><p class="muted">These rules did not match. Review Coverage for lines Signal could not read, and remember that absence of a finding is not absence of an attack.</p></div>';
@@ -516,13 +518,20 @@ function renderFindings() {
   const nearOpen = document.querySelector('details.near')?.open;
   const filters = [['all', 'All'], ['pending', 'Unreviewed'], ['priority', 'Priority review'], ['confirmed', simple ? 'Real problem' : 'Confirmed'], ['benign', simple ? 'Harmless' : 'Benign']];
   const controls = state.findings.length ? `<div class="chips finding-filters" role="group" aria-label="Filter findings by review status">${filters.map(([id, label]) => `<button class="chip quick" data-find-filter="${id}"${id === 'priority' ? ` title="Unreviewed ${simple ? 'important and urgent' : 'high and critical'} findings"` : ''}>${label} <b></b></button>`).join('')}</div>
-    <div class="query-row finding-search"><label class="sr-only" for="findingSearch">Search findings</label><input id="findingSearch" type="search" placeholder="Search titles, entities or techniques" value="${esc(state.findingSearch)}"><span id="findingSearchCount" class="muted small" role="status"></span></div>` : '';
+    <div class="query-row finding-search"><label class="sr-only" for="findingSearch">Search findings</label><input id="findingSearch" type="search" placeholder="Search titles, entities or techniques" value="${esc(state.findingSearch)}"><span id="findingSearchCount" class="muted small" role="status"></span><button class="secondary small" id="clearFindingFilters" type="button" hidden>Clear filters</button></div>` : '';
   $('view-findings').innerHTML = controls + '<div id="findingResults"></div>';
   $('view-findings').querySelectorAll('[data-find-filter]').forEach(b => { b.onclick = () => {
     state.findingFilter = b.dataset.findFilter; renderFindingResults();
   }; });
   const search = $('findingSearch');
   if (search) search.oninput = () => { state.findingSearch = search.value; renderFindingResults(); };
+  const clear = $('clearFindingFilters');
+  if (clear) clear.onclick = () => {
+    Object.assign(state, emptyFindingFilters());
+    search.value = '';
+    renderFindingResults();
+    search.focus();
+  };
   renderFindingResults();
   const near = state.near ??= nearMisses(state.events, { ...state.cfg, baseline: null }, enabledNow(), state.findings);
   if (near.length) queueMicrotask(() => document.querySelector('details.near')?.addEventListener('toggle', () => { state.triage.near = true; renderTriage(); }, { once: true }));
