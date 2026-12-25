@@ -2,6 +2,16 @@
 // in this browser only. It never holds log text, and your own logs have no questions.
 const KEY = 'signal.practice.v1';
 export const LEVELS = ['Beginner', 'Intermediate', 'Advanced'];
+/** What the examples' logs come from, for the menu on the start page. */
+export const KINDS = {
+  Linux: ['Linux'],
+  Windows: ['Windows', 'Windows web server', 'Windows and web'],
+  Cloud: ['AWS', 'Google Cloud', 'Kubernetes'],
+  'Online accounts': ['Microsoft 365', 'Microsoft Entra', 'Okta', 'GitHub'],
+  'Network and email': ['Cisco', 'VPN', 'DNS', 'Suricata', 'Email server']
+};
+/** Every example of one kind, easiest first. */
+export const ofKind = (scenarios, kind) => inOrder(scenarios).filter(s => KINDS[kind].includes(s.system));
 
 /** Easiest first, the order the start page lists them in. */
 export const inOrder = scenarios => scenarios.slice().sort((a, b) => LEVELS.indexOf(a.level) - LEVELS.indexOf(b.level));

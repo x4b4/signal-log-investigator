@@ -14,7 +14,7 @@ import { unpack, MAX_BYTES, createImportBudget } from './archive.js';
 import { prepare, decodeFile, SYSTEMS, guessSystem } from './collect.js';
 import { desktopKey, startDesktop } from './desktop.js';
 import { startRoutes, addressFor } from './route.js';
-import { startPractice, LEVELS, isRight } from './practice.js';
+import { startPractice, LEVELS, KINDS, ofKind, isRight } from './practice.js';
 import { startReplay } from './replay.js';
 import { toNavigator, NAVIGATOR_URL } from './navigator.js';
 import { makeRedactor, redactDeep, extractIndicators, pageIndicators, checkCitations, copyRawLine, createEvidenceRequestGate } from './evidence.js';
@@ -144,7 +144,8 @@ const drop = $('drop');
 drop.addEventListener('drop', e => addFiles([...e.dataTransfer.files]));
 
 const practice = startPractice(SCENARIOS), typed = {}; // typed: unfinished answers, kept until you leave the page
-let level = practice.level();
+let level = practice.level(), kind = ''; // kind: '' lists one level at a time instead
+$('kindPick').innerHTML = ['', ...Object.keys(KINDS)].map(k => `<option value="${k}">${k || 'All logs'}</option>`).join('');
 function renderPractice() {
   const n = practice.total();
   $('practiceNote').textContent = n === SCENARIOS.length ? 'You solved them all. Nice work.' : n ? `You've solved ${n} of ${SCENARIOS.length}.` : '';
@@ -153,11 +154,12 @@ function renderPractice() {
   resume.hidden = !next;
   if (next) resume.setAttribute('aria-label', 'Continue practice: ' + next.title);
   else resume.removeAttribute('aria-label');
+  $('kindPick').value = kind; $('levels').hidden = Boolean(kind);
   $('levels').innerHTML = LEVELS.map(l => { const all = SCENARIOS.filter(s => s.level === l), got = all.filter(practice.solved).length; return `<button data-level="${l}" aria-pressed="${l === level}">${l} <span class="muted">${got === all.length ? '✓' : got ? `${got}/${all.length}` : all.length}</span></button>`; }).join('');
-  $('scenarioList').innerHTML = SCENARIOS.filter(s => s.level === level).map(s => {
+  $('scenarioList').innerHTML = (kind ? ofKind(SCENARIOS, kind) : SCENARIOS.filter(s => s.level === level)).map(s => {
     const total = s.questions.length, got = practice.count(s);
     return `<button class="scenario${practice.solved(s) ? ' solved' : ''}" data-scenario="${s.id}">
-  <span class="level">${esc(s.system)}</span><strong>${esc(s.title)}</strong><span>${esc(s.blurb)}</span><span class="muted small">${s.text.split('\n').length} lines · ${practice.solved(s) ? '<b class="solved-mark">✓ Solved</b>' : got ? `${got} of ${total} answered` : `${total} question${total === 1 ? '' : 's'}`}${s.baseline ? ' · includes a baseline' : ''}</span></button>`;
+  <span class="level">${esc(s.system)}${kind ? ` · ${s.level}` : ''}</span><strong>${esc(s.title)}</strong><span>${esc(s.blurb)}</span><span class="muted small">${s.text.split('\n').length} lines · ${practice.solved(s) ? '<b class="solved-mark">✓ Solved</b>' : got ? `${got} of ${total} answered` : `${total} question${total === 1 ? '' : 's'}`}${s.baseline ? ' · includes a baseline' : ''}</span></button>`;
   }).join('');
 }
 $('practiceReset').onclick = () => { if (!confirm('Clear your progress on the examples?')) return; practice.reset(); for (const k in typed) delete typed[k]; renderPractice(); $('practiceNote').textContent = 'Progress cleared.'; };
@@ -173,6 +175,7 @@ $('levels').addEventListener('click', e => {
   const b = e.target.closest('[data-level]'); if (!b) return;
   level = b.dataset.level; renderPractice(); $('levels').querySelector('[aria-pressed=true]').focus();
 });
+$('kindPick').onchange = e => { kind = e.target.value; renderPractice(); };
 $('scenarioList').addEventListener('click', e => {
   const b = e.target.closest('[data-scenario]'); if (b) openExample(b.dataset.scenario);
 });
@@ -250,7 +253,9 @@ const routes = startRoutes({
   ids: SCENARIOS.map(s => s.id), openExample,
   showStart() {
     if ($('workspace').hidden) return;
-    replay.close(); closeDrawer(); level = SCENARIOS.find(s => s.id === state.linked)?.level ?? level; renderPractice(); $('workspace').hidden = true; $('intake').hidden = false; window.scrollTo({ top: startScroll, behavior: 'instant' });
+    replay.close(); closeDrawer(); const seen = SCENARIOS.find(s => s.id === state.linked);
+    if (seen) { level = seen.level; if (kind && !ofKind([seen], kind).length) kind = ''; }
+    renderPractice(); $('workspace').hidden = true; $('intake').hidden = false; window.scrollTo({ top: startScroll, behavior: 'instant' });
     if (wantKinds) { wantKinds = false; $('logKinds').open = true; $('logKinds').scrollIntoView({ block: 'center' }); $('logKinds').querySelector('summary').focus({ preventScroll: true }); return; }
     (document.querySelector(`[data-scenario="${state.linked}"]`) ?? logs).focus({ preventScroll: true });
   },
