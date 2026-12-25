@@ -19,8 +19,8 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90' fill='%23c9ef89'>✳</text></svg>">
 <script>try{const t=localStorage.getItem("signal.theme")||(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");document.documentElement.dataset.theme=t}catch{}</script>
-<link rel="stylesheet" href="css/app.css?v=141">
-<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=141", "./js/badlist.js": "./js/badlist.js?v=141", "./js/cases.js": "./js/cases.js?v=141", "./js/collect.js": "./js/collect.js?v=141", "./js/commands.js": "./js/commands.js?v=141", "./js/desktop.js": "./js/desktop.js?v=141", "./js/evidence.js": "./js/evidence.js?v=141", "./js/hunts.js": "./js/hunts.js?v=141", "./js/lab.js": "./js/lab.js?v=141", "./js/narrative.js": "./js/narrative.js?v=141", "./js/navigator.js": "./js/navigator.js?v=141", "./js/parse.js": "./js/parse.js?v=141", "./js/path.js": "./js/path.js?v=141", "./js/plain.js": "./js/plain.js?v=141", "./js/practice.js": "./js/practice.js?v=141", "./js/prevent.js": "./js/prevent.js?v=141", "./js/query.js": "./js/query.js?v=141", "./js/replay.js": "./js/replay.js?v=141", "./js/report.js": "./js/report.js?v=141", "./js/route.js": "./js/route.js?v=141", "./js/rules.js": "./js/rules.js?v=141", "./js/samples.js": "./js/samples.js?v=141", "./js/sigma.js": "./js/sigma.js?v=141"}}</script>
+<link rel="stylesheet" href="css/app.css?v=142">
+<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=142", "./js/badlist.js": "./js/badlist.js?v=142", "./js/cases.js": "./js/cases.js?v=142", "./js/collect.js": "./js/collect.js?v=142", "./js/commands.js": "./js/commands.js?v=142", "./js/desktop.js": "./js/desktop.js?v=142", "./js/evidence.js": "./js/evidence.js?v=142", "./js/evtx.js": "./js/evtx.js?v=142", "./js/hunts.js": "./js/hunts.js?v=142", "./js/lab.js": "./js/lab.js?v=142", "./js/narrative.js": "./js/narrative.js?v=142", "./js/navigator.js": "./js/navigator.js?v=142", "./js/parse.js": "./js/parse.js?v=142", "./js/path.js": "./js/path.js?v=142", "./js/plain.js": "./js/plain.js?v=142", "./js/practice.js": "./js/practice.js?v=142", "./js/prevent.js": "./js/prevent.js?v=142", "./js/query.js": "./js/query.js?v=142", "./js/replay.js": "./js/replay.js?v=142", "./js/report.js": "./js/report.js?v=142", "./js/route.js": "./js/route.js?v=142", "./js/rules.js": "./js/rules.js?v=142", "./js/samples.js": "./js/samples.js?v=142", "./js/sigma.js": "./js/sigma.js?v=142"}}</script>
 </head>
 <body class="simple">
 <a class="skip" href="#main">Skip to content</a>
@@ -81,7 +81,7 @@
           <dt>Name lookups (DNS)</dt><dd>Pi-hole's <code>/var/log/pihole/pihole.log</code>, dnsmasq, or BIND's query log</dd>
           <dt>Network alerts from Suricata or Snort</dt><dd><code>/var/log/suricata/eve.json</code>, or <code>fast.log</code></dd>
           <dt>Cisco routers, switches and ASA firewalls</dt><dd>From your log server, or <code>show logging</code></dd>
-          <dt>Windows security events, Microsoft Defender and Sysmon</dt><dd>Saved from Event Viewer as XML, or as text with <code>EventID=4625</code> style fields</dd>
+          <dt>Windows security events, Microsoft Defender and Sysmon</dt><dd><code>.evtx</code> files, XML saved from Event Viewer, or text with <code>EventID=4625</code> style fields</dd>
           <dt>Cloud and sign-in services</dt><dd>JSON with one event per line, including Okta and Kubernetes audit logs. AWS CloudTrail, Google Cloud, Microsoft 365, Microsoft Entra and GitHub files work just as you downloaded them</dd>
         </dl>
         <p class="muted small">You can mix different kinds together, and add compressed <code>.gz</code> files such as <code>auth.log.2.gz</code>. If Signal can't read a line, it tells you.</p>

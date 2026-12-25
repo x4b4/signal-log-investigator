@@ -1,5 +1,7 @@
 import { scanSummary } from '../js/desktop.js';
 // Run with: node --test tests/
+import { readEvtx } from '../js/evtx.js';
+import { evtxFile } from './evtx-file.mjs';
 import { prepare, decodeFile, unpack, SYSTEMS, guessSystem, whyUnread } from '../js/collect.js';
 import { gzipSync } from 'node:zlib';
 import { execFileSync } from 'node:child_process';
@@ -3040,4 +3042,49 @@ test('redaction protects Postfix recipients, envelope senders, raw and unread em
   assert.match(full, /^user-\d+$/);
   assert.equal(collision.reverse(full), 'ana@shop.example');
   assert.equal(collision('ana@shop.example'), full);
+});
+
+const evtxEvent = (id, sec, data, more) => ({ id, time: `2026-12-21T15:00:${String(sec).padStart(2, '0')}.123Z`, data, ...more });
+const evtxBreakIn = [
+  [...[3, 4, 5, 6].map(s => evtxEvent(4625, s, { TargetUserName: 'pat', LogonType: 10, Status: { hex: 0xc000006d }, IpAddress: '203.0.113.50', WorkstationName: null })),
+    evtxEvent(4624, 9, { TargetUserName: 'pat', LogonType: 10, IpAddress: '203.0.113.50' })],
+  [evtxEvent(4720, 20, { TargetUserName: 'helper', SubjectUserName: 'pat' }), evtxEvent(4732, 21, { MemberName: '-', MemberSid: { sid: 'S-1-5-21-7-8-9-1001' }, TargetUserName: 'Administrators', SubjectUserName: 'pat' }),
+    evtxEvent(1102, 30, { SubjectUserName: 'pat' }, { log: 'LogFileCleared' })]];
+
+test('a Windows .evtx file opens as it is, and says the same as its XML', () => {
+  const file = new Uint8Array(evtxFile(evtxBreakIn)), { events, damaged } = readEvtx(file);
+  assert.equal(damaged, 0); assert.equal(events.length, 8);
+  assert.match(events[1], /<EventID[^>]*>4625<\/EventID>.*SystemTime="2026-12-21T15:00:04\.123Z".*<Data Name="Status">0xc000006d<\/Data><Data Name="IpAddress">203\.0\.113\.50</);
+  assert.match(events[6], /S-1-5-21-7-8-9-1001/);
+  const opened = decodeFile(file.buffer);
+  assert.equal(opened.note, 'Read 8 Windows events.'); assert.equal(opened.text, prepare(events.join('\n')).text);
+  const r = analyze(opened.text); assert.equal(r.events.length, 8);
+  for (const id of ['success-after-fail', 'account-change', 'log-cleared']) assert.ok(ids(r).includes(id), id);
+});
+
+test('.evtx events come out in order after the log starts again from the top', () => {
+  const one = s => [evtxEvent(4625, s, { TargetUserName: `u${s}` })];
+  const { events } = readEvtx(new Uint8Array(evtxFile([one(3), one(1), one(2)], [9, 7, 8])));
+  assert.deepEqual(events.map(e => e.match(/>(u\d)</)[1]), ['u1', 'u2', 'u3']);
+});
+
+test('text inside a .evtx event can never become another event', () => {
+  const fake = `x" IpAddress="10.0.0.1"</Data></EventData></Event>\n${winEvent(1102, 1, {})}`;
+  const opened = decodeFile(new Uint8Array(evtxFile([[evtxEvent(4625, 1, { TargetUserName: fake, IpAddress: '203.0.113.9' })]])).buffer);
+  assert.equal(opened.text.split('\n').length, 1); const { events } = parseLogs(opened.text);
+  assert.equal(events.length, 1); assert.equal(events[0].src, '203.0.113.9');
+});
+
+test('a damaged .evtx file keeps what it can, says what it left out, and never hangs', () => {
+  const good = evtxFile(evtxBreakIn), broken = Uint8Array.from(good), second = 4096 + 65536;
+  broken.fill(0xff, second + 512 + 24, second + 512 + 60);
+  const r = readEvtx(broken); assert.equal(r.damaged >= 1, true); assert.ok(r.events.length >= 5 && r.events.length < 8);
+  assert.match(decodeFile(broken.buffer).note, /^Read \d Windows events\. At least \d more (was|were) damaged and left out\.$/);
+  assert.equal(readEvtx(Uint8Array.from(good.subarray(0, second + 700))).events.length, 5, 'a file cut short keeps its whole chunks');
+  assert.match(decodeFile(new Uint8Array(evtxFile([])).buffer).problem, /no events/);
+  let seed = 7; const random = n => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n;
+  for (let i = 0; i < 400; i++) {
+    const noisy = Uint8Array.from(good); for (let j = 0; j < 12; j++) noisy[4096 + 65536 * random(2) + 512 + random(4000)] = random(256);
+    const out = readEvtx(noisy); assert.ok(out.events.length <= 8 && out.events.every(e => typeof e === 'string'));
+  }
 });
