@@ -77,7 +77,7 @@ export const MEANING = {
   'remote-opened': ['The firewall was told to let any address reach a computer\'s remote controls.', 'Programs try passwords on open ports like this all day, from all over the world.'],
   'cloud-firewall': ['A cloud firewall was set to let any address in.', 'Programs scan the whole internet for open ports, so strangers usually find one within hours.'],
   'app-consent': ['Someone let an app into this account\'s email or files.', 'Attackers use fake apps because they don\'t need the password. The app stays connected after the password is changed.'],
-  'mail-blast': ['One mailbox sent email to a lot of people in a short time.', 'Attackers who get into a mailbox use it to send scams, because people trust the name on it.'],
+  'mail-blast': ['One mailbox queued a lot of email quickly. That doesn\'t prove every message was delivered.', 'Attackers who get into a mailbox use it to send scams, because people trust the name on it.'],
   'mail-forward': ['Email from this account is being sent on to an address outside the company.', 'Attackers do this to keep reading someone\'s email, even after the password is changed.'],
   'mail-hide': ['A rule is hiding some of this person\'s email from them.', 'Attackers do this so the owner misses replies and warnings while they pretend to be them.'],
   'log-cleared': ['A log was wiped.', 'There\'s rarely a good reason to do this, and it hides what happened before it.']
@@ -110,7 +110,7 @@ export function describeEvent(e) {
     case 'Antivirus switched off': return `Microsoft Defender's protection was switched off${on}.`;
     case 'Antivirus change refused': return `Microsoft Defender refused a change to its settings${on}.`;
     case 'Antivirus settings changed': return skipped(e) ? `Microsoft Defender was told to skip ${skipped(e)}${on}.` : `A Microsoft Defender setting changed${on}${f.value ? `: ${f.value}` : ''}.`;
-    case 'Email sent': return `${who} sent an email to ${f.recipients === 1 ? 'one person' : `${f.recipients} people`}${from}${on}.`;
+    case 'Email sent': return `${who} queued an email with ${f.recipients === 1 ? 'one recipient' : `${f.recipients} recipient entries`}${from}${on}.`;
     case 'Email refused': return `An email from ${who} to ${f.to || 'someone'} came back as undeliverable${on}.`;
     case 'Routine message': return `A routine message from ${f.program}${on}: ${f.message}`;
     case 'Failed login closed': return `${e.host || 'The firewall'} closed the failed login${from}. The line before it already counted.`;

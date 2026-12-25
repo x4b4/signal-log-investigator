@@ -160,7 +160,7 @@ const startsLater = e => e.type === 'Registry changed' ? /\\CurrentVersion\\Run(
 // Only these companies can run name servers under these domains, so nobody else can collect data through them. Their own services use long names.
 const OWN_LOOKUPS = /^(?:googlesyndication|gstatic|googlevideo|amazonaws|akamaiedge|cloudfront|windows|office|azure|sophosxl|mcafee|e5|in-addr|ip6|trendmicro|spamhaus)\.(?:com|net|sk|arpa|org)$/;
 const LONG_NAME = 30, MANY_NAMES = 12;
-/** People emailed by one account in an hour. A small office rarely gets near this without a mailing program. */
+/** Recorded queued recipient deliveries by an account in an hour, not unique people or confirmed deliveries. */
 const BLAST = 200;
 /** { domain, hidden }: the domain someone had to register, and what was written in front of it. Null for an ordinary name. */
 export function longLookup(e) {
@@ -1187,24 +1187,42 @@ export const RULES = [
   {
     id: 'mail-blast', name: 'Mailbox sending bulk email', severity: 3, entity: 'user',
     attack: { id: 'T1496', name: 'Resource Hijacking', tactic: 'Impact' },
-    logic: () => `one account sends email to ${BLAST} or more people within an hour (Postfix)`,
+    logic: () => `one account queues ${BLAST} or more recipient deliveries on one server within an hour (Postfix)`,
     benign: ['A newsletter or a mailing program', 'A printer, shop or app that sends notices'],
     next: ['Ask the owner, by phone, whether they sent it', 'Compare the address it was sent from with the ones the owner uses'],
     run(evs) {
-      return Object.entries(group(evs.filter(e => e.category === 'mail' && e.time), e => e.user)).flatMap(([user, items]) => {
+      const mailEvents = evs.filter(e => e.parser === 'mail');
+      if (!mailEvents.length) return [];
+      const starts = new Map(mailEvents.filter(e => e.type === 'Successful login' && e.fields?.submission === e.n).map(e => [e.n, e]));
+      const source = e => {
+        const start = starts.get(e.fields?.submission);
+        return start && clockGroup(e.time) && e.n > start.n && e.host === start.host && e.user === start.user &&
+          e.src === start.src && e.fields.queue === start.fields.queue && clockGroup(e.time) === clockGroup(start.time) &&
+          e.time.time >= start.time.time ? start : null;
+      };
+      return Object.entries(group(mailEvents.filter(e => e.category === 'mail' && e.time && source(e)), e => e.user)).flatMap(([user, items]) => {
         let most = null;
-        for (const sent of Object.values(group(items.filter(e => e.type === 'Email sent'), e => e.time.clock))) {
+        for (const sent of Object.values(group(items.filter(e => e.type === 'Email sent' && Number.isSafeInteger(e.fields.recipients)), e => JSON.stringify([e.host, clockGroup(e.time)])))) {
           sent.sort((a, b) => a.time.time - b.time.time || a.n - b.n);
           for (let i = 0, j = 0, people = 0; j < sent.length; j++) {
             people += sent[j].fields.recipients;
             while (sent[j].time.time - sent[i].time.time > 3600000) people -= sent[i++].fields.recipients;
-            if (people >= BLAST && people > (most?.people ?? 0)) most = { people, emails: sent.slice(i, j + 1) };
+            if (people >= BLAST && people > (most?.people ?? 0)) most = { people, sent, first: i, last: j };
           }
         }
         if (!most) return [];
-        const ids = new Set(most.emails.map(e => e.fields.queue)), back = items.filter(e => e.type === 'Email refused' && ids.has(e.fields.queue)), srcs = uniq(most.emails.map(e => e.src));
-        return { key: user, srcs, title: `${user} sent email to ${most.people.toLocaleString('en-US')} people`, evidence: [...most.emails, ...back], focus: most.emails, confidence: back.length >= 5 ? 'high' : 'medium',
-          summary: `${most.emails.length} email(s) in ${fmtSpan(span(most.emails))} from ${srcs.slice(0, 3).join(', ')}${srcs.length > 3 ? ` and ${srcs.length - 3} more` : ''}.${back.length ? ` ${back.length} came back as undeliverable, which is common when the list is bought or stolen.` : ''}` };
+        most.emails = most.sent.slice(most.first, most.last + 1);
+        const sentByOrigin = new Map(most.emails.map(e => [e.fields.submission, e]));
+        const refusals = new Map();
+        for (const e of items) {
+          const sent = sentByOrigin.get(e.fields.submission);
+          if (e.type !== 'Email refused' || !sent || e.n <= sent.n || e.time.time < sent.time.time) continue;
+          const id = JSON.stringify([e.fields.submission, e.fields.to || '']);
+          if (!refusals.has(id)) refusals.set(id, e);
+        }
+        const back = [...refusals.values()], srcs = uniq(most.emails.map(e => e.src));
+        return { key: user, srcs, title: `${user} queued ${most.people.toLocaleString('en-US')} email deliveries`, evidence: [...most.emails.map(source), ...most.emails, ...back], focus: most.emails, confidence: back.length >= 5 ? 'high' : 'medium',
+          summary: `${most.emails.length} queued message(s) in ${fmtSpan(span(most.emails))} from ${srcs.slice(0, 3).join(', ')}${srcs.length > 3 ? ` and ${srcs.length - 3} more` : ''}. Recipients may repeat; queueing does not prove delivery.${back.length ? ` ${back.length} recipient deliveries were refused, which is common when the list is bought or stolen.` : ''}` };
       });
     }
   },
