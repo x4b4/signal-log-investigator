@@ -94,10 +94,11 @@ export function describeEvent(e) {
   const f = e.fields || {}, who = e.user ? `"${e.user}"` : 'An unknown account', from = e.src ? ` from ${e.src}` : '', on = e.host ? ` on ${e.host}` : '';
   const port = f.dport ? `port ${f.dport}${svc(Number(f.dport)) ? `, ${svc(Number(f.dport))}` : ''}` : 'a port';
   switch (e.type) {
-    case 'Failed login': return `Someone${from} tried to log in as ${e.user ? who : 'an unknown account'}${on} and failed.${f.invalidUser ? ' That account doesn\'t exist.' : ''}`;
+    case 'Failed login': return `Someone${from} tried to log in${f.app ? ` to ${f.app}` : ''} as ${e.user ? who : 'an unknown account'}${on} and failed.${f.invalidUser ? ' That account doesn\'t exist.' : ''}`;
     case 'Invalid user': return `Someone${from} tried an account that doesn't exist${e.user ? ` (${who})` : ''}${on}.`;
-    case 'Successful login': return `${who} logged in${from}${f.place ? ` (${f.place})` : ''}${on}.${f.method === 'publickey' ? ' It used a key file instead of a password.' : ''}`;
+    case 'Successful login': return `${who} logged in${f.app ? ` to ${f.app}` : ''}${from}${f.place ? ` (${f.place})` : ''}${on}.${f.method === 'publickey' ? ' It used a key file instead of a password.' : ''}`;
     case 'Audit syscall': return `${who} ran ${f.exe || 'a program'}${on}.`;
+    case 'Other app message': return `${f.app} recorded${on}: ${f.message.replace(/\.$/, '')}. Signal has no check for this one.`;
     case 'Screen unlocked': return `The screen was unlocked${on}.`;
     case 'Screen unlock failed': return `Someone tried to unlock the screen${on} and it didn't work.`;
     case 'System change approved': return `${f.program.split('/').pop()} was allowed to make a system change${on} (${f.right}).`;

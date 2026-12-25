@@ -699,7 +699,8 @@ export const RULES = [
     benign: ['On-call or maintenance work', 'Scheduled jobs and automation', 'Staff in another time zone (adjust the offset in settings)'],
     next: ['Check the on-call schedule or change calendar', 'Look at what the session did'],
     run(evs, c) {
-      const off = evs.filter(e => e.time && e.user && (e.type === 'Successful login' || e.category === 'priv') && (() => {
+      // People use their apps at home in the evening, so a home server has no working hours.
+      const off = evs.filter(e => e.time && e.user && e.parser !== 'home' && (e.type === 'Successful login' || e.category === 'priv') && (() => {
         const d = new Date(e.time.time + (e.time.clock === 'abs' ? c.utcOffset * 3600000 : 0)); const h = d.getUTCHours(), wd = d.getUTCDay();
         return h < c.workStart || h >= c.workEnd || (e.time.clock === 'abs' && (wd === 0 || wd === 6));
       })());

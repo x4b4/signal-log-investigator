@@ -1051,5 +1051,35 @@ export const SCENARIOS = [
     "why": "It came from the address he always uses, before the guessing started, and only once."
    }
   ]
+ },
+ {
+  "id": "homeserver",
+  "title": "The family server",
+  "level": "Beginner",
+  "system": "Home server",
+  "blurb": "A family keeps its photos, films and passwords on one computer at home. Someone tried every door. Find out which one opened.",
+  "text": "{\"reqId\":\"r0000\",\"level\":1,\"time\":\"2026-12-19T17:02:11+00:00\",\"remoteAddr\":\"192.168.1.24\",\"user\":\"maria\",\"app\":\"admin_audit\",\"method\":\"POST\",\"url\":\"/login\",\"message\":\"Login successful: \\\"maria\\\"\",\"userAgent\":\"Mozilla/5.0\",\"version\":\"32.0.3.2\"}\n[2026-12-19 17:20:40.118][vaultwarden::api::identity][INFO] User maria@home.example logged in successfully. IP: 192.168.1.24\n[2026-12-19 18:31:05.507 +00:00] [ERR] [31] Jellyfin.Server.Implementations.Users.UserManager: Authentication request for \"sam\" has been denied (IP: \"192.168.1.31\").\n[2026-12-19 18:31:19.507 +00:00] [INF] [31] Jellyfin.Server.Implementations.Users.UserManager: Authentication request for \"sam\" has succeeded.\n2026-12-19 19:04:52.214 WARNING (MainThread) [homeassistant.components.http.ban] Login attempt or request with invalid authentication from sams-phone.lan (192.168.1.31). Requested URL: '/auth/login_flow'. (Mozilla/5.0)\n[2026-12-19 21:40:02.507 +00:00] [ERR] [31] Jellyfin.Server.Implementations.Users.UserManager: Authentication request for \"admin\" has been denied (IP: \"203.0.113.90\").\n[2026-12-19 21:40:09.507 +00:00] [ERR] [31] Jellyfin.Server.Implementations.Users.UserManager: Authentication request for \"root\" has been denied (IP: \"203.0.113.90\").\n[2026-12-19 21:40:15.507 +00:00] [ERR] [31] Jellyfin.Server.Implementations.Users.UserManager: Authentication request for \"maria\" has been denied (IP: \"203.0.113.90\").\n2026-12-19 21:43:10.214 WARNING (MainThread) [homeassistant.components.http.ban] Login attempt or request with invalid authentication from 203.0.113.90 (203.0.113.90). Requested URL: '/auth/login_flow'. (Mozilla/5.0)\n2026-12-19 21:43:16.214 WARNING (MainThread) [homeassistant.components.http.ban] Login attempt or request with invalid authentication from 203.0.113.90 (203.0.113.90). Requested URL: '/auth/login_flow'. (Mozilla/5.0)\n2026-12-19 21:43:21.214 WARNING (MainThread) [homeassistant.components.http.ban] Login attempt or request with invalid authentication from 203.0.113.90 (203.0.113.90). Requested URL: '/auth/login_flow'. (Mozilla/5.0)\n2026-12-19 21:43:27.214 WARNING (MainThread) [homeassistant.components.http.ban] Login attempt or request with invalid authentication from 203.0.113.90 (203.0.113.90). Requested URL: '/auth/login_flow'. (Mozilla/5.0)\n{\"reqId\":\"r0012\",\"level\":2,\"time\":\"2026-12-19T21:47:03+00:00\",\"remoteAddr\":\"203.0.113.90\",\"user\":\"--\",\"app\":\"core\",\"method\":\"POST\",\"url\":\"/login\",\"message\":\"Login failed: admin (Remote IP: 203.0.113.90)\",\"userAgent\":\"Mozilla/5.0\",\"version\":\"32.0.3.2\"}\n{\"reqId\":\"r0013\",\"level\":2,\"time\":\"2026-12-19T21:47:08+00:00\",\"remoteAddr\":\"203.0.113.90\",\"user\":\"--\",\"app\":\"core\",\"method\":\"POST\",\"url\":\"/login\",\"message\":\"Login failed: maria (Remote IP: 203.0.113.90)\",\"userAgent\":\"Mozilla/5.0\",\"version\":\"32.0.3.2\"}\n{\"reqId\":\"r0014\",\"level\":2,\"time\":\"2026-12-19T21:47:14+00:00\",\"remoteAddr\":\"203.0.113.90\",\"user\":\"--\",\"app\":\"core\",\"method\":\"POST\",\"url\":\"/login\",\"message\":\"Login failed: sam (Remote IP: 203.0.113.90)\",\"userAgent\":\"Mozilla/5.0\",\"version\":\"32.0.3.2\"}\n{\"reqId\":\"r0015\",\"level\":2,\"time\":\"2026-12-19T21:47:20+00:00\",\"remoteAddr\":\"203.0.113.90\",\"user\":\"--\",\"app\":\"core\",\"method\":\"POST\",\"url\":\"/login\",\"message\":\"Login failed: grandpa (Remote IP: 203.0.113.90)\",\"userAgent\":\"Mozilla/5.0\",\"version\":\"32.0.3.2\"}\n{\"reqId\":\"r0016\",\"level\":2,\"time\":\"2026-12-19T21:47:26+00:00\",\"remoteAddr\":\"203.0.113.90\",\"user\":\"--\",\"app\":\"core\",\"method\":\"POST\",\"url\":\"/login\",\"message\":\"Login failed: grandpa (Remote IP: 203.0.113.90)\",\"userAgent\":\"Mozilla/5.0\",\"version\":\"32.0.3.2\"}\n{\"reqId\":\"r0017\",\"level\":2,\"time\":\"2026-12-19T21:47:33+00:00\",\"remoteAddr\":\"203.0.113.90\",\"user\":\"--\",\"app\":\"core\",\"method\":\"POST\",\"url\":\"/login\",\"message\":\"Login failed: grandpa (Remote IP: 203.0.113.90)\",\"userAgent\":\"Mozilla/5.0\",\"version\":\"32.0.3.2\"}\n{\"reqId\":\"r0018\",\"level\":1,\"time\":\"2026-12-19T21:47:41+00:00\",\"remoteAddr\":\"203.0.113.90\",\"user\":\"grandpa\",\"app\":\"admin_audit\",\"method\":\"POST\",\"url\":\"/login\",\"message\":\"Login successful: \\\"grandpa\\\"\",\"userAgent\":\"Mozilla/5.0\",\"version\":\"32.0.3.2\"}\n{\"reqId\":\"r0019\",\"level\":1,\"time\":\"2026-12-19T21:49:02+00:00\",\"remoteAddr\":\"203.0.113.90\",\"user\":\"grandpa\",\"app\":\"admin_audit\",\"method\":\"POST\",\"url\":\"/login\",\"message\":\"File with id \\\"4182\\\" accessed: \\\"/Family/passport-scans.pdf\\\"\",\"userAgent\":\"Mozilla/5.0\",\"version\":\"32.0.3.2\"}\n{\"reqId\":\"r0020\",\"level\":1,\"time\":\"2026-12-19T21:49:30+00:00\",\"remoteAddr\":\"203.0.113.90\",\"user\":\"grandpa\",\"app\":\"admin_audit\",\"method\":\"POST\",\"url\":\"/login\",\"message\":\"File with id \\\"4190\\\" accessed: \\\"/Family/bank-letters.zip\\\"\",\"userAgent\":\"Mozilla/5.0\",\"version\":\"32.0.3.2\"}\n[2026-12-19 21:55:12.118][vaultwarden::api::identity][ERROR] Username or password is incorrect. Try again. IP: 203.0.113.90. Username: maria@home.example.\n[2026-12-19 21:55:20.118][vaultwarden::api::identity][ERROR] Username or password is incorrect. Try again. IP: 203.0.113.90. Username: maria@home.example.\n[2026-12-19 21:55:29.118][vaultwarden::api::identity][ERROR] Username or password is incorrect. Try again. IP: 203.0.113.90. Username: maria@home.example.\n{\"reqId\":\"r0024\",\"level\":1,\"time\":\"2026-12-19T22:15:48+00:00\",\"remoteAddr\":\"192.168.1.24\",\"user\":\"maria\",\"app\":\"admin_audit\",\"method\":\"POST\",\"url\":\"/login\",\"message\":\"Login successful: \\\"maria\\\"\",\"userAgent\":\"Mozilla/5.0\",\"version\":\"32.0.3.2\"}",
+  "questions": [
+   {
+    "q": "Which address was guessing passwords?",
+    "a": "203.0.113.90",
+    "why": "It tried four different apps in 15 minutes. The 192.168 addresses are inside the home."
+   },
+   {
+    "q": "Which app did it get into?",
+    "a": "Nextcloud",
+    "why": "Six wrong passwords, then one that worked."
+   },
+   {
+    "q": "Whose account did it use?",
+    "a": "grandpa",
+    "why": "It's the only account it logged in to."
+   },
+   {
+    "q": "Did it get into the password manager, Vaultwarden?",
+    "a": "no",
+    "why": "It tried three times and was refused each time."
+   }
+  ]
  }
 ];
