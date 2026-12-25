@@ -18,6 +18,7 @@ function systemsOf(events) {
     else if (['windows', 'sysmon', 'defender'].includes(e.parser) || (e.parser === 'w3c' && e.fields.service !== 'cloudfront')) out.add('Windows');
     else if (e.parser === 'cisco') out.add('Cisco');
     else if (e.parser === 'asa') out.add('Cisco ASA');
+    else if (e.parser === 'fortigate') out.add('FortiGate');
     else if (e.parser === 'json' && e.fields?.service === 'kubernetes') out.add('Kubernetes');
     else if (e.parser === 'json' && e.fields?.service === 'microsoft365') out.add('Microsoft 365');
     else if (e.parser === 'json' && e.fields?.cloud) out.add(e.fields.cloud);
@@ -57,6 +58,11 @@ const COMMANDS = {
     'Google Cloud': robot(user => `gcloud iam service-accounts disable ${user}`),
     Cisco: user => `configure terminal\nno username ${user}\nend`,
     'Cisco ASA': user => `configure terminal\nno username ${user}\nend`,
+    FortiGate: (user, events) => {
+      const path = events.find(e => e.fields?.target === user)?.fields.path; if (!/^(?:system\.admin|user\.local)$/.test(path || '')) return null;
+      // A VPN account that is still in a group can't be deleted, so it's switched off.
+      return path === 'user.local' ? `config user local\nedit ${user}\nset status disable\nend` : `config system admin\ndelete ${user}\nend`;
+    },
     Kubernetes: user => {
       const [, ns, name] = user.match(/^system:serviceaccount:([^:]+):([^:]+)$/) || [];
       return K8S_NAME.test(ns || '') && K8S_NAME.test(name || '') ? `kubectl delete serviceaccount ${name} -n ${ns}` : null;

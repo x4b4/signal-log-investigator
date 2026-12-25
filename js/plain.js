@@ -137,7 +137,7 @@ export function describeEvent(e) {
     case 'File created': return `${program(f.process)} saved a file${on}: ${f.path || 'not recorded'}`;
     case 'Registry changed': return `${program(f.process)} changed a Windows setting${on}: ${f.path || 'not recorded'}`;
     case 'Name lookup blocked': return `The DNS server blocked a lookup of ${f.name}${on}.`;
-    case 'Network alert': return `The network monitor saw "${f.alert}" from ${e.src} to ${f.dst || 'an unknown address'}${f.dport ? ` on ${port}` : ''}${f.blocked ? ', and blocked it' : ''}.`;
+    case 'Network alert': return `The ${e.parser === 'fortigate' ? 'firewall' : 'network monitor'} saw "${f.alert}" from ${e.src} to ${f.dst || 'an unknown address'}${f.dport ? ` on ${port}` : ''}${f.blocked ? ', and blocked it' : ''}.`;
     case 'Website visited': return `${e.src} opened ${f.page}.`;
     case 'Name looked up': if (e.parser === 'dns' || e.parser === 'ids') return `${e.src} looked up ${f.name}.${decodeLookup(e) ? ` Hidden in that name: "${decodeLookup(e)}"` : ''}`; return `${program(f.process)}${on} looked up the address of ${f.name || 'a website'}.`;
     case 'Service installed': return `${e.user ? `${who} installed` : 'Someone installed'} the service ${f.service ? `"${f.service}"` : '(no name)'}${on}. It runs: ${f.command || 'not recorded'}`;
@@ -173,13 +173,15 @@ export function describeEvent(e) {
     case 'Privileged pod created': return `${who} started a container that can control its host machine${from}.`;
     case 'Role binding created': return `${who} gave an account more cluster permissions${from}.`;
   }
-  if (e.parser === 'cisco' || e.parser === 'asa') switch (e.type) {
+  if (e.parser === 'cisco' || e.parser === 'asa' || e.parser === 'fortigate') switch (e.type) {
     case 'Firewall account changed':
     case 'Router account changed': return `${who} added or changed the account "${f.target}"${on}${f.group ? `, with ${f.group} rights` : ''}.`;
     case 'Firewall command':
     case 'Router command': return `${who} typed a command${on}: ${f.command}`;
     case 'Router settings changed': return `${who} changed the settings${on}${from}.`;
     case 'Router logging stopped': return `${e.host || 'The router'} stopped sending its logs to ${f.dst || 'the log server'}.`;
+    case 'Firewall setting changed': return `${who} changed a setting${on}${from}: ${f.command}`;
+    case 'Other FortiGate event': return `The firewall${on} recorded "${f.message}". Signal has no check for this one.`;
     case 'Other Cisco event': return `A Cisco device recorded ${f.action}${on}. Signal has no check for this one.`;
   }
   if (/API denied$/.test(e.type)) return `${who} asked ${f.service || 'the cloud'} to do "${f.action || 'something'}"${from} and was refused.`;

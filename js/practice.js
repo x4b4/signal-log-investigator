@@ -8,7 +8,7 @@ export const KINDS = {
   Windows: ['Windows', 'Windows web server', 'Windows and web'],
   Cloud: ['AWS', 'Google Cloud', 'Kubernetes'],
   'Online accounts': ['Microsoft 365', 'Microsoft Entra', 'Okta', 'GitHub'],
-  'Network and email': ['Cisco', 'VPN', 'DNS', 'Suricata', 'Email server']
+  'Network and email': ['Cisco', 'FortiGate', 'VPN', 'DNS', 'Suricata', 'Email server']
 };
 /** Every example of one kind, easiest first. */
 export const ofKind = (scenarios, kind) => inOrder(scenarios).filter(s => KINDS[kind].includes(s.system));

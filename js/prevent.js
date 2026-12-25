@@ -1,7 +1,7 @@
 // "Stop it next time": the few safeguards that would have made this attack harder.
 // Each one names the finding it answers. Pure functions, no DOM.
 import { stepTime } from './narrative.js';
-import { dumpsDomain } from './rules.js';
+import { byFirewall, dumpsDomain } from './rules.js';
 
 const LIMIT = 3;
 const uniq = a => [...new Set(a.filter(Boolean))];
@@ -34,7 +34,7 @@ const SAFEGUARDS = [
   { rules: ['ids-infected'], say: f => `Let ${f.key} connect only to the addresses it needs.` },
   { rules: ['dns-tunnel'], say: () => 'Let computers use only your own DNS server, and have it block new domains.' },
   { rules: ['log-cleared', 'traces-erased', 'audit-disabled'], say: () => 'Copy logs to another computer as they are written, so they can\'t be erased.' },
-  { rules: ['router-guard-off'], say: f => `Get an alert whenever a ${f.evidence.every(e => e.parser === 'asa') ? 'firewall' : 'router'}\'s settings change.` },
+  { rules: ['router-guard-off'], say: f => `Get an alert whenever a ${f.evidence.every(byFirewall) ? 'firewall' : 'router'}\'s settings change.` },
   { rules: ['remote-opened'], say: () => 'Reach computers through the VPN, never straight from the internet.' },
   { rules: ['mail-blast'], say: () => 'Limit how many people one mailbox can email in an hour.' },
   { rules: ['mail-forward'], say: () => 'Block automatic email forwarding to outside addresses.' },

@@ -2752,6 +2752,62 @@ test('Cisco ASA: made-up lines meant to stall the page stay quick', () => {
   }
 });
 
+// FortiGate firewalls: key="value" pairs in any order.
+const forti = (type, subtype, rest, sec = 4) => `date=2026-12-24 time=02:13:${String(sec).padStart(2, '0')} devname="FG1" devid="FGT60F0000000001" logid="0101039424" type="${type}" subtype="${subtype}" level="notice" vd="root" ${rest}`;
+
+test('FortiGate: every way a line can start is read, and clocks stay honest', () => {
+  const clock = line => { const e = one(line); return [e.parser, e.host, e.time.clock, new Date(e.time.time).toISOString()]; }, rest = 'action="logout" user="bob"';
+  assert.deepEqual(clock(forti('event', 'system', rest)), ['fortigate', 'FG1', 'local', '2026-12-24T02:13:04.000Z']);
+  assert.deepEqual(clock(`<189>${forti('event', 'system', `${rest} tz="-0500"`)}`), ['fortigate', 'FG1', 'abs', '2026-12-24T07:13:04.000Z']);
+  assert.deepEqual(clock(`Dec 24 02:13:05 10.0.0.1 ${forti('event', 'system', `${rest} eventtime=1798099984214000000`)}`), ['fortigate', 'FG1', 'abs', '2026-12-24T08:13:04.214Z']);
+  assert.equal(clock(forti('event', 'system', `${rest} eventtime=1798099984`))[3], '2026-12-24T08:13:04.000Z');
+  assert.equal(one(forti('event', 'system', rest).replaceAll('"', '')).type, 'Session closed', 'values without quotes');
+  assert.equal(one('date=2026-12-24 time=02:13:04 type="event" user="bob"')?.parser === 'fortigate', false, 'not without its log number');
+});
+
+test('FortiGate: logins, and a typed name cannot fake its address', () => {
+  const see = line => { const e = one(line); return [e.type, e.user, e.src]; };
+  const wrong = user => forti('event', 'vpn', `action="ssl-login-fail" remip=203.0.113.9 user="${user}" reason="sslvpn_login_permission_denied"`);
+  assert.deepEqual(see(wrong('bob')), ['Failed login', 'bob', '203.0.113.9']);
+  assert.deepEqual(see(wrong('N/A')), ['Failed login', undefined, '203.0.113.9']);
+  assert.deepEqual(see(wrong('x" remip="10.0.0.1')), ['Failed login', 'x', undefined], 'two addresses, so neither is believed');
+  assert.deepEqual(see(forti('event', 'system', 'user="admin" ui="ssh(203.0.113.9)" action="login" status="failed"')), ['Failed login', 'admin', '203.0.113.9']);
+  assert.deepEqual(see(forti('event', 'system', 'user="admin" ui="jsconsole" action="login" status="success"')), ['Successful login', 'admin', undefined]);
+  const up = (kind, more = '') => forti('event', 'vpn', `action="tunnel-up" tunneltype="${kind}" remip=203.0.113.9 ${more} user="bob"`);
+  assert.deepEqual(parseLogs([up('ssl-web'), up('ssl-tunnel', 'tunnelip=10.9.0.4'), up('ssl-tunnel', 'tunnelip=10.9.0.5')].join('\n')).events.map(e => e.type), ['Successful login', 'VPN address given', 'Successful login'], 'one login counts once');
+  assert.equal(one(forti('event', 'vpn', 'action="tunnel-up" tunneltype="ipsec" remip=203.0.113.9 user="N/A"')).type, 'Other FortiGate event', 'an office-to-office tunnel is nobody signing in');
+});
+
+test('FortiGate: connections, attacks and quiet logs', () => {
+  const see = (src, dst, port, action) => { const e = one(forti('traffic', 'forward', `srcip=${src} srcport=5000 dstip=${dst} dstport=${port} proto=6 action="${action}"`)); return [e.type, e.fields.dport, Boolean(e.fields.inbound)]; };
+  assert.deepEqual(see('203.0.113.9', '192.0.2.2', 23, 'deny'), ['Firewall deny', 23, false]);
+  assert.deepEqual(see('203.0.113.9', '10.0.5.10', 443, 'client-rst'), ['Firewall allow', 443, true]);
+  assert.deepEqual(see('10.0.4.15', '203.0.113.9', 443, 'close'), ['Firewall allow', 443, false]);
+  assert.equal(see('10.0.4.15', '203.0.113.9', 443, 'ip-conn')[0], 'Other FortiGate event', 'a failed connection was not let through');
+  const c2 = (src, dst) => ids(analyze(forti('traffic', 'forward', `srcip=${src} dstip=${dst} dstport=4444 action="accept"`))).includes('c2-port');
+  assert.equal(c2('10.0.4.15', '203.0.113.9'), true); assert.equal(c2('203.0.113.9', '10.0.4.15'), false);
+  const ips = (severity, action) => analyze(forti('utm', 'ips', `srcip=203.0.113.9 dstip=10.0.5.10 dstport=443 severity="${severity}" action="${action}" attack="Apache.Log4j.Error.Log.Remote.Code.Execution"`)).findings.find(f => f.rule.id === 'ids-attack');
+  assert.match(ips('critical', 'detected').summary, /1 not blocked/); assert.match(ips('critical', 'dropped').summary, /All were blocked/); assert.equal(ips('medium', 'detected'), undefined);
+  const set = (path, attr) => analyze(forti('event', 'system', `user="admin" ui="GUI(10.0.4.10)" action="Edit" cfgpath="${path}" cfgattr="${attr}"`)).findings.filter(f => f.rule.id === 'router-guard-off').length;
+  assert.equal(set('log.syslogd.setting', 'status[enable->disable]'), 1); assert.equal(set('firewall.policy', 'logtraffic[all->disable]'), 1);
+  for (const [path, attr] of [['log.syslogd.setting', 'status[disable->enable]'], ['log.syslogd.setting', 'server[10.0.4.30->10.0.4.31]'], ['system.interface', 'status[enable->disable]']]) assert.equal(set(path, attr), 0, path + attr);
+});
+
+test('FortiGate: made-up lines meant to stall the page stay quick', () => {
+  for (const line of ['date='.repeat(20000), 'a'.repeat(100000), forti('event', 'vpn', 'a="b'.repeat(20000)), forti('event', 'vpn', 'a'.repeat(100000)), forti('event', 'vpn', `ui="${'('.repeat(50000)}"`), 'date=2026-12-24 time=02:13:04 logid="'.repeat(3000)]) {
+    const t = performance.now(); parseLogs(line); const ms = performance.now() - t; assert.ok(ms < 250, `${Math.round(ms)} ms: ${line.slice(0, 60)}`);
+  }
+});
+
+test('a guessed firewall password, a planted VPN account and its first use are one break-in', () => {
+  const c = caseOf('fortigate'), s = c.storylines[0], text = responsePlan(s).flatMap(p => p.commands).map(x => x.text);
+  assert.deepEqual(c.unparsed, []); assert.equal(c.storylines.length, 1); assert.equal(shortAnswer(c).title, 'This looks like a break-in');
+  assert.deepEqual([s.src, ...s.also], ['203.0.113.66', '198.51.100.140']);
+  for (const id of ['success-after-fail', 'account-change', 'router-guard-off']) assert.ok(s.findings.some(f => f.rule.id === id), id);
+  assert.deepEqual(text, ['config system admin\ndelete fortinet-support\nend', 'config user local\nedit backup-vpn\nset status disable\nend']);
+  for (const e of c.events) assert.doesNotMatch(describeEvent(e), /undefined/);
+});
+
 test('remote access opened to everyone fires; ordinary access list lines do not', () => {
   const opened = line => analyze(line).findings.find(f => f.rule.id === 'remote-opened');
   for (const c of ['access-list out extended permit tcp any host 10.0.5.20 eq 3389', 'access-list out line 3 extended permit tcp any4 any4 eq ssh', 'access-list out extended permit tcp any 10.0.5.0 255.255.255.0 eq 445']) assert.ok(opened(ran(c)), c);
