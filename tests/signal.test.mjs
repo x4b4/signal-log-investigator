@@ -2833,7 +2833,7 @@ test('the camera that called home: attack, infection and the blocked one', () =>
   assert.ok(responsePlan(c.storylines[0]).some(s => s.text === 'Disconnect 192.168.1.50 from the network now, but leave it on.'));
 });
 
-const { readBadList, onBadList } = await import('../js/badlist.js');
+const { readBadList, onBadList, badListCoverage } = await import('../js/badlist.js');
 test('a known-bad list is read the way people paste it', () => {
   const l = readBadList(['# from a warning', '203.0.113[.]42', 'hxxps://Bad-Site[.]example/login.php', '198.51.100.0/24 ; SBL1', '192.0.2.7:443', '*.evil.example', '0.0.0.0 ads.example', 'D41D8CD98F00B204E9800998ECF8427E',
     '"2026-12-01","http://drop.example/a.exe","malware","https://reports.example/url/9/"', '2001:DB8:0:0::9', 'someone@phish.example', '45.0.0.9 # scanner'].join('\n'));
@@ -2863,4 +2863,24 @@ test('a listed address: contact counts most, blocked or knocking counts less, no
   assert.match(shortAnswer(run(fw('ALLOW'), 'evil.example')).text, /The entry on your list isn't in the lines Signal read/);
   const s = SCENARIOS.find(x => x.id === 'breach'), listed = run(s.text, '203.0.113.42'), plain = run(s.text, '');
   assert.deepEqual(listed.storylines.map(x => [x.src, x.findings.length]), plain.storylines.map(x => [x.src, x.findings.length]), 'a list never changes the story'); assert.equal(shortAnswer(listed).title, shortAnswer(plain).title);
+});
+
+
+test('list coverage uses exact finding keys and distinct proof, including benign review and disabled checks', () => {
+  const list = readBadList('203.0.113.42\n198.51.100.0/24\ncdn.example\nD41D8CD98F00B204E9800998ECF8427E\nnot a list entry');
+  const f = (key, n, id = 'on-list') => ({ key, rule: { id }, id: id + ':' + key, evidence: n.map(x => ({ n: x })) });
+  const findings = [f('cdn.example', [2, 2, 3]), f('203.0.113.42', [1]), f('198.51.100.0/24', [4], 'other-rule'), f('unlisted.example', [5])];
+  const result = badListCoverage(list, findings, true);
+  assert.equal(list.skipped, 1);
+  assert.equal(result.matched, 2);
+  assert.equal(result.checked, true);
+  assert.deepEqual(result.rows.map(r => [r.value, r.lines, r.finding]), [
+    ['203.0.113.42', 1, 'on-list:203.0.113.42'], ['cdn.example', 2, 'on-list:cdn.example'],
+    ['198.51.100.0/24', 0, null], ['d41d8cd98f00b204e9800998ecf8427e', 0, null]
+  ]);
+  const off = badListCoverage(list, findings, false);
+  assert.equal(off.checked, false);
+  assert.equal(off.matched, 0);
+  assert.ok(off.rows.every(r => !r.finding && !r.lines));
+  assert.deepEqual(badListCoverage(readBadList('not a list entry'), findings, false).rows, []);
 });

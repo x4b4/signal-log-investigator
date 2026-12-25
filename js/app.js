@@ -17,7 +17,7 @@ import { startPractice, LEVELS, isRight } from './practice.js';
 import { startReplay } from './replay.js';
 import { toNavigator, NAVIGATOR_URL } from './navigator.js';
 import { makeRedactor, redactDeep, extractIndicators, pageIndicators, checkCitations, copyRawLine, createEvidenceRequestGate } from './evidence.js';
-import { readBadList } from './badlist.js';
+import { readBadList, badListCoverage } from './badlist.js';
 import { upsertSavedCase, copySavedCase, filterSavedCases, reviewProofs, recheckVerdicts, importedCase } from './cases.js';
 
 const $ = id => document.getElementById(id);
@@ -27,7 +27,7 @@ const SETTINGS_KEY = 'signal.settings.v1';
 const state = {
   cfg: { ...DEFAULTS }, enabled: {}, anchorYear: null,
   events: [], unparsed: [], lines: [], findings: [], storylines: [],
-  verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, evidenceFinding: null, eventPage: 0, lastFirst: false, blindPage: 0, blindQuery: '', findingFilter: 'all', findingSearch: '', entitySearch: '', entityPages: {}, indicatorPages: {}, huntLeadsOnly: false, custom: [], caseId: null
+  verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, evidenceFinding: null, eventPage: 0, lastFirst: false, blindPage: 0, blindQuery: '', findingFilter: 'all', findingSearch: '', entitySearch: '', entityPages: {}, indicatorPages: {}, badListPage: 0, badListOpen: false, huntLeadsOnly: false, custom: [], caseId: null
 };
 
 const aiGate = createEvidenceRequestGate();
@@ -203,7 +203,7 @@ function analyze({ keepView = false, stay = false, link = false, solo = false } 
   const baseRaw = prepare($('baselineLogs').value).text.trim();
   state.baselineParsed = baseRaw ? parseLogs(baseRaw, { syslogYear: state.anchorYear ?? undefined }) : null;
   state.baseline = state.baselineParsed ? buildBaseline(state.baselineParsed.events) : null;
-  const badList = readBadList($('badList').value); state.badList = badList.size && enabledNow()['on-list'] !== false && !state.solo ? badList : null;
+  const badList = readBadList($('badList').value); state.badListEntered = badList; state.badList = badList.size && enabledNow()['on-list'] !== false && !state.solo ? badList : null;
   state.findings = state.solo ? [] : runRules(events, { ...state.cfg, baseline: state.baseline, badList: state.badList }, enabledNow(), state.custom.filter(r => state.enabled['custom-' + r.id] !== false));
   if (prior) {
     const checked = recheckVerdicts(state.findings, state.verdicts, prior, true);
@@ -218,7 +218,7 @@ function analyze({ keepView = false, stay = false, link = false, solo = false } 
   } else state.planNotice = 0;
   state.near = state.solo ? [] : nearMisses(events, { ...state.cfg, baseline: null }, enabledNow(), state.findings);
   state.ms = performance.now() - t0;
-  if (!keepView) { state.caseId = null; state.triage = { seen: {}, saved: false, near: false }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); state.chartClock = null; state.lastFirst = false; state.blindPage = 0; state.blindQuery = ''; Object.assign(state, emptyFindingFilters()); state.entitySearch = ''; state.entityPages = {}; state.indicatorPages = {}; state.huntLeadsOnly = false; $('query').value = ''; }
+  if (!keepView) { state.caseId = null; state.triage = { seen: {}, saved: false, near: false }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); state.chartClock = null; state.lastFirst = false; state.blindPage = 0; state.blindQuery = ''; Object.assign(state, emptyFindingFilters()); state.entitySearch = ''; state.entityPages = {}; state.indicatorPages = {}; state.badListPage = 0; state.badListOpen = false; state.huntLeadsOnly = false; $('query').value = ''; }
   if (!keepView || !$('intake').hidden) {
     if (!$('intake').hidden) startScroll = scrollY;
     state.linked = link ? state.scenario.id : null; state.routeId = routes.opened(state.linked, !$('intake').hidden);
@@ -1028,6 +1028,26 @@ function renderHunt() {
 }
 
 // ---------- coverage ----------
+// Use the rule's exact findings and evidence. Missing entries are not a clean bill of health.
+function listCoverageHtml() {
+  const list = state.badListEntered;
+  if (!list || !(list.size || list.skipped)) return '';
+  const result = badListCoverage(list, state.findings, state.badList && state.events.length);
+  const status = result.checked ? `${result.matched.toLocaleString()} of ${list.size.toLocaleString()} matched` : 'Not checked';
+  return `<details id="listCoverage" class="advanced"${state.badListOpen ? ' open' : ''}><summary><strong>List check</strong> <span class="muted">· ${status}</span></summary>
+    <p class="muted small">${result.checked ? 'Only readable log lines were checked.' : list.size ? 'The list rule is off or there are no readable logs.' : 'No valid list entries.'}${list.skipped ? ` ${list.skipped.toLocaleString()} list line${list.skipped === 1 ? '' : 's'} not understood.` : ''}</p>
+    <div id="listCoverageRows"></div></details>`;
+}
+function renderListCoverage() {
+  const el = $('listCoverageRows');
+  if (!el) return;
+  const result = badListCoverage(state.badListEntered, state.findings, state.badList && state.events.length);
+  const page = pageIndicators(result.rows, state.badListPage);
+  state.badListPage = page.index;
+  el.innerHTML = `${page.count > 1 ? `<div class="row event-pager" role="group" aria-label="Browse list entries"><button class="secondary small" data-list-step="-1" aria-label="Previous list page" ${page.index === 0 ? 'disabled' : ''}>← Previous</button><span class="muted small" role="status">${page.start + 1}–${page.end} of ${result.rows.length.toLocaleString()}</span><button class="secondary small" data-list-step="1" aria-label="Next list page" ${page.index + 1 === page.count ? 'disabled' : ''}>Next →</button></div>` : ''}
+    ${page.rows.length ? `<table class="ents list-check"><thead><tr><th>List entry</th><th>Result</th></tr></thead><tbody>${page.rows.map(r => `<tr><td class="mono">${esc(r.value)}</td><td>${r.finding ? `<button type="button" class="link" data-finding="${esc(r.finding)}" aria-label="View proof for ${esc(r.value)}">${r.lines.toLocaleString()} line${r.lines === 1 ? '' : 's'} →</button>` : `<span class="muted">${result.checked ? 'No match' : 'Not checked'}</span>`}</td></tr>`).join('')}</tbody></table>` : ''}`;
+}
+
 function renderCoverage() {
   const byParser = state.events.reduce((m, e) => (m[e.parser] = (m[e.parser] || 0) + 1, m), {});
   const { groups, untimed } = activityClocks(state.events);
@@ -1044,6 +1064,7 @@ function renderCoverage() {
         <table class="ents"><thead><tr><th>Parser</th><th>Lines</th></tr></thead><tbody>${PARSERS.map(p => `<tr><td>${pivot('parser', p.id, p.name, byParser[p.id] || 0)}</td><td>${byParser[p.id] || 0}</td></tr>`).join('')}</tbody></table>
         <h3>Timestamps</h3><table class="ents"><tbody>${clocks.map(({ id, count }) => `<tr><td>${pivot('clock', id, CLOCK_NAMES[id], count)}</td><td>${count}</td></tr>`).join('')}</tbody></table>
         <h3>Baseline</h3><p class="small">${state.baseline ? `${state.baseline.events} known-good events: ${state.baseline.logins.size} login pairs, ${state.baseline.cmds.size} privileged programs, ${state.baseline.egress.size} outbound destinations. Baseline rules are active.` : 'None. Add known-good logs on the start screen to enable the three baseline rules.'}</p>
+        ${listCoverageHtml()}
         <p class="muted small">Events are only correlated when their clocks match. Yearless syslog stays on its own clock unless you anchor it in Detection settings.</p>
       </div></section>
       <section><h2 class="section">Blind spots <span class="pill">${state.unparsed.length}</span></h2><div class="panel">
@@ -1057,6 +1078,19 @@ function renderCoverage() {
     <h2 class="section">ATT&amp;CK coverage <span class="muted small" style="text-transform:none;letter-spacing:0">what this setup can see, and what fired</span></h2>
     <div class="panel">${attackMatrix()}
       <div class="row nav-row"><button class="secondary small" id="navMap">Download this map</button><span class="muted small">Opens in <a href="${NAVIGATOR_URL}" target="_blank" rel="noopener">MITRE's ATT&amp;CK Navigator</a>: choose <b>Open Existing Layer</b>. It names the accounts and addresses in this case. For a redacted copy, use Export.</span></div></div>`;
+  const listDetails = $('listCoverage');
+  if (listDetails) {
+    listDetails.ontoggle = () => { if (!listDetails.isConnected) return; state.badListOpen = listDetails.open; if (listDetails.open) renderListCoverage(); };
+    $('listCoverageRows').onclick = e => {
+      const button = e.target.closest('[data-list-step]');
+      if (!button) return;
+      const step = Number(button.dataset.listStep);
+      state.badListPage += step;
+      renderListCoverage();
+      ($('listCoverageRows').querySelector(`[data-list-step="${step}"]:not(:disabled)`) || $('listCoverageRows').querySelector('[data-list-step]:not(:disabled)'))?.focus({ preventScroll: true });
+    };
+    if (listDetails.open) renderListCoverage();
+  }
   if ($('blindQuery')) {
     $('blindQuery').oninput = e => { state.blindQuery = e.target.value; state.blindPage = 0; renderBlindSpots(); };
     const move = delta => {
@@ -1167,7 +1201,11 @@ $('quiz').addEventListener('click', e => { const b = e.target.closest('[data-nex
 // ---------- drawer, tabs, delegation ----------
 let lastFocus = null;
 function showDrawer() { if ($('drawer').getAttribute('aria-hidden') === 'true') lastFocus = document.activeElement; $('drawer').setAttribute('aria-hidden', 'false'); $('drawer').inert = false; document.body.classList.add('drawer-open'); $('drawer').scrollTop = 0; $('drawer').focus({ preventScroll: true }); }
-function closeDrawer() { $('drawer').setAttribute('aria-hidden', 'true'); $('drawer').inert = true; document.body.classList.remove('drawer-open'); state.openFinding = null; if (lastFocus?.isConnected) lastFocus.focus(); else if (!$('view-findings').hidden) $('view-findings').querySelector('[data-find-filter][aria-pressed="true"]')?.focus(); }
+function closeDrawer() { $('drawer').setAttribute('aria-hidden', 'true'); $('drawer').inert = true; document.body.classList.remove('drawer-open'); state.openFinding = null; if (lastFocus?.isConnected) lastFocus.focus(); else if (!$('view-findings').hidden) $('view-findings').querySelector('[data-find-filter][aria-pressed="true"]')?.focus();
+  else if (!$('view-coverage').hidden && lastFocus?.closest('#listCoverageRows')) {
+    const proof = [...$('listCoverageRows')?.querySelectorAll('[data-finding]') || []].find(b => b.dataset.finding === lastFocus.dataset.finding);
+    (proof || $('listCoverage')?.querySelector('summary'))?.focus();
+  } }
 $('drawerClose').onclick = closeDrawer;
 
 const TABS = ['overview', 'findings', 'events', 'entities', 'hunt', 'coverage', 'rules'];

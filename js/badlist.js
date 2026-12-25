@@ -58,3 +58,17 @@ export function onBadList(text, list) {
   if (list.hashes.size) for (const [h] of low.matchAll(/(?<![a-f0-9])(?:[a-f0-9]{64}|[a-f0-9]{40}|[a-f0-9]{32})(?![a-f0-9])/g)) if (list.hashes.has(h)) found.add(h);
   return found;
 }
+
+
+/** Show what the current list check actually found, never re-scan raw lines or infer safety. */
+export function badListCoverage(list, findings, checked) {
+  const entries = [...list.ips, ...list.nets.map(n => n.value), ...list.names, ...list.hashes];
+  const byKey = new Map(checked ? findings.filter(f => f.rule.id === 'on-list' && f.evidence.length).map(f => [f.key, f]) : []);
+  const matches = [], rest = [];
+  for (const value of entries) {
+    const found = byKey.get(value);
+    if (found) matches.push({ value, finding: found.id, lines: new Set(found.evidence.map(e => e.n)).size });
+    else rest.push({ value, finding: null, lines: 0 });
+  }
+  return { rows: [...matches, ...rest], matched: matches.length, checked: Boolean(checked) };
+}
