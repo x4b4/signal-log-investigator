@@ -736,7 +736,7 @@ function renderEvents() {
     ($('allEvidenceToggle') || $('query')).focus({ preventScroll: true });
   };
   $('queryCount').textContent = `${rows.length.toLocaleString()} of ${scoped.length.toLocaleString()}`;
-  const detail = e => e.fields?.path ? `${e.fields.method || ''} ${e.fields.path}${e.fields.status ? ` → ${e.fields.status}` : ''}`.trim() : e.fields?.value ? e.fields.value : e.fields?.command ? e.fields.command : e.fields?.dport ? `port ${e.fields.dport}/${e.fields.proto || ''}` : e.fields?.group ? `group ${e.fields.group}` : e.fields?.eventId ? `event ${e.fields.eventId}` : '';
+  const detail = e => e.parser === 'dns' && e.fields?.name ? [e.fields.kind, e.fields.name].filter(Boolean).join(' ') : e.fields?.path ? `${e.fields.method || ''} ${e.fields.path}${e.fields.status ? ` → ${e.fields.status}` : ''}`.trim() : e.fields?.value ? e.fields.value : e.fields?.command ? e.fields.command : e.fields?.dport ? `port ${e.fields.dport}/${e.fields.proto || ''}` : e.fields?.group ? `group ${e.fields.group}` : e.fields?.eventId ? `event ${e.fields.eventId}` : '';
   $('eventRows').innerHTML = page.rows.map(e => { const f = flagged.get(e.n); return `<tr role="row" id="row-${e.n}" class="${f ? 'flag sev-row-' + f.severity : ''}">
     <td role="cell"><button class="link" data-inspect="${e.n}" data-match-inspect title="How Signal read this line">${e.n}</button></td><td role="cell" class="mono">${fmtTime(e)}</td><td role="cell">${f ? `<button class="link" data-finding="${esc(f.id)}" title="${esc(f.title)}">●</button> ` : ''}<span class="ev-type">${esc(e.type)}</span></td>
     <td role="cell">${e.src ? `<button class="link" data-entity="src:${esc(e.src)}">${esc(e.src)}</button>` : ''}</td><td role="cell">${e.user ? `<button class="link" data-entity="user:${esc(e.user)}">${esc(e.user)}</button>` : ''}</td><td role="cell" class="${simple ? 'says' : 'mono detail'}">${esc(simple ? describeEvent(e) : detail(e))}</td></tr>`; }).join('');
@@ -917,6 +917,8 @@ function inspectLine(n, direction = null, inMatches = false) {
   const scoped = Boolean(inMatches && (state.query.trim() || state.timeRange || state.evidenceFinding));
   const matches = inMatches && (scoped || state.lastFirst)
     ? eventMatchNavigation(orderEventRows(eventSelection().rows, state.lastFirst), n) : null;
+  const fieldLabel = k => e?.parser === 'dns' && k === 'name' ? 'DNS name' :
+    e?.parser === 'dns' && k === 'kind' ? 'Record type' : k;
   const fieldCell = (k, v) => {
     const value = esc(typeof v === 'object' ? JSON.stringify(v) : v);
     const filter = eventFieldFilter(e, k, v);
@@ -924,7 +926,7 @@ function inspectLine(n, direction = null, inMatches = false) {
     const narrow = scoped && matches;
     // Never replace an active scope merely because a query is incomplete.
     if (narrow && narrowEventQuery(state.query, filter) === null) return value;
-    return `<button class="link" ${narrow ? 'data-narrow-filter' : 'data-filter'}="${esc(filter)}" aria-label="${narrow ? 'Narrow matches' : 'Filter events'} by ${esc(k)}: ${value}" title="${narrow ? 'Narrow current matches by' : 'Show all events for'} this ${esc(k)}">${value}</button>`;
+    return `<button class="link" ${narrow ? 'data-narrow-filter' : 'data-filter'}="${esc(filter)}" aria-label="${narrow ? 'Narrow matches' : 'Filter events'} by ${esc(fieldLabel(k))}: ${value}" title="${narrow ? 'Narrow current matches by' : 'Show all events for'} this ${esc(fieldLabel(k))}">${value}</button>`;
   };
   const neighbors = adjacentLogLines(state.lines, n);
   const matchSource = inMatches ? ' data-match-inspect' : '';
@@ -939,7 +941,7 @@ function inspectLine(n, direction = null, inMatches = false) {
     ${typeof raw === 'string' ? '<div class="row rawline-actions"><button type="button" class="secondary small" id="copyRawLine">Copy line</button><span class="muted small" id="copyRawStatus" role="status"></span></div>' : ''}
     <pre class="rawline" id="inspectedRaw">${esc(raw)}</pre>
     ${scoped && matches ? '<p class="muted small">Field links narrow your current matches.</p>' : ''}
-    ${e ? `<table class="ents kv"><tbody>${fields.map(([k, v]) => `<tr><th scope="row">${esc(k)}</th><td class="mono">${fieldCell(k, v)}</td></tr>`).join('')}</tbody></table>` : '<p class="note">No parser recognized this line, so no rule evaluated it. It appears under Coverage → Blind spots.</p>'}
+    ${e ? `<table class="ents kv"><tbody>${fields.map(([k, v]) => `<tr><th scope="row">${esc(fieldLabel(k))}</th><td class="mono">${fieldCell(k, v)}</td></tr>`).join('')}</tbody></table>` : '<p class="note">No parser recognized this line, so no rule evaluated it. It appears under Coverage → Blind spots.</p>'}
     ${state.solo ? '' : `<h3>Used as evidence by</h3><div class="list">${used.map(findingRow).join('') || '<p class="muted">No finding uses this line.</p>'}</div>`}
     ${e ? `<button class="secondary" data-line="${n}"${matches ? ' data-show-match' : ''}>${matches ? 'Show in matches' : 'Show in event table'}</button>` : ''}`;
   const copy = $('copyRawLine');

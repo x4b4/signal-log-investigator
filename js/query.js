@@ -9,6 +9,8 @@ export const FIELDS = {
   path: e => e.fields?.path, port: e => e.fields?.dport, cmd: e => e.fields?.command, command: e => e.fields?.command,
   agent: e => e.fields?.agent, method: e => e.fields?.method, event: e => e.fields?.eventId,
   dst: e => e.fields?.dst, action: e => e.fields?.action, service: e => e.fields?.service,
+  dnsname: e => e.parser === 'dns' ? e.fields?.name : undefined,
+  dnstype: e => e.parser === 'dns' ? e.fields?.kind : undefined,
   clock: e => clockGroup(e.time) || "untimed"
 };
 
@@ -63,7 +65,8 @@ export function eventFieldFilter(event, field, value) {
   const kinds = { source: 'src', account: 'user', host: 'host', type: 'type', category: 'cat',
     outcome: 'outcome', path: 'path', status: 'status', method: 'method', command: 'cmd',
     dport: 'port', eventId: 'event', dst: 'dst', action: 'action', service: 'service', agent: 'agent' };
-  const kind = Object.hasOwn(kinds, field) ? kinds[field] : null;
+  const kind = event?.parser === 'dns' && field === 'name' ? 'dnsname' :
+    event?.parser === 'dns' && field === 'kind' ? 'dnstype' : Object.hasOwn(kinds, field) ? kinds[field] : null;
   const scalar = typeof value === 'string' && value.length > 0 || typeof value === 'number' && Number.isFinite(value);
   return kind && scalar && FIELDS[kind](event) === value ? kind + ':' + value : null;
 }

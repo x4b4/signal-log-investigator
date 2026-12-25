@@ -2643,6 +2643,35 @@ test('DNS server logs: lookups, blocks and answers are read, and nothing else pa
   assert.ok(analyze('Dec 24 10:00:01 web-01 app[1]: said dnsmasq[812]: query[A] a.example from 10.0.0.1').events.every(e => e.parser !== 'dns'));
 });
 
+test('DNS name and record type pivots isolate parsed values and preserve active scopes', () => {
+  const events = parseLogs([
+    'Dec 24 10:00:01 dnsmasq[8]: query[A] ads.example.net from 10.0.0.7',
+    'Dec 24 10:00:02 dnsmasq[8]: query[AAAA] ADS.EXAMPLE.NET from 10.0.0.7',
+    'Dec 24 10:00:03 dnsmasq[8]: gravity blocked ads.example.net is 0.0.0.0',
+    'Dec 24 10:00:04 dnsmasq[8]: query[A] other.ads.example.net from 10.0.0.7',
+    'Dec 24 10:00:05 dnsmasq[8]: reply ads.example.net is 192.0.2.80',
+    '24-Dec-2026 10:00:06.120 queries: info: client @0x7f2a 10.0.0.9#53211 (ads.example.net): query: ads.example.net IN TXT +E(0)K (10.0.0.2)'
+  ].join('\n')).events;
+  const match = q => events.filter(compile(q)).map(e => e.n);
+  assert.equal(events.length, 6);
+  assert.deepEqual(match(exactEntityQuery('dnsname', 'ads.example.net')), [1, 2, 3, 6]);
+  assert.deepEqual(match('dnsname:ads.example.net'), [1, 2, 3, 4, 6]);
+  assert.deepEqual(match('dnsname:=ads.example.net dnstype:=A'), [1]);
+  assert.deepEqual(match('dnsname:=ads.example.net dnstype:=txt'), [6]);
+  assert.equal(eventFieldFilter(events[0], 'name', 'ads.example.net'), 'dnsname:ads.example.net');
+  assert.equal(eventFieldFilter(events[0], 'kind', 'A'), 'dnstype:A');
+  assert.equal(eventFieldFilter(events[2], 'kind', 'A'), null);
+  const nonDns = { ...events[0], parser: 'json' };
+  assert.equal(eventFieldFilter(nonDns, 'name', 'ads.example.net'), null);
+  assert.equal(eventFieldFilter(nonDns, 'kind', 'A'), null);
+  assert.equal(compile('dnsname:=ads.example.net')(nonDns), false);
+  const original = 'src:=10.0.0.7';
+  const narrowed = narrowEventQuery(original, eventFieldFilter(events[0], 'name', events[0].fields.name));
+  assert.deepEqual(match(narrowed), [1, 2]);
+  assert.deepEqual(match(narrowEventQuery(narrowed, 'dnstype:A')), [1]);
+  assert.equal(narrowEventQuery('type:"unfinished', 'dnsname:ads.example.net'), null);
+});
+
 test('data hidden in lookups needs many different long names under one domain', () => {
   const ask = (n, name) => analyze(Array.from({ length: n }, (_, i) => `Dec 24 10:00:${String(i).padStart(2, '0')} dnsmasq[8]: query[A] ${name(i)} from 10.0.0.9`).join('\n')).findings.filter(f => f.rule.id === 'dns-tunnel');
   const long = i => `${String(i).padStart(2, '0')}${'q9x'.repeat(12)}`;
