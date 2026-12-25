@@ -64,12 +64,31 @@ function zipFiles(b) {
   return files;
 }
 
+/** Read a complete octal field, not just its numeric prefix. */
+function tarOctal(b, from, to) {
+  const field = new TextDecoder().decode(b.subarray(from, to));
+  const value = field.match(/^ *([0-7]+)[\0 ]*$/)?.[1];
+  return value === undefined ? NaN : Number.parseInt(value, 8);
+}
+
+/** Header checksum covers names, sizes and types, not the file contents. */
+function tarHeaderOK(b, at) {
+  const expected = tarOctal(b, at + 148, at + 156);
+  let sum = 0;
+  for (let i = 0; i < 512; i++) sum += i >= 148 && i < 156 ? 32 : b[at + i];
+  return sum === expected;
+}
+
 /** What's in a .tar. Links, folders and devices are passed over. */
 function tarFiles(b, prepaid = false) {
   const files = []; let long = '';
-  for (let at = 0; at + 512 <= b.length && b[at];) {
-    const size = parseInt(ascii(b, at + 124, at + 136).trim() || '0', 8), kind = b[at + 156] ? String.fromCharCode(b[at + 156]) : '0', from = at + 512;
-    if (!isTar(b.subarray(at, at + 512)) || !(size >= 0) || from + size > b.length) { files.push({ name: '', cut: true }); break; }
+  for (let at = 0; ; ) {
+    if (at + 512 > b.length) { files.push({ name: '', cut: true }); break; }
+    const header = b.subarray(at, at + 512);
+    if (header.every(byte => byte === 0)) break;
+    const size = tarOctal(b, at + 124, at + 136), kind = b[at + 156] ? String.fromCharCode(b[at + 156]) : '0', from = at + 512;
+    if (!isTar(header) || !tarHeaderOK(b, at) || !Number.isSafeInteger(size) || size < 0) { files.push({ name: '', badHeader: true }); break; }
+    if (from + Math.ceil(size / 512) * 512 > b.length) { files.push({ name: '', cut: true }); break; }
     // A name over 100 letters comes in an entry of its own, just before its file.
     if (kind === 'L') long = ascii(b, from, from + size);
     else if (kind === 'x') long = new TextDecoder().decode(b.subarray(from, from + size)).match(/^\d+ path=(.*)$/m)?.[1] ?? long;
@@ -109,8 +128,8 @@ export async function unpack(buffer, name = 'That file', limit = MAX_BYTES, budg
   }
 
   let entries; try { entries = isZip(b) ? zipFiles(b) : tarFiles(b, prepaid); } catch { return { problem: `${name} is damaged or incomplete, so Signal couldn't unpack it. None of it was added.` }; }
-  const files = [], out = { locked: [], damaged: [], big: [], archive: [], other: [] }; let cut = false;
-  entries = entries.filter(e => { cut ||= !!e.cut; return !e.cut && !CLUTTER.test(e.name); });
+  const files = [], out = { locked: [], damaged: [], big: [], archive: [], other: [] }; let cut = false, badHeader = false;
+  entries = entries.filter(e => { cut ||= !!e.cut; badHeader ||= !!e.badHeader; return !e.cut && !e.badHeader && !CLUTTER.test(e.name); });
   const extra = Math.max(0, entries.length - MAX_FILES);
   for (const e of entries.slice(0, MAX_FILES)) {
     if (e.locked) { out.locked.push(e.name); continue; }
@@ -124,6 +143,7 @@ export async function unpack(buffer, name = 'That file', limit = MAX_BYTES, budg
   const note = [
     files.length && `Opened ${files.length} file${files.length === 1 ? '' : 's'} from ${name}.`,
     cut && `${name} is cut short, so some files are missing.`,
+    badHeader && `${name} has a damaged file header. Signal stopped there, so some files may be missing.`,
     extra && `Signal skipped ${extra} more, because it opens up to ${MAX_FILES} at a time.`,
     out.locked.length && `Skipped, because they need a password: ${list(out.locked)}.`,
     out.damaged.length && `Skipped, because Signal couldn't unpack them: ${list(out.damaged)}.`,
