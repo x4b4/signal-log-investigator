@@ -276,7 +276,9 @@ dialog::backdrop { background: rgba(0, 0, 0, .6); }
 fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 0 0 12px; padding: 8px 12px; } legend { color: var(--muted); font-size: 12px; padding: 0 6px; }
 #exportDlg { max-width: 520px; } #exportDlg .check { align-items: flex-start; font-size: 14px; } #exportDlg .check input { margin-top: 4px; }
 #exportDlg small { display: block; color: var(--muted); font-size: 13px; } #exportMore summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 6px 0; }
-.ioc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px 22px; margin-bottom: 20px; }
+.ioc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: 6px 22px; margin-bottom: 20px; }
+.ioc { min-width: 0; }
+.ioc-pager { gap: 6px; margin: 0 0 6px; } .ioc-pager button { min-width: 40px; min-height: 40px; }
 .ioc h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 4px 0 6px; }
 .ioc ul { list-style: none; margin: 0; padding: 0; font-size: 12px; } .ioc li { padding: 2px 0; overflow-wrap: anywhere; }
 @media (max-width: 400px) { .rule-grid { grid-template-columns: minmax(0, 1fr); } }

@@ -36,6 +36,14 @@ export function extractIndicators(findings, verdicts, includeBenign = false) {
   return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, [...v].sort()]));
 }
 
+// Keep each indicator group compact without hiding the tail of long lists.
+export function pageIndicators(values, requested = 0) {
+  const size = 50, count = Math.max(1, Math.ceil(values.length / size));
+  const index = Math.max(0, Math.min(count - 1, Number.isInteger(requested) ? requested : 0));
+  const start = index * size, end = Math.min(values.length, start + size);
+  return { count, index, start, end, rows: values.slice(start, end) };
+}
+
 /**
  * Check an AI answer against the evidence it was given. Each paragraph is
  * labelled: "supported" (cites known lines and every identifier it names

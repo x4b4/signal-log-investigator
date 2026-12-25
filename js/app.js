@@ -16,7 +16,7 @@ import { startRoutes, addressFor } from './route.js';
 import { startPractice, LEVELS, isRight } from './practice.js';
 import { startReplay } from './replay.js';
 import { toNavigator, NAVIGATOR_URL } from './navigator.js';
-import { makeRedactor, redactDeep, extractIndicators, checkCitations, copyRawLine, createEvidenceRequestGate } from './evidence.js';
+import { makeRedactor, redactDeep, extractIndicators, pageIndicators, checkCitations, copyRawLine, createEvidenceRequestGate } from './evidence.js';
 import { upsertSavedCase, copySavedCase, filterSavedCases, reviewProofs, recheckVerdicts, importedCase } from './cases.js';
 
 const $ = id => document.getElementById(id);
@@ -26,7 +26,7 @@ const SETTINGS_KEY = 'signal.settings.v1';
 const state = {
   cfg: { ...DEFAULTS }, enabled: {}, anchorYear: null,
   events: [], unparsed: [], lines: [], findings: [], storylines: [],
-  verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, evidenceFinding: null, eventPage: 0, lastFirst: false, blindPage: 0, blindQuery: '', findingFilter: 'all', findingSearch: '', entitySearch: '', entityPages: {}, huntLeadsOnly: false, custom: [], caseId: null
+  verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, evidenceFinding: null, eventPage: 0, lastFirst: false, blindPage: 0, blindQuery: '', findingFilter: 'all', findingSearch: '', entitySearch: '', entityPages: {}, indicatorPages: {}, huntLeadsOnly: false, custom: [], caseId: null
 };
 
 const aiGate = createEvidenceRequestGate();
@@ -213,7 +213,7 @@ function analyze({ keepView = false, stay = false, link = false, solo = false } 
   } else state.planNotice = 0;
   state.near = state.solo ? [] : nearMisses(events, { ...state.cfg, baseline: null }, enabledNow(), state.findings);
   state.ms = performance.now() - t0;
-  if (!keepView) { state.caseId = null; state.triage = { seen: {}, saved: false, near: false }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); state.chartClock = null; state.lastFirst = false; state.blindPage = 0; state.blindQuery = ''; Object.assign(state, emptyFindingFilters()); state.entitySearch = ''; state.entityPages = {}; state.huntLeadsOnly = false; $('query').value = ''; }
+  if (!keepView) { state.caseId = null; state.triage = { seen: {}, saved: false, near: false }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); state.chartClock = null; state.lastFirst = false; state.blindPage = 0; state.blindQuery = ''; Object.assign(state, emptyFindingFilters()); state.entitySearch = ''; state.entityPages = {}; state.indicatorPages = {}; state.huntLeadsOnly = false; $('query').value = ''; }
   if (!keepView || !$('intake').hidden) {
     if (!$('intake').hidden) startScroll = scrollY;
     state.linked = link ? state.scenario.id : null; state.routeId = routes.opened(state.linked, !$('intake').hidden);
@@ -825,13 +825,32 @@ function renderEntities() {
     <tr><td><button class="link" data-entity="${kind}:${esc(x.key)}">${esc(x.key)}</button></td><td><span class="riskbar"><i style="width:${(x.risk / maxRisk * 100).toFixed(0)}%"></i></span> ${x.risk}</td><td>${x.events.length}</td><td>${x.findings.size}</td>${kind === 'src' ? `<td class="muted">${ipContext(x.key)}</td>` : ''}</tr>`).join('')}</tbody></table>` : '<p class="muted">None found.</p>';
   };
   const ioc = indicators(); const labels = { addresses: 'External addresses', urls: 'URLs', files: 'Files', accounts: 'Accounts of interest', agents: 'User agents' };
-  const iocHtml = Object.entries(ioc).filter(([, v]) => v.length).map(([k, v]) => `<div class="ioc"><h3>${labels[k]} <span class="pill">${v.length}</span></h3><ul>${v.slice(0, 50).map(x => `<li class="mono">${esc(x)}</li>`).join('')}</ul></div>`).join('');
+  const indicatorGroup = (key, values) => {
+    const page = pageIndicators(values, state.indicatorPages[key]);
+    state.indicatorPages[key] = page.index;
+    return `<h3>${labels[key]} <span class="pill">${values.length.toLocaleString()}</span></h3>
+      ${page.count > 1 ? `<div class="row event-pager ioc-pager" role="group" aria-label="Browse ${labels[key]}">
+        <button type="button" class="secondary small" data-ioc-step="-1" aria-label="Previous ${labels[key]} page" ${page.index === 0 ? 'disabled' : ''}>←</button>
+        <span class="muted small" role="status">${page.start + 1}–${page.end}</span>
+        <button type="button" class="secondary small" data-ioc-step="1" aria-label="Next ${labels[key]} page" ${page.index + 1 === page.count ? 'disabled' : ''}>→</button>
+      </div>` : ''}
+      <ul>${page.rows.map(x => `<li class="mono">${esc(x)}</li>`).join('')}</ul>`;
+  };
+  const iocHtml = Object.entries(ioc).filter(([, v]) => v.length).map(([k, v]) => `<div class="ioc" data-ioc-group="${k}">${indicatorGroup(k, v)}</div>`).join('');
   $('view-entities').innerHTML = `<h2 class="section">Indicators <span class="muted small" style="text-transform:none;letter-spacing:0">from findings not marked benign</span> ${iocHtml ? '<button class="ghost small" id="copyIoc">Copy all</button>' : ''}</h2>
-    <div class="panel ioc-grid">${iocHtml || '<p class="muted">No indicators: every finding is benign or there are no findings.</p>'}</div>
+    <div class="panel ioc-grid" id="iocGroups">${iocHtml || '<p class="muted">No indicators: every finding is benign or there are no findings.</p>'}</div>
     <h2 class="section">Relationship map <span class="muted small" style="text-transform:none;letter-spacing:0">who touched what · click a node</span></h2>
     <div class="panel">${relationMap(all)}</div>
     ${all.length ? `<div class="query-row finding-search"><label class="sr-only" for="entitySearch">Search sources, accounts and hosts</label><input type="search" id="entitySearch" placeholder="Find a source, account or host" value="${esc(state.entitySearch)}"><span id="entitySearchCount" class="muted small" role="status"></span></div>` : ''}
     <div id="entityResults"></div>`;
+  $('iocGroups').onclick = e => {
+    const button = e.target.closest('[data-ioc-step]');
+    if (!button) return;
+    const group = button.closest('[data-ioc-group]'), key = group.dataset.iocGroup, step = Number(button.dataset.iocStep);
+    state.indicatorPages[key] += step;
+    group.innerHTML = indicatorGroup(key, ioc[key]);
+    (group.querySelector(`[data-ioc-step="${step}"]:not(:disabled)`) || group.querySelector('[data-ioc-step]:not(:disabled)'))?.focus({ preventScroll: true });
+  };
   const renderResults = () => {
     const matches = filterEntities(all, state.entitySearch);
     const count = $('entitySearchCount');

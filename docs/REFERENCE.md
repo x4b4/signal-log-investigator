@@ -181,7 +181,7 @@ A printable report, a Markdown report, a JSON case file (re-open it later by dro
 
 ### Indicators
 
-Addresses, URLs, dropped files, accounts of interest, and user agents pulled from findings you haven't marked benign. Copy them or export them as a list.
+Addresses, URLs, dropped files, accounts of interest, and user agents pulled from findings you haven't marked benign. Browse longer groups 50 at a time; Copy all and export still include every indicator, not only the displayed pages.
 
 ### ATT&CK Navigator
 
