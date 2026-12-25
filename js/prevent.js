@@ -1,0 +1,51 @@
+// "Stop it next time": the few safeguards that would have made this attack harder.
+// Each one names the finding it answers. Pure functions, no DOM.
+import { stepTime } from './narrative.js';
+import { dumpsDomain } from './rules.js';
+
+const LIMIT = 3;
+const uniq = a => [...new Set(a.filter(Boolean))];
+const hosts = f => uniq(f.evidence.map(e => e.host));
+/** Oldest first. Findings without a known time go last. */
+const byTime = (a, b) => stepTime(a) === stepTime(b) ? 0 : stepTime(a) - stepTime(b);
+const at = f => hosts(f).length === 1 ? ` on ${hosts(f)[0]}` : '';
+const WEB_ACCOUNT = /^(www-data|apache|httpd|nginx|tomcat|nobody)$/;
+const isSsh = f => f.evidence.some(e => /sshd/.test(e.raw));
+
+/** Rules one safeguard answers, and what it says for the worst of them. */
+const SAFEGUARDS = [
+  { rules: ['mfa-prompts', 'mfa-worn-down', 'impossible-travel'], say: () => 'Sign in with passkeys or security keys. There is no prompt to approve by mistake.' },
+  { rules: ['success-after-fail', 'brute-force', 'spray', 'distributed'], unless: ['mfa-prompts', 'mfa-worn-down'], say: f => isSsh(f) ? `Turn off password logins for SSH${at(f)}, and use keys.` : 'Ask for a second step at sign-in, so a guessed password isn\'t enough.' },
+  { rules: ['web-shell', 'web-exploit'], say: f => f.rule.id === 'web-shell' ? 'Stop the website from running files that people upload.' : 'Keep the website\'s software up to date, and filter attacks with a web application firewall.' },
+  { rules: ['mfa-registered'], say: () => 'Ask for the old second step before a new one can be added.' },
+  { rules: ['risky-sudo'], say: f => f.key === 'root' ? 'Turn off direct logins as root.' : WEB_ACCOUNT.test(f.key) ? `Take admin rights away from ${f.key}. A website doesn't need them.` : `Let ${f.key} run only the admin commands it needs.` },
+  { rules: ['lateral'], say: f => `Limit which computers ${f.key} can sign in to.` },
+  { rules: ['credential-dump'], say: f => f.evidence.some(dumpsDomain) ? 'Sign in to domain controllers only from computers kept for that job.' : 'Turn on LSA protection in Windows, which guards stored passwords.' },
+  { rules: ['kerberoast'], say: () => 'Use managed service accounts, which change their own long passwords.' },
+  { rules: ['recovery-off'], say: () => 'Keep one backup that this network can\'t reach.' },
+  { rules: ['defender-off'], say: () => 'Turn on tamper protection in Microsoft Defender.' },
+  { rules: ['hidden-powershell', 'win-service', 'startup-entry', 'new-task'], say: () => 'Let Windows run only approved programs and scripts.' },
+  { rules: ['c2-port', 'exfil-tool', 'cryptominer'], say: f => `Block outgoing connections that ${hosts(f).length === 1 ? hosts(f)[0] : 'your servers'} ${hosts(f).length === 1 ? 'doesn\'t' : 'don\'t'} need.` },
+  { rules: ['log-cleared', 'traces-erased', 'audit-disabled'], say: () => 'Copy logs to another computer as they are written, so they can\'t be erased.' },
+  { rules: ['mail-forward'], say: () => 'Block automatic email forwarding to outside addresses.' },
+  { rules: ['app-consent'], say: () => 'Let only an administrator approve apps that ask for access.' },
+  { rules: ['root-login'], say: () => 'Protect the main cloud account with a security key, and don\'t use it day to day.' },
+  { rules: ['storage-public'], say: () => 'Block public access for the whole cloud account.' },
+  { rules: ['cloud-logging-off'], say: () => 'Don\'t let everyday accounts change cloud logging.' },
+  { rules: ['cloud-firewall'], say: () => 'Don\'t let everyday accounts open cloud ports to everyone.' },
+  { rules: ['cloud-enum'], say: f => `Give ${f.key} only the permissions it uses.` },
+  { rules: ['k8s-priv-pod'], say: () => 'Refuse privileged pods across the cluster.' },
+  { rules: ['repo-copied', 'repo-key'], say: () => 'Give each GitHub token a short life and only the repositories it needs.' },
+  { rules: ['repo-public'], say: () => 'Stop members from making private code public.' }
+];
+
+/** Up to three safeguards for a storyline, for its most serious steps, oldest step first.
+ *  Findings marked harmless don't count. */
+export function prevention(story, verdicts = {}) {
+  const found = story.findings.filter(f => verdicts[f.id] !== 'benign'), has = id => found.some(f => f.rule.id === id);
+  return SAFEGUARDS.flatMap(({ rules, unless = [], say }) => {
+    const f = found.filter(x => rules.includes(x.rule.id)).sort((a, b) => b.severity - a.severity || byTime(a, b))[0];
+    return f && !unless.some(has) ? [{ text: say(f), finding: f }] : [];
+  }).sort((a, b) => b.finding.severity - a.finding.severity || byTime(a.finding, b.finding)).slice(0, LIMIT)
+    .sort((a, b) => byTime(a.finding, b.finding));
+}

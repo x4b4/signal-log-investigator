@@ -454,6 +454,7 @@ code { font-family: var(--mono); font-size: .92em; }
 .plain-steps { list-style: none; margin: 0 0 12px; padding: 0; display: grid; }
 .plain-steps li { display: grid; grid-template-columns: 52px 1fr; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .plain-steps li:first-child { border-top: 0; padding-top: 0; }
+.prevent { list-style: none; margin: 0; padding: 0; } .prevent.panel { padding: 6px 18px; } .prevent li { padding: 10px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; } .prevent li:first-child { border-top: 0; } .brief .prevent li { padding: 6px 0; font-size: 13px; }
 .plain-steps li > .mono { padding-top: 2px; } .proof { font-size: 13px; white-space: nowrap; }
 .quick-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
 .quick { font-weight: 500; cursor: pointer; } .quick:hover, .quick[aria-pressed=true] { border-color: var(--accent); }

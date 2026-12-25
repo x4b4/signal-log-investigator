@@ -1,5 +1,6 @@
 import { SEVERITY } from './rules.js';
 import { narrate, responsePlan, attackSteps, stepTime, PHASES } from './narrative.js';
+import { prevention } from './prevent.js';
 import { shortAnswer, meaning } from './plain.js';
 import { clockGroup } from './query.js';
 import { reviewProofs } from './cases.js';
@@ -81,6 +82,8 @@ export function toMarkdown(c) {
       const plan = responsePlan(s);
       out.push('#### Response plan', '');
       for (const [ph, label] of Object.entries(PHASES)) { const items = plan.map((p, i) => ({ ...p, i })).filter(p => p.phase === ph); if (items.length) out.push(`**${label}**`, '', ...items.map(p => `- [${c.plan?.[`${s.src}:${p.i}`] ? 'x' : ' '}] ${p.text}`), ''); }
+      const safer = prevention(s, v);
+      if (safer.length) out.push('#### Stop it next time', '', ...safer.map(p => `- ${p.text} (${p.finding.rule.name})`), '');
     }
   }
   if (c.ai) {

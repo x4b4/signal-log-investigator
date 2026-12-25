@@ -5,6 +5,7 @@ import { toMarkdown, toMessage, toJSON, download, toHTML, toCSV, findingEvidence
 import { HUNTS, huntLeadMode } from './hunts.js';
 import { labData, labRow, labVerdict } from './lab.js';
 import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
+import { prevention } from './prevent.js';
 import { narrate, responsePlan, PHASES, attackSteps, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
 import { compileSigma, toSigma } from './sigma.js';
 import { attackPath, shortName } from './path.js';
@@ -269,9 +270,11 @@ function storyBrief(s, si) {
     <div class="narrative">${narrate(s).map(p => `<p class="${p.caveat ? 'caveat' : ''}">${esc(p.text).replace(/`([^`]+)`/g, '<code>$1</code>')} ${cite(p.ids)}</p>`).join('')}</div>
     <h4>Response plan <span class="muted small">a draft from the evidence: adapt it to your environment</span></h4>
     ${Object.entries(PHASES).map(([ph, label]) => { const items = plan.map((p, i) => ({ ...p, i })).filter(p => p.phase === ph); return items.length ? `<p class="phase">${label}</p><ul class="plan">${items.map(p => `<li><label><input type="checkbox" data-plan="${esc(s.src)}:${p.i}" ${state.plan[`${s.src}:${p.i}`] ? 'checked' : ''}> <span>${esc(p.text)}</span></label> ${cite(p.ids.slice(0, 3))}${commandHtml(p)}</li>`).join('')}</ul>` : ''; }).join('')}
+    ${preventHtml(s, '<h4>Stop it next time</h4>', cite)}
   </details>`;
 }
 
+const preventHtml = (s, heading, proof, cls = '') => { const items = prevention(s, state.verdicts); return items.length ? `${heading}<ul class="prevent${cls}">${items.map(p => `<li>${esc(p.text)} ${proof([p.finding.id])}</li>`).join('')}</ul>` : ''; };
 const commandHtml = p => p.commands.length ? `<details class="plan-command"><summary>Show command</summary>${p.commands.map(c => `<p class="muted small">${esc(c.system)}</p><div><pre tabindex="0" aria-label="${esc(c.system)} command">${esc(c.text)}</pre><button class="secondary small" data-copy-command aria-label="Copy the ${esc(c.system)} command">Copy</button></div>`).join('')}</details>` : '';
 const code = t => esc(t).replace(/`([^`]+)`/g, '<code>$1</code>');
 const answer = () => shortAnswer(state);
@@ -323,7 +326,7 @@ function renderSimpleOverview() {
       </div></section>
       <section id="plan-${si}" tabindex="-1"><h2 class="section">What to do next</h2><div class="panel"><details class="brief flat" open><summary>Response plan <span class="muted small">${done}/${plan.length} steps done</span></summary>
         ${Object.entries(PHASES).map(([ph, label]) => { const items = plan.map((p, i) => ({ ...p, i })).filter(p => p.phase === ph); return items.length ? `<p class="phase">${label}</p><ul class="plan">${items.map(p => `<li><label><input type="checkbox" data-plan="${esc(s.src)}:${p.i}" ${state.plan[`${s.src}:${p.i}`] ? 'checked' : ''}> <span>${esc(p.text)}</span></label>${commandHtml(p)}</li>`).join('')}</ul>` : ''; }).join('')}
-      </details><p class="muted small">This is a draft. Check with whoever runs these computers before you block or remove anything.</p></div></section></div>`;
+      </details><p class="muted small">This is a draft. Check with whoever runs these computers before you block or remove anything.</p></div>${preventHtml(s, '<h2 class="section">Stop it next time</h2>', proof, ' panel')}</section></div>`;
   }).join('');
   const flagged = findings.length ? `<h2 class="section">Everything it flagged</h2><div class="panel list">${findings.slice(0, 6).map(findingRow).join('')}${findings.length > 6 ? `<button class="ghost small" data-tab="findings">See all ${findings.length}</button>` : ''}</div>` : '';
   const { events, unparsed } = state;
