@@ -1,6 +1,7 @@
 import { ipContext } from './parse.js';
 import { compile, clockGroup } from './query.js';
 import { compileSigma } from './sigma.js';
+import { onBadList } from './badlist.js';
 // Signal — detection rules. Rules are plain data + a small function, so the UI
 // can show exactly what each one checks, which thresholds it used, which
 // ATT&CK technique it maps to, and what could make it a false positive.
@@ -699,6 +700,28 @@ export const RULES = [
     }
   },
   {
+    id: 'on-list', name: 'On your list', severity: 3, entity: 'src', inside: true, needsList: true,
+    attack: { id: 'T1071', name: 'Application Layer Protocol', tactic: 'Command and Control' },
+    logic: () => 'an address, website or file from the list you added appears in a line, unless a firewall or failed login shows it got nowhere (then it counts for less)',
+    benign: ['The list is old, and the address belongs to someone else now', 'The list names one page of a site that is otherwise fine'],
+    next: ['Check why it is on the list, and how old the entry is', 'See what the same computer or account did next'],
+    run(evs, c) {
+      if (!c.badList?.size) return [];
+      const seen = new Map();
+      for (const e of evs) for (const x of onBadList(`${e.raw} ${decodePowerShell(e.fields?.command) || ''}`, c.badList)) seen.has(x) ? seen.get(x).push(e) : seen.set(x, [e]);
+      return [...seen].map(([key, items]) => {
+        const came = items.every(e => e.src && onBadList(e.src, c.badList).has(key)), file = c.badList.hashes.has(key);
+        const stopped = items.every(e => e.outcome === 'failure' || e.fields?.blocked || e.type === 'Name lookup blocked');
+        // Strangers on blocklists knock on every door, so one that never logged in counts for less.
+        const mild = stopped || (came && !items.some(e => e.type === 'Successful login'));
+        const attack = file ? { id: 'T1204.002', name: 'User Execution: Malicious File', tactic: 'Execution' } : came ? { id: 'T1595', name: 'Active Scanning', tactic: 'Reconnaissance' } : null;
+        // No sources: being on a list is a reason to look, not a step of an attack.
+        return { key, srcs: [], title: `${key} is on your list`, evidence: items, attack, confidence: 'medium', severityBoost: mild ? -1 : 0,
+          summary: `In ${items.length} line(s).${stopped ? ' Every try was blocked or failed.' : ''}` };
+      });
+    }
+  },
+  {
     id: 'baseline-login', name: 'Login not seen in baseline', severity: 2, entity: 'user', needsBaseline: true,
     attack: { id: 'T1078', name: 'Valid Accounts', tactic: 'Initial Access' },
     logic: () => 'a successful login whose account-and-source pair never appears in the baseline logs',
@@ -1385,7 +1408,7 @@ export function runRules(events, cfg, enabled = null, custom = []) {
       if (rule.entity === 'src' && !rule.inside && ['private', 'loopback', 'link-local'].includes(ipContext(hit.key))) {
         confidence = { high: 'medium', medium: 'low', low: 'low' }[confidence]; context = `Source is a ${ipContext(hit.key)} address: often an internal system, so confidence was lowered.`;
       }
-      findings.push({ id: `${rule.id}:${hit.key}`, rule, key: hit.key, srcs: hit.srcs, title: hit.title, summary: hit.summary, evidence: ev, confidence, context,
+      findings.push({ id: `${rule.id}:${hit.key}`, rule: hit.attack ? { ...rule, attack: hit.attack } : rule, key: hit.key, srcs: hit.srcs, title: hit.title, summary: hit.summary, evidence: ev, confidence, context,
         severity: sev, score: [1, 4, 10, 25, 50][sev] * ({ low: .6, medium: 1, high: 1.3 }[confidence] || 1), first: minOf(times), last: maxOf(times) });
     }
   }

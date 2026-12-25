@@ -42,6 +42,7 @@ export const MEANING = {
   'cron-job': ['This computer keeps running something suspicious by itself, on a timer.', 'Attackers use timed jobs so their program comes back after someone deletes it.'],
   'new-source': ['This account logged in from somewhere it hadn\'t used before in these logs.', 'It could be travel or a new network. It could also be someone else with the password.'],
   'off-hours': ['Admin work happened outside normal working hours.', 'This alone isn\'t proof of anything, but attackers like working when nobody is watching.'],
+  'on-list': ['Something on the list you added appears in these logs.', 'Someone linked it to an attack before. Lists can be old or wrong, so check why it\'s there.'],
   'baseline-login': ['This login doesn\'t match anything in your known-good logs.', 'It\'s new for this account, so it\'s worth asking the owner about.'],
   'baseline-command': ['This account ran admin programs it never ran in your known-good logs.', 'New behavior right after a suspicious login is a strong clue.'],
   'baseline-egress': ['A computer connected to somewhere it never contacted in your known-good logs.', 'It could be a new service, or data going somewhere it shouldn\'t.'],
@@ -222,11 +223,13 @@ function onlyGuessing(open, events, unread) {
  * Findings marked harmless are left out, so the answer follows the person's own decisions.
  * `story` is the attack the answer is about, when there is one.
  */
-export function shortAnswer({ findings, storylines, events, lines, unparsed, verdicts = {} }) {
+export function shortAnswer({ findings, storylines, events, lines, unparsed, verdicts = {}, listed = 0 }) {
   const open = findings.filter(f => verdicts[f.id] !== 'benign'), ids = new Set(open.map(f => f.id));
   const story = storylines.map(s => ({ ...s, findings: s.findings.filter(f => ids.has(f.id)) })).find(s => attackSteps(s).length > 1 && s.findings.some(f => f.severity >= 3));
   const inside = story?.findings.filter(f => (INSIDE.has(f.rule.id) || (OPENED.has(f.rule.id) && attacked(story))) && f.severity >= 3) ?? [];
-  const unread = unparsed.length ? ` Signal couldn't read ${n(unparsed.length, 'line')}, so check ${unparsed.length === 1 ? 'it' : 'those'} yourself.` : '';
+  let unread = unparsed.length ? ` Signal couldn't read ${n(unparsed.length, 'line')}, so check ${unparsed.length === 1 ? 'it' : 'those'} yourself.` : '';
+  const hits = findings.filter(f => f.rule.id === 'on-list').length;
+  if (listed) unread = ` ${listed === 1 ? `The entry on your list ${hits ? 'is' : 'isn\'t'}` : `${hits ? hits.toLocaleString('en-US') : 'None'} of the ${listed.toLocaleString('en-US')} entries on your list ${hits === 1 ? 'is' : 'are'}`} in the lines Signal read.${unread}`;
   const urgent = open.filter(f => f.severity >= 3);
   if (!events.length) return { level: 'unread', title: 'Signal couldn\'t read these logs', text: `None of the ${n(lines.length, 'line')} matched a format Signal knows. That doesn't mean they're safe.`, next: [whyUnread(unparsed.map(l => l.raw)) || 'Compare your lines with the logs Signal can read.'], focus: null };
   // Deleted backups can't wait for the rest of the story, so say so even when nothing shows how someone got in.
@@ -242,6 +245,9 @@ export function shortAnswer({ findings, storylines, events, lines, unparsed, ver
   const caught = open.find(f => f.rule.id === 'ids-infected');
   if (caught && !inside.length) return { level: 'high', title: 'A computer may be infected', text: `${caught.key} was in touch with ${homes(caught).join(' and ')}, and your network monitor knows that traffic as malware: ${alertNames(caught)[0]}.${unread}`,
     next: [`Disconnect ${caught.key} from the network, but leave it on.`, `Block ${homes(caught).join(' and ')} at your firewall.`, 'Find out how it got in before you clean it.'], focus: caught.id };
+  const known = open.filter(f => f.rule.id === 'on-list' && f.severity >= 3);
+  if (known.length && !inside.length) return { level: 'high', title: 'Something on your list is in these logs', text: `Look at ${known.slice(0, 2).map(f => f.key).join(' and ')} first.${unread}`,
+    next: ['Open the proof to see which computer or account is involved.', `Check why ${known[0].key} is on the list. It may be old.`, 'If you can\'t explain it, disconnect that computer from the network, but leave it on.'], focus: known[0].id };
   const files = open.find(f => f.rule.id === 'storage-public');
   if (files && !inside.length) {
     const is = type => files.evidence.filter(e => e.type === type), names = [...new Set(is('Cloud files made public').map(e => e.fields.target || 'Cloud storage'))], what = names.length > 1 ? `${names[0]} and ${names.length - 1} more` : names[0];

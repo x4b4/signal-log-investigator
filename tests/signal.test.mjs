@@ -2832,3 +2832,35 @@ test('the camera that called home: attack, infection and the blocked one', () =>
   assert.deepEqual(attackPath(c.storylines[0]).map(s => s.items.map(i => i.name)), [['203.0.113.66'], ['192.168.1.50']]);
   assert.ok(responsePlan(c.storylines[0]).some(s => s.text === 'Disconnect 192.168.1.50 from the network now, but leave it on.'));
 });
+
+const { readBadList, onBadList } = await import('../js/badlist.js');
+test('a known-bad list is read the way people paste it', () => {
+  const l = readBadList(['# from a warning', '203.0.113[.]42', 'hxxps://Bad-Site[.]example/login.php', '198.51.100.0/24 ; SBL1', '192.0.2.7:443', '*.evil.example', '0.0.0.0 ads.example', 'D41D8CD98F00B204E9800998ECF8427E',
+    '"2026-12-01","http://drop.example/a.exe","malware","https://reports.example/url/9/"', '2001:DB8:0:0::9', 'someone@phish.example', '45.0.0.9 # scanner'].join('\n'));
+  assert.deepEqual([...l.ips], ['203.0.113.42', '192.0.2.7', '2001:db8::9', '45.0.0.9']);
+  assert.deepEqual([...l.names], ['bad-site.example', 'evil.example', 'ads.example', 'drop.example', 'phish.example'], 'the reference link in a table is not an entry');
+  assert.deepEqual([l.hashes.size, l.nets.map(n => n.value), l.size, l.skipped], [1, ['198.51.100.0/24'], 11, 0]);
+  const none = readBadList('Block these addresses today\n999.1.1.1\n0.0.0.0/0\ninvoice.exe\nip,first seen');
+  assert.deepEqual([none.size, none.skipped], [0, 5], 'words, bad numbers, the whole internet and file names are not entries');
+});
+
+test('a known-bad entry matches only itself and the names under it', () => {
+  const l = readBadList('1.2.3.4\nevil.example\n108.0.0.0\n198.51.100.0/24\n2001:db8::9'), hit = t => [...onBadList(t, l)];
+  assert.deepEqual(hit('from 1.2.3.4 port 22'), ['1.2.3.4']); assert.deepEqual(hit('http://1.2.3.4/x'), ['1.2.3.4']); assert.deepEqual(hit('GET cdn.Evil.example/'), ['evil.example']);
+  assert.deepEqual(hit('198.51.100.77'), ['198.51.100.0/24']); assert.deepEqual(hit('from 2001:db8:0:0:0:0:0:9 port 1'), ['2001:db8::9']);
+  for (const quiet of ['11.2.3.4', '1.2.3.40', '1.2.3.4.5', 'notevil.example', 'evil.example.org', 'Chrome/108.0.0.0 Safari', '198.51.101.7']) assert.deepEqual(hit(quiet), [], quiet);
+});
+
+test('a listed address: contact counts most, blocked or knocking counts less, no list means no finding', () => {
+  const run = (text, list) => { const p = parseLogs(text), badList = readBadList(list), findings = runRules(p.events, { ...DEFAULTS, badList }, {}, []);
+    return { ...p, findings, listed: badList.size, storylines: buildStorylines(findings, p.events, DEFAULTS) }; };
+  const ssh = (what, ip) => `2026-11-30T09:00:00Z web-01 sshd[1]: ${what} for sam from ${ip} port 40000 ssh2`, fw = what => `2026-11-30T09:01:00+00:00 fw-01 kernel: [UFW ${what}] IN= OUT=eth0 SRC=10.20.0.5 DST=203.0.113.9 PROTO=TCP SPT=52000 DPT=443`;
+  const found = (text, list = '203.0.113.9') => run(text, list).findings.filter(f => f.rule.id === 'on-list').map(f => [f.key, f.severity, f.rule.attack.id]);
+  assert.deepEqual(found(fw('ALLOW')), [['203.0.113.9', 3, 'T1071']]); assert.deepEqual(found(fw('BLOCK')), [['203.0.113.9', 2, 'T1071']]);
+  assert.deepEqual(found(ssh('Accepted publickey', '203.0.113.9')), [['203.0.113.9', 3, 'T1595']]); assert.deepEqual(found(ssh('Failed password', '203.0.113.9')), [['203.0.113.9', 2, 'T1595']]);
+  assert.deepEqual(found(fw('ALLOW'), ''), []); assert.deepEqual(found(fw('ALLOW'), '203.0.113.90'), []);
+  const hit = shortAnswer(run(fw('ALLOW'), '203.0.113.9\nevil.example')); assert.equal(hit.title, 'Something on your list is in these logs'); assert.match(hit.text, /1 of the 2 entries on your list is in/);
+  assert.match(shortAnswer(run(fw('ALLOW'), 'evil.example')).text, /The entry on your list isn't in the lines Signal read/);
+  const s = SCENARIOS.find(x => x.id === 'breach'), listed = run(s.text, '203.0.113.42'), plain = run(s.text, '');
+  assert.deepEqual(listed.storylines.map(x => [x.src, x.findings.length]), plain.storylines.map(x => [x.src, x.findings.length]), 'a list never changes the story'); assert.equal(shortAnswer(listed).title, shortAnswer(plain).title);
+});
