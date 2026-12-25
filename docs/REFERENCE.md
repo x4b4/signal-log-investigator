@@ -30,7 +30,7 @@ Everything Signal reads, detects and exports. New here? Start with the [README](
 
 ### Files
 
-Drop in several files at once, including `.zip`, `.tar.gz` and `.gz` files such as `auth.log.2.gz`, which are unpacked in your browser. AWS CloudTrail files work as downloaded (`{"Records":[…]}`, compressed or not), and so do Microsoft 365 audit CSVs and lists of JSON events. Anything it skips is named: files that are damaged, need a password, aren't text, or go over 40 MB in all once unpacked.
+Drop in several files at once, including `.zip`, `.tar.gz` and `.gz` files such as `auth.log.2.gz`, which are unpacked in your browser. AWS CloudTrail files work as downloaded (`{"Records":[…]}`, compressed or not), and so do Microsoft 365 audit CSVs and lists of JSON events. Anything it skips is named: files that are damaged, need a password, aren't text, or go over the shared 40 MB limit for one file selection. Bytes from discarded entries and extra decompression count too; ordinary members of an already-unpacked tar are counted once. Add fewer files at a time if needed.
 
 ### Baselines
 

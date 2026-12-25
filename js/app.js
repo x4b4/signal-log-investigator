@@ -10,7 +10,7 @@ import { narrate, responsePlan, planProofFindings, PHASES, attackSteps, stagesSe
 import { compileSigma, toSigma } from './sigma.js';
 import { attackPath, shortName } from './path.js';
 import { STAGES, URGENCY, GLOSSARY, QUICK_FILTERS, meaning, describeEvent, shortAnswer, groupFindings } from './plain.js';
-import { unpack, MAX_BYTES } from './archive.js';
+import { unpack, MAX_BYTES, createImportBudget } from './archive.js';
 import { prepare, decodeFile, SYSTEMS, guessSystem } from './collect.js';
 import { desktopKey, startDesktop } from './desktop.js';
 import { startRoutes, addressFor } from './route.js';
@@ -114,12 +114,15 @@ $('ownFile').onchange = async e => {
 };
 
 async function addFiles(files) {
-  const parts = [], notes = [];
+  const parts = [], notes = [], budget = createImportBudget();
   // Every skipped file is named, so a problem with one never hides behind the next.
   const say = text => { if (!notes.includes(text)) notes.push(text); intakeNote(notes.join(' ')); };
   for (const f of files) {
+    if (!budget.left) { say(`${f.name} was skipped because this selection reached the 40 MB import limit. Add it separately.`); continue; }
     if (f.size > MAX_BYTES) { say(`${f.name} is larger than 40 MB, so Signal skipped it. Try fewer days.`); continue; }
-    const unpacked = await unpack(await f.arrayBuffer(), f.name);
+    let unpacked;
+    try { unpacked = await unpack(await f.arrayBuffer(), f.name, MAX_BYTES, budget); }
+    catch { say(`Signal couldn't read ${f.name}, so it was skipped.`); continue; }
     if (unpacked.problem) { say(unpacked.problem); continue; }
     if (unpacked.note) say(unpacked.note);
     const inside = unpacked.files ?? [{ name: f.name, buffer: unpacked.buffer }], several = files.length > 1 || inside.length > 1;

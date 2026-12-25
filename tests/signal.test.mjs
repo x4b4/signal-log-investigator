@@ -2,9 +2,9 @@ import { scanSummary } from '../js/desktop.js';
 // Run with: node --test tests/
 import { readEvtx } from '../js/evtx.js';
 import { evtxFile } from './evtx-file.mjs';
-import { unpack } from '../js/archive.js';
+import { unpack, createImportBudget } from '../js/archive.js';
 import { prepare, decodeFile, SYSTEMS, guessSystem, whyUnread } from '../js/collect.js';
-import { gzipSync } from 'node:zlib';
+import { gzipSync, gunzipSync } from 'node:zlib';
 import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -1197,6 +1197,53 @@ test('an archive stops at the size limit, counting every file inside', async () 
     z.writestr('hidden.log.gz', gzip.compress(b'x' * 5_000_000))`), 'bomb.zip', 1_000_000);
   assert.deepEqual(r.files.map(f => f.name), ['0.log', '1.log']);
   assert.match(r.note, /go over 1 MB in all: 2\.log, 3\.log, hidden\.log\.gz\.$/);
+});
+test('discarded binary and checksum-damaged archive members spend the same shared import budget', async () => {
+  const budget = createImportBudget(1_000_000);
+  const zip = archive(`with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
+    z.writestr('binary.bin', b'\\0' * 600_000)
+    z.writestr('later.log', b'training\\n' * 60_000)
+    z.writestr('small.log', b'hello')`);
+  const r = await unpack(zip, 'exercise.zip', 1_000_000, budget);
+  assert.deepEqual(r.files.map(f => f.name), ['small.log']);
+  assert.match(r.note, /go over 1 MB in all: later\.log/);
+  assert.match(r.note, /aren't text: binary\.bin/);
+  assert.equal(budget.left, 399_995);
+  // Another top-level file in the same selection uses the remaining budget.
+  assert.match((await unpack(bytes(Buffer.alloc(400_000, 65)), 'other.log', 1_000_000, budget)).problem, /import limit/);
+  assert.equal(budget.left, 399_995, 'a known-too-large file is not opened');
+  assert.equal((await unpack(bytes('abc'), 'tiny.log', 1_000_000, budget)).buffer.byteLength, 3);
+  assert.equal(budget.left, 399_992);
+  const corrupt = Buffer.from(archive(`with zipfile.ZipFile(out, 'w') as z:
+    z.writestr('broken.log', b'UniqueLog' + b'x' * 599991)
+    z.writestr('later.log', b'y' * 540_000)
+    z.writestr('small.log', b'ok')`));
+  corrupt[corrupt.indexOf('UniqueLog')] ^= 1;
+  const b = await unpack(bytes(corrupt), 'corrupt.zip', 1_000_000);
+  assert.deepEqual(b.files.map(f => f.name), ['small.log']);
+  assert.match(b.note, /couldn't unpack them: broken\.log/);
+  assert.match(b.note, /go over 1 MB in all: later\.log/);
+});
+
+test('nested gzip counts intermediate and final bytes; an expanded tar is not charged twice', async () => {
+  const nested = archive(`with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
+    z.writestr('nested.log.gz', gzip.compress(log))
+    z.writestr('small.log', b'ok')`);
+  const gz = gzipSync(Buffer.from(LOG));
+  const budget = createImportBudget(LOG.length + gz.length + 2);
+  const r = await unpack(nested, 'nested.zip', budget.left, budget);
+  assert.deepEqual(r.files.map(f => [f.name, decodeFile(f.buffer).text]), [['nested.log.gz', LOG], ['small.log', 'ok']]);
+  assert.equal(budget.left, 0, 'intermediate gzip and final output both counted');
+  const tar = archive(`tar('w:gz', [('one.log', log), ('two.log', log)])`);
+  const expanded = gunzipSync(new Uint8Array(tar)).byteLength, tarBudget = createImportBudget(expanded);
+  const t = await unpack(tar, 'logs.tar.gz', expanded, tarBudget);
+  assert.deepEqual(t.files.map(f => f.name), ['one.log','two.log']);
+  assert.equal(tarBudget.left, 0, 'regular member bytes were already charged with the container');
+  const nestedTar = archive(`tar('w:gz', [('one.log', log), ('nested.log.gz', gzip.compress(log))])`);
+  const limit = gunzipSync(new Uint8Array(nestedTar)).byteLength;
+  const nt = await unpack(nestedTar, 'nested.tar.gz', limit);
+  assert.deepEqual(nt.files.map(f => f.name), ['one.log']);
+  assert.match(nt.note, /go over .* in all: nested\.log\.gz/);
 });
 test('a CloudTrail file as AWS saves it gives the same findings as one record per line', () => {
   const cloud = SCENARIOS.find(s => /"eventSource"/.test(s.text)), records = cloud.text.split('\n').filter(l => l.includes('"eventSource"'));
