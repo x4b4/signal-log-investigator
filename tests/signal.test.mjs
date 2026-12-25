@@ -2986,20 +2986,20 @@ test('mail logs: made-up names and other programs cannot fake a login', () => {
   assert.deepEqual(parseLogs('Dec 23 10:00:00 web app[3]: dovecot: imap-login: Login: user=<ana>, method=PLAIN, rip=192.0.2.5, lip=10.0.0.2').events.filter(x => x.parser === 'mail'), []);
 });
 
-test('bulk email: 200 people within an hour from one account, and a newsletter-sized email is left alone', () => {
+test('bulk email: 200 recipient deliveries within an hour from one account, and a newsletter-sized email is left alone', () => {
   const blast = lines => analyze(lines.flat().join('\n')).findings.filter(f => f.rule.id === 'mail-blast');
   assert.deepEqual(blast([queued('AAAA1', 'ana', '192.0.2.5', 199)]), []);
   assert.deepEqual(blast([queued('AAAA1', 'ana', '192.0.2.5', 150, '10:00:00'), queued('AAAA2', 'ana', '192.0.2.5', 150, '11:30:00')]), [], 'spread out');
   assert.deepEqual(blast([queued('AAAA1', 'ana', '192.0.2.5', 150), queued('AAAA2', 'bo', '192.0.2.6', 150)]), [], 'two people');
   const [f] = blast([queued('AAAA1', 'ana', '192.0.2.5', 50, '08:00:00'), queued('AAAA2', 'ana', '192.0.2.5', 150, '10:00:00'), queued('AAAA3', 'ana', '192.0.2.5', 150, '10:20:00')]);
-  assert.equal(f.title, 'ana sent email to 300 people'); assert.equal(f.evidence.length, 2, 'only that hour'); assert.equal(f.confidence, 'medium');
+  assert.equal(f.title, 'ana queued 300 email deliveries'); assert.deepEqual(f.evidence.map(e => e.n), [3,4,5,6], 'only that hour and its exact authenticated submission proof'); assert.equal(f.confidence, 'medium');
   const alone = analyze(queued('AAAA1', 'ana', '192.0.2.5', 400).join('\n')); assert.equal(shortAnswer(alone).title, 'A mailbox may be sending spam');
 });
 
 test('invoices nobody sent: the stolen mailbox, and Tom is left alone', () => {
   const c = caseOf('mailbox'), [story] = c.storylines, plan = responsePlan(story);
   assert.deepEqual(c.unparsed, []); assert.equal(c.storylines.length, 1); assert.equal(shortAnswer(c).title, 'This looks like a break-in');
-  assert.ok(!c.findings.some(f => f.key.startsWith('tom@'))); assert.match(c.findings.find(f => f.rule.id === 'mail-blast').title, /^lena@.* sent email to 600 people$/);
+  assert.ok(!c.findings.some(f => f.key.startsWith('tom@'))); assert.match(c.findings.find(f => f.rule.id === 'mail-blast').title, /^lena@.* queued 600 email deliveries$/);
   assert.ok(plan.some(p => p.commands.some(x => x.text === 'sudo postsuper -h ALL')));
   assert.ok(!plan.some(p => /rebuild/.test(p.text)), 'sending email is no reason to rebuild the server');
 });
@@ -3087,4 +3087,56 @@ test('a damaged .evtx file keeps what it can, says what it left out, and never h
     const noisy = Uint8Array.from(good); for (let j = 0; j < 12; j++) noisy[4096 + 65536 * random(2) + 512 + random(4000)] = random(256);
     const out = readEvtx(noisy); assert.ok(out.events.length <= 8 && out.events.every(e => typeof e === 'string'));
   }
+});
+
+
+test('mail bulk evidence links only the exact submitted queue instance, not matching text on another server or reuse', () => {
+  const line = (host, at, part, text) => `Dec 23 ${at} ${host} postfix/${part}[21]: ${text}`;
+  const login = (host, id, at) => line(host, at, 'smtpd', `${id}: client=unknown[192.0.2.5], sasl_method=LOGIN, sasl_username=ana@shop.example`);
+  const queue = (host, id, n, at) => line(host, at, 'qmgr', `${id}: from=<invoice@shop.example>, size=900, nrcpt=${n} (queue active)`);
+  const bounced = (host, id, at, who = 'test') => line(host, at, 'smtp', `${id}: to=<${who}@other.example>, relay=none, delay=1, dsn=5.1.1, status=bounced (unknown user)`);
+  const id = 'ABCDE1';
+  const lines = [
+    login('mail-a', id, '10:00:00'), queue('mail-a', id, 250, '10:00:01'), bounced('mail-a', id, '10:00:02'),
+    bounced('mail-a', id, '10:00:03'), // duplicate recipient refusal
+    line('mail-a', '10:00:04', 'qmgr', `${id}: removed`),
+    bounced('mail-a', id, '10:00:05'), // no longer tracked
+    login('mail-b', id, '12:00:00'), queue('mail-b', id, 1, '12:00:01'),
+    ...Array.from({ length: 5 }, (_, i) => bounced('mail-b', id, '12:00:02', 'other' + i)),
+    login('mail-a', id, '13:00:00'), queue('mail-a', id, 1, '13:00:01'), bounced('mail-a', id, '13:00:02')
+  ];
+  const result = analyze(lines.join('\n')), f = result.findings.find(f => f.rule.id === 'mail-blast'), e = n => result.events.find(x => x.n === n);
+  assert.equal(f.title, 'ana@shop.example queued 250 email deliveries');
+  assert.equal(f.confidence, 'medium', 'unrelated and duplicate refusal rows cannot inflate confidence');
+  assert.deepEqual(f.evidence.map(x => x.n), [1, 2, 3]);
+  assert.equal(e(6).type, 'Routine message');
+  assert.deepEqual(result.events.filter(compile('mailsubmission:=1')).map(x => x.n), [1,2,3,4]);
+  assert.equal(eventFieldFilter(e(2), 'submission', 1), 'mailsubmission:1');
+  assert.equal(eventFieldFilter(e(2), 'queue', id), 'mailqueue:' + id);
+  assert.deepEqual(result.events.filter(compile(narrowEventQuery('host:=mail-b', 'mailqueue:' + id))).map(x => x.n), [7,8,9,10,11,12,13]);
+  const real = analyze([login('mail-a', id, '10:00:00'), queue('mail-a', id, 250, '10:00:01'), ...Array.from({length:5},(_,i)=>bounced('mail-a',id,'10:00:02','distinct'+i))].join('\n'));
+  assert.equal(real.findings.find(x=>x.rule.id==='mail-blast').confidence,'high','distinct same-instance refusals still count');
+});
+
+test('mail proof does not cross clock groups, missing server context or reversed lifecycle', () => {
+  const first = 'Dec 23 10:00:00 mail-a postfix/smtpd[1]: ABCDE2: client=unknown[192.0.2.5], sasl_method=LOGIN, sasl_username=ana@shop.example';
+  const queue = 'mail-a postfix/qmgr[1]: ABCDE2: from=<invoice@shop.example>, size=900, nrcpt=250 (queue active)';
+  for (const second of ['2026-12-23T10:00:01Z ' + queue, '2000-12-23 10:00:01 ' + queue, 'Dec 23 09:59:59 ' + queue, 'Dec 23 10:00:01 ' + queue.replace('mail-a ', '')]) {
+    const r = analyze([first, second].join('\n'));
+    assert.deepEqual(r.events.map(e=>e.type), ['Successful login','Routine message']);
+    assert.ok(!r.findings.some(f=>f.rule.id==='mail-blast'));
+  }
+  const a = [first, 'Dec 23 10:00:01 ' + queue.replace('250','100')];
+  const b = a.map(s=>s.replace(/^Dec 23 (\d\d:\d\d:\d\d)/, '2000-12-23 $1').replace('ABCDE2','ABCDE3'));
+  const mixed = analyze([...a,...b].join('\n'));
+  assert.equal(mixed.events.filter(e=>e.type==='Email sent').length,2);
+  assert.ok(!mixed.findings.some(f=>f.rule.id==='mail-blast'),'yearless and dated local are not combined');
+  const c = a.map(s=>s.replace('mail-a','mail-b').replace('ABCDE2','ABCDE4'));
+  const separate = analyze([...a,...c].join('\n'));
+  assert.equal(separate.events.filter(e=>e.type==='Email sent').length,2);
+  assert.ok(!separate.findings.some(f=>f.rule.id==='mail-blast'),'unproven same account labels on different servers are not combined');
+  const reversed = analyze([first, first.replace('10:00:00','09:00:00'), 'Dec 23 10:00:01 ' + queue].join('\n'));
+  assert.deepEqual(reversed.events.map(e=>e.type),['Successful login','Successful login','Routine message']);
+  assert.ok(!reversed.findings.some(f=>f.rule.id==='mail-blast'),'out-of-order reused ID is ambiguous');
+
 });

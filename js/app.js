@@ -957,10 +957,10 @@ function inspectLine(n, direction = null, inMatches = false) {
     ? eventMatchNavigation(orderEventRows(eventSelection().rows, state.lastFirst), n) : null;
   const dns = e?.parser === 'dns' || (e?.parser === 'ids' && e.type === 'Name looked up');
   const alert = e?.parser === 'ids' && e.type === 'Network alert';
-  const webLabels = { substatus: 'HTTP substatus', winstatus: 'Win32 status', edgeLocation: 'Edge location', edgeResult: 'Edge result', edgeResponse: 'Edge response result', edgeDetail: 'Edge detailed result' };
+  const fieldLabels = { substatus: 'HTTP substatus', winstatus: 'Win32 status', edgeLocation: 'Edge location', edgeResult: 'Edge result', edgeResponse: 'Edge response result', edgeDetail: 'Edge detailed result', queue: 'Mail queue ID', submission: 'Submission line' };
   const fieldLabel = k => dns && k === 'name' ? 'DNS name' : dns && k === 'kind' ? 'Record type' :
     alert && k === 'alert' ? 'Alert name' : alert && k === 'kind' ? 'Alert class' :
-    alert && k === 'priority' ? 'Priority' : Object.hasOwn(webLabels, k) ? webLabels[k] : k;
+    alert && k === 'priority' ? 'Priority' : Object.hasOwn(fieldLabels, k) ? fieldLabels[k] : k;
   const fieldCell = (k, v) => {
     const value = esc(typeof v === 'object' ? JSON.stringify(v) : v);
     const filter = eventFieldFilter(e, k, v);

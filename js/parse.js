@@ -2,6 +2,8 @@
 // or returns null. Nothing is guessed silently: each event records the parser
 // that produced it and how its timestamp should be trusted.
 
+import { clockGroup } from './query.js';
+
 export const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 const IPV4 = '(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)(?:\\.(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)){3}';
 const IPV6 = '(?:[0-9a-fA-F]{1,4}:){2,7}[0-9a-fA-F]{0,4}|::1';
@@ -485,13 +487,23 @@ const MAIL = /^\s*(?:([A-Za-z][\w.-]{0,200}) )?(?:postfix(?:-[\w.-]+)?((?:\/[\w-
 const MAIL_ID = '([0-9A-Za-z]{5,20})';
 const MAIL_REFUSED = new RegExp(String.raw`^warning: [^\s\[]*\[(${ADDR})\](?::\d+)?: SASL [\w-]+ authentication failed:?(?:.*, sasl_username=(\S+))?`);
 const MAIL_FROM = new RegExp(String.raw`^${MAIL_ID}: client=[^\s\[]*\[(${ADDR})\](?::\d+)?(?:, sasl_method=[\w-]+, sasl_username=([^\s,]+))?`);
+const MAIL_REMOVED = new RegExp(String.raw`^${MAIL_ID}: removed$`);
 const MAIL_QUEUED = new RegExp(String.raw`^${MAIL_ID}: from=<[^>]*>, size=(\d+), nrcpt=(\d+) \(queue active\)`);
 const MAIL_DONE = new RegExp(String.raw`^${MAIL_ID}: to=<([^>]*)>, .*?\bstatus=(sent|bounced|deferred|expired)\b`);
 // A made-up account name can hold anything, so the address is read from the last place Dovecot writes one.
 const DOVECOT = new RegExp(String.raw`^(?:imap|pop3|submission|managesieve)-login: (?:Info: )?(Login|Logged in|(?:Disconnected|Aborted login|Login aborted)\b.*?\(auth failed\b.*?\)[^:]*): user=<(.*)>, (?:method=[\w-]*, )?rip=(${ADDR}), lip=`);
 function mail(line, ts, cfg, ctx) {
   const text = line.slice(ts?.len || 0), m = OWN_FILE.test(text) ? [text, undefined, undefined, text.trimStart()] : text.match(MAIL); if (!m) return null;
-  const [, host, part, says] = m, seen = ctx.mail ??= new Map(), key = id => `${host}/${id}`, event = (type, category, outcome, who, fields) => ({ type, category, outcome, host, ...who, fields });
+  const [, host, part, says] = m, seen = ctx.mail ??= new Map();
+  const clock = clockGroup(ctx.recordTime), time = ctx.recordTime?.time;
+  // Queue IDs are local to a server and may be reused. A physical submission line
+  // identifies one observed instance; don't infer an association on another clock.
+  const key = id => host && clock ? `${host}/${clock}/${id}` : null;
+  const active = id => {
+    const k = key(id), by = k && seen.get(k);
+    return by && time >= by.started ? by : null;
+  };
+  const event = (type, category, outcome, who, fields) => ({ type, category, outcome, host, ...who, fields });
   let p;
   if (!part) {
     if ((p = says.match(DOVECOT))) {
@@ -501,16 +513,31 @@ function mail(line, ts, cfg, ctx) {
   } else if (part.endsWith('/smtpd')) {
     if ((p = says.match(MAIL_REFUSED))) return event('Failed login', 'auth', 'failure', { user: p[2], src: p[1] }, { service: 'postfix' });
     if ((p = says.match(MAIL_FROM))) {
-      seen.delete(key(p[1]));
-      if (p[3]) { seen.set(key(p[1]), { user: p[3], src: p[2] }); return event('Successful login', 'auth', 'success', { user: p[3], src: p[2] }, { service: 'postfix', queue: p[1] }); }
+      const k = key(p[1]), prior = k && seen.get(k);
+      if (k) seen.delete(k);
+      if (p[3]) {
+        // Out-of-order reused IDs are ambiguous, so keep the direct login but avoid a link.
+        const submission = k && (!prior || time >= prior.started) ? ctx.recordLine : undefined;
+        if (submission !== undefined) seen.set(k, { user: p[3], src: p[2], started: time, submission });
+        return event('Successful login', 'auth', 'success', { user: p[3], src: p[2] }, { service: 'postfix', queue: p[1], submission });
+      }
     }
   } else if (part.endsWith('/qmgr')) {
-    const by = seen.get(key(says.split(':')[0]));
-    // Postfix writes this line again each time it retries, so only the first one counts.
-    if (by && !by.counted && (p = says.match(MAIL_QUEUED))) { by.counted = true; return event('Email sent', 'mail', 'success', { user: by.user, src: by.src }, { service: 'postfix', recipients: Number(p[3]), bytes: Number(p[2]), queue: p[1] }); }
-  } else if ((p = says.match(MAIL_DONE)) && /^(?:bounced|expired)$/.test(p[3]) && seen.has(key(p[1]))) {
-    const by = seen.get(key(p[1]));
-    return event('Email refused', 'mail', 'failure', { user: by.user, src: by.src }, { service: 'postfix', to: p[2], queue: p[1] });
+    if ((p = says.match(MAIL_REMOVED))) {
+      const by = active(p[1]);
+      if (by && (!by.counted || time >= by.queuedAt)) seen.delete(key(p[1]));
+    } else if ((p = says.match(MAIL_QUEUED))) {
+      const by = active(p[1]), recipients = Number(p[3]);
+      // Postfix writes this line again each time it retries, so only the first one counts.
+      if (by && !by.counted && Number.isSafeInteger(recipients)) {
+        by.counted = true; by.queuedAt = time;
+        return event('Email sent', 'mail', 'success', { user: by.user, src: by.src }, { service: 'postfix', recipients, bytes: Number(p[2]), queue: p[1], submission: by.submission });
+      }
+    }
+  } else if ((p = says.match(MAIL_DONE)) && /^(?:bounced|expired)$/.test(p[3])) {
+    const by = active(p[1]);
+    if (by?.counted && time >= by.queuedAt)
+      return event('Email refused', 'mail', 'failure', { user: by.user, src: by.src }, { service: 'postfix', to: p[2], queue: p[1], submission: by.submission });
   }
   return event('Routine message', 'system', null, {}, { program: part ? 'Postfix' : 'Dovecot', message: says });
 }
@@ -821,11 +848,14 @@ export function parseLogs(text, cfg = {}) {
   for (const l of lines) {
     if (W3C_HEADING.test(l.raw)) { headings.add(l); if (l.raw.startsWith('#Fields')) ctx.w3c = l.raw.slice(8).trim().toLowerCase().split(/\s+/); continue; }
     const inside = unwrap(l.raw), text = inside ? inside.text : l.raw, ts = parseTimestamp(text, cfg);
+    // The wrapper's time has a zone, so it beats a local timestamp inside it.
+    ctx.recordLine = l.n;
+    ctx.recordTime = ts?.clock === 'local' && inside?.time || ts || inside?.time;
     let ev = null, parser = null;
     for (const p of parsers) { ev = p.parse(text, ts, cfg, ctx); if (ev) { parser = p; break; } }
     if (!ev) { unparsed.push(l); continue; }
     // The wrapper's time has a zone, so it beats a line that only says "Nov 30 08:12:04".
-    const time = ev.time ?? (ts?.clock === 'local' && inside?.time || ts || inside?.time);
+    const time = ev.time ?? ctx.recordTime;
     const host = inside?.host || (ts?.len ? (text.slice(ts.len).trim().match(/^([A-Za-z][\w.-]*)\s/)?.[1]) : undefined);
     events.push({ n: l.n, raw: l.raw, parser: parser.id, host, ...ev, time: time ? { time: time.time, clock: time.clock, label: time.label } : null, id: `e${l.n}` });
   }
