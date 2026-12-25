@@ -3006,3 +3006,38 @@ test('password guessing where the log leaves out the account says so', () => {
   const r = analyze(Array.from({ length: 4 }, () => mailLine('warning: unknown[203.0.113.7]: SASL LOGIN authentication failed: UGFzc3dvcmQ6')).join('\n'));
   assert.match(r.findings.find(f => f.rule.id === 'brute-force').summary, /^4 failed logins in 0s\. The log doesn't name the account\.$/);
 });
+
+
+test('redaction protects Postfix recipients, envelope senders, raw and unread email addresses', () => {
+  const logs = [
+    'Dec 23 10:00:00 mailhost postfix/submission/smtpd[21]: AAAA1: client=unknown[192.0.2.5], sasl_method=LOGIN, sasl_username=ana@shop.example',
+    'Dec 23 10:00:01 mailhost postfix/qmgr[9]: AAAA1: from=<billing+notice@shop.example>, size=900, nrcpt=3 (queue active)',
+    'Dec 23 10:00:02 mailhost postfix/smtp[5]: AAAA1: to=<victim+tag@other.example>, relay=none, delay=1, dsn=5.1.1, status=bounced (unknown user)',
+    'Dec 23 10:00:03 mailhost postfix/smtp[5]: AAAA1: to=<quiet@internal>, relay=mx.example, delay=1, dsn=2.0.0, status=sent (accepted)',
+    'unrecognized: unread+tag@private.example and "quoted name"@other.example',
+    'unrecognized: user@[192.0.2.44] from=<billing=tag/segment@shop.example>'
+  ].join('\n');
+  const { events, lines } = parseLogs(logs);
+  const redact = makeRedactor(events, lines);
+  const result = redact(logs);
+  assert.doesNotMatch(result, /(?:ana|billing\+notice|victim\+tag|quiet|unread\+tag|"quoted name"|user)@/);
+  assert.match(result, /sasl_username=user-\d+/);
+  assert.match(result, /from=<user-\d+>/);
+  assert.doesNotMatch(result, /billing=tag/);
+  assert.match(result, /to=<user-\d+>/);
+  const values = ['ana@shop.example','billing+notice@shop.example','victim+tag@other.example','quiet@internal','unread+tag@private.example','"quoted name"@other.example','user@[192.0.2.44]','billing=tag/segment@shop.example'];
+  for (const value of values) {
+    const alias = redact(value);
+    assert.match(alias, /^user-\d+$/);
+    assert.ok(result.includes(alias));
+    assert.equal(redact(value), alias);
+    assert.equal(redact.reverse(alias), value);
+  }
+  assert.equal(new Set(values.map(redact)).size, values.length);
+  assert.doesNotMatch(redact('A later analyst note names extra@shop.example and 203.0.113.99.'), /extra@|203\.0\.113\.99/);
+  const collision = makeRedactor([{ user: 'user-1' }, { user: 'ana' }, { host: 'shop.example' }], []);
+  const full = collision('ana@shop.example');
+  assert.match(full, /^user-\d+$/);
+  assert.equal(collision.reverse(full), 'ana@shop.example');
+  assert.equal(collision('ana@shop.example'), full);
+});

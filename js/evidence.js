@@ -2,16 +2,34 @@
 import { ipContext } from './parse.js';
 import { outsideMail } from './rules.js';
 
+// Email addresses often occur only in a sender/recipient field or a raw line.
+// Preserve assignment delimiters and punctuation around ordinary mailboxes.
+const EMAIL_ADDRESS = /(?:(?<=<)[A-Za-z0-9.!#$%&'*+\/=?^_\x60{|}~-]+|(?<![A-Za-z0-9.!#$%&'*+?^{}|~_-])(?:[A-Za-z0-9.!#$%&'*+?^{}|~_-]+|"(?:[^"\\\r\n]|\\.)+"))@(?:\[(?:IPv6:)?[a-fA-F0-9:.]+\]|[A-Za-z0-9_](?:[A-Za-z0-9_-]*[A-Za-z0-9_])?(?:\.[A-Za-z0-9_](?:[A-Za-z0-9_-]*[A-Za-z0-9_])?)*)(?![\w@-]|\.[\w])/g;
+const IPV4 = /(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w]|\.\d)/g;
+
 export function makeRedactor(events, lines) {
   const map = new Map(), back = new Map(); const n = { ip: 0, user: 0, host: 0 };
   const add = (v, kind) => { if (v && v.length > 1 && !map.has(v)) map.set(v, `${kind}-${++n[kind]}`); };
-  for (const e of events) { add(e.src, 'ip'); add(e.user, 'user'); add(e.host, 'host'); for (const to of e.fields?.forwardTo || []) add(to, 'user'); for (const who of e.fields?.people || []) add(who, 'user'); if (e.type === 'Service ticket requested') { add(e.fields.service, 'user'); add(e.fields.domain, 'host'); } }
-  for (const l of lines) for (const m of l.raw.matchAll(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g)) add(m[0], 'ip');
+  for (const e of events) {
+    add(e.src, 'ip'); add(e.user, 'user'); add(e.host, 'host');
+    for (const to of e.fields?.forwardTo || []) add(to, 'user');
+    for (const who of e.fields?.people || []) add(who, 'user');
+    if (e.parser === 'mail') add(e.fields?.to, 'user');
+    if (e.type === 'Service ticket requested') { add(e.fields.service, 'user'); add(e.fields.domain, 'host'); }
+  }
+  for (const l of lines) {
+    for (const m of l.raw.matchAll(EMAIL_ADDRESS)) add(m[0], 'user');
+    for (const m of l.raw.matchAll(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g)) add(m[0], 'ip');
+  }
   const keys = [...map.keys()].sort((a, b) => b.length - a.length).map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  const re = keys.length ? new RegExp(`(?<![\\w.-])(?:${keys.join('|')})(?![\\w-]|\\.\\d)`, 'g') : null;
-  // Backstop: any IPv4 address the event list didn't know about (e.g. one quoted in a finding summary) still gets a pseudonym.
-  const IPV4 = /(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w]|\.\d)/g;
-  const fn = str => { const s = re ? String(str).replace(re, m => map.get(m)) : String(str); return s.replace(IPV4, m => { if (!map.has(m)) { add(m, 'ip'); back.set(map.get(m), m); fn.size = map.size; } return map.get(m); }); };
+  // Scan in one pass: whole addresses win over their known user/host parts,
+  // and pseudonyms emitted by one alternative are never processed again.
+  const known = keys.length ? `|(?<![\\w.-])(?:${keys.join('|')})(?![\\w-]|\\.\\d)` : '';
+  const re = new RegExp(`(?:${EMAIL_ADDRESS.source})${known}|(?:${IPV4.source})`, 'g');
+  const fn = str => String(str).replace(re, m => {
+    if (!map.has(m)) { add(m, m.includes('@') ? 'user' : 'ip'); back.set(map.get(m), m); fn.size = map.size; }
+    return map.get(m);
+  });
   for (const [k, v] of map) back.set(v, k);
   fn.size = map.size; fn.map = map;
   fn.reverse = str => String(str).replace(/\b(?:ip|user|host)-\d+\b/g, m => back.get(m) ?? m);
