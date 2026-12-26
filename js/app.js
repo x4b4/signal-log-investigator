@@ -1,7 +1,7 @@
 import { parseLogs, PARSERS, ipContext } from './parse.js';
 import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, buildStorylines, fmtSpan, isPrivate, customRule, minOf, maxOf, buildBaseline, nearMisses, decodePowerShell, lookupText } from './rules.js';
 import { SCENARIOS } from './samples.js';
-import { toMarkdown, toMessage, toJSON, download, toHTML, toCSV, findingEvidenceText, numberedLogText } from './report.js';
+import { toMarkdown, toMessage, toJSON, download, toHTML, toCSV, findingEvidenceText, numberedLogText, exportCaseName } from './report.js';
 import { HUNTS, huntLeadMode } from './hunts.js';
 import { labData, labRow, labVerdict, labNeedsReview } from './lab.js';
 import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
@@ -1334,7 +1334,7 @@ applyView();
 
 // ---------- export, redaction, indicators ----------
 const caseData = () => ({ name: $('caseName').value || 'Untitled case', cfg: state.cfg, events: state.events, unparsed: state.unparsed, lines: state.lines, findings: state.findings, storylines: state.storylines, plan: state.plan, verdicts: state.verdicts, notes: state.notes, caseNotes: state.caseNotes, listed: state.badList?.size || 0, log: logs.value, ai: state.ai });
-const slug = () => ($('caseName').value || 'signal-case').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'signal-case';
+const slug = () => exportCaseName($('caseName').value).filename;
 
 const redactor = () => makeRedactor([...state.events, ...(state.baselineParsed?.events || [])], [...state.lines, ...(state.baselineParsed?.lines || [])]);
 // Snapshot the exact finding and case-wide aliases before showing the chooser.
@@ -1385,7 +1385,7 @@ $('exportBtn').onclick = () => {
   // Snapshot the selected rows and their findings at dialog open; a desktop rescan
   // must not silently change the set of lines being exported.
   filteredExport = available ? {
-    c: { events: rows, findings: state.findings, verdicts: { ...state.verdicts } }, name: slug(),
+    c: { events: rows, findings: state.findings, verdicts: { ...state.verdicts } }, name: $('caseName').value,
     events: [...state.events, ...(state.baselineParsed?.events || [])],
     lines: [...state.lines, ...(state.baselineParsed?.lines || [])]
   } : null;
@@ -1401,28 +1401,31 @@ $('exportDlg').addEventListener('close', () => {
   if ($('exportDlg').returnValue !== 'go') return;
   if (state.triage) state.triage.saved = true; queueMicrotask(renderTriage);
   const fd = new FormData($('exportForm')); const fmt = fd.get('fmt'), redact = fd.has('redact'), keepBenign = fd.has('benign');
-  const sfx = redact ? '-redacted' : '';
   if (fmt === 'matches' || fmt === 'raw-matches') {
     if (!filtered) return; // Never substitute the complete case for an unavailable selection.
     const { c, name, events, lines } = filtered;
+    const { filename } = exportCaseName(name, redact);
     const fn = redact ? makeRedactor(events, lines) : s => s;
     if (fmt === 'raw-matches') {
-      download(`${name}${sfx}-matches.txt`, numberedLogText(c.events, fn), 'text/plain;charset=utf-8');
+      download(`${filename}-matches.txt`, numberedLogText(c.events, fn), 'text/plain;charset=utf-8');
       return;
     }
     if (!keepBenign) c.findings = c.findings.filter(f => c.verdicts[f.id] !== 'benign');
-    download(`${name}${sfx}-matches.csv`, toCSV(c, fn), 'text/csv');
+    download(`${filename}-matches.csv`, toCSV(c, fn), 'text/csv');
     return;
   }
   const fn = redact ? redactor() : s => s;
-  const c = caseData(); if (!keepBenign) c.findings = c.findings.filter(f => c.verdicts[f.id] !== 'benign');
-  if (fmt === 'md') download(`${slug()}${sfx}.md`, fn(toMarkdown(c)), 'text/markdown');
-  else if (fmt === 'json') download(`${slug()}${sfx}.json`, JSON.stringify(redactDeep(JSON.parse(toJSON(c, { redacted: redact })), fn), null, 2), 'application/json');
-  else if (fmt === 'png') drawPicture(c, fn).then(png => download(`${slug()}${sfx}.png`, png, 'image/png'), () => alert('Your browser couldn\'t make the picture. Try the report.'));
+  const c = caseData();
+  const { title, filename } = exportCaseName($('caseName').value, redact);
+  c.name = title;
+  if (!keepBenign) c.findings = c.findings.filter(f => c.verdicts[f.id] !== 'benign');
+  if (fmt === 'md') download(`${filename}.md`, fn(toMarkdown(c)), 'text/markdown');
+  else if (fmt === 'json') download(`${filename}.json`, JSON.stringify(redactDeep(JSON.parse(toJSON(c, { redacted: redact })), fn), null, 2), 'application/json');
+  else if (fmt === 'png') drawPicture(c, fn).then(png => download(`${filename}.png`, png, 'image/png'), () => alert('Your browser couldn\'t make the picture. Try the report.'));
   else if (fmt === 'print') printHTML(toHTML(c, fn(toMarkdown(c))));
-  else if (fmt === 'nav') download(`${slug()}${sfx}-attack-layer.json`, JSON.stringify(toNavigator(c, fn), null, 2), 'application/json');
-  else if (fmt === 'csv') download(`${slug()}${sfx}-timeline.csv`, toCSV(c, fn), 'text/csv');
-  else download(`${slug()}${sfx}-indicators.txt`, fn(iocText(indicators(keepBenign))), 'text/plain');
+  else if (fmt === 'nav') download(`${filename}-attack-layer.json`, JSON.stringify(toNavigator(c, fn), null, 2), 'application/json');
+  else if (fmt === 'csv') download(`${filename}-timeline.csv`, toCSV(c, fn), 'text/csv');
+  else download(`${filename}-indicators.txt`, fn(iocText(indicators(keepBenign))), 'text/plain');
 });
 function printHTML(html) {
   const f = document.createElement('iframe'); f.className = 'print-frame'; f.setAttribute('aria-hidden', 'true'); f.srcdoc = html;
