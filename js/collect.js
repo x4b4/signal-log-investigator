@@ -32,15 +32,17 @@ function eventLine(xml) {
 
 /**
  * A whole-file JSON export, one record per line, or null when it isn't one. AWS saves CloudTrail as
- * {"Records":[...]}, Microsoft Graph as {"value":[...]}; other tools save a plain list. Read as it is, the file would count as one event.
+ * {"Records":[...]}, Microsoft Graph as {"value":[...]}, Google Workspace as {"items":[...]}; other tools save a plain list. Read as it is, the file would count as one event.
  */
 function jsonRecords(text) {
-  if (!/^\s*(?:\{\s*(?:"@odata\.\w+"\s*:\s*(?:"[^"]*"|\d+)\s*,\s*)*"(?:Records|value)"\s*:\s*\[|\[\s*\{)/.test(text)) return null;
+  if (!/^\s*(?:\{\s*(?:"@odata\.\w+"\s*:\s*(?:"[^"]*"|\d+)\s*,\s*)*"(?:Records|value)"\s*:\s*\[|\{\s*(?:"(?:kind|etag|nextPageToken)"\s*:\s*"(?:[^"\\]|\\.)*"\s*,\s*)*"items"\s*:\s*\[|\[\s*\{)/.test(text)) return null;
   let data; try { data = JSON.parse(text); } catch { return null; }
-  const list = Array.isArray(data) ? data : data.Records ?? data.value;
+  const list = Array.isArray(data) ? data : data.Records ?? data.value ?? data.items;
   if (!Array.isArray(list) || !list.length || !list.every(r => r && typeof r === 'object' && !Array.isArray(r))) return null;
-  return list.map(r => JSON.stringify(r));
+  return list.flatMap(splitActivity).map(r => JSON.stringify(r));
 }
+/** Google Workspace can put several events in one record. Each gets its own line. */
+const splitActivity = r => r.id?.applicationName && Array.isArray(r.events) && r.events.length > 1 ? r.events.map(e => ({ ...r, events: [e] })) : [r];
 
 /** A Microsoft 365 audit CSV keeps each record as JSON in its AuditData column. A row without one is left as it was. */
 function auditCsv(text) {

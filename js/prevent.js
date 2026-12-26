@@ -49,6 +49,7 @@ const SAFEGUARDS = [
   { rules: ['router-guard-off'], say: f => `Get an alert whenever a ${f.evidence.every(byFirewall) ? 'firewall' : 'router'}\'s settings change.` },
   { rules: ['remote-opened'], say: () => 'Reach computers through the VPN, never straight from the internet.' },
   { rules: ['mail-blast'], say: () => 'Limit how many people one mailbox can email in an hour.' },
+  { rules: ['mfa-off'], say: () => 'Require two-step sign-in, so nobody can turn it off for themselves.' },
   { rules: ['mail-forward'], say: () => 'Block automatic email forwarding to outside addresses.', run: () => 'noforward' },
   { rules: ['app-consent'], say: () => 'Let only an administrator approve apps that ask for access.' },
   { rules: ['root-login'], say: () => 'Protect the main cloud account with a security key, and don\'t use it day to day.' },

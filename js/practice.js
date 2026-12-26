@@ -7,7 +7,7 @@ export const KINDS = {
   Linux: ['Linux', 'Home server', 'Website', 'Database'],
   Windows: ['Windows', 'Windows web server', 'Windows and web'],
   Cloud: ['AWS', 'Google Cloud', 'Kubernetes'],
-  'Online accounts': ['Microsoft 365', 'Microsoft Entra', 'Okta', 'GitHub'],
+  'Online accounts': ['Microsoft 365', 'Microsoft Entra', 'Google Workspace', 'Okta', 'GitHub'],
   'Network and email': ['Cisco', 'FortiGate', 'pfSense', 'OpenVPN', 'VPN', 'DNS', 'Suricata', 'Email server']
 };
 /** Every example of one kind, easiest first. */

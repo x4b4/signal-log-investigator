@@ -206,9 +206,11 @@ const DOCUMENT_APP = /^(?:winword|excel|powerpnt|outlook|onenote|msaccess|mspub|
 const COMMAND_APP = /^(?:cmd|powershell|pwsh|wscript|cscript|mshta|certutil|bitsadmin|regsvr32)\.exe$/i;
 const programOf = e => programName(e.fields.process || String(e.fields.command || '').match(/^["']?([^"'\s]+)/)?.[1]);
 const fromDocument = e => e.type === 'Process created' && DOCUMENT_APP.test(programName(e.fields.parent)) && COMMAND_APP.test(programOf(e));
-/** The outside addresses that a script program, started by the same person on the same computer, contacted in the next 30 minutes. */
-const calledOut = (evs, start) => evs.filter(e => e.type === 'Program connected out' && e.host === start.host && e.user === start.user && COMMAND_APP.test(programName(e.fields.process)) && !['private', 'loopback', 'link-local', 'unknown'].includes(ipContext(e.fields.dst))
-  && e.time && start.time && e.time.clock === start.time.clock && e.time.time >= start.time.time && e.time.time - start.time.time <= 1800000);
+/** Outside addresses that script programs contacted. Picked out once, because a big file can have many suspicious starts. */
+const scriptCalls = evs => evs.filter(e => e.type === 'Program connected out' && e.time && COMMAND_APP.test(programName(e.fields.process)) && !['private', 'loopback', 'link-local', 'unknown'].includes(ipContext(e.fields.dst)));
+/** The ones started by the same person on the same computer, in the 30 minutes after `start`. */
+const calledOut = (calls, start) => calls.filter(e => e.host === start.host && e.user === start.user
+  && start.time && e.time.clock === start.time.clock && e.time.time >= start.time.time && e.time.time - start.time.time <= 1800000);
 // Reading the sign-in process's memory (access bit 0x10). Windows itself and antivirus do it all day.
 const readsPasswords = e => e.type === 'Program opened another' && /\\lsass\.exe$/i.test(e.fields.target || '') && (Number(e.fields.access) & 0x10) !== 0
   && !/^[a-z]:\\(?:Program Files(?: \(x86\))?\\|ProgramData\\Microsoft\\Windows Defender\\|Windows\\System32\\(?:(?:csrss|wininit|winlogon|services|lsass|lsm|smss|svchost|MRT|wbem\\WmiPrvSE)\.exe$))/i.test(e.fields.process || '');
@@ -265,9 +267,13 @@ const TELLTALE = /invoice|payment|payroll|\bwire\b|\bbank|remittance|passw|phish
 const hidesMail = e => e.type === 'Inbox rule set' && e.outcome !== 'failure' && Boolean(UNREAD_FOLDER.test(e.fields.moveTo || '') || ((e.fields.deletes || TIDY_FOLDER.test(e.fields.moveTo || '')) && TELLTALE.test(e.fields.words || '')));
 
 // What an app may do once someone gives it access. Names, sign-in and calendars are left alone: most apps ask for those.
+const google = s => new RegExp(`^https://www\\.googleapis\\.com/auth/${s}$`, 'i'), GMAIL = /^https:\/\/mail\.google\.com\/?$/i;
 const APP_POWERS = [[/^Mail\.Send/i, 'send email'], [/^(Mail\.Read|IMAP\.|POP\.|EWS\.|full_access_as_user)/i, 'read email'], [/^MailboxSettings\.ReadWrite/i, 'change mailbox rules'],
-  [/^(Files|Sites)\.(Read|ReadWrite|Manage|FullControl)(\.All)?$/i, 'open files'], [/^(Directory|User|Group|Application|RoleManagement)\.ReadWrite\S*\.(All|Directory)$/i, 'change company accounts']];
-export const appPowers = e => e.type === 'App given access' ? APP_POWERS.filter(([re]) => e.fields.scopes.some(s => re.test(s))).map(([, words]) => words) : [];
+  [/^(Files|Sites)\.(Read|ReadWrite|Manage|FullControl)(\.All)?$/i, 'open files'], [/^(Directory|User|Group|Application|RoleManagement)\.ReadWrite\S*\.(All|Directory)$/i, 'change company accounts'],
+  // Google. The drive.file permission only covers files the app made itself.
+  [GMAIL, 'read email'], [GMAIL, 'send email'], [google('gmail\\.(readonly|modify)'), 'read email'], [google('gmail\\.(send|compose|modify)'), 'send email'], [google('gmail\\.settings\\.\\w+'), 'change mailbox rules'],
+  [google('drive(\\.readonly)?'), 'open files'], [google('admin\\.directory\\.(user|group|rolemanagement)'), 'change company accounts']];
+export const appPowers = e => e.type === 'App given access' ? [...new Set(APP_POWERS.filter(([re]) => e.fields.scopes.some(s => re.test(s))).map(([, words]) => words))] : [];
 
 // Cloud files and ports opened to everyone. Ports 80 and 443 are how websites work, so they're left alone.
 const REMOTE_PORTS = [21, 22, 23, 445, 1433, 2375, 3306, 3389, 5432, 5900, 5985, 6379, 9200, 11211, 27017];
@@ -644,6 +650,17 @@ export const RULES = [
     }
   },
   {
+    id: 'mfa-off', name: 'Two-step sign-in turned off', severity: 3, entity: 'user',
+    attack: { id: 'T1556.006', name: 'Modify Authentication Process: Multi-Factor Authentication', tactic: 'Defense Evasion' },
+    logic: () => 'an account, or its administrator, turned off the second sign-in step (Google Workspace)',
+    benign: ['Someone switching to a new phone', 'IT helping a person who was locked out'],
+    next: ['Ask the owner, by phone, if they turned it off', 'If not, reset the password and turn it back on'],
+    run(evs) {
+      return Object.entries(group(evs.filter(e => e.type === 'Two-step sign-in turned off'), e => e.user)).map(([user, items]) => { const by = uniq(items.map(e => e.fields.by)); return { key: user, title: `Two-step sign-in turned off for ${user}`, evidence: items, srcs: uniq(items.map(e => e.src)),
+        summary: `${by.length ? `By ${by.join(', ')}. ` : ''}A password alone may now be enough to sign in.`, confidence: 'medium' }; });
+    }
+  },
+  {
     id: 'files-after-guess', name: 'Files opened after a guessed login', severity: 3, entity: 'user',
     attack: { id: 'T1213', name: 'Data from Information Repositories', tactic: 'Collection' },
     logic: () => 'files opened by an account from the address that had just guessed its password',
@@ -783,7 +800,7 @@ export const RULES = [
     benign: ['Onboarding of a new employee or service', 'Planned administrative change'],
     next: ['Check for a matching change ticket', 'Disable the account if nobody can explain it'],
     run(evs) {
-      return Object.entries(group(evs.filter(e => e.category === 'account' && e.type !== 'MFA device registered'), e => e.fields?.target || e.user)).map(([user, items]) => ({ key: user, title: `Account changes for "${user}"`, evidence: items,
+      return Object.entries(group(evs.filter(e => e.category === 'account' && !/^(MFA device registered|Two-step sign-in turned off)$/.test(e.type)), e => e.fields?.target || e.user)).map(([user, items]) => ({ key: user, title: `Account changes for "${user}"`, evidence: items,
         summary: uniq(items.map(e => e.type + (e.fields?.group ? ` (${e.fields.group})` : ''))).join(', ') + '.' + (items.some(e => e.fields?.target && e.fields.target !== e.user) ? ` Made by ${uniq(items.filter(e => e.fields?.target).map(e => e.user)).join(', ')}.` : ''), confidence: 'medium',
         severityBoost: items.some(e => /sudo|wheel|admin|root|roles\/(?:owner|editor)\b/i.test(e.fields?.group || '')) ? 1 : 0 }));
     }
@@ -1305,8 +1322,9 @@ export const RULES = [
     benign: ['A company macro or add-in that runs a script'],
     next: ['Ask the person which file they opened and who sent it', 'Find everyone else who got the same file'],
     run(evs) {
+      const calls = scriptCalls(evs);
       return Object.entries(group(evs.filter(fromDocument), e => e.user || e.host || 'unknown')).map(([u, items]) => {
-        const out = [...new Set(items.flatMap(e => calledOut(evs, e)))], to = uniq(out.map(e => e.fields.dst));
+        const out = [...new Set(items.flatMap(e => calledOut(calls, e)))], to = uniq(out.map(e => e.fields.dst));
         return { key: u, title: `A file opened by ${u} started a command`, evidence: [...items, ...out], focus: items, srcs: to,
           summary: `${uniq(items.map(e => `${programName(e.fields.parent)} started ${programOf(e)}`)).join(', ')}${to.length ? `, which connected to ${to.slice(0, 3).join(', ')}` : ''}.`, confidence: out.length ? 'high' : 'medium' };
       });
@@ -1374,9 +1392,9 @@ export const RULES = [
   {
     id: 'app-consent', name: 'App given access to email or files', severity: 3, entity: 'user',
     attack: { id: 'T1528', name: 'Steal Application Access Token', tactic: 'Credential Access' },
-    logic: () => 'someone lets an app read or send email, open files, or change accounts (Microsoft Entra). Apps that only ask for a name, sign-in or calendar are left alone',
-    benign: ['A work app the person meant to connect', 'IT connected it for everyone'],
-    next: ['Ask the person, by phone, whether they know this app', 'Look the app up in Microsoft Entra, under Enterprise applications: who made it, and who else uses it?'],
+    logic: () => 'someone lets an app read or send email, open files, or change accounts (Microsoft Entra or Google Workspace). Apps that only ask for a name, sign-in or calendar are left alone',
+    benign: ['A work app the person meant to connect', 'IT connected it for everyone', 'A phone or email program being set up'],
+    next: ['Ask the person, by phone, whether they know this app', 'Look the app up in Microsoft Entra (Enterprise applications) or the Google Admin console (API controls): who made it, and who else uses it?'],
     run(evs) {
       return Object.entries(group(evs.filter(e => appPowers(e).length), e => e.user || 'unknown')).map(([user, items]) => { const apps = uniq(items.map(e => e.fields.app)); return { key: user, title: `${apps.length === 1 ? `App "${apps[0]}"` : `${items.length} apps`} given access by ${user}`, evidence: items, srcs: uniq(items.map(e => e.src)),
         summary: `It can ${uniq(items.flatMap(appPowers)).join(', ')}${items.some(e => e.fields.everyone) ? ', for everyone in the company' : ''}. Permissions: ${uniq(items.flatMap(e => e.fields.scopes)).join(', ')}.`, confidence: 'medium', severityBoost: items.some(e => e.fields.everyone) ? 1 : 0 }; });
@@ -1427,7 +1445,7 @@ export const RULES = [
   {
     id: 'mail-forward', name: 'Email sent on to an outside address', severity: 3, entity: 'user',
     attack: { id: 'T1114.003', name: 'Email Collection: Email Forwarding Rule', tactic: 'Collection' },
-    logic: () => 'a Microsoft 365 inbox rule or mailbox setting forwards or redirects mail to a different domain than the account\'s own',
+    logic: () => 'a Microsoft 365 or Gmail setting forwards or redirects mail to a different domain than the account\'s own',
     benign: ['Someone sends work email to a personal address', 'The company uses more than one domain'],
     next: ['Ask the owner if they set this up, by phone and not by email', 'Remove the rule or forwarding if they didn\'t'],
     run(evs) {
