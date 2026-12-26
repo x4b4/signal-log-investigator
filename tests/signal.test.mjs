@@ -2006,7 +2006,8 @@ test('the path says how long the login took, and how long the attack went on aft
   assert.deepEqual(pace(guessed, { id: 'x', rule: { id: 'risky-sudo' }, evidence: [{ outcome: 'success', time: null }] }), [], 'an unknown time');
   assert.deepEqual(attackPace(analyze(example('breach')).storylines[0]).map(p => p.time), ['9 min', '7 min']);
   assert.deepEqual(attackPace(analyze(example('webshell')).storylines[0]), []);
-  assert.equal(pace(guessed, at('risky-sudo', ...Array.from({ length: 200000 }, (_, i) => [11 + i / 1e5, 'success']))).length, 2, 'a very large log');
+  const many = at('risky-sudo', [12, 'success']); many.evidence = new Array(200000).fill(many.evidence[0]);
+  assert.equal(pace(guessed, many).length, 2, 'a very large log');
 });
 test('the path leaves out failed attempts, and is not drawn when nothing got in or clocks differ', () => {
   assert.ok(!JSON.stringify(pathOf(example('breach'))).includes('oracle'), 'an account that was only guessed at');
