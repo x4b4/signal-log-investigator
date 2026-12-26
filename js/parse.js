@@ -1143,9 +1143,48 @@ export function databaseAction(sql, isMysql = false) {
 
 // Programs that belong to Linux itself, right after the time and computer name, so a name inside a message doesn't count.
 // Ones that check passwords or change accounts are left out: a line of theirs that Signal can't follow must stay unread.
+/**
+ * AWS network logs. A load balancer writes one line per web request, and names the server that answered it.
+ * VPC Flow Logs write one line per direction, so each connection's answers get their own type: an answer isn't a new connection.
+ */
+const AWS_LB = /^(?:(?:https?|h2|grpcs?|wss?) )?(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?Z) (\S{1,200}) \[?([\da-fA-F.:]{2,45}?)\]?:\d{1,5} (?:-|\[?([\da-fA-F.:]{2,45}?)\]?:\d{1,5}) (?:-?\d[\d.]{0,20} ){3}(\d{3}|-) (?:\d{3}|-) \d{1,20} (\d{1,20}) "(\S{1,20}) (\S+) [^"\s]{1,20} ?"(?: "((?:[^"\\]|\\.)*)")?/;
+const FLOW_USUAL = 'version account-id interface-id srcaddr dstaddr srcport dstport protocol packets bytes start end action log-status'.split(' ');
+const FLOW_HEADING = /^(?=.*\bsrcaddr\b)(?=.*\bdstaddr\b)[a-z][a-z\d-]*(?: [a-z][a-z\d-]*){3,40}\s*$/;
+const FLOW_LINE = /^\d{1,2} (?:\d{12}|unknown) eni-\w+ /;
+const FLOW_PROTO = { 1: 'ICMP', 6: 'TCP', 17: 'UDP', 58: 'ICMPv6' };
+const isAddress = v => v && (new RegExp(`^${IPV4}$`).test(v) || v.includes(':') && /^[\da-fA-F:.]{2,45}$/.test(v));
+function aws(raw, ctx) {
+  const lb = raw.match(AWS_LB);
+  if (lb) {
+    const [, at, balancer, src, dst, code, bytes, method, url, agent] = lb, time = parseTimestamp(at), status = Number(code);
+    // "-" means the visitor left before any answer.
+    if (!time || !isAddress(src) || dst && !isAddress(dst)) return null;
+    const [, site, path] = url.match(/^[a-z]{2,5}:\/\/([^/?]*)(.*)$/i) || [, undefined, url];
+    return { time, host: undefined, type: 'Web request', category: 'web', outcome: !status ? null : status >= 400 ? 'failure' : 'success', src,
+      fields: { method, path: path || '/', status: status || undefined, bytes: Number(bytes), agent: agent === '-' ? undefined : agent, site: site?.replace(/:(?:80|443)$/, '') || undefined, dst, balancer } };
+  }
+  if (!ctx.flow && !raw.includes(' eni-')) return null;
+  // "aws logs tail" puts a time and the stream's name first.
+  const cells = raw.replace(/^\d{4}-\d\d-\d\dT\S{8,30} \S{1,512} (?=\d{1,2} (?:\d{12}|unknown) )/, '').trimEnd().split(' ');
+  const names = ctx.flow?.length === cells.length ? ctx.flow : cells.length === FLOW_USUAL.length && FLOW_LINE.test(cells.join(' ')) ? FLOW_USUAL : null;
+  if (!names) return null;
+  const f = Object.fromEntries(names.map((name, i) => [name, cells[i] === '-' ? undefined : cells[i]])), at = /^\d{9,11}$/.test(f.start || '') ? Number(f.start) * 1000 : null;
+  if (!at) return null;
+  const event = (type, category, outcome, src, fields) => ({ time: { time: at, clock: 'abs', label: 'VPC Flow Logs (UTC)' }, host: undefined, type, category, outcome, src, fields });
+  if (/^(?:NODATA|SKIPDATA)$/.test(f['log-status'] || '')) return event('Routine message', 'system', null, undefined, { program: 'VPC Flow Logs', message: f['log-status'] === 'NODATA' ? 'no traffic in this period' : 'AWS missed some traffic in this period' });
+  if (!isAddress(f.srcaddr) || !isAddress(f.dstaddr) || !/^(?:ACCEPT|REJECT)$/.test(f.action || '')) return null;
+  const number = k => /^\d{1,15}$/.test(f[k] || '') ? Number(f[k]) : undefined, sport = number('srcport'), dport = number('dstport'), denied = f.action === 'REJECT';
+  // The log doesn't say who spoke first. Answers go from a service's low port back to a high one, or carry the SYN-ACK flags.
+  const answer = number('tcp-flags') === 18 || sport > 0 && (sport < 32768 && dport >= 32768 || !denied && sport < 1024 && dport >= 1024);
+  const fields = { dst: f.dstaddr, dport: dport || undefined, proto: FLOW_PROTO[f.protocol] || f.protocol, bytes: number('bytes'), interface: f['interface-id'] };
+  if (answer) return event('Network answer', 'network', denied ? 'failure' : 'success', f.srcaddr, { ...fields, sport });
+  return event(denied ? 'Firewall deny' : 'Firewall allow', 'network', denied ? 'failure' : 'success', f.srcaddr, { ...fields, ...(!denied && ipContext(f.srcaddr) !== 'private' && { inbound: true }) });
+}
+
 const SYSTEM = /^\s+[\w.:-]{1,255}\s+(systemd(?:-[a-z-]+)?|kernel|dbus-daemon|NetworkManager|nm-dispatcher|wpa_supplicant|dhclient|dhcpcd|rsyslogd|chronyd|ntpd|snapd|udisksd|avahi-daemon|ModemManager|irqbalance|thermald|smartd|anacron|multipathd|auditd|firewalld)(?:\[(\d+)\])?:\s+(\S.*)/;
 
 const parsers = [
+  { id: 'aws', name: 'AWS load balancers and VPC Flow Logs', parse: (line, ts, cfg, ctx) => aws(line, ctx) },
   { id: 'postgres', name: 'PostgreSQL', parse: (line, ts, cfg, ctx) => postgres(line, ctx) },
   { id: 'mysql', name: 'MySQL and MariaDB', parse: (line, ts, cfg, ctx) => mysql(line, ctx) },
   { id: 'home', name: 'Home servers (Home Assistant, Nextcloud, Jellyfin, Vaultwarden, Synology, Proxmox)', parse: selfHosted },
@@ -1388,12 +1427,13 @@ function wordpressLogin(ev) {
   return outcome ? { ...ev, type: outcome === 'success' ? 'Successful login' : 'Failed login', category: 'auth', outcome, fields: { ...ev.fields, app: 'WordPress' } } : ev;
 }
 
-/** Parse all text. Returns { events, unparsed, lines } — nothing is dropped silently. Blank lines and W3C headings aren't log lines. */
+/** Parse all text. Returns { events, unparsed, lines } — nothing is dropped silently. Blank lines and column headings aren't log lines. */
 export function parseLogs(text, cfg = {}) {
   const lines = text.split(/\r?\n/).map((raw, i) => ({ n: i + 1, raw })).filter(l => l.raw.trim()), headings = new Set();
   const events = [], unparsed = [], ctx = {};
   for (const l of lines) {
     if (W3C_HEADING.test(l.raw)) { headings.add(l); if (l.raw.startsWith('#Fields')) ctx.w3c = l.raw.slice(8).trim().toLowerCase().split(/\s+/); continue; }
+    if (l.raw.includes('srcaddr') && FLOW_HEADING.test(l.raw)) { headings.add(l); ctx.flow = l.raw.trim().split(' '); continue; }
     const inside = unwrap(l.raw), text = inside ? inside.text : l.raw, ts = parseTimestamp(text, cfg);
     // The wrapper's time has a zone, so it beats a local timestamp inside it.
     ctx.recordLine = l.n;

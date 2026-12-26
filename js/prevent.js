@@ -41,7 +41,7 @@ const SAFEGUARDS = [
   { rules: ['malware-found'], say: () => 'Let people install programs only from a list you approve.' },
   { rules: ['document-script'], say: () => 'Block Office files from the internet from running macros or starting other programs.' },
   { rules: ['hidden-powershell', 'win-service', 'startup-entry', 'new-task'], say: () => 'Let Windows run only approved programs and scripts.' },
-  { rules: ['c2-port', 'exfil-tool', 'cryptominer'], say: f => `Block outgoing connections that ${hosts(f).length === 1 ? hosts(f)[0] : 'your servers'} ${hosts(f).length === 1 ? 'doesn\'t' : 'don\'t'} need.` },
+  { rules: ['c2-port', 'data-out', 'exfil-tool', 'cryptominer'], say: f => `Block outgoing connections that ${hosts(f).length === 1 ? hosts(f)[0] : 'your servers'} ${hosts(f).length === 1 ? 'doesn\'t' : 'don\'t'} need.` },
   { rules: ['ids-attack'], say: () => 'Update everything the internet can reach, and take off the internet what doesn\'t need to be there.' },
   { rules: ['ids-infected'], say: f => `Let ${f.key} connect only to the addresses it needs.` },
   { rules: ['dns-tunnel'], say: () => 'Let computers use only your own DNS server, and have it block new domains.' },

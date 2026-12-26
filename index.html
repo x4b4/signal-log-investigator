@@ -19,8 +19,8 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90' fill='%23c9ef89'>✳</text></svg>">
 <script>try{const t=localStorage.getItem("signal.theme")||(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");document.documentElement.dataset.theme=t}catch{}</script>
-<link rel="stylesheet" href="css/app.css?v=194">
-<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=194", "./js/archive.js": "./js/archive.js?v=194", "./js/badlist.js": "./js/badlist.js?v=194", "./js/cases.js": "./js/cases.js?v=194", "./js/collect.js": "./js/collect.js?v=194", "./js/commands.js": "./js/commands.js?v=194", "./js/desktop.js": "./js/desktop.js?v=194", "./js/evidence.js": "./js/evidence.js?v=194", "./js/evtx.js": "./js/evtx.js?v=194", "./js/explain.js": "./js/explain.js?v=194", "./js/hunts.js": "./js/hunts.js?v=194", "./js/lab.js": "./js/lab.js?v=194", "./js/logins.js": "./js/logins.js?v=194", "./js/narrative.js": "./js/narrative.js?v=194", "./js/navigator.js": "./js/navigator.js?v=194", "./js/parse.js": "./js/parse.js?v=194", "./js/path.js": "./js/path.js?v=194", "./js/picture.js": "./js/picture.js?v=194", "./js/plain.js": "./js/plain.js?v=194", "./js/practice.js": "./js/practice.js?v=194", "./js/prevent.js": "./js/prevent.js?v=194", "./js/query.js": "./js/query.js?v=194", "./js/recognize.js": "./js/recognize.js?v=194", "./js/replay.js": "./js/replay.js?v=194", "./js/report.js": "./js/report.js?v=194", "./js/route.js": "./js/route.js?v=194", "./js/rules.js": "./js/rules.js?v=194", "./js/samples.js": "./js/samples.js?v=194", "./js/sigma.js": "./js/sigma.js?v=194"}}</script>
+<link rel="stylesheet" href="css/app.css?v=195">
+<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=195", "./js/archive.js": "./js/archive.js?v=195", "./js/badlist.js": "./js/badlist.js?v=195", "./js/cases.js": "./js/cases.js?v=195", "./js/collect.js": "./js/collect.js?v=195", "./js/commands.js": "./js/commands.js?v=195", "./js/desktop.js": "./js/desktop.js?v=195", "./js/evidence.js": "./js/evidence.js?v=195", "./js/evtx.js": "./js/evtx.js?v=195", "./js/explain.js": "./js/explain.js?v=195", "./js/hunts.js": "./js/hunts.js?v=195", "./js/lab.js": "./js/lab.js?v=195", "./js/logins.js": "./js/logins.js?v=195", "./js/narrative.js": "./js/narrative.js?v=195", "./js/navigator.js": "./js/navigator.js?v=195", "./js/parse.js": "./js/parse.js?v=195", "./js/path.js": "./js/path.js?v=195", "./js/picture.js": "./js/picture.js?v=195", "./js/plain.js": "./js/plain.js?v=195", "./js/practice.js": "./js/practice.js?v=195", "./js/prevent.js": "./js/prevent.js?v=195", "./js/query.js": "./js/query.js?v=195", "./js/recognize.js": "./js/recognize.js?v=195", "./js/replay.js": "./js/replay.js?v=195", "./js/report.js": "./js/report.js?v=195", "./js/route.js": "./js/route.js?v=195", "./js/rules.js": "./js/rules.js?v=195", "./js/samples.js": "./js/samples.js?v=195", "./js/sigma.js": "./js/sigma.js?v=195"}}</script>
 </head>
 <body class="simple">
 <a class="skip" href="#main">Skip to content</a>
@@ -75,7 +75,7 @@
         <dl class="kinds">
           <dt>Linux logins, admin commands and services</dt><dd>Usually <code>auth.log</code> and <code>syslog</code>, or <code>secure</code> and <code>messages</code>, in <code>/var/log</code>. Text or JSON from <code>journalctl</code> works too</dd>
           <dt>fail2ban</dt><dd><code>/var/log/fail2ban.log</code></dd>
-          <dt>Website visits</dt><dd>Access logs from Apache, Nginx, Caddy, Traefik or Amazon CloudFront, like <code>/var/log/nginx/access.log</code>. For IIS on Windows, <code>C:\inetpub\logs\LogFiles</code></dd>
+          <dt>Website visits</dt><dd>Access logs from Apache, Nginx, Caddy, Traefik, Amazon CloudFront or AWS load balancers, like <code>/var/log/nginx/access.log</code>. For IIS on Windows, <code>C:\inetpub\logs\LogFiles</code></dd>
           <dt>Linux activity recording</dt><dd><code>/var/log/audit/audit.log</code></dd>
           <dt>Email servers</dt><dd>Postfix and Dovecot, usually <code>/var/log/mail.log</code></dd>
           <dt>Firewall</dt><dd>iptables or UFW, like <code>/var/log/ufw.log</code>, or the Windows Firewall's <code>pfirewall.log</code></dd>
@@ -89,6 +89,7 @@
           <dt>Home servers</dt><dd>Home Assistant, Nextcloud's <code>nextcloud.log</code> and <code>audit.log</code>, Jellyfin, Vaultwarden, Synology connection logs, and Proxmox</dd>
           <dt>Databases</dt><dd>PostgreSQL, usually in <code>/var/log/postgresql</code>, with <code>log_connections</code> on. MySQL and MariaDB, with <code>general_log</code> on</dd>
           <dt>Windows security events, Microsoft Defender and Sysmon</dt><dd><code>.evtx</code> files, XML saved from Event Viewer, or text with <code>EventID=4625</code> style fields</dd>
+          <dt>AWS network traffic</dt><dd>VPC Flow Logs, from S3 or CloudWatch</dd>
           <dt>Cloud and sign-in services</dt><dd>JSON with one event per line, including Okta and Kubernetes audit logs. AWS CloudTrail, Google Cloud, Microsoft 365, Microsoft Entra, Google Workspace and GitHub files work just as you downloaded them</dd>
         </dl>
         <p class="muted small">You can mix different kinds together, and add <code>.zip</code>, <code>.tar.gz</code> or <code>.gz</code> files as they are. If Signal can't read a line, it tells you.</p>

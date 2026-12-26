@@ -64,6 +64,7 @@ export const MEANING = {
   'audit-disabled': ['The system that records activity on this Linux computer was changed or switched off.', 'Attackers do this so their next steps aren\'t recorded.'],
   lateral: ['One account logged in to several computers from inside the network.', 'After getting into one computer, attackers use it to reach others.'],
   'exfil-web': ['One address downloaded an unusually large amount from the website.', 'It could be a backup or a big download, or it could be someone taking your data.'],
+  'data-out': ['A computer on your network sent an unusually large amount to one outside address.', 'It could be a backup, or someone taking your data.'],
   'exfil-tool': ['Files were uploaded to another computer with a transfer tool.', 'It\'s normal for backups. It\'s a problem if nobody recognizes the destination.'],
   'archive-staging': ['Files were packed together into an archive.', 'Attackers often zip up data right before they send it out.'],
   'recovery-off': ['Backups or restore points on a Windows computer were deleted, or recovery was turned off.', 'Ransomware does this right before it locks files, so nobody can get them back. Act on this first.'],
@@ -139,6 +140,7 @@ export function describeEvent(e) {
     case 'Address unblocked': return `fail2ban stopped blocking ${e.src}${on} (${f.jail}).`;
     case 'Other fail2ban message': return `fail2ban wrote about its own work${on}: ${f.message}`;
     case 'Firewall deny': return `The firewall blocked ${e.src || 'a connection'} from reaching ${f.dst ? `${f.dst} on ` : ''}${port}.`;
+    case 'Network answer': return `${e.src} answered ${f.dst} from port ${f.sport}${svc(f.sport) ? `, ${svc(f.sport)}` : ''}${e.outcome === 'failure' ? ', but the firewall blocked it' : ''}.`;
     case 'Firewall allow': return `The firewall let ${e.src || 'a connection'} reach ${f.dst ? `${f.dst} on ` : ''}${port}.`;
     case 'Privileged command': return `${who} ran a command as ${f.runAs || 'an administrator'}${on}: ${f.command || 'not recorded'}`;
     case 'Privilege denied': return `${who} tried to run a command as ${f.runAs || 'an administrator'}${on} and was refused.`;
@@ -219,7 +221,7 @@ export function describeEvent(e) {
 }
 
 // Findings that mean someone was already inside, not only trying.
-const INSIDE = new Set(['success-after-fail', 'login-after-block', 'mfa-worn-down', 'web-shell', 'site-changed', 'c2-port', 'dns-tunnel', 'ids-infected', 'mfa-registered', 'mfa-off', 'risky-sudo', 'account-change', 'cron-job', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'router-guard-off', 'remote-opened', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared', 'traces-erased', 'recovery-off', 'defender-off', 'guard-off', 'malware-found', 'hidden-powershell', 'document-script', 'win-service', 'credential-dump', 'kerberoast', 'app-consent', 'mail-blast', 'mail-forward', 'mail-hide', 'repo-copied']);
+const INSIDE = new Set(['success-after-fail', 'login-after-block', 'mfa-worn-down', 'web-shell', 'site-changed', 'c2-port', 'dns-tunnel', 'ids-infected', 'mfa-registered', 'mfa-off', 'risky-sudo', 'account-change', 'cron-job', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'router-guard-off', 'remote-opened', 'lateral', 'exfil-web', 'data-out', 'exfil-tool', 'archive-staging', 'log-cleared', 'traces-erased', 'recovery-off', 'defender-off', 'guard-off', 'malware-found', 'hidden-powershell', 'document-script', 'win-service', 'credential-dump', 'kerberoast', 'app-consent', 'mail-blast', 'mail-forward', 'mail-hide', 'repo-copied']);
 // Opening something to everyone is usually a mistake, unless other steps around it look like an attack.
 const OPENED = new Set(['storage-public', 'cloud-firewall', 'repo-public', 'repo-guard-off', 'repo-key']);
 const attacked = story => attackSteps(story).some(f => !OPENED.has(f.rule.id) && !['files-after-guess', 'db-read', 'db-program', 'db-deleted', 'sensitive-data'].includes(f.rule.id));
