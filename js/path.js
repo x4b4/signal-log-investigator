@@ -1,8 +1,7 @@
 // The attack path: which addresses, accounts and computers the attacker used, in order, and what they did at each.
 // Built from evidence lines behind the findings. Failed attempts reached nothing; recorded database requests are labeled as requests.
-import { attackSteps } from './narrative.js';
+import { attackSteps, storyClock } from './narrative.js';
 import { fmtSpan, maxOf, minOf, onWordPress } from './rules.js';
-import { clockGroup } from './query.js';
 
 /** What a step did, in two or three words. A rule without words here still adds its places to the path. */
 const DID = {
@@ -28,13 +27,13 @@ const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
  * nothing got in, or the times come from clocks that can't be compared.
  */
 export function attackPath(story) {
+  if (!storyClock(story)) return [];
   const seen = [];
   for (const f of attackSteps(story)) {
     if (TRIES.has(f.rule.id)) continue;
     const lines = f.rule.id === 'success-after-fail' ? f.evidence.slice(-1) : f.evidence;
     for (const e of lines) if (e.time && e.outcome !== 'failure' && e.type !== 'Repository made private') seen.push({ e, f });
   }
-  if (new Set(seen.map(x => x.e.time.clock)).size !== 1) return [];
   seen.sort((a, b) => a.e.time.time - b.e.time.time);
 
   const stops = [{ kind: 'src', items: [{ name: story.src, did: [] }] }];
@@ -68,8 +67,7 @@ const span = ms => ms < 48 * 3600000 ? fmtSpan(ms) : `${Math.round(ms / 86400000
  */
 export function attackPace(story) {
   const steps = attackSteps(story), timed = steps.flatMap(f => f.evidence.map(e => ({ f, e, at: e.time?.time })));
-  const clocks = new Set(timed.map(x => clockGroup(x.e.time)));
-  if (clocks.size !== 1 || clocks.has(null)) return [];
+  if (!storyClock(story)) return [];
   const login = Math.min(...steps.filter(f => LOGIN.has(f.rule.id)).map(f => f.evidence.at(-1)?.time?.time ?? Infinity));
   if (login === Infinity || timed.some(x => x.at < login && x.e.outcome !== 'failure' && !TRIES.has(x.f.rule.id) && !LOGIN.has(x.f.rule.id) && !['web-exploit', 'ids-attack'].includes(x.f.rule.id))) return [];
   const first = minOf(timed.map(x => x.at)), last = maxOf(timed.map(x => x.at));

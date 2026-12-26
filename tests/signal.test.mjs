@@ -14,7 +14,7 @@ import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filte
 import { makeRedactor, extractIndicators, pageIndicators, copyRawLine, createEvidenceRequestGate } from '../js/evidence.js';
 import { toMarkdown, toJSON, findingEvidenceText, numberedLogText, exportCaseName } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
-import { attackSteps, stepTime } from '../js/narrative.js';
+import { attackSteps, stepTime, storyClock, storyFindingOrder } from '../js/narrative.js';
 import { replayFrames, pickLines, holdFor } from '../js/replay.js';
 import { prevention, findingSafeguard } from '../js/prevent.js';
 import { attackPath, attackPace, shortName } from '../js/path.js';
@@ -1340,9 +1340,9 @@ test('replay: the login that worked stays visible, and clocks are not compared',
   assert.equal(frames[0].gap, ''); assert.ok(frames.slice(1).every(f => /later|same moment/.test(f.gap)));
   const mixed = structuredClone(storylines[0].findings.map(f => ({ ...f, rule: { id: f.rule.id, attack: f.rule.attack } })));
   for (const e of mixed[1].evidence) e.time.clock = 'local';
-  const apart = replayFrames({ ...storylines[0], findings: mixed }); assert.equal(apart.find(f => f.id === mixed[1].id).gap, '', 'no gap across different clocks');
-  mixed[1].first = Infinity; const unknown = replayFrames({ ...storylines[0], findings: mixed }).at(-1);
-  assert.equal(unknown.id, mixed[1].id); assert.equal(unknown.time, ''); assert.equal(unknown.gap, '');
+  assert.deepEqual(replayFrames({ ...storylines[0], findings: mixed }), [], 'no ordered replay across different clocks');
+  for (const e of mixed[1].evidence) e.time = null;
+  assert.deepEqual(replayFrames({ ...storylines[0], findings: mixed }), [], 'no ordered replay with unknown clocks');
 });
 
 test('event pages expose every match and jump to physical evidence line numbers', () => {
@@ -4140,4 +4140,31 @@ test('only recorded commands are explained, once each, with the rest counted', (
   assert.equal(web('/uploads/a.php?cmd=cat+/etc/passwd'), 'cat /etc/passwd');
   assert.equal(web('/search?q=id'), ''); assert.equal(web('/a.php?cmd=%E0%A4%A'), '');
   assert.equal(commandOf({ type: 'Router command', category: 'config', fields: { command: 'reload' } }), ''); assert.equal(commandOf(undefined), '');
+});
+
+
+test('mixed yearless and dated local clocks never become a long attack timeline', () => {
+  const raw = [...Array.from({ length: 6 }, (_, i) => `Dec 26 01:02:0${i} web-01 sshd[1]: Failed password for deploy from 203.0.113.9 port 1 ssh2`),
+    'Dec 26 01:02:20 web-01 sshd[1]: Accepted password for deploy from 203.0.113.9 port 1 ssh2',
+    JSON.stringify({ timestamp: '2026-12-26T01:04:01', action: 'usercreated', outcome: 'success', src: '203.0.113.9', user: 'sysupdate' })].join('\n');
+  const c = analyze(raw), story = c.storylines[0];
+  assert.ok(story.findings.some(f => f.rule.id === 'success-after-fail'));
+  assert.ok(story.findings.some(f => f.rule.id === 'account-change'));
+  assert.equal(storyClock(story), null);
+  assert.deepEqual(attackPath(story), []); assert.deepEqual(attackPace(story), []); assert.deepEqual(replayFrames(story), []);
+  const facts = narrate(story), text = facts.map(p => p.text).join(' ');
+  assert.match(text, /Times cannot be put in one order/);
+  assert.doesNotMatch(text, /over \d|→|At \d/);
+  assert.deepEqual(new Set(facts.flatMap(x => x.ids)), new Set(attackSteps(story).map(f => f.id)), 'every core finding still has proof');
+  assert.equal(storyFindingOrder(story)[0].rule.id, 'success-after-fail', 'priority first, not synthetic timestamp');
+  const answer = shortAnswer({ ...c, verdicts: {} });
+  assert.match(answer.text, /Times cannot be put in one order/);
+  assert.doesNotMatch(answer.text, /after getting in|left a trail/);
+  assert.equal(answer.title, 'This looks like a break-in');
+  const comparable = analyze(raw.replace(/Dec 26 (\d\d:\d\d:\d\d)/g, '2026-12-26T$1')).storylines[0];
+  assert.equal(storyClock(comparable), 'dated-local');
+  assert.ok(attackPath(comparable).length > 1); assert.ok(replayFrames(comparable).length > 1);
+  assert.match(narrate(comparable)[0].text, /over 2 min/);
+  const unknown = { ...story, findings: story.findings.map(f => f.rule.id === 'account-change' ? { ...f, evidence: f.evidence.map(e => ({ ...e, time: null })) } : f) };
+  assert.equal(storyClock(unknown), null); assert.deepEqual(attackPath(unknown), []); assert.deepEqual(replayFrames(unknown), []);
 });

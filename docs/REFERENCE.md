@@ -136,7 +136,7 @@ Every finding answers the questions an analyst would ask next, straight from the
 
 ### What happened, and what to do
 
-Signal only infers a follow-on event or a handoff to another source when all relevant evidence has a comparable known clock. Each storyline gets a plain-English account of the attack, oldest step first, with every sentence linked to the finding behind it and a line naming the stages that were *not* seen. Below it, a draft response plan in four phases (preserve evidence, contain, remove what the attacker left, recover) built from the evidence: which addresses to block or isolate, which accounts to reset, which hosts to rebuild, where logging needs restoring. Steps for Linux, Windows, Cisco, AWS, Microsoft and Kubernetes have a **Show command** you can copy. Signal never runs anything, and shows no command when a name in the log looks unusual. Use **Proof** on any evidence-based step in Simple or Expert view to open its supporting findings; multiple citations are grouped, with none omitted. Completed response steps are saved with the case and exported to the Markdown report. If the plan changes, Signal keeps checkmarks only for matching actions, not old list positions; older saves need those steps reviewed again.
+Signal only infers a follow-on event or a handoff to another source when all relevant evidence has a comparable known clock. Each storyline links evidence to every step. If all timestamps use one known clock, the steps are oldest first. If timestamps are mixed or unknown, both views list findings by importance without a duration, path or replay. The original times remain on their evidence lines. Below it, a draft response plan in four phases (preserve evidence, contain, remove what the attacker left, recover) built from the evidence: which addresses to block or isolate, which accounts to reset, which hosts to rebuild, where logging needs restoring. Steps for Linux, Windows, Cisco, AWS, Microsoft and Kubernetes have a **Show command** you can copy. Signal never runs anything, and shows no command when a name in the log looks unusual. Use **Proof** on any evidence-based step in Simple or Expert view to open its supporting findings; multiple citations are grouped, with none omitted. Completed response steps are saved with the case and exported to the Markdown report. If the plan changes, Signal keeps checkmarks only for matching actions, not old list positions; older saves need those steps reviewed again.
 
 ### Check newer logs
 
@@ -162,7 +162,7 @@ When a guessed password or a worn-down sign-in prompt worked, a line under the p
 
 ### Replay
 
-Press **Replay it** on a storyline to watch the attack one step at a time: when it happened, how long after the last step, what it means, and the log lines behind it. Pause it, step with the arrow keys, or jump to any step. It ends at the response plan. If your device asks for less motion, it waits for you to press Next.
+Press **Replay it** on a storyline with comparable timestamps to watch the attack one step at a time: when it happened, how long after the last step, what it means, and the log lines behind it. Pause it, step with the arrow keys, or jump to any step. It ends at the response plan. If your device asks for less motion, it waits for you to press Next.
 
 ### Relationship map
 

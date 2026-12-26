@@ -1,5 +1,5 @@
 // Step-by-step replay of a storyline: one attack step at a time, next to the log lines that prove it.
-import { narrate, attackSteps, stepTime } from './narrative.js';
+import { narrate, attackSteps, stepTime, storyClock } from './narrative.js';
 import { fmtSpan } from './rules.js';
 import { STAGES, describeEvent } from './plain.js';
 
@@ -15,6 +15,7 @@ export function pickLines(evidence, max = SHOWN) {
 
 /** One frame per attack step, oldest first, with the same sentences as the written story. */
 export function replayFrames(story) {
+  if (!storyClock(story)) return [];
   const said = new Map(narrate(story).filter(p => p.ids.length).map(p => [p.ids[0], p.text]));
   const known = f => Number.isFinite(stepTime(f));
   const steps = attackSteps(story).filter(f => said.has(f.id)).sort((a, b) => known(a) && known(b) ? stepTime(a) - stepTime(b) : known(b) - known(a));

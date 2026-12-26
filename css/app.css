@@ -575,3 +575,8 @@ button.did { cursor: pointer; } button.did:hover { text-decoration: underline; }
 .list-check { table-layout: fixed; width: 100%; }
 .list-check td:first-child { overflow-wrap: anywhere; }
 .list-check td:last-child, .list-check th:last-child { width: 102px; }
+
+/* Mixed-clock findings are a priority list, not a timeline. */
+ul.story-steps { border-left: 0; padding-left: 0; }
+ul.story-steps li, ul.plain-steps li { grid-template-columns: minmax(0, 1fr); gap: 0; padding-left: 0; }
+ul.story-steps li::before, ul.story-steps li > .mono, ul.plain-steps li > .mono { display: none; }

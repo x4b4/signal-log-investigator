@@ -1,5 +1,5 @@
 import { SEVERITY } from './rules.js';
-import { narrate, responsePlan, attackSteps, stepTime, PHASES } from './narrative.js';
+import { narrate, responsePlan, attackSteps, stepTime, storyClock as comparableStoryClock, PHASES } from './narrative.js';
 import { prevention } from './prevent.js';
 import { shortAnswer, groupFindings, meaning } from './plain.js';
 import { clockGroup } from './query.js';
@@ -29,10 +29,6 @@ function timeWindowText(evidence) {
   const { windows, untimed } = evidenceTimes(evidence);
   return [...windows.map(w => `${CLOCK_LABELS[w.clockGroup]}: ${w.first}${w.first === w.last ? '' : ' → ' + w.last}`),
     ...(untimed ? [`${untimed} line${untimed === 1 ? '' : 's'} without a known time`] : [])].join('; ') || 'No known time';
-}
-function comparableStoryClock(s) {
-  const { windows, untimed } = evidenceTimes(s.findings.flatMap(f => f.evidence));
-  return windows.length === 1 && !untimed ? windows[0].clockGroup : null;
 }
 function reportAnswer(c) {
   const a = shortAnswer(c);

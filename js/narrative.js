@@ -4,12 +4,29 @@ import { TACTIC_ORDER, jobEvery, isPrivate, fmtSpan, decodePowerShell, outsideMa
 import { commandsFor } from './commands.js';
 import { ipContext } from './parse.js';
 import { readBadList } from './badlist.js';
+import { clockGroup } from './query.js';
 
 const uniq = a => [...new Set(a.filter(Boolean))];
 const list = (a, w = 'and') => a.length <= 1 ? (a[0] || '') : a.length === 2 ? `${a[0]} ${w} ${a[1]}` : `${a.slice(0, -1).join(', ')} ${w} ${a.at(-1)}`;
 const CONTEXT = new Set(['off-hours', 'new-source', 'baseline-login']);
 /** The findings that are steps of the attack (not context such as off-hours activity). */
 export const attackSteps = story => { const s = story.findings.filter(f => !CONTEXT.has(f.rule.id)); return s.length ? s : story.findings; };
+/** A storyline is comparable only when every supporting line uses one known clock.
+ * A shared address is not proof of sequence across incomplete or mixed timestamps. */
+export function storyClock(story) {
+  let known = null;
+  for (const f of story.findings) for (const e of f.evidence) {
+    const group = clockGroup(e.time);
+    if (!group || known && group !== known) return null;
+    known = group;
+  }
+  return known;
+}
+/** Show unrelated-clock evidence by priority, never by a synthetic time order. */
+export const storyFindingOrder = (story, time = stepTime) => story.findings.slice().sort(storyClock(story)
+  ? (a, b) => time(a) === time(b) ? 0 : time(a) - time(b)
+  : (a, b) => b.severity - a.severity || (a.evidence[0]?.n ?? 0) - (b.evidence[0]?.n ?? 0));
+
 const clip = (a, n = 4) => a.length > n ? [...a.slice(0, n), `${a.length - n} more`] : a;
 const users = f => uniq(f.evidence.map(e => e.user));
 const hosts = f => uniq(f.evidence.map(e => e.host));
@@ -130,14 +147,14 @@ export function narrate(story) {
   const fs = story.findings, steps = fs.filter(f => !CONTEXT.has(f.rule.id)), core = steps.length ? steps : fs;
   const start = Math.min(...core.map(f => f.first).filter(Number.isFinite)), end = Math.max(...core.map(f => f.last).filter(Number.isFinite));
   const multiDay = Number.isFinite(start) && new Date(start).toISOString().slice(0, 10) !== new Date(end).toISOString().slice(0, 10);
-  const sources = [story.src, ...story.also];
-  const out = [{ text: `Activity from ${list(sources)} ${Number.isFinite(start) ? `over ${fmtSpan(end - start)} ` : ''}moved through ${story.stages.length} attack stages: ${story.stages.join(' → ')}.`, ids: [] }];
-  for (const f of fs.slice().sort((a, b) => stepTime(a) === stepTime(b) ? 0 : stepTime(a) - stepTime(b))) {
+  const sources = [story.src, ...story.also], ordered = storyClock(story);
+  const out = [{ text: ordered ? `Activity from ${list(sources)} ${Number.isFinite(start) ? `over ${fmtSpan(end - start)} ` : ''}moved through ${story.stages.length} attack stages: ${story.stages.join(' → ')}.` : `Activity from ${list(sources)} matched ${story.stages.length} attack stages: ${story.stages.join(', ')}. Times cannot be put in one order.`, ids: [] }];
+  for (const f of storyFindingOrder(story)) {
     if (CONTEXT.has(f.rule.id) && steps.length) continue; // context, not steps
-    const s = SENTENCE[f.rule.id]?.(f) ?? `${f.title}. ${f.summary}`;
-    out.push({ text: `${when(stepTime(f), multiDay)}: ${s}`, ids: [f.id] });
+    const s = (ordered || storyClock({ findings: [f] }) ? SENTENCE[f.rule.id]?.(f) : null) ?? `${f.title}. ${f.summary}`;
+    out.push({ text: ordered ? `${when(stepTime(f), multiDay)}: ${s}` : s, ids: [f.id] });
   }
-  for (const h of story.handoffs || []) out.push({ text: `Signal followed the attacker from ${story.src} to ${h.to} ${h.kind === 'key' ? `because the key added to ${h.via} was used from there` : `because both used the account ${h.via}`}.`, ids: [] });
+  for (const h of ordered ? story.handoffs || [] : []) out.push({ text: `Signal followed the attacker from ${story.src} to ${h.to} ${h.kind === 'key' ? `because the key added to ${h.via} was used from there` : `because both used the account ${h.via}`}.`, ids: [] });
   const seen = stagesSeen(story);
   const missing = ['Persistence', 'Defense Evasion', 'Command and Control', 'Exfiltration'].filter(t => !seen.has(t) && TACTIC_ORDER.indexOf(t) > TACTIC_ORDER.indexOf(story.stages[0]));
   if (missing.length) out.push({ text: `No sign of ${list(missing, 'or')} was found in these logs. That is not proof there was none: check sources these logs don't cover.`, ids: [], caveat: true });
