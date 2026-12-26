@@ -194,6 +194,8 @@ const winCommand = e => { const c = e.fields?.command; if (!c) return ''; const 
 const programName = path => String(path || '').split(/[\\/]/).pop();
 /** A request that runs commands through a script on the website. The upload before one doesn't count. */
 export const runsCommands = e => { const p = decodeSafe(e.fields?.path || ''); return /\.(php\d?|phtml|jsp|aspx?|cgi)(\?|$)/i.test(p) && (/[?&](cmd|exec|command|c|run|shell|q)=[^&]*(?:\b(id|whoami|uname|cat|ls|wget|curl|bash|sh|nc|python|perl|powershell|ipconfig|systeminfo|tasklist|certutil)\b|\/etc\/)/i.test(p) || /\/(uploads?|files|images|tmp|cache)\/[^?]*\.(php\d?|phtml|jsp|aspx?)(\?|$)/i.test(p) && /\?./.test(p)); };
+// A load balancer can answer without a response from its target. A response is not proof the exploit worked.
+export const webResponseOK = e => e.fields?.status >= 200 && e.fields.status < 400 && (e.parser !== 'aws' || e.fields.dst && e.fields.targetStatus >= 200 && e.fields.targetStatus < 400);
 export const onDatabase = e => e.parser === 'postgres' || e.parser === 'mysql';
 export const onWordPress = e => e.category === 'auth' && e.fields?.app === 'WordPress';
 /** One log can hold several sites. The folder WordPress sits in tells two on one server apart. */
@@ -621,9 +623,9 @@ export const RULES = [
     run(evs) {
       const out = [];
       for (const [src, items] of Object.entries(group(evs.filter(e => e.category === 'web' && ATTACK_PATTERNS.test(decodeSafe(e.fields?.path || ''))), e => e.src))) {
-        const ok = items.filter(e => e.fields.status < 400);
+        const ok = items.filter(webResponseOK);
         out.push({ key: src, title: `Exploit attempts from ${src}`, evidence: items,
-          summary: `${items.length} request(s) with attack patterns; ${ok.length} returned a success status.`, confidence: 'high', severityBoost: ok.length ? 1 : 0 });
+          summary: `${items.length} request(s) with attack patterns; ${ok.length} had a recorded non-error response. This does not confirm exploitation.`, confidence: 'high', severityBoost: ok.length ? 1 : 0 });
       }
       return out;
     }
@@ -1599,17 +1601,17 @@ export function buildStorylines(findings, events, cfg) {
       if (!foreign && linked && tied) { (bySrc[comp.key] ??= []).push(f); f.linkedVia = `followed the ${win.user} login from ${comp.key}`; }
     }
   }
-  // Web foothold: after an exploit request that succeeded, findings for a web service account soon afterwards
-  // (with no other source of their own) are what that request ran, so they join the exploiting source.
+  // Web foothold lead: a non-error response to an exploit-looking request and later service-account
+  // activity may be related. For AWS, require the recorded target address to match the event host.
   const SERVICE = /^(www-data|apache|nginx|httpd|tomcat\d*|jenkins|node|git|wildfly|jboss|iis apppool\\.+)$/i;
   for (const ex of findings.filter(f => f.rule.id === 'web-exploit' || f.rule.id === 'web-shell')) {
-    const ok = ex.evidence.filter(e => e.time && e.fields?.status >= 200 && e.fields.status < 400); if (!ok.length) continue;
-    const t0 = minOf(ok.map(e => e.time.time)), win = cfg.windowMin * 6 * 60000;
+    const ok = ex.evidence.filter(e => e.time && webResponseOK(e) && (ex.rule.id !== 'web-shell' || runsCommands(e))); if (!ok.length) continue;
+    const win = cfg.windowMin * 6 * 60000;
     for (const f of findings) {
       if (f.rule.entity !== 'user' || bySrc[ex.key]?.includes(f) || !SERVICE.test(f.key) || !sameClock(ex, f)) continue;
       if (f.evidence.some(e => e.src && e.src !== ex.key)) continue;
-      const near = f.evidence.some(e => e.time && e.time.time >= t0 && e.time.time - t0 <= win);
-      if (near) { (bySrc[ex.key] ??= []).push(f); f.linkedVia ||= `ran as the web service account "${f.key}" within ${cfg.windowMin * 6} min of the successful exploit from ${ex.key}`; }
+      const near = f.evidence.some(e => e.time && ok.some(w => e.time.time > w.time.time && e.time.time - w.time.time <= win && (w.parser !== 'aws' || w.fields.dst === e.host)));
+      if (near) { (bySrc[ex.key] ??= []).push(f); f.linkedVia ||= `ran as the web service account "${f.key}" within ${cfg.windowMin * 6} min of a non-error response to an exploit attempt from ${ex.key}`; }
     }
   }
   // Opened file: what the same person's account did on that computer afterwards joins the address the file's script contacted.
@@ -1627,13 +1629,14 @@ export function buildStorylines(findings, events, cfg) {
     const last = hits.sort((a, b) => b.at - a.at)[0]; if (!last || bySrc[last.by]?.includes(f)) continue;
     (bySrc[last.by] ??= []).push(f); f.linkedVia ||= `came from ${f.key} after ${last.by} attacked it`;
   }
-  // The same behind a load balancer, which names the server that answered an exploit. What that server did next was the attacker's work.
-  const answered = findings.filter(a => ['web-exploit', 'web-shell'].includes(a.rule.id)).flatMap(a => a.evidence.filter(e => e.parser === 'aws' && e.fields.dst && e.outcome === 'success').map(e => ({ a, by: a.key, server: e.fields.dst, at: e.time.time })));
+  // A non-error response recorded from the target can put later AWS network activity at that address
+  // in the same lead. It does not prove exploitation or that every event was caused by the request.
+  const answered = findings.filter(a => ['web-exploit', 'web-shell'].includes(a.rule.id)).flatMap(a => a.evidence.filter(e => e.parser === 'aws' && e.time && webResponseOK(e) && (a.rule.id !== 'web-shell' || runsCommands(e))).map(e => ({ a, by: a.key, server: e.fields.dst, at: e.time.time })));
   if (answered.length) for (const f of findings.filter(f => ['c2-port', 'port-sweep', 'data-out'].includes(f.rule.id))) {
-    const last = answered.filter(x => x.server === f.key && x.by !== f.key && sameClock(x.a, f) && x.at <= f.first && f.first - x.at <= cfg.chainHours * 3600000).sort((a, b) => b.at - a.at)[0];
+    const last = answered.filter(x => x.server === f.key && x.by !== f.key && sameClock(x.a, f) && x.at < f.first && f.first - x.at <= cfg.chainHours * 3600000 && f.evidence.every(e => e.parser === 'aws' && e.src === f.key)).sort((a, b) => b.at - a.at)[0];
     if (!last) continue;
     if (!bySrc[last.by].includes(f)) bySrc[last.by].push(f);
-    bySrc[f.key] = bySrc[f.key].filter(x => x !== f); f.linkedVia ||= `came from ${f.key} after it answered an attack from ${last.by}`;
+    bySrc[f.key] = bySrc[f.key].filter(x => x !== f); f.linkedVia ||= `came from ${f.key} after a recorded non-error target response to an attack-looking request from ${last.by}`;
   }
   // Account hops: user findings on the hosts an account hopped to, after the hop, belong to the hop's source.
   for (const lat of findings.filter(f => f.rule.id === 'lateral' && f.srcs?.length === 1)) {

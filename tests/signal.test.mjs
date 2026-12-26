@@ -4916,7 +4916,7 @@ test('a large transfer out is flagged, but website answers, inside copies and sl
 test('what a server did after answering an attack joins the attacker, and only then', () => {
   const calls = awsFlow('10.0.1.15', '198.51.100.9', 50123, 4444), linked = lines => analyze(lines.join('\n')).findings.find(f => f.rule.id === 'c2-port').linkedVia;
   const path = '/print?file=../../../../etc/passwd';
-  assert.match(linked([awsWeb(path), calls]), /10\.0\.1\.15 after it answered an attack from 203\.0\.113\.64/);
+  assert.match(linked([awsWeb(path), calls]), /10\.0\.1\.15 after a recorded non-error target response to an attack-looking request from 203\.0\.113\.64/);
   assert.equal(linked([awsWeb(path, { status: 403 }), calls]), undefined, 'the attack was refused');
   assert.equal(linked([awsWeb(path, { target: '10.0.1.16:80' }), calls]), undefined, 'another server');
   assert.equal(linked([awsWeb(path, { at: '2025-12-23T03:00:00Z' }), calls]), undefined, 'the attack came later');
@@ -4978,4 +4978,25 @@ test('AWS SKIPDATA gaps are visibly incomplete, distinct from NODATA and filtera
   const risky = awsFlow('10.0.1.15','198.51.100.9',50123,443,150e6), flagged = analyze([gap,risky].join('\n'));
   assert.match(shortAnswer(flagged).text,/missing network traffic/);
   assert.ok(flagged.findings.some(f=>f.rule.id==='data-out'));
+});
+
+test('AWS target response is separate from the load balancer and never proves exploit success', () => {
+  const path = '/print?file=../../../../etc/passwd';
+  const req = (code, targetCode, target='10.0.1.15:80', at='2025-12-23T01:59:00.123456Z') => awsWeb(path,{status:code,target,at}).replace(` ${code} ${code} 412 `,` ${code} ${targetCode} 412 `);
+  const calls = awsFlow('10.0.1.15','198.51.100.9',50123,4444);
+  const events = parseLogs([req(200,200),req(200,'-'),req(200,403),req(200,0).replace(' 200 0 412 ',' 200 000 412 '),req(200,200,'-')].join('\n')).events;
+  assert.deepEqual(events.map(e=>e.fields.targetStatus),[200,undefined,403,0,200]);
+  assert.equal(eventFieldFilter(events[0],'targetStatus',200),'targetstatus:200');
+  assert.equal(eventFieldFilter(events[1],'targetStatus',200),null);
+  assert.equal(eventFieldFilter(events[3],'targetStatus',0),'targetstatus:0');
+  assert.equal(eventFieldFilter(events[0],'balancer','app/web/50dc'),'loadbalancer:app/web/50dc');
+  assert.deepEqual(events.filter(compile('targetstatus:=200 loadbalancer:="app/web/50dc"')).map(e=>e.n),[1,5]);
+  for(const raw of [req(200,'-'),req(200,403),req(200,200,'-'),req(200,200,'10.0.1.15:80','2025-12-23T02:00:00Z')]){
+    const r=analyze([raw,calls].join('\n')), exp=r.findings.find(f=>f.rule.id==='web-exploit');
+    if(!raw.includes('02:00:00Z'))assert.equal(exp.severity,3);
+    assert.equal(r.findings.find(f=>f.rule.id==='c2-port').linkedVia,undefined);
+  }
+  const r=analyze([req(200,200),calls].join('\n'));
+  assert.match(r.findings.find(f=>f.rule.id==='c2-port').linkedVia,/recorded non-error target response/);
+  assert.match(narrate(r.storylines[0]).map(x=>x.text).join(' '),/not proof it worked/);
 });

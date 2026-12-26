@@ -1,6 +1,6 @@
 // Plain-English account of a storyline, and a response plan built from its evidence.
 // Both are drafts for the analyst: every sentence and step names the findings it rests on.
-import { TACTIC_ORDER, jobEvery, isPrivate, fmtSpan, decodePowerShell, outsideMail, dumpsDomain, newService, openedPorts, portWords, erases, guardOf, appPowers, routerWeakened, letsAnyoneIn, fastTrips, placeOf, kmWords, lookupDomains, malware, alertNames, homes, targets, runsCommands, onWordPress, onDatabase, pluginNames, tablesOf } from './rules.js';
+import { TACTIC_ORDER, jobEvery, isPrivate, fmtSpan, decodePowerShell, outsideMail, dumpsDomain, newService, openedPorts, portWords, erases, guardOf, appPowers, routerWeakened, letsAnyoneIn, fastTrips, placeOf, kmWords, lookupDomains, malware, alertNames, homes, targets, runsCommands, onWordPress, onDatabase, pluginNames, tablesOf, webResponseOK } from './rules.js';
 import { commandsFor } from './commands.js';
 import { ipContext } from './parse.js';
 import { readBadList } from './badlist.js';
@@ -88,7 +88,7 @@ const SENTENCE = {
   'baseline-command': f => `${f.key} ran admin programs it had never used before (${list(clip(uniq(f.evidence.map(e => String(e.fields?.command || '').split(' ')[0])).map(c => c.split('/').pop())))}).`,
   'baseline-egress': f => `${f.key} connected to somewhere it had never contacted before.`,
   'web-scan': f => `${f.key} scanned the web server for weak spots.`,
-  'web-exploit': f => `${f.key} sent exploit attempts to the web server${/returned a success/.test(f.summary) ? ', and some of them succeeded' : ''}.`,
+  'web-exploit': f => `${f.key} sent exploit attempts to the web server${f.evidence.some(webResponseOK) ? ', and a non-error response was recorded (not proof it worked)' : ''}.`,
   'web-shell': f => `A web shell was used to run commands through the web server (${list(clip(shellPages(f), 2))}).`,
   'site-changed': f => `${f.key} then added code to the website${pluginNames(f).length ? `, in the plugin ${list(clip(pluginNames(f), 2))}` : ' through a plugin or theme'}.`,
   'risky-sudo': f => `${f.key} ran high-risk commands as an administrator, including ${list(clip(cmds(f), 2))}.`,
