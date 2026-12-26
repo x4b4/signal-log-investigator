@@ -3,7 +3,7 @@
 import { attackSteps, responsePlan } from './narrative.js';
 import { whyUnread } from './collect.js';
 import { findingSafeguard } from './prevent.js';
-import { alertNames, appPowers, decodeLookup, homes, isPrivate, lookupDomains, malware, openedPorts, portWords, skipped } from './rules.js';
+import { alertNames, appPowers, decodeLookup, homes, isPrivate, lookupDomains, malware, onDatabase, openedPorts, portWords, skipped } from './rules.js';
 
 /** Everyday names for the ATT&CK tactics, used by the Simple view. */
 export const STAGES = {
@@ -190,11 +190,11 @@ export function describeEvent(e) {
     case 'Other FortiGate event': return `The firewall${on} recorded "${f.message}". Signal has no check for this one.`;
     case 'Other Cisco event': return `A Cisco device recorded ${f.action}${on}. Signal has no check for this one.`;
   }
-  if (e.parser === 'postgres') switch (e.type) {
+  if (onDatabase(e)) switch (e.type) {
     case 'Database connection opened': return `${e.src || 'Someone on the server'} connected to the database.`;
     case 'Database connection refused': return `The database turned away ${e.src || 'a connection'}, which isn't on its list of allowed addresses.`;
     case 'Database command': return `${who} ${f.refused ? 'tried a database command that failed' : f.does === 'program' ? 'requested a program through the database' : f.does === 'delete' ? `requested deletion of ${f.tables.join(', ')} in the database` : f.does === 'read' ? `requested data from ${f.tables.join(', ')} in the database` : 'requested a database command'}${from}: ${f.query}`;
-    case 'Other PostgreSQL event': return `The database recorded "${f.message}". Signal has no check for this one.`;
+    case 'Other PostgreSQL event': case 'Other MySQL event': return `The database recorded "${f.message}". Signal has no check for this one.`;
   }
   if (/API denied$/.test(e.type)) return `${who} asked ${f.service || 'the cloud'} to do "${f.action || 'something'}"${from} and was refused.`;
   if (/API call$/.test(e.type)) return `${who} asked ${f.service || 'the cloud'} to do "${f.action || 'something'}"${from}.`;

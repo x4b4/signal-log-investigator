@@ -144,7 +144,7 @@ const winCommand = e => { const c = e.fields?.command; if (!c) return ''; const 
 const programName = path => String(path || '').split(/[\\/]/).pop();
 /** A request that runs commands through a script on the website. The upload before one doesn't count. */
 export const runsCommands = e => { const p = decodeSafe(e.fields?.path || ''); return /\.(php\d?|phtml|jsp|aspx?|cgi)(\?|$)/i.test(p) && (/[?&](cmd|exec|command|c|run|shell|q)=[^&]*(?:\b(id|whoami|uname|cat|ls|wget|curl|bash|sh|nc|python|perl|powershell|ipconfig|systeminfo|tasklist|certutil)\b|\/etc\/)/i.test(p) || /\/(uploads?|files|images|tmp|cache)\/[^?]*\.(php\d?|phtml|jsp|aspx?)(\?|$)/i.test(p) && /\?./.test(p)); };
-export const onDatabase = e => e.parser === 'postgres';
+export const onDatabase = e => e.parser === 'postgres' || e.parser === 'mysql';
 export const onWordPress = e => e.category === 'auth' && e.fields?.app === 'WordPress';
 /** One log can hold several sites. The folder WordPress sits in tells two on one server apart. */
 const wordpressSite = e => JSON.stringify([e.host, e.fields.site, e.fields.dst, e.fields.path.split('?')[0].replace(/\/(?:wp-login\.php|wp-admin\/.*)$/i, '')]);
@@ -308,7 +308,7 @@ const group = (arr, key) => arr.reduce((m, e) => { const k = key(e); if (k) (m[k
 const uniq = arr => [...new Set(arr.filter(Boolean))];
 // A source can knock on many doors. A success only proves access to its
 // own home app, not a password accepted by some other service or device.
-const sameLoginScope = (a, b) => onDatabase(a) || onDatabase(b) ? onDatabase(a) && onDatabase(b) : onWordPress(a) || onWordPress(b) ? onWordPress(a) && onWordPress(b) && wordpressSite(a) === wordpressSite(b) : a.parser !== 'home' && b.parser !== 'home' ||
+const sameLoginScope = (a, b) => onDatabase(a) || onDatabase(b) ? a.parser === b.parser : onWordPress(a) || onWordPress(b) ? onWordPress(a) && onWordPress(b) && wordpressSite(a) === wordpressSite(b) : a.parser !== 'home' && b.parser !== 'home' ||
   a.parser === 'home' && b.parser === 'home' && Boolean(a.fields?.app) &&
   a.fields.app === b.fields?.app && (!a.host || !b.host || a.host === b.host);
 /** Logins that worked soon after enough wrong passwords from the same address, with the failures before each.
@@ -416,7 +416,7 @@ export const RULES = [
   {
     id: 'success-after-fail', name: 'Login succeeded after guessing', severity: 4, entity: 'src',
     attack: { id: 'T1078', name: 'Valid Accounts', tactic: 'Initial Access' },
-    logic: c => `a successful login from a source within ${c.windowMin} min after it reached ${c.failThreshold} failures on the same clock (for home servers, WordPress and PostgreSQL, in the same app)`,
+    logic: c => `a successful login from a source within ${c.windowMin} min after it reached ${c.failThreshold} failures on the same clock (for home servers, WordPress and databases, in the same app)`,
     benign: ['The real user finally typed the right password', 'A script retried with corrected credentials'],
     next: ['Treat the account as possibly compromised until verified with its owner', 'Review everything this account and source did afterward', 'Rotate the credential and check for added keys in ~/.ssh/authorized_keys'],
     run(evs, c) {
@@ -623,7 +623,7 @@ export const RULES = [
   {
     id: 'db-deleted', name: 'Database deletion requested after a guessed login', severity: 4, entity: 'user',
     attack: { id: 'T1485', name: 'Data Destruction', tactic: 'Impact' },
-    logic: () => 'a PostgreSQL statement requests deletion in the same recorded session after a guessed login',
+    logic: () => 'a PostgreSQL or MySQL statement requests deletion in the same recorded session after a guessed login',
     benign: ['The real owner mistyped the password, then requested a cleanup'],
     next: ['Check whether the data is actually missing; preserve the evidence', 'Find a known-good backup without overwriting the database'],
     run(evs, c) {
@@ -634,7 +634,7 @@ export const RULES = [
   {
     id: 'db-read', name: 'Database read requested after a guessed login', severity: 3, entity: 'user',
     attack: { id: 'T1213', name: 'Data from Information Repositories', tactic: 'Collection' },
-    logic: () => 'a PostgreSQL statement requests data in the same recorded session after a guessed login',
+    logic: () => 'a PostgreSQL or MySQL statement requests data in the same recorded session after a guessed login',
     benign: ['The real owner mistyped the password, then carried on working'],
     next: ['Ask the owner if this was them', 'Check whether any rows were returned or copied'],
     run(evs, c) {

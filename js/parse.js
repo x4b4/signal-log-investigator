@@ -814,20 +814,74 @@ function postgres(line, ctx) {
   return other();
 }
 
+/**
+ * MySQL's and MariaDB's general log, which lists each command by connection number, and wrong passwords from the error log.
+ * "Connect" can be written before the password is checked, so it only counts as a login once that connection runs something.
+ */
+const MYSQL_LINE = /^(?:(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-]\d\d:\d\d))|(\d\d)(\d\d)(\d\d) {1,2}(\d{1,2}:\d\d:\d\d))?\s{1,12}(\d{1,20}) (Connect|Query|Execute|Prepare|Init DB|Quit|Change user|Field List|Statistics|Processlist|Ping|Close stmt|Reset stmt|Fetch|Set option|Create DB|Drop DB|Refresh|Shutdown|Kill|Binlog Dump(?: GTID)?|Register Slave|Reset Connection)(?:\s(.*))?$/;
+const MYSQL_ERROR = /^(\d{4}-\d\d-\d\d(?:T\d\d| {1,2}\d{1,2}):\d\d:\d\d(?:\.\d{1,6}(?:Z|[+-]\d\d:\d\d))?) \d+ \[(?:Note|Warning)\] (?:\[MY-\d+\] \[Server\] )?(Access denied for user .*)$/;
+const MYSQL_DENIED = /^Access denied for user '(.*)'@'([^'\s]*)' \(using password: (?:YES|NO)\)$/;
+const MYSQL_START = /^(?:\S+, Version: .+ started with:|Tcp port: \d+ +Unix socket: .*|Time +Id +Command +Argument)$/;
+function mysql(raw, ctx) {
+  const log = ctx.mysql ??= { sessions: new Map(), time: undefined }, line = raw.trimEnd();
+  const ip = v => IP_RE.exec(v || '')?.[0] === v ? v : undefined;
+  const event = (type, category, outcome, fields = {}, more = {}) => ({ host: undefined, user: undefined, time: log.time, ...more, type, category, outcome, fields: { app: 'MySQL', ...fields } });
+  const other = (message, more) => event('Other MySQL event', 'system', null, { message: message.slice(0, 500) }, more);
+  let m;
+  if ((m = line.match(MYSQL_ERROR))) {
+    const denied = m[2].match(MYSQL_DENIED), time = parseTimestamp(m[1].replace(/ +(\d):/, ' 0$1:').replace(/ {2}/, ' '));
+    return denied ? event('Failed login', 'auth', 'failure', {}, { time: time && { ...time, label: 'MySQL' }, user: denied[1] || undefined, src: ip(denied[2]) }) : null;
+  }
+  // The server started again, so connection numbers do too.
+  if (MYSQL_START.test(line)) { log.sessions.clear(); log.time = undefined; log.open = true; return other(line.replace(/\s+/g, ' ')); }
+  if (!(m = line.match(MYSQL_LINE))) return null;
+  const [, iso, yy, mo, day, clock6, id, command, arg = ''] = m;
+  // MariaDB writes the time only when the second changes. The lines after it start with tabs.
+  if (iso || yy) { const t = parseTimestamp(iso || `20${yy}-${mo}-${day} ${clock6.padStart(8, '0')}`); log.time = t && { ...t, label: 'MySQL' }; log.open = true; }
+  else if (!log.open) return null;
+  const clock = clockGroup(log.time), at = log.time?.time;
+  let session = log.sessions.get(id);
+  if (session && (command === 'Connect' || !clock || session.clock !== clock || at < session.at)) { log.sessions.delete(id); session = undefined; }
+  if (command === 'Connect') {
+    const denied = arg.match(MYSQL_DENIED);
+    if (denied) return event('Failed login', 'auth', 'failure', {}, { user: denied[1] || undefined, src: ip(denied[2]) });
+    // Visitors choose the names here. A second "@" could be a made-up address, so such a line isn't trusted.
+    const p = arg.match(/^([^@]{0,100})@([^@\s]+)(?: as [^@\s]*)? on ([^@]*?)(?: using (?:TCP\/IP|SSL\/TLS|Socket|Named Pipe|Shared Memory))?$/);
+    if (!p) return other(`Connect ${arg}`);
+    if (clock) log.sessions.set(id, { user: p[1] || undefined, src: ip(p[2]), database: p[3].trim() || undefined, line: ctx.recordLine, clock, at });
+    return event('Database connection opened', 'system', null, { database: p[3].trim() || undefined }, { user: p[1] || undefined, src: ip(p[2]) });
+  }
+  const who = session ? { user: session.user, src: session.src } : {};
+  if (session) session.at = at;
+  if (command === 'Quit' || command === 'Change user') { log.sessions.delete(id); return command === 'Quit' ? event('Session closed', 'auth', null, {}, who) : other(`${command} ${arg}`); }
+  // Only a login that worked can run anything.
+  if (session) (ctx.loggedIn ??= new Set()).add(session.line);
+  if (session && command === 'Init DB') session.database = arg || undefined;
+  const fields = { database: session?.database, ...(session && { dbSession: session.line }) };
+  if (command === 'Query' || command === 'Execute') return event('Database command', 'database', null, { ...fields, query: arg, ...databaseAction(arg, true) }, who);
+  return event('Other MySQL event', 'system', null, { ...fields, message: `${command} ${arg}`.trim().slice(0, 500) }, who);
+}
+
+const MYSQL_QUOTED = /'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*"|`[^`]*`|--(?:\s.*)?$|#.*$|\/\*.*?\*\//g;
+/** MySQL text can use double quotes and backslashes. It runs what is inside a comment that starts with "!". */
+const mysqlBare = sql => sql.replace(MYSQL_QUOTED, m => m[0] === '`' ? m : /['"]/.test(m[0]) ? "''" : m.startsWith('/*!') ? ` ${m.slice(3, -2).replace(/^\d+/, '').replace(MYSQL_QUOTED, x => x[0] === '`' ? x : ' ')} ` : ' ');
+
 /** What a database command does that matters after a break-in: runs a program, deletes data or reads a table. */
-export function databaseAction(sql) {
+export function databaseAction(sql, isMysql = false) {
   // Text inside quotes and comments isn't part of the command.
-  const bare = sql.slice(0, 20000).replace(/'(?:[^']|'')*'|--.*$|\/\*.*?\*\//g, m => m[0] === "'" ? "''" : ' '), name = String.raw`((?:"[^"]*"|[\w$]+)(?:\.(?:"[^"]*"|[\w$]+))*)`;
-  const tidy = s => s.replace(/"/g, '').replace(/^public\./, '');
+  const start = sql.slice(0, 20000), part = isMysql ? '(?:`[^`]*`|[\\w$]+)' : '(?:"[^"]*"|[\\w$]+)', name = String.raw`(${part}(?:\.${part})*)`;
+  const bare = isMysql ? mysqlBare(start) : start.replace(/'(?:[^']|'')*'|--.*$|\/\*.*?\*\//g, m => m[0] === "'" ? "''" : ' ');
+  const tidy = s => s.replace(/["`]/g, '').replace(/^public\./, '');
   if (/^\s*COPY\b.*\b(?:FROM|TO)\s+PROGRAM\s+''/i.test(bare)) return { does: 'program', command: sql.match(/\bPROGRAM\s+'((?:[^']|'')*)'/i)?.[1].replace(/''/g, "'") };
-  const gone = [...bare.matchAll(new RegExp(String.raw`(?:^|;)\s*(?:DROP\s+(?:TABLE|DATABASE|SCHEMA)\s+(?:IF\s+EXISTS\s+)?|TRUNCATE\s+(?:TABLE\s+)?(?:ONLY\s+)?|DELETE\s+FROM\s+(?=\S+\s*(?:;|$)))${name}((?:\s*,\s*(?:"[^"]*"|[\w$.]+))*)`, 'gi'))].flatMap(m => (m[1] + m[2]).split(',').map(s => tidy(s.trim())));
+  const gone = [...bare.matchAll(new RegExp(String.raw`(?:^|;)\s*(?:DROP\s+(?:TABLE|DATABASE|SCHEMA)\s+(?:IF\s+EXISTS\s+)?|TRUNCATE\s+(?:TABLE\s+)?(?:ONLY\s+)?|DELETE\s+FROM\s+(?=\S+\s*(?:;|$)))${name}((?:\s*,\s*(?:"[^"]*"|[\w$.\x60]+))*)`, 'gi'))].flatMap(m => (m[1] + m[2]).split(',').map(s => tidy(s.trim())));
   if (gone.length) return { does: 'delete', tables: gone };
   const read = bare.match(new RegExp(String.raw`^\s*COPY\s+${name}(?:\s*\([^)]*\))?\s+TO\s+STDOUT`, 'i')) || bare.match(new RegExp(String.raw`^\s*(?:COPY\s*\(\s*)?SELECT\b.*?\bFROM\s+(?:ONLY\s+)?${name}`, 'i'));
-  return read && !/^(?:pg_|information_schema\b)/i.test(tidy(read[1])) ? { does: 'read', tables: [tidy(read[1])] } : {};
+  return read && !/^(?:pg_|(?:information_schema|performance_schema)\b)/i.test(tidy(read[1])) ? { does: 'read', tables: [tidy(read[1])] } : {};
 }
 
 const parsers = [
   { id: 'postgres', name: 'PostgreSQL', parse: (line, ts, cfg, ctx) => postgres(line, ctx) },
+  { id: 'mysql', name: 'MySQL and MariaDB', parse: (line, ts, cfg, ctx) => mysql(line, ctx) },
   { id: 'home', name: 'Home servers (Home Assistant, Nextcloud, Jellyfin, Vaultwarden, Synology, Proxmox)', parse: selfHosted },
   { id: 'auditd', name: 'Linux auditd', parse: (line, ts, cfg, ctx) => auditd(line, ctx) },
   { id: 'ids', name: 'Network monitors (Suricata, Snort)', parse: networkMonitor },
@@ -1070,6 +1124,7 @@ export function parseLogs(text, cfg = {}) {
     const host = inside?.host || (ts?.len ? (text.slice(ts.len).trim().match(/^([A-Za-z][\w.-]*)\s/)?.[1]) : undefined);
     events.push({ n: l.n, raw: l.raw, parser: parser.id, host, ...ev, time: time ? { time: time.time, clock: time.clock, label: time.label } : null, id: `e${l.n}` });
   }
+  if (ctx.loggedIn) for (const e of events) if (e.type === 'Database connection opened' && ctx.loggedIn.has(e.n)) Object.assign(e, { type: 'Successful login', category: 'auth', outcome: 'success', fields: { ...e.fields, dbSession: e.n } });
   return { events, unparsed, lines: headings.size ? lines.filter(l => !headings.has(l)) : lines };
 }
 

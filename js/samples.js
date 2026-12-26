@@ -1158,5 +1158,43 @@ export const SCENARIOS = [
     "why": "The log shows a deletion request, but no request to copy orders. Check actual data and backups; the note alone proves nothing."
    }
   ]
+ },
+ {
+  "id": "mysql",
+  "title": "Empty shelves",
+  "level": "Intermediate",
+  "system": "Database",
+  "blurb": "A library's catalog is gone. Its MySQL log shows two strangers trying to connect. Find out which one got in.",
+  "text": "2026-12-23T01:02:11.104220Z\t  411 Connect\tlibrary_app@10.0.7.12 on library using SSL/TLS\n2026-12-23T01:02:11.105013Z\t  411 Query\tSELECT title, author FROM books WHERE id = 2081\n2026-12-23T01:02:11.106901Z\t  411 Quit\n2026-12-23T01:20:45.104220Z\t  412 Connect\tlibrary_app@10.0.7.12 on library using SSL/TLS\n2026-12-23T01:20:45.105013Z\t  412 Query\tUPDATE loans SET due = '2027-01-08' WHERE id = 5517\n2026-12-23T01:20:45.106901Z\t  412 Quit\n2026-12-23T01:41:04.310877Z\t  413 Connect\troot@198.51.100.23 on  using TCP/IP\n2026-12-23T01:41:04.311204Z\t  413 Connect\tAccess denied for user 'root'@'198.51.100.23' (using password: YES)\n2026-12-23T01:41:07.310877Z\t  414 Connect\troot@198.51.100.23 on  using TCP/IP\n2026-12-23T01:41:07.311204Z\t  414 Connect\tAccess denied for user 'root'@'198.51.100.23' (using password: YES)\n2026-12-23T01:41:10.310877Z\t  415 Connect\tadmin@198.51.100.23 on  using TCP/IP\n2026-12-23T01:41:10.311204Z\t  415 Connect\tAccess denied for user 'admin'@'198.51.100.23' (using password: YES)\n2026-12-23T01:41:13.310877Z\t  416 Connect\troot@198.51.100.23 on  using TCP/IP\n2026-12-23T01:41:13.311204Z\t  416 Connect\tAccess denied for user 'root'@'198.51.100.23' (using password: YES)\n2026-12-23T01:41:16.310877Z\t  417 Connect\tmysql@198.51.100.23 on  using TCP/IP\n2026-12-23T01:41:16.311204Z\t  417 Connect\tAccess denied for user 'mysql'@'198.51.100.23' (using password: YES)\n2026-12-23T01:41:19.310877Z\t  418 Connect\troot@198.51.100.23 on  using TCP/IP\n2026-12-23T01:41:19.311204Z\t  418 Connect\tAccess denied for user 'root'@'198.51.100.23' (using password: YES)\n2026-12-23T02:14:30.502118Z\t  419 Connect\troot@203.0.113.61 on  using TCP/IP\n2026-12-23T02:14:30.502490Z\t  419 Connect\tAccess denied for user 'root'@'203.0.113.61' (using password: YES)\n2026-12-23T02:14:32.502118Z\t  420 Connect\troot@203.0.113.61 on  using TCP/IP\n2026-12-23T02:14:32.502490Z\t  420 Connect\tAccess denied for user 'root'@'203.0.113.61' (using password: YES)\n2026-12-23T02:14:34.502118Z\t  421 Connect\tbackup@203.0.113.61 on  using TCP/IP\n2026-12-23T02:14:34.502490Z\t  421 Connect\tAccess denied for user 'backup'@'203.0.113.61' (using password: YES)\n2026-12-23T02:14:36.502118Z\t  422 Connect\tbackup@203.0.113.61 on  using TCP/IP\n2026-12-23T02:14:36.502490Z\t  422 Connect\tAccess denied for user 'backup'@'203.0.113.61' (using password: YES)\n2026-12-23T02:14:38.502118Z\t  423 Connect\tbackup@203.0.113.61 on  using TCP/IP\n2026-12-23T02:14:38.502490Z\t  423 Connect\tAccess denied for user 'backup'@'203.0.113.61' (using password: YES)\n2026-12-23T02:14:40.502118Z\t  424 Connect\tbackup@203.0.113.61 on  using TCP/IP\n2026-12-23T02:14:40.502490Z\t  424 Connect\tAccess denied for user 'backup'@'203.0.113.61' (using password: YES)\n2026-12-23T02:14:43.118204Z\t  425 Connect\tbackup@203.0.113.61 on  using TCP/IP\n2026-12-23T02:14:43.119377Z\t  425 Query\tSHOW DATABASES\n2026-12-23T02:15:02.640015Z\t  425 Init DB\tlibrary\n2026-12-23T02:15:02.812240Z\t  425 Query\tSHOW TABLES\n2026-12-23T02:15:21.004418Z\t  425 Query\tSELECT /*!40001 SQL_NO_CACHE */ * FROM `members`\n2026-12-23T02:16:08.551902Z\t  425 Query\tDROP DATABASE `library`\n2026-12-23T02:16:09.020733Z\t  425 Query\tCREATE DATABASE `RECOVER_YOUR_DATA`\n2026-12-23T02:16:09.377125Z\t  425 Query\tINSERT INTO `RECOVER_YOUR_DATA`.`note` VALUES ('Your data is safe with us. Pay 0.03 BTC to get it back.')\n2026-12-23T02:16:09.402611Z\t  425 Quit",
+  "questions": [
+   {
+    "q": "Which address got in?",
+    "a": "203.0.113.61",
+    "why": "After six refusals, its next connection runs commands. Only a login that worked can do that."
+   },
+   {
+    "q": "198.51.100.23 has Connect lines too. Did it ever log in?",
+    "a": "no",
+    "why": "MySQL can write Connect before it checks the password. Every one of these is followed by Access denied."
+   },
+   {
+    "q": "Which account did the attacker use?",
+    "a": "backup",
+    "why": "The connection that ran commands belongs to backup. Guesses at root never worked."
+   },
+   {
+    "q": "Which table did it request to read?",
+    "a": "members",
+    "also": [
+     "library.members"
+    ],
+    "why": "SELECT … FROM members asks for every row. The log doesn't show how many were sent."
+   },
+   {
+    "q": "Which database did it ask to delete?",
+    "a": "library",
+    "why": "DROP DATABASE removes a whole database. Lasting deletion still needs checking on the server."
+   }
+  ]
  }
 ];

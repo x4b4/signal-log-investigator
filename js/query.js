@@ -31,7 +31,7 @@ export const FIELDS = {
   edgedetail: e => webResponseFields(e, 'cloudfront') ? e.fields?.edgeDetail : undefined,
   mailqueue: e => e.parser === 'mail' ? e.fields?.queue : undefined,
   mailsubmission: e => e.parser === 'mail' ? e.fields?.submission : undefined,
-  dbsession: e => e.parser === 'postgres' ? e.fields?.dbSession : undefined,
+  dbsession: e => e.parser === 'postgres' || e.parser === 'mysql' ? e.fields?.dbSession : undefined,
   clock: e => clockGroup(e.time) || "untimed"
 };
 
