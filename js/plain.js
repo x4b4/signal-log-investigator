@@ -82,6 +82,7 @@ export const MEANING = {
   'repo-key': ['A key was added that opens a code repository without an account.', 'Servers use these. Attackers add one so they can come back after the password is changed.'],
   'remote-opened': ['The firewall was told to let any address reach a computer\'s remote controls.', 'Programs try passwords on open ports like this all day, from all over the world.'],
   'cloud-firewall': ['A cloud firewall was set to let any address in.', 'Programs scan the whole internet for open ports, so strangers usually find one within hours.'],
+  'mfa-off': ['The second sign-in step was turned off for this account.', 'Attackers do this so a stolen password is enough to come back.'],
   'app-consent': ['Someone let an app into this account\'s email or files.', 'Attackers use fake apps because they don\'t need the password. The app stays connected after the password is changed.'],
   'mail-blast': ['One mailbox queued a lot of email quickly. That doesn\'t prove every message was delivered.', 'Attackers who get into a mailbox use it to send scams, because people trust the name on it.'],
   'mail-forward': ['Email from this account is being sent on to an address outside the company.', 'Attackers do this to keep reading someone\'s email, even after the password is changed.'],
@@ -158,6 +159,8 @@ export function describeEvent(e) {
     case 'Sign-in prompt sent': return `${who} was asked to approve a sign-in${from}.`;
     case 'Sign-in prompt refused': return `${who} refused to approve a sign-in${from}.`;
     case 'Sign-in prompt approved': return `${who} approved a sign-in${from}.`;
+    case 'Two-step sign-in turned off': return `${f.by ? `"${f.by}"` : 'Someone'} turned off the second sign-in step for ${who}${from}.`;
+    case 'Google Workspace activity': return `Google recorded "${f.action}" for ${who}${f.target && f.target !== e.user ? `, about "${f.target}"` : ''}${from}.`;
     case 'Okta activity': return f.app ? `${who} opened ${f.app}${from}.` : `Okta recorded "${f.message || f.action}" for ${who}${from}.`;
     case 'MFA device registered': return `A new sign-in approval device was added for ${who}${from}.`;
     case 'File accessed': return `${e.user === 'anonymous' ? 'Someone who wasn\'t signed in' : who} opened or downloaded ${f.path || 'a file'}${from}.`;
@@ -171,7 +174,7 @@ export function describeEvent(e) {
     case 'Access key created': return `${who} made a new cloud access key${from}.`;
     case 'Inbox rule set': { const does = [f.forwardTo && `sends mail on to ${f.forwardTo.join(', ')}`, f.deletes && 'deletes mail', f.moveTo && `moves mail to "${f.moveTo}"`].filter(Boolean).join(' and '); return `${who} ${e.outcome === 'failure' ? 'tried to set up' : 'set up'} an email rule${from}${does ? ` that ${does}` : ''}${f.words ? ` if it mentions ${f.words}` : ''}.`; }
     case 'Mail forwarding set': return `${who} ${e.outcome === 'failure' ? 'tried to set' : 'set'} a mailbox${from} to send its email on to ${f.forwardTo.join(', ')}.`;
-    case 'Authentication': if (f.service === 'microsoft365') return `${who} signed in${from} and was asked for a second check.`; break;
+    case 'Authentication': if (f.service === 'microsoft365' || f.service === 'google') return `${who} signed in${from} and was asked for a second check.`; break;
     case 'Microsoft 365 activity': return f.action === 'MailItemsAccessed' ? `${who} opened email${from}.` : `${who} did "${f.action}" in ${f.workload}${from}.`;
     case 'Sign-in blocked by policy': return `${who} was stopped from signing in${from} by a company rule.`;
     case 'App given access': { const can = appPowers(e); return `${who} gave the app "${f.app || 'unknown'}" access${f.everyone ? ' for the whole company' : ''}${from}${can.length ? `, so it can ${can.join(', ').replace(/, (?=[^,]*$)/, ' and ')}` : ''}.`; }
@@ -209,7 +212,7 @@ export function describeEvent(e) {
 }
 
 // Findings that mean someone was already inside, not only trying.
-const INSIDE = new Set(['success-after-fail', 'mfa-worn-down', 'web-shell', 'site-changed', 'c2-port', 'dns-tunnel', 'ids-infected', 'mfa-registered', 'risky-sudo', 'account-change', 'cron-job', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'router-guard-off', 'remote-opened', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared', 'traces-erased', 'recovery-off', 'defender-off', 'guard-off', 'malware-found', 'hidden-powershell', 'document-script', 'win-service', 'credential-dump', 'kerberoast', 'app-consent', 'mail-blast', 'mail-forward', 'mail-hide', 'repo-copied']);
+const INSIDE = new Set(['success-after-fail', 'mfa-worn-down', 'web-shell', 'site-changed', 'c2-port', 'dns-tunnel', 'ids-infected', 'mfa-registered', 'mfa-off', 'risky-sudo', 'account-change', 'cron-job', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'router-guard-off', 'remote-opened', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared', 'traces-erased', 'recovery-off', 'defender-off', 'guard-off', 'malware-found', 'hidden-powershell', 'document-script', 'win-service', 'credential-dump', 'kerberoast', 'app-consent', 'mail-blast', 'mail-forward', 'mail-hide', 'repo-copied']);
 // Opening something to everyone is usually a mistake, unless other steps around it look like an attack.
 const OPENED = new Set(['storage-public', 'cloud-firewall', 'repo-public', 'repo-guard-off', 'repo-key']);
 const attacked = story => attackSteps(story).some(f => !OPENED.has(f.rule.id) && !['files-after-guess', 'db-read', 'db-program', 'db-deleted', 'sensitive-data'].includes(f.rule.id));

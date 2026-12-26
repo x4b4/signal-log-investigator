@@ -1619,6 +1619,43 @@ test('the app that stayed: the plan removes the app, not only the password', () 
   const hidden = makeRedactor(c.events, c.lines); assert.ok(!/theo\.marsh|Theo Marsh|it\.admin@/.test(c.lines.map(l => hidden(l.raw)).join('\n')));
 });
 
+// Google Workspace audit activity, as the Admin SDK Reports API lists it.
+const googleEvent = (name, p = {}, type = 'x') => ({ type, name, parameters: Object.entries(p).map(([k, v]) => ({ name: k, [Array.isArray(v) ? 'multiValue' : 'value']: v })) });
+const google = (app, events, extra = {}, minute = 0) => ({ kind: 'admin#reports#activity', id: { time: `2026-12-22T03:${String(minute).padStart(2, '0')}:00.000Z`, uniqueQualifier: '1', applicationName: app }, actor: { email: 'pat@corp.example' }, ipAddress: '203.0.113.9', events: [events].flat(), ...extra });
+const googleRules = (...list) => analyze(list.map(x => J(x)).join('\n')).findings.map(f => f.rule.id);
+test('Google Workspace records: sign-ins, and a second check is not a wrong password', () => {
+  const kind = (app, name, p) => { const e = one(J(google(app, googleEvent(name, p)))); return [e.type, e.outcome]; };
+  assert.deepEqual(kind('login', 'login_success'), ['Successful login', 'success']); assert.deepEqual(kind('login', 'login_failure'), ['Failed login', 'failure']);
+  assert.deepEqual(kind('login', 'login_challenge'), ['Authentication', null]); assert.equal(kind('chat', 'download')[0], 'Google Workspace activity', 'only the Drive meaning is known');
+  assert.equal(kind('login', 'constructor')[0], 'Google Workspace activity');
+  const e = one(J(google('login', googleEvent('login_success'), { networkInfo: { regionCode: 'NO' } }))); assert.deepEqual([e.user, e.src, e.fields.place, e.time.clock, e.time.time], ['pat@corp.example', '203.0.113.9', 'Norway', 'abs', Date.UTC(2026, 11, 22, 3)]);
+  const off = one(J(google('admin', googleEvent('TURN_OFF_2_STEP_VERIFICATION', { USER_EMAIL: 'kim@corp.example' })))); assert.deepEqual([off.user, off.fields.by], ['kim@corp.example', 'pat@corp.example'], 'about the person, not the administrator');
+  for (const odd of [{ actor: null }, { events: [null, 3, { name: {} }, { name: 'authorize', parameters: [null, { name: 'scope', multiValue: [null, {}] }] }] }, { id: { applicationName: 'token', time: 'never' } }, { events: [] }, { networkInfo: { regionCode: 7 } }, { ipAddress: null }])
+    for (const app of ['login', 'token', 'admin', 'drive']) { const x = google(app, googleEvent('authorize'), odd); if (one(J(x)).type !== 'Other') assert.ok(describeEvent(one(J(x))).length > 10); assert.doesNotThrow(() => googleRules(x)); }
+});
+test('a Google Workspace list is split into one event per line, however it is laid out', () => {
+  const list = { kind: 'admin#reports#activities', etag: '"a\\"b"', nextPageToken: 'x', items: [google('login', googleEvent('login_success')), google('drive', [googleEvent('view', { doc_title: 'A' }), googleEvent('download', { doc_title: 'B' })])] };
+  for (const text of [J(list), JSON.stringify(list, null, 2), J(list.items)]) { const p = prepare(text); assert.equal(p.converted, 3); assert.deepEqual(parseLogs(p.text).events.map(e => e.fields.path), [undefined, 'A', 'B']); }
+  assert.equal(prepare(J({ kind: 'admin#reports#activities', etag: 'x' })).converted, 0, 'an empty list');
+});
+test('Google Workspace: weaker sign-in, forwarding and app access fire; the harmless versions do not', () => {
+  const to = a => google('login', googleEvent('email_forwarding_out_of_domain', { email_forwarding_destination_address: a })), app = (...scope) => google('token', googleEvent('authorize', { app_name: 'Some App', scope })), auth = 'https://www.googleapis.com/auth/';
+  assert.deepEqual(googleRules(google('login', googleEvent('2sv_disable'))), ['mfa-off']); assert.deepEqual(googleRules(google('login', googleEvent('2sv_enroll'))), []);
+  assert.deepEqual(googleRules(to('x@evil.example')), ['mail-forward']); assert.deepEqual(googleRules(to('kim@corp.example')), []);
+  for (const s of ['https://mail.google.com/', auth + 'gmail.readonly', auth + 'gmail.settings.basic', auth + 'drive', auth + 'admin.directory.user']) assert.deepEqual(googleRules(app(s)), ['app-consent'], s);
+  assert.deepEqual(googleRules(app('openid', auth + 'userinfo.email', auth + 'calendar', auth + 'drive.file', auth + 'admin.directory.user.readonly', auth + 'gmail.labels', 'https://evil.example/auth/drive')), []);
+  assert.deepEqual(googleRules(google('admin', googleEvent('ASSIGN_ROLE', { ROLE_NAME: '_SEED_ADMIN_ROLE', USER_EMAIL: 'kim@corp.example' }))), ['account-change']);
+  assert.deepEqual(googleRules(google('admin', googleEvent('CHANGE_PASSWORD', { USER_EMAIL: 'kim@corp.example' }))), [], 'IT resetting a password is routine');
+});
+test('the pantry\'s treasurer: one story, and the plan removes what a new password leaves behind', () => {
+  const c = caseOf('workspace'), s = c.storylines[0], a = shortAnswer(c), plan = responsePlan(s).map(p => p.text).join('\n');
+  assert.equal(c.storylines.length, 1); assert.equal(s.src, '203.0.113.77'); assert.match(a.title, /break-in/);
+  assert.deepEqual(c.findings.filter(f => ['mfa-off', 'mail-forward', 'app-consent', 'files-after-guess'].includes(f.rule.id)).map(f => f.key), Array(4).fill('lena.ortiz@harborpantry.example'), 'the calendar app is left alone');
+  assert.match(plan, /Remove the app "Mail Backup Plus" in the Google Admin console/); assert.match(plan, /Delete the email rules and forwarding/); assert.match(plan, /Turn two-step sign-in back on/);
+  assert.doesNotMatch(plan, /firewall|Microsoft|Disable or remove the account/);
+  const hidden = makeRedactor(c.events, c.lines); assert.ok(!/lena\.ortiz|ledger\.copy|sam\.whitlock/.test(c.lines.map(l => hidden(l.raw)).join('\n')));
+});
+
 // GitHub organization audit records, as the JSON export writes them.
 const hub = (action, extra = {}, minute = 0) => ({ '@timestamp': Date.UTC(2026, 11, 22, 3, minute), action, actor: 'pat', actor_ip: '203.0.113.9', created_at: Date.UTC(2026, 11, 22, 3, minute), org: 'corp', repo: 'corp/app', ...extra });
 const clones = (n, extra = {}, gap = 1) => Array.from({ length: n }, (_, i) => hub('git.clone', { repo: `corp/r${i}`, repository_public: false, ...extra }, i * gap));
