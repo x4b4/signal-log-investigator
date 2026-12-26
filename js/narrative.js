@@ -167,6 +167,12 @@ export function narrate(story) {
   return out;
 }
 
+/** Findings that aren't a step in any of these storylines, so nothing is left unsaid beside them. */
+export function untold(findings, stories) {
+  const told = new Set(stories.flatMap(s => narrate(s).flatMap(p => p.ids)));
+  return findings.filter(f => !told.has(f.id));
+}
+
 /** Ordered response steps: preserve → contain → eradicate → recover. */
 export function responsePlan(story) {
   const steps = [], fs = story.findings;
