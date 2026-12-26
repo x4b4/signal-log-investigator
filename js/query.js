@@ -1,6 +1,6 @@
 // Signal query language: space-separated terms, all must match.
 //   field:value   substring match on a field (src user type cat outcome host parser status path port line cmd agent)
-//   field:=value  exact match      -term  negate      "quoted text"  phrase      bare words match the raw line
+//   field:=value  exact, field:==value  case-sensitive exact   -term  negate      "quoted text"  phrase      bare words match the raw line
 //   status:>=400  numeric compare on numeric fields (>, >=, <, <=)
 
 const dnsFields = e => e.parser === 'dns' || (e.parser === 'ids' && e.type === 'Name looked up');
@@ -36,9 +36,10 @@ export const FIELDS = {
 };
 
 export function compile(q) {
-  const terms = [...String(q || '').matchAll(/(-?)(?:(\w+):(=|>=|<=|>|<)?)?("((?:\\.|[^"\\])*)"|\S+)/g)].map(m => ({
-    neg: !!m[1], field: m[2]?.toLowerCase(), op: m[3] || ':', value: (m[5] === undefined ? m[4] : m[5].replace(/\\(["\\])/g, '$1')).toLowerCase()
-  }));
+  const terms = [...String(q || '').matchAll(/(-?)(?:(\w+):(==|=|>=|<=|>|<)?)?("((?:\\.|[^"\\])*)"|\S+)/g)].map(m => {
+    const op = m[3] || ':', value = m[5] === undefined ? m[4] : m[5].replace(/\\(["\\])/g, '$1');
+    return { neg: !!m[1], field: m[2]?.toLowerCase(), op, value: op === '==' ? value : value.toLowerCase() };
+  });
   const bad = terms.filter(t => t.field && !Object.hasOwn(FIELDS, t.field)).map(t => t.field);
   const test = e => terms.every(t => {
     let hit;
@@ -46,6 +47,7 @@ export function compile(q) {
     else {
       const v = FIELDS[t.field](e);
       if (['>', '>=', '<', '<='].includes(t.op)) { const a = Number(v), b = Number(t.value); hit = Number.isFinite(a) && ({ '>': a > b, '>=': a >= b, '<': a < b, '<=': a <= b })[t.op]; }
+      else if (t.op === '==') hit = String(v ?? '') === t.value;
       else if (t.op === '=') hit = String(v ?? '').toLowerCase() === t.value;
       else hit = String(v ?? '').toLowerCase().includes(t.value);
     }
@@ -56,8 +58,8 @@ export function compile(q) {
 }
 
 // Exact filter from an entity value, including spaces, quotes and backslashes.
-export function exactEntityQuery(field, value) {
-  return field + ':="' + String(value).replaceAll('\\', '\\\\').replaceAll('"', '\\"') + '"';
+export function exactEntityQuery(field, value, caseSensitive = false) {
+  return field + (caseSensitive ? ':=="' : ':="') + String(value).replaceAll('\\', '\\\\').replaceAll('"', '\\"') + '"';
 }
 
 // Append an inspector pivot without reinterpreting any existing query terms.

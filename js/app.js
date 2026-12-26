@@ -7,7 +7,7 @@ import { labData, labRow, labVerdict, labNeedsReview } from './lab.js';
 import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
 import { prevention, findingSafeguard } from './prevent.js';
 import { narrate, responsePlan, watchList, planProofFindings, PHASES, attackSteps, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
-import { whoLoggedIn } from './logins.js';
+import { whoLoggedIn, loginRowQuery } from './logins.js';
 import { drawPicture } from './picture.js';
 import { compileSigma, toSigma } from './sigma.js';
 import { attackPath, attackPace, shortName } from './path.js';
@@ -384,10 +384,10 @@ const blindLine = l => `<div class="blind-line"><button class="link" data-inspec
 const unreadHtml = lines => lines.length ? `<h2 class="section">Lines it couldn't read</h2><div class="panel"><div class="blind-lines">${lines.slice(0, UNREAD_SHOWN).map(blindLine).join('')}</div>${lines.length > UNREAD_SHOWN ? `<button class="ghost small" data-tab="coverage">See all ${lines.length.toLocaleString('en-US')}</button>` : ''}</div>` : '';
 const LOGINS_SHOWN = 6;
 const loginRow = a => {
-  const from = a.sources.length ? `from ${a.sources[0]}${a.sources.length > 1 ? ` and ${a.sources.length - 1} more` : ''}` : '';
-  return `<button class="finding-row login-row" ${a.user ? `data-entity="user:${esc(a.user)}"` : `data-entity="src:${esc(a.sources[0])}"`}><span class="mono fr-title">${a.user ? esc(shortName(a.user)) : 'Account not recorded'}</span><span class="muted small">${esc(from)}</span><span class="fr-meta">${a.flagged ? '<b class="hot">Flagged</b> · ' : ''}${a.count.toLocaleString('en-US')} login${a.count === 1 ? '' : 's'}</span></button>`;
+  const from = a.sources.length ? `from ${a.sources[0]}${a.sources.length > 1 ? ` and ${a.sources.length - 1} more` : ''}` : 'Source not recorded';
+  return `<button class="finding-row login-row" data-entity-type-filter="${esc(loginRowQuery(a.user))}"><span class="mono fr-title">${a.user ? esc(shortName(a.user)) : 'Account not recorded'}</span><span class="muted small">${esc(from)}</span><span class="fr-meta">${a.flagged ? '<b class="hot">Flagged</b> · ' : ''}${a.count.toLocaleString('en-US')} login${a.count === 1 ? '' : 's'}</span></button>`;
 };
-const loginsHtml = all => all.length ? `<h2 class="section">Who logged in</h2><div class="panel list"><p class="muted small login-hint">Do you know them all?</p>${all.slice(0, LOGINS_SHOWN).map(loginRow).join('')}${all.length > LOGINS_SHOWN ? `<button class="ghost small" data-filter-q="${esc(exactEntityQuery('type', 'Successful login'))}">See all ${all.length.toLocaleString('en-US')}</button>` : ''}</div>` : '';
+const loginsHtml = all => all.length ? `<h2 class="section">Who logged in</h2><div class="panel list"><p class="muted small login-hint">Do you know them all?</p>${all.slice(0, LOGINS_SHOWN).map(loginRow).join('')}${all.length > LOGINS_SHOWN ? `<button class="ghost small" data-entity-type-filter="${esc(exactEntityQuery('type', 'Successful login'))}">See all logins</button>` : ''}</div>` : '';
 function renderSimpleOverview() {
   const { findings, storylines } = state;
   const proof = ids => ids.length ? `<button class="link proof" data-finding="${esc(ids[0])}">See the proof</button>` : '';
