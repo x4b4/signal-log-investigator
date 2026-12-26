@@ -1147,7 +1147,7 @@ export function databaseAction(sql, isMysql = false) {
  * AWS network logs. A load balancer writes one line per web request, and names the server that answered it.
  * VPC Flow Logs write one line per direction, so each connection's answers get their own type: an answer isn't a new connection.
  */
-const AWS_LB = /^(?:(?:https?|h2|grpcs?|wss?) )?(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?Z) (\S{1,200}) \[?([\da-fA-F.:]{2,45}?)\]?:\d{1,5} (?:-|\[?([\da-fA-F.:]{2,45}?)\]?:\d{1,5}) (?:-?\d[\d.]{0,20} ){3}(\d{3}|-) (?:\d{3}|-) \d{1,20} (\d{1,20}) "(\S{1,20}) (\S+) [^"\s]{1,20} ?"(?: "((?:[^"\\]|\\.)*)")?/;
+const AWS_LB = /^(?:(?:https?|h2|grpcs?|wss?) )?(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?Z) (\S{1,200}) \[?([\da-fA-F.:]{2,45}?)\]?:\d{1,5} (?:-|\[?([\da-fA-F.:]{2,45}?)\]?:\d{1,5}) (?:-?\d[\d.]{0,20} ){3}(\d{3}|-) (\d{3}|-) \d{1,20} (\d{1,20}) "(\S{1,20}) (\S+) [^"\s]{1,20} ?"(?: "((?:[^"\\]|\\.)*)")?/;
 const FLOW_USUAL = 'version account-id interface-id srcaddr dstaddr srcport dstport protocol packets bytes start end action log-status'.split(' ');
 const FLOW_HEADING = /^(?=.*\bsrcaddr\b)(?=.*\bdstaddr\b)[a-z][a-z\d-]*(?: [a-z][a-z\d-]*){3,40}\s*$/;
 const FLOW_LINE = /^\d{1,2} (?:\d{12}|unknown) eni-\w+ /;
@@ -1156,12 +1156,12 @@ const isAddress = v => v && (new RegExp(`^${IPV4}$`).test(v) || v.includes(':') 
 function aws(raw, ctx) {
   const lb = raw.match(AWS_LB);
   if (lb) {
-    const [, at, balancer, src, dst, code, bytes, method, url, agent] = lb, time = parseTimestamp(at), status = Number(code);
+    const [, at, balancer, src, dst, code, targetCode, bytes, method, url, agent] = lb, time = parseTimestamp(at), status = Number(code), targetStatus = /^\d{3}$/.test(targetCode) ? Number(targetCode) : undefined;
     // "-" means the visitor left before any answer.
     if (!time || !isAddress(src) || dst && !isAddress(dst)) return null;
     const [, site, path] = url.match(/^[a-z]{2,5}:\/\/([^/?]*)(.*)$/i) || [, undefined, url];
     return { time, host: undefined, type: 'Web request', category: 'web', outcome: !status ? null : status >= 400 ? 'failure' : 'success', src,
-      fields: { method, path: path || '/', status: status || undefined, bytes: Number(bytes), agent: agent === '-' ? undefined : agent, site: site?.replace(/:(?:80|443)$/, '') || undefined, dst, balancer } };
+      fields: { method, path: path || '/', status: status || undefined, bytes: Number(bytes), agent: agent === '-' ? undefined : agent, site: site?.replace(/:(?:80|443)$/, '') || undefined, dst, balancer, targetStatus } };
   }
   if (!ctx.flow && !raw.includes(' eni-')) return null;
   // "aws logs tail" puts a time and the stream's name first.
