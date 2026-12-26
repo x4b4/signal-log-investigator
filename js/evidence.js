@@ -50,7 +50,7 @@ export function extractIndicators(findings, verdicts, includeBenign = false) {
     for (const m of (e.fields?.command || '').matchAll(/(?:^|\s|=)(\/(?:tmp|dev\/shm|var\/tmp|var\/log|etc|root|home|usr\/local)\/[^\s;|&'"]+)/g)) out.files.add(m[1]);
     if (e.fields?.agent && e.category === 'web') out.agents.add(e.fields.agent);
   }
-  for (const f of fs) { if (f.rule.id === 'mail-forward') for (const e of f.evidence) for (const to of outsideMail(e)) out.accounts.add(to); if (f.rule.id === 'account-change') out.accounts.add(f.key); if (f.rule.id === 'success-after-fail') out.accounts.add(f.evidence[f.evidence.length - 1].user); }
+  for (const f of fs) { if (f.rule.id === 'mail-forward') for (const e of f.evidence) for (const to of outsideMail(e)) out.accounts.add(to); if (f.rule.id === 'account-change') out.accounts.add(f.key); if (['success-after-fail', 'login-after-block'].includes(f.rule.id)) out.accounts.add(f.evidence[f.evidence.length - 1].user); }
   return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, [...v].sort()]));
 }
 

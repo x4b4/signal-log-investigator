@@ -19,6 +19,8 @@ export const MEANING = {
   'brute-force': ['One address kept getting the password wrong.', 'People mistype passwords, but many failures in a few minutes usually means a program is guessing.'],
   spray: ['One address tried a few passwords on lots of different accounts.', 'Trying each account only a few times avoids lockouts. It only takes one weak password to work.'],
   distributed: ['Several addresses all tried to get into the same account.', 'Spreading the guesses out makes each address look harmless, but together they point at one target.'],
+  'blocked-by-fail2ban': ['fail2ban, a program that watches for failed logins, noticed this address.', 'It turns an address away for a while after too many tries. It doesn\'t record logins that worked, so check the login log too.'],
+  'login-after-block': ['An address that had been blocked for failed tries logged in later.', 'It could be a person who mistyped a password, or a guess that finally worked.'],
   'success-after-fail': ['After a run of wrong passwords, a login worked.', 'This is what it looks like when a guessed password turns out to be right. Find out if it was the real owner.'],
   'mfa-prompts': ['Someone kept asking this person to approve a sign-in, and they kept refusing.', 'Prompts like this usually mean the password is already known. The attacker hopes the owner gives in.'],
   'mfa-worn-down': ['After refusing several sign-in prompts, this person approved one.', 'People give in to make the prompts stop, or tap the wrong button. That one tap lets the attacker in.'],
@@ -132,6 +134,10 @@ export function describeEvent(e) {
     case 'VPN address given': return `${who}, connected by VPN${from}, uses the address ${f.address} inside the network.`;
     case 'Session closed': return `${who} logged out${on}.`;
     case 'Web request': return `${e.src || 'Someone'} asked the website for ${f.path || 'a page'}${f.status ? `, and ${WEB(Number(f.status))}` : ''}.`;
+    case 'Failed try noticed': return `fail2ban noticed a failed try${from}${on} (${f.jail}).`;
+    case 'Address blocked': return `fail2ban blocked ${e.src}${on}${f.again ? ' again after it restarted' : ''} (${f.jail}).`;
+    case 'Address unblocked': return `fail2ban stopped blocking ${e.src}${on} (${f.jail}).`;
+    case 'Other fail2ban message': return `fail2ban wrote about its own work${on}: ${f.message}`;
     case 'Firewall deny': return `The firewall blocked ${e.src || 'a connection'} from reaching ${f.dst ? `${f.dst} on ` : ''}${port}.`;
     case 'Firewall allow': return `The firewall let ${e.src || 'a connection'} reach ${f.dst ? `${f.dst} on ` : ''}${port}.`;
     case 'Privileged command': return `${who} ran a command as ${f.runAs || 'an administrator'}${on}: ${f.command || 'not recorded'}`;
@@ -212,7 +218,7 @@ export function describeEvent(e) {
 }
 
 // Findings that mean someone was already inside, not only trying.
-const INSIDE = new Set(['success-after-fail', 'mfa-worn-down', 'web-shell', 'site-changed', 'c2-port', 'dns-tunnel', 'ids-infected', 'mfa-registered', 'mfa-off', 'risky-sudo', 'account-change', 'cron-job', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'router-guard-off', 'remote-opened', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared', 'traces-erased', 'recovery-off', 'defender-off', 'guard-off', 'malware-found', 'hidden-powershell', 'document-script', 'win-service', 'credential-dump', 'kerberoast', 'app-consent', 'mail-blast', 'mail-forward', 'mail-hide', 'repo-copied']);
+const INSIDE = new Set(['success-after-fail', 'login-after-block', 'mfa-worn-down', 'web-shell', 'site-changed', 'c2-port', 'dns-tunnel', 'ids-infected', 'mfa-registered', 'mfa-off', 'risky-sudo', 'account-change', 'cron-job', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'router-guard-off', 'remote-opened', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared', 'traces-erased', 'recovery-off', 'defender-off', 'guard-off', 'malware-found', 'hidden-powershell', 'document-script', 'win-service', 'credential-dump', 'kerberoast', 'app-consent', 'mail-blast', 'mail-forward', 'mail-hide', 'repo-copied']);
 // Opening something to everyone is usually a mistake, unless other steps around it look like an attack.
 const OPENED = new Set(['storage-public', 'cloud-firewall', 'repo-public', 'repo-guard-off', 'repo-key']);
 const attacked = story => attackSteps(story).some(f => !OPENED.has(f.rule.id) && !['files-after-guess', 'db-read', 'db-program', 'db-deleted', 'sensitive-data'].includes(f.rule.id));
@@ -233,7 +239,7 @@ const GUESSING = new Set(['brute-force', 'spray', 'distributed']);
 /** The usual state of anything on the internet: strangers guess passwords all day and get nowhere.
  *  Null if a guesser ever logged in, is on your own network, or something else serious was found. */
 function onlyGuessing(open, events, unread) {
-  const guesses = open.filter(f => GUESSING.has(f.rule.id)), others = open.length - guesses.length;
+  const guesses = open.filter(f => GUESSING.has(f.rule.id)), others = open.filter(f => !GUESSING.has(f.rule.id) && f.rule.id !== 'blocked-by-fail2ban').length;
   if (!guesses.length || open.some(f => f.severity >= 3 && !GUESSING.has(f.rule.id))) return null;
   const from = new Set(guesses.flatMap(f => f.evidence.map(e => e.src))), wins = events.filter(e => e.type === 'Successful login' && (e.src || e.user));
   if ([...from].some(src => !src || isPrivate(src)) || wins.some(e => from.has(e.src))) return null;
@@ -243,6 +249,17 @@ function onlyGuessing(open, events, unread) {
     text: `${n(from.size, 'address', 'addresses')} failed to log in ${n(tries, 'time')}, and these logs don't show ${from.size === 1 ? 'it' : 'any of them'} getting in. Anything open to the internet gets this.${others ? ` Signal also flagged ${n(others, 'other thing')}.` : ''}${unread}`,
     next: [findingSafeguard(guesses[0]), 'Let only addresses you know reach the login, if you can.',
       ...(who.length ? [`Make sure you know who did log in: ${who.slice(0, 3).join(', ')}${who.length > 3 ? ` and ${who.length - 3} more` : ''}.`] : [])].filter(Boolean), focus: guesses[0].id };
+}
+
+/** Only fail2ban had something to say. Null if an address it noticed also logged in, or is on your own network. */
+function onlyBlocked(open, events, unread) {
+  if (!open.length || open.some(f => f.rule.id !== 'blocked-by-fail2ban')) return null;
+  const from = new Set(open.map(f => f.key)), missed = open.filter(f => f.severity > 1).map(f => f.key), blocked = from.size - missed.length;
+  if ([...from].some(isPrivate) || events.some(e => e.type === 'Successful login' && from.has(e.src))) return null;
+  const logins = events.some(e => e.type === 'Successful login');
+  return { level: missed.length ? 'medium' : 'low', title: missed.length ? 'Someone keeps trying, and isn\'t being blocked' : 'Strangers tried to get in and were blocked',
+    text: `${blocked ? `fail2ban blocked ${n(blocked, 'address', 'addresses')} after failed tries. ` : ''}${missed.length ? `It never blocked ${missed.slice(0, 2).join(' or ')}${missed.length > 2 ? ` or ${missed.length - 2} more` : ''}, which kept failing. ` : ''}Anything open to the internet gets this.${unread}`,
+    next: [...(missed.length ? [`Block ${missed[0]} if you don't recognize it.`, 'Make fail2ban stricter: lower maxretry or raise findtime.'] : []), ...(logins ? [] : ['Add your login log too, such as auth.log. fail2ban doesn\'t record logins that worked.'])], focus: open[0].id };
 }
 
 /**
@@ -298,7 +315,7 @@ export function shortAnswer({ findings, storylines, events, lines, unparsed, ver
     next: ['Check the recorded logins and whether the requested actions succeeded.', 'Preserve the evidence and review the findings.'], focus: story.findings.sort((a, b) => b.severity - a.severity)[0].id };
   if (story) return { story, level: 'medium', title: 'Someone tried to get in', text: `${story.src} did ${n(attackSteps(story).length, 'suspicious thing')}, but Signal found no sign that it worked.${unread}`,
     next: [`Block ${story.src} if you don't recognize it.`, 'Open each finding below and decide if it\'s a real problem.'], focus: story.findings.sort((a, b) => b.severity - a.severity)[0].id };
-  const guessing = onlyGuessing(open, events, unread);
+  const guessing = onlyGuessing(open, events, unread) ?? onlyBlocked(open, events, unread);
   if (guessing) return guessing;
   if (open.length) return { level: urgent.length ? 'medium' : 'low', title: urgent.length ? 'Something here needs a closer look' : 'Probably fine, but worth a quick look',
     text: `Signal flagged ${n(open.length, 'thing')}${open.length === 1 ? '. It' : ', but they don\'t add up to one clear attack. They'} could have a normal explanation.${unread}`,

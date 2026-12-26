@@ -635,7 +635,8 @@ function networkMonitor(line, ts, cfg) {
 
 /** Some tools wrap each log line in JSON. Returns the line inside, so the usual parsers can read it, or null. */
 function unwrap(raw) {
-  if (!/^\s*\{/.test(raw)) return null;
+  // Most JSON lines aren't wrapped, and the JSON parser reads them later, so don't parse those twice.
+  if (!/^\s*\{/.test(raw) || !raw.includes('__REALTIME_TIMESTAMP') && !raw.includes('"stream"')) return null;
   let o; try { o = JSON.parse(raw); } catch { return null; }
   const flat = s => s.replace(/\s*[\r\n]+\s*/g, ' ').trimEnd();
   // systemd's journal: journalctl -o json. A message that isn't plain text is stored as a list of bytes.
@@ -674,7 +675,7 @@ function webJson(o, f, time) {
 const FORTI = /^[^"]{0,200}?\bdate=(\d{4}-\d\d-\d\d) time=(\d\d:\d\d:\d\d)\b(?=.{0,1000}?\blogid="?\d{10}\b)(?=.{0,1000}?\btype="?(?:traffic|event|utm|anomaly)\b)/;
 const FORTI_PASSED = /^(?:accept|start|close|timeout|(?:client|server)-rst)$/;
 function fortigate(line, cfg, ctx) {
-  const m = line.match(FORTI); if (!m) return null;
+  const m = line.includes('date=') && line.match(FORTI); if (!m) return null;
   const f = {}, twice = new Set();
   // Someone can type quotes into a login box. A field that appears twice with different values can't be trusted, so it's left out.
   for (const [, key, quoted, bare] of line.slice(0, 20000).matchAll(/(?<=^|\s|>)([a-z_]{2,30})=(?:"([^"]*)"|([^\s"]*))/g)) {
@@ -865,6 +866,20 @@ function selfHosted(raw, ts, cfg) {
     return bad ? login('Proxmox', false, bad[2], bad[1]) : good ? login('Proxmox', true, good[1]) : other('Proxmox', m[1]);
   }
   return null;
+}
+
+/**
+ * fail2ban's own log, straight from its file or through syslog. "Found" is one failed try it saw in another log,
+ * so it isn't counted as a failed login too. It never records logins that worked.
+ */
+const FAIL2BAN = /^(?:[,.]\d{1,6})?\s+(?:([A-Za-z][\w.-]*)\s+)?fail2ban\.(\w+)\s*\[\d+\]:\s+[A-Z]+\s+(?:\[([\w.@-]{1,80})\]\s+)?(.*)$/;
+function fail2ban(raw, ts) {
+  const m = ts?.len && raw.includes('fail2ban.') && raw.slice(ts.len).match(FAIL2BAN); if (!m) return null;
+  const [, host, part, jail, text] = m, says = text.trimEnd();
+  const hit = jail && says.match(part === 'filter' ? /^(Found) (\S+)(?: - .*)?$/ : part === 'actions' ? /^((?:Restore )?Ban|Unban) (\S+)$/ : /$^/), src = hit?.[2];
+  if (!hit || IP_RE.exec(src)?.[0] !== src && !/^(?=(?:[^:]*:){2})[\da-f:]{3,39}$/i.test(src)) return { type: 'Other fail2ban message', category: 'system', outcome: null, host, fields: { jail, message: says.slice(0, 500) } };
+  const type = hit[1] === 'Found' ? 'Failed try noticed' : hit[1] === 'Unban' ? 'Address unblocked' : 'Address blocked';
+  return { type, category: 'network', outcome: type === 'Address unblocked' ? null : 'failure', src, host, fields: { jail, ...(hit[1] === 'Restore Ban' && { again: true }) } };
 }
 
 /**
@@ -1153,6 +1168,7 @@ const parsers = [
   },
   { id: 'pfsense', name: 'pfSense and OPNsense firewalls', parse: pfsense },
   { id: 'openvpn', name: 'OpenVPN servers', parse: openvpn },
+  { id: 'fail2ban', name: 'fail2ban', parse: fail2ban },
   {
     id: 'asa', name: 'Cisco firewalls (ASA)',
     parse(line, ts, cfg, ctx) { return asa(line, cfg, ctx); }

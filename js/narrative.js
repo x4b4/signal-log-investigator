@@ -9,7 +9,7 @@ import { clockGroup } from './query.js';
 const uniq = a => [...new Set(a.filter(Boolean))];
 const list = (a, w = 'and') => a.length <= 1 ? (a[0] || '') : a.length === 2 ? `${a[0]} ${w} ${a[1]}` : `${a.slice(0, -1).join(', ')} ${w} ${a.at(-1)}`;
 const guardNames = f => uniq(f.evidence.map(e => guardOf(e)?.name));
-const CONTEXT = new Set(['off-hours', 'new-source', 'baseline-login']);
+const CONTEXT = new Set(['off-hours', 'new-source', 'baseline-login', 'blocked-by-fail2ban']);
 /** The findings that are steps of the attack (not context such as off-hours activity). */
 export const attackSteps = story => { const s = story.findings.filter(f => !CONTEXT.has(f.rule.id)); return s.length ? s : story.findings; };
 /** A storyline is comparable only when every supporting line uses one known clock.
@@ -56,7 +56,7 @@ const stillPublic = f => uniq(f.evidence.filter(e => e.type === 'Repository made
 const services = f => uniq(f.evidence.map(e => e.fields?.service));
 
 /** When a step happened. A guessed login happened when the login worked, not when the guessing began. */
-export const stepTime = f => f.rule.id === 'success-after-fail' && Number.isFinite(f.last) ? f.last : f.first;
+export const stepTime = f => ['success-after-fail', 'login-after-block'].includes(f.rule.id) && Number.isFinite(f.last) ? f.last : f.first;
 
 function when(ms, multiDay) {
   if (!Number.isFinite(ms)) return 'At an unknown time';
@@ -76,6 +76,8 @@ const SENTENCE = {
     return win.parser === 'home' ? `After failed logins to ${win.fields.app}, ${who} logged in from ${f.key}${where}.` :
       `The guessing worked: ${who} logged in from ${f.key}${where}.`;
   },
+  'blocked-by-fail2ban': f => `${f.title}.`,
+  'login-after-block': f => { const win = f.evidence.at(-1); return `fail2ban had blocked ${f.key}, but ${win.user || 'someone'} logged in from it later${win.host ? ` on ${win.host}` : ''}.`; },
   'mfa-prompts': f => `Someone kept trying to sign in as ${f.key}, sending prompts to their phone. The owner refused ${f.evidence.filter(e => e.type === 'Sign-in prompt refused').length}.`,
   'mfa-worn-down': f => `Then ${f.key} approved one, which let ${f.srcs?.[0] || 'the attacker'} in.`,
   'impossible-travel': f => { const { from, to, km } = fastTrips(f.evidence)[0]; return `${f.key} signed in from ${placeOf(from)}, then from ${placeOf(to)} ${fmtSpan(to.time.time - from.time.time)} later. They are ${kmWords(km)} apart, too far to travel in that time.`; },
@@ -201,7 +203,7 @@ export function responsePlan(story) {
   for (const u of uniq(fs.filter(onGitHub).map(f => f.evidence.find(e => e.user)?.user))) add('contain', `On GitHub, remove every token, SSH key and session ${u} has, then reset the password.`, fs.filter(f => onGitHub(f) && users(f).includes(u)).map(f => f.id));
   for (const f of by('repo-key')) add('contain', `Delete ${list(uniq(f.evidence.map(e => e.fields.key)).map(k => `the key "${k}"`)) || 'the new key'} from ${list(repos(f))}.`, [f.id]);
   for (const f of by('repo-public')) for (const r of stillPublic(f)) add('contain', `Make ${r} private again.`, [f.id]);
-  const accounts = uniq([...by('success-after-fail').map(f => f.evidence.at(-1).user), ...by('mfa-prompts').map(f => f.key), ...by('impossible-travel').map(f => f.key), ...by('lateral').map(f => f.key), ...by('cloud-enum').map(f => f.key), ...by('k8s-exec').map(f => f.key), ...by('mfa-registered').map(f => f.key), ...by('mfa-off').map(f => f.key), ...by('kerberoast').map(f => f.key), ...by('credential-dump').map(f => f.key), ...by('document-script').map(f => f.key), ...by('mail-blast').map(f => f.key), ...by('mail-forward').map(f => f.key), ...by('mail-hide').map(f => f.key), ...by('app-consent').map(f => f.key), ...story.handoffs?.filter(h => h.kind !== 'key').map(h => h.via) || []]);
+  const accounts = uniq([...[...by('success-after-fail'), ...by('login-after-block')].map(f => f.evidence.at(-1).user), ...by('mfa-prompts').map(f => f.key), ...by('impossible-travel').map(f => f.key), ...by('lateral').map(f => f.key), ...by('cloud-enum').map(f => f.key), ...by('k8s-exec').map(f => f.key), ...by('mfa-registered').map(f => f.key), ...by('mfa-off').map(f => f.key), ...by('kerberoast').map(f => f.key), ...by('credential-dump').map(f => f.key), ...by('document-script').map(f => f.key), ...by('mail-blast').map(f => f.key), ...by('mail-forward').map(f => f.key), ...by('mail-hide').map(f => f.key), ...by('app-consent').map(f => f.key), ...story.handoffs?.filter(h => h.kind !== 'key').map(h => h.via) || []]);
   for (const u of accounts) add('contain', /\.gserviceaccount\.com$/.test(u) ? `Switch off the keys for ${u}, and give the program that uses it a new one.` : `Reset the password and sessions for ${u}, and anywhere else that password is used.`, fs.filter(f => f.key === u || users(f).includes(u)).map(f => f.id), ['reset', u]);
   const site = by('success-after-fail').filter(f => onWordPress(f.evidence.at(-1)));
   if (site.length) add('contain', 'Change every WordPress administrator\'s password, and remove any administrator you don\'t know.', site.map(f => f.id));
