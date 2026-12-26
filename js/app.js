@@ -6,7 +6,7 @@ import { HUNTS, huntLeadMode } from './hunts.js';
 import { labData, labRow, labVerdict, labNeedsReview } from './lab.js';
 import { compile, splitMatches, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
 import { prevention, findingSafeguard } from './prevent.js';
-import { narrate, responsePlan, watchList, planProofFindings, PHASES, attackSteps, storyClock, storyFindingOrder, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
+import { narrate, untold, responsePlan, watchList, planProofFindings, PHASES, attackSteps, storyClock, storyFindingOrder, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
 import { whoLoggedIn, loginRowQuery, ownerQuestionDetails } from './logins.js';
 import { drawPicture } from './picture.js';
 import { compileSigma, toSigma } from './sigma.js';
@@ -409,8 +409,9 @@ function renderSimpleOverview() {
         ${Object.entries(PHASES).map(([ph, label]) => { const items = plan.map((p, i) => ({ ...p, i })).filter(p => p.phase === ph); return items.length ? `<p class="phase">${label}</p><ul class="plan">${items.map(p => `<li><label><input type="checkbox" data-plan="${esc(s.src)}:${p.i}" ${state.plan[`${s.src}:${p.i}`] ? 'checked' : ''}> <span>${esc(p.text)}</span></label>${planProofHtml(p, s.findings)}${commandHtml(p)}${watchHtml(p, si)}</li>`).join('')}</ul>` : ''; }).join('')}
       </details><p class="muted small">This is a draft. Check with whoever runs these computers before you block or remove anything.</p></div></section>${prevent ? `<section data-col="0">${prevent}</section>` : ''}`;
   }).join('</div>') || '<div class="grid-2">';
-  const groups = groupFindings(findings);
-  const flagged = findings.length ? `<h2 class="section">Everything it flagged</h2><div class="panel list">${groups.slice(0, 6).map(groupRow).join('')}${findings.length > 6 ? `<button class="ghost small" data-tab="findings">See all ${findings.length}</button>` : ''}</div>` : '';
+  // The storylines above already tell their own findings.
+  const rest = untold(findings, storylines.slice(0, 3)), groups = groupFindings(rest);
+  const flagged = rest.length ? `<h2 class="section">${rest.length < findings.length ? 'Also flagged' : 'Everything it flagged'}</h2><div class="panel list">${groups.slice(0, 6).map(groupRow).join('')}${groups.length > 6 || rest.length > 6 ? `<button class="ghost small" data-tab="findings">See all ${findings.length}</button>` : ''}</div>` : '';
   const { events, unparsed } = state;
   if (!events.length) { state.hist = null; $('view-overview').innerHTML = answerHtml() + unreadHtml(unparsed); return; }
   const left = flagged + loginsHtml(whoLoggedIn(events, findings, state.verdicts)) + unreadHtml(unparsed);
