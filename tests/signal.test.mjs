@@ -4038,3 +4038,22 @@ test('the empty shelves case tells the login that worked from the ones that did 
   assert.match(narrate(s).map(l => l.text).join(' '), /backup logged in to the database from 203\.0\.113\.61\..*requested data from members;.*requested deletion of library;/);
   assert.equal(shortAnswer(c).title, 'This looks like a break-in');
 });
+
+
+test('SQL quoted identifiers never become commands or the wrong table name', () => {
+  for (const mysql of [true, false]) {
+    const quote = mysql ? '`' : '"', q = v => quote + v.replaceAll(quote, quote + quote) + quote;
+    const action = sql => databaseAction(sql, mysql);
+    assert.deepEqual(action(`SELECT ${q('note; DROP TABLE orders')} FROM ${q('members')}`), { does: 'read', tables: ['members'] });
+    assert.deepEqual(action(`SELECT ${q('FROM customers')} FROM members`), { does: 'read', tables: ['members'] });
+    assert.deepEqual(action(`DROP TABLE ${q('books, rare')}, ${q('a')}.${q('b' + quote + 'c')}`), { does: 'delete', tables: ['books, rare', 'a.b' + quote + 'c'] });
+    assert.deepEqual(action(`SELECT ${q('FROM members')} FROM ${q('works.with.dot')}`), { does: 'read', tables: ['works.with.dot'] });
+    assert.deepEqual(action(`SELECT ${q('x; DROP TABLE orders')} FROM members; DROP TABLE ${q('archive, old')}`), { does: 'delete', tables: ['archive, old'] });
+  }
+  const lines = [...myWrong(6), myTry(20, 7), myLine(30, 7, 'Query', 'SELECT `note; DROP TABLE orders` FROM `members`')];
+  assert.ok(!myFind(lines, 'db-deleted'));
+  assert.equal(myFind(lines, 'db-read').summary, 'members. Returned or copied rows are not confirmed.');
+  const actual = [...lines, myLine(31, 7, 'Query', 'DROP TABLE `archive, old`')];
+  assert.equal(myFind(actual, 'db-deleted').summary, 'archive, old. Lasting deletion is not confirmed.');
+  assert.deepEqual(myFind(actual, 'db-deleted').evidence.map(e => e.n), [actual.length]);
+});
