@@ -4779,14 +4779,60 @@ test('Palo Alto: connections, attacks, spyware and quiet logs', () => {
   assert.ok(seen('vulnerability', '203.0.113.9', '10.0.5.10', 'critical').includes('ids-attack')); assert.deepEqual(seen('vulnerability', '203.0.113.9', '10.0.5.10', 'high'), []);
   assert.deepEqual(seen('spyware', '10.0.5.10', '203.0.113.9', 'high', 'reset-both'), ['ids-infected']); assert.deepEqual(seen('spyware', '10.0.5.10', '203.0.113.9', 'informational'), []);
   const save = (did, path, result = 'Succeeded') => analyze(palo('CONFIG', '0', `10.0.4.10,,${did},admin,Web,${result},${path},1,0x0`));
-  assert.ok(ids(save('delete', ' shared log-settings syslog to-log-server')).includes('router-guard-off'));
-  for (const quiet of [save('set', ' shared log-settings syslog to-log-server'), save('delete', ' vsys vsys1 address log-settings-pc'), save('delete', ' shared log-settings syslog x', 'Failed')]) assert.ok(!ids(quiet).includes('router-guard-off'));
+  assert.deepEqual(ids(save('delete', ' shared log-settings syslog to-log-server')), ['palo-logging-saved']);
+  for (const quiet of [save('set', ' shared log-settings syslog to-log-server'), save('delete', ' vsys vsys1 address log-settings-pc'), save('delete', ' shared log-settings syslog x', 'Failed')]) assert.deepEqual(ids(quiet), []);
   for (const path of [' mgt-config users helper permissions role-based superuser', "/config/mgt-config/users/entry[@name='helper']/permissions/role-based/superuser"]) {
     const r = save('set', path), e = r.events[0];
-    assert.deepEqual([e.type, e.user, e.src, e.fields.target, e.fields.group], ['Firewall account changed', 'admin', '10.0.4.10', 'helper', 'full admin']);
-    assert.ok(ids(r).includes('account-change')); assert.equal(commandsFor('disable', 'helper', r.events)[0].text, 'configure\ndelete mgt-config users helper\ncommit');
+    assert.deepEqual([e.type, e.user, e.src, e.fields.target, e.fields.group], ['Firewall account change saved', 'admin', '10.0.4.10', 'helper', 'full admin']);
+    assert.deepEqual(ids(r), ['palo-account-saved']); assert.deepEqual(commandsFor('disable', 'helper', r.events), [], 'candidate edit alone does not authorize deletion');
   }
-  assert.equal(save('delete', ' mgt-config users helper').events[0].type, 'Firewall setting changed');
+  assert.equal(save('delete', ' mgt-config users helper').events[0].type, 'Firewall setting change saved');
+});
+
+test('Palo Alto configuration requests, saved edits and commit records have distinct evidence', () => {
+  const row = (did, result, path, at) => palo('CONFIG', '0', `10.0.4.10,,${did},admin,Web,${result},${path},1,0x0`, at);
+  const account = 'mgt-config users helper permissions role-based superuser', logging = 'shared log-settings syslog receiver';
+  const rows = [
+    row('set', 'Submitted', account, '02:13:04'),
+    row('delete', 'Submitted', logging, '02:13:05'),
+    row('set', 'Failed', account, '02:13:06'),
+    row('set', 'Unauthorized', account, '02:13:07'),
+    row('set', '', account, '02:13:08'),
+    row('set', 'Succeeded', account, '02:13:09'),
+    row('delete', 'Succeeded', logging, '02:13:10'),
+    row('commit', 'Succeeded', '', '02:13:11'),
+    row('set', 'Succeeded', 'vsys vsys1 address printer', '02:13:12'),
+    row('unknown', 'Succeeded', account, '02:13:13')
+  ];
+  const r=analyze(rows.join('\n')), e=r.events, by=id=>r.findings.find(f=>f.rule.id===id);
+  assert.deepEqual(r.unparsed, []);
+  assert.deepEqual(ids(r).sort(), ['palo-account-saved','palo-logging-saved']);
+  assert.deepEqual(by('palo-account-saved').evidence.map(x=>x.n), [6]);
+  assert.deepEqual(by('palo-logging-saved').evidence.map(x=>x.n), [7]);
+  assert.deepEqual(r.storylines, [], 'candidate edits cannot prove a break-in');
+  assert.deepEqual(e.slice(0,5).map(x=>x.type), Array(5).fill('Firewall configuration action'));
+  assert.deepEqual(e.slice(0,5).map(x=>x.outcome), [null,null,'failure','failure',null]);
+  assert.equal(e[7].type, 'Firewall configuration action', 'a successful commit alone does not establish which edits it included');
+  assert.equal(e[9].type, 'Firewall configuration action', 'an unknown successful command is not assumed to edit settings');
+  assert.equal(e[4].fields.paloConfigResult, undefined);
+  assert.match(describeEvent(e[0]), /Submitted.*does not confirm which settings are active/);
+  assert.match(describeEvent(e[4]), /no result recorded/);
+  assert.match(describeEvent(e[5]), /saved an edit.*may not be active/);
+  assert.match(describeEvent(e[6]), /saved a firewall setting edit.*may not be active/);
+  assert.match(describeEvent(e[7]), /commit.*Succeeded.*does not confirm which settings are active/);
+  assert.equal(shortAnswer(r).title, 'Firewall edits worth checking');
+  assert.match(shortAnswer(r).text, /not proof of active settings/);
+  assert.deepEqual(e.filter(compile('paloconfigresult:=Submitted')).map(x=>x.n), [1,2]);
+  assert.deepEqual(e.filter(compile('paloconfigresult:=Succeeded')).map(x=>x.n), [6,7,8,9,10]);
+  assert.deepEqual(e.filter(compile('cmd:"mgt-config users helper"')).map(x=>x.n), [1,3,4,5,6,10]);
+  assert.equal(eventFieldFilter(e[0], 'paloConfigResult', 'Submitted'), 'paloconfigresult:Submitted');
+  assert.equal(eventFieldFilter(e[4], 'paloConfigResult', undefined), null);
+  assert.deepEqual(commandsFor('disable','helper',e), []);
+  const plan = responsePlan({ src: '10.0.4.10', also: [], findings: r.findings });
+  assert.ok(plan.every(p => !p.commands.length && ['preserve','recover'].includes(p.phase)));
+  assert.match(plan.map(p=>p.text).join(' '), /running firewall settings.*running firewall logging settings/);
+  const login = paloSays('User helper logged in via Web from 203.0.113.40 using https', '02:14:00');
+  assert.ok(!analyze([...rows,login].join('\n')).storylines.some(s=>s.handoffs?.length), 'no hand-off inferred from a saved edit');
 });
 
 test('Palo Alto: made-up lines meant to stall the page stay quick', () => {

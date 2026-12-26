@@ -59,6 +59,8 @@ export const MEANING = {
   'k8s-exec': ['Someone ran a command inside a running container.', 'Developers do this to fix problems, but it\'s also how attackers look around once they\'re in.'],
   'k8s-priv-pod': ['Someone started a container that can control the machine it runs on.', 'Containers are supposed to be sealed off. This one isn\'t, so it can reach everything else on that machine.'],
   cryptominer: ['A program that mines cryptocurrency was running.', 'It uses your electricity and computer power to make someone else money, and it means they could run programs here.'],
+  'palo-account-saved': ['A firewall account edit was saved, but it may not be active.', 'Check the running accounts and commit history before taking action.'],
+  'palo-logging-saved': ['A firewall logging deletion was saved, but it may not be active.', 'Check the running settings and whether logs still arrive.'],
   'router-guard-off': ['Someone switched off a protection on a router, switch or firewall.', 'With logging or access lists gone, an attacker can come and go without being seen or stopped.'],
   'traces-erased': ['Someone erased or stopped the logs on a Linux computer.', 'Attackers do this to hide what they did. A copy kept somewhere else may still have it.'],
   'audit-disabled': ['The system that records activity on this Linux computer was changed or switched off.', 'Attackers do this so their next steps aren\'t recorded.'],
@@ -199,6 +201,9 @@ export function describeEvent(e) {
     case 'Role binding created': return `${who} gave an account more cluster permissions${from}.`;
   }
   if (['cisco', 'asa', 'fortigate', 'pfsense', 'paloalto'].includes(e.parser)) switch (e.type) {
+    case 'Firewall configuration action': return `${who} requested a firewall configuration action${on}${from}: ${f.paloConfigCommand || 'not recorded'}${f.paloConfigResult ? ` (${f.paloConfigResult})` : ' (no result recorded)'}. This does not confirm which settings are active.`;
+    case 'Firewall account change saved': return `${who} saved an edit to account "${f.target}"${on}${f.group ? `, with ${f.group} rights` : ''}. It may not be active.`;
+    case 'Firewall setting change saved': return `${who} saved a firewall setting edit${on}${from}: ${f.paloConfigCommand}. It may not be active.`;
     case 'Firewall account changed':
     case 'Router account changed': return `${who} added or changed the account "${f.target}"${on}${f.group ? `, with ${f.group} rights` : ''}.`;
     case 'Firewall command':
@@ -283,6 +288,8 @@ export function shortAnswer({ findings, storylines, events, lines, unparsed, ver
   const hits = findings.filter(f => f.rule.id === 'on-list').length;
   if (listed) unread = ` ${listed === 1 ? `The entry on your list ${hits ? 'is' : 'isn\'t'}` : `${hits ? hits.toLocaleString('en-US') : 'None'} of the ${listed.toLocaleString('en-US')} entries on your list ${hits === 1 ? 'is' : 'are'}`} in the lines Signal read.${unread}`;
   if (open.some(f => ['db-program', 'db-deleted', 'db-read'].includes(f.rule.id))) unread += ' Database statements show requests, not confirmed results.';
+  const savedConfig = open.filter(f => ['palo-account-saved', 'palo-logging-saved'].includes(f.rule.id));
+  if (savedConfig.length) unread += ' Saved firewall edits are not proof of active settings.';
   const ordered = story && storyClock(story);
   if (story && !ordered) unread += ' Times cannot be put in one order.';
   const urgent = open.filter(f => f.severity >= 3);
@@ -323,6 +330,8 @@ export function shortAnswer({ findings, storylines, events, lines, unparsed, ver
     next: ['Check the recorded logins and whether the requested actions succeeded.', 'Preserve the evidence and review the findings.'], focus: story.findings.sort((a, b) => b.severity - a.severity)[0].id };
   if (story) return { story, level: 'medium', title: 'Someone tried to get in', text: `${story.src} did ${n(attackSteps(story).length, 'suspicious thing')}, but Signal found no sign that it worked.${unread}`,
     next: [`Block ${story.src} if you don't recognize it.`, 'Open each finding below and decide if it\'s a real problem.'], focus: story.findings.sort((a, b) => b.severity - a.severity)[0].id };
+  if (savedConfig.length && savedConfig.length === open.length) return { level: 'low', title: 'Firewall edits worth checking', text: `Signal found ${n(savedConfig.length, 'saved configuration change')}.${unread}`,
+    next: ['Compare candidate and running settings.', 'Check the commit history before making changes.'], focus: savedConfig[0].id };
   const guessing = onlyGuessing(open, events, unread) ?? onlyBlocked(open, events, unread);
   if (guessing) return guessing;
   if (open.length) return { level: urgent.length ? 'medium' : 'low', title: urgent.length ? 'Something here needs a closer look' : 'Probably fine, but worth a quick look',

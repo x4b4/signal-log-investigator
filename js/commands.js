@@ -82,7 +82,6 @@ const COMMANDS = {
       // A VPN account that is still in a group can't be deleted, so it's switched off.
       return path === 'user.local' ? `config user local\nedit ${user}\nset status disable\nend` : `config system admin\ndelete ${user}\nend`;
     },
-    'Palo Alto': (user, events) => events.some(e => e.fields?.target === user && e.fields.path?.startsWith('mgt-config users ')) ? `configure\ndelete mgt-config users ${user}\ncommit` : null,
     Kubernetes: user => {
       const [, ns, name] = user.match(/^system:serviceaccount:([^:]+):([^:]+)$/) || [];
       return K8S_NAME.test(ns || '') && K8S_NAME.test(name || '') ? `kubectl delete serviceaccount ${name} -n ${ns}` : null;
