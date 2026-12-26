@@ -4769,6 +4769,53 @@ test('Palo Alto: one login or wrong password counts once, and a typed name canno
   assert.equal(one(paloVpn('gateway-auth', '', '02:13:04')).type, 'Other Palo Alto event', 'no recorded result is not a login');
 });
 
+test('GlobalProtect assignment proof is earlier, scoped and independent of import order', () => {
+  const connect = (at, options = {}) => paloVpn('gateway-connected','success',at,{inside:'10.9.0.4',...options});
+  const traffic = (at, user='bob', address='10.9.0.4') => paloFlow('TRAFFIC','end',address,'10.0.5.10',443,'allow').replaceAll('02:13:04',at).replace('rule-1,,,ssl',`rule-1,${user},,ssl`);
+  const threat = paloFlow('THREAT','vulnerability','10.9.0.4','10.0.5.10',443,'alert',',,Example alert,any,critical,client-to-server').replaceAll('02:13:04','02:13:05');
+  const close = paloVpn('gateway-logout','success','02:13:06',{inside:'10.9.0.4'});
+  const log=[
+    traffic('02:13:07'), traffic('02:13:03'), connect('02:13:04'), traffic('02:13:04'),
+    traffic('02:13:05'), traffic('02:13:05','alice'), traffic('02:13:05').replace('vsys1','vsys2'),
+    traffic('02:13:05').replace('007951000000001','007951000000002'), threat, close,
+    traffic('02:13:05').replace('007951000000001','0'), traffic('02:13:05').replace('vsys1','-')
+  ];
+  const r=parseLogs(log.join('\n')), linked=r.events.filter(e=>e.fields.paloVpnLease);
+  assert.deepEqual(r.unparsed, []);
+  assert.deepEqual(linked.map(e=>[e.n,e.fields.paloVpnLease]),[[5,3],[9,3]]);
+  assert.equal(linked[1].user,undefined,'an alert need not invent a user');
+  assert.equal(r.events[2].paloVpnAuth,3);
+  assert.deepEqual(r.events.filter(compile('paloserial:=007951000000001 palovsys:=vsys1')).map(e=>e.n),[1,2,3,4,5,6,9,10]);
+  const zero=connect('02:13:04',{inside:'0.0.0.0'});
+  assert.equal(one(zero).fields.address,undefined);
+  assert.equal(parseLogs([zero,traffic('02:13:05','bob','0.0.0.0')].join('\n')).events.at(-1).fields.paloVpnLease,undefined);
+  const v6=connect('02:13:04',{src:'0.0.0.0',inside:'0.0.0.0'}).replace('0.0.0.0,0.0.0.0,0.0.0.0,0.0.0.0','0.0.0.0,2001:db8::8,0.0.0.0,fd00::4');
+  const dual=parseLogs([v6,traffic('02:13:05','bob','fd00::4')].join('\n')).events;
+  assert.deepEqual([dual[0].src,dual[0].fields.address,dual[1].fields.paloVpnLease],['2001:db8::8','fd00::4',1]);
+});
+
+test('GlobalProtect reused addresses, simultaneous boundaries and incomparable clocks never guess a session', () => {
+  const connect=(at,options={})=>paloVpn('gateway-connected','success',at,{inside:'10.9.0.4',...options});
+  const close=(at,options={})=>paloVpn('gateway-logout','success',at,{inside:'10.9.0.4',...options});
+  const flow=(at,user='')=>paloFlow('TRAFFIC','end','10.9.0.4','10.0.5.10',443,'allow').replaceAll('02:13:04',at).replace('rule-1,,,ssl',`rule-1,${user},,ssl`);
+  const proof=rows=>parseLogs(rows.join('\n')).events.filter(e=>e.type==='Firewall allow').map(e=>e.fields.paloVpnLease);
+  const alice={user:'alice',src:'203.0.113.10'};
+  assert.deepEqual(proof([connect('02:13:04'),flow('02:13:05'),connect('02:13:06',alice),flow('02:13:07','bob'),close('02:13:08',alice),flow('02:13:08','bob'),flow('02:13:09','bob')]),[1,undefined,undefined,1],'overlap has an uncertain equal-time logout boundary');
+  assert.deepEqual(proof([connect('02:13:04'),close('02:13:06'),connect('02:13:06'),flow('02:13:07')]),[undefined],'simultaneous logout and connection cannot prove which remains');
+  assert.deepEqual(proof([connect('02:13:04'),flow('02:13:05'),close('02:13:06',{src:'0.0.0.0',inside:'0.0.0.0'}),flow('02:13:07')]),[1,undefined],'missing logout address cannot keep a stale attribution');
+  const failedClose=paloVpn('gateway-logout','failure','02:13:06',{inside:'10.9.0.4'});
+  assert.equal(one(failedClose).type,'VPN logout recorded');
+  assert.match(describeEvent(one(failedClose)),/failure.*does not confirm the session closed/);
+  assert.deepEqual(proof([connect('02:13:04'),failedClose,flow('02:13:07')]),[undefined],'unconfirmed logout creates an uncertainty boundary, not a confirmed end');
+  const abs=(row,at)=>row+`,2026-12-24T${at}.100Z`;
+  assert.deepEqual(proof([connect('02:13:04'),abs(flow('02:13:05'),'02:13:05')]),[undefined]);
+  assert.deepEqual(proof([connect('02:13:04'),abs(connect('02:13:06',alice),'02:13:06'),flow('02:13:07')]),[undefined],'incomparable competing assignments remain uncertain');
+  assert.deepEqual(proof([abs(connect('02:13:04'),'02:13:04'),abs(flow('02:13:05'),'02:13:05')]),[1]);
+  const sequence=parseLogs([paloVpn('portal-auth','success','02:13:01'),paloVpn('portal-auth','success','02:13:02'),connect('02:13:04'),flow('02:13:05')].join('\n')).events;
+  assert.equal(sequence[2].paloVpnAuth,undefined,'two incomplete auth sequences cannot identify which one connected');
+  assert.equal(sequence[3].fields.paloVpnLease,3,'only the gateway assignment is known');
+});
+
 test('Palo Alto: connections, attacks, spyware and quiet logs', () => {
   const flow = (src, dst, action) => { const e = one(paloFlow('TRAFFIC', 'end', src, dst, 443, action)); return [e.type, e.fields.dport, Boolean(e.fields.inbound)]; };
   assert.deepEqual(flow('203.0.113.9', '10.0.5.10', 'allow'), ['Firewall allow', 443, true]);
@@ -4849,7 +4896,14 @@ test('a guessed VPN password, a sweep, an attack and an infected server are one 
   assert.deepEqual(c.unparsed, []); assert.equal(shortAnswer(c).title, 'This looks like a break-in'); assert.equal(c.storylines.length, 1);
   assert.deepEqual([s.src, ...s.also].slice(0, 2), ['203.0.113.80', '10.9.0.23']);
   for (const id of ['success-after-fail', 'port-sweep', 'ids-attack', 'ids-infected']) assert.ok(s.findings.some(f => f.rule.id === id), id);
-  assert.match(responsePlan(s).map(p => p.text).join('\n'), /End the VPN session that used 10\.9\.0\.23/);
+  assert.match(responsePlan(s).map(p => p.text).join('\n'), /End the VPN session that used 10\.9\.0\.23 only if the recorded assignment and unauthorized use are confirmed/);
+  const proved=s.findings.flatMap(f=>f.evidence).filter(e=>e.src==='10.9.0.23');
+  assert.ok(proved.length && proved.every(e=>e.fields.paloVpnLease));
+  const assignment=c.events.find(e=>e.n===proved[0].fields.paloVpnLease);
+  assert.equal(assignment.fields.address,'10.9.0.23');
+  assert.equal(assignment.paloVpnAuth,s.findings.find(f=>f.rule.id==='success-after-fail').evidence.at(-1).n);
+  const foreign=analyze(example('paloalto').split('\n').map(line=>/,TRAFFIC,|,THREAT,/.test(line)&&line.includes(',10.9.0.23,')?line.replace('007951000000001','007951000000002'):line).join('\n'));
+  assert.ok(!foreign.storylines.some(x=>x.src==='203.0.113.80'&&x.also.includes('10.9.0.23')),'matching account name on another serial cannot prove the VPN handoff');
   assert.deepEqual(attackPath(s).flatMap(p => p.items.filter(i => i.name === 'PA-CLINIC').flatMap(i => i.did)), [], 'the firewall was not the one attacked');
   for (const e of c.events) assert.doesNotMatch(describeEvent(e), /undefined/);
 });

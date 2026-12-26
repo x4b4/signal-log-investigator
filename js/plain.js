@@ -135,6 +135,7 @@ export function describeEvent(e) {
     case 'Other system message': return `${f.program} recorded${on}: ${f.message.replace(/\.$/, '')}. Signal has no check for this one.`;
     case 'Failed login closed': return `${e.host || 'The firewall'} closed the failed login${from}. The line before it already counted.`;
     case 'Account locked out': return `${who} was locked out${on} after too many wrong passwords.`;
+    case 'VPN logout recorded': return `The firewall recorded a logout for ${who}${from}${f.paloVpnResult ? ` (${f.paloVpnResult})` : ' (no result recorded)'}. It does not confirm the session closed.`;
     case 'VPN address given': return `${who}, connected by VPN${from}, uses the address ${f.address} inside the network.`;
     case 'Session closed': return `${who} logged out${on}.`;
     case 'Web request': return `${e.src || 'Someone'} asked the website for ${f.path || 'a page'}${f.status ? `, and ${WEB(Number(f.status))}` : ''}.`;

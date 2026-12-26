@@ -823,6 +823,10 @@ function paloalto(line, cfg, ctx) {
   if (line.length > 20000) return { unread: true };
   const f = commaList(m[2]); if (!f || f.length < 7) return { unread: true };
   const kind = f[3], sub = f[4], ip = v => v && pfLiteral(v, v.includes(':')) ? v : undefined;
+  const recorded = v => v && v !== '-' ? v : undefined;
+  const serial = recorded(f[2]);
+  // The unused address-family fields are often zero. Never choose one as a VPN endpoint.
+  const vpnIp = (v, v6) => pfLiteral(v, v6) && v !== '0.0.0.0' && !(v6 && new URL(`http://[${v}]/`).hostname === '[::]') ? v : undefined;
   const wrote = (f[6] || f[1]).replaceAll('/', '-').replace(' ', 'T'), local = paloClock(wrote)?.parsed;
   if (!local || local.clock !== 'local') return { unread: true };
   // Extra columns can hold arbitrary text. Upgrade only an unambiguous valid high-resolution
@@ -841,9 +845,8 @@ function paloalto(line, cfg, ctx) {
   };
   if (kind === 'TRAFFIC' || kind === 'THREAT') {
     const src = ip(f[7]), dst = ip(f[8]), action = f[30], port = /^\d{1,5}$/.test(f[25] || '') && Number(f[25]) <= 65535 ? Number(f[25]) || undefined : undefined;
-    const recorded = v => v && v !== '-' ? v : undefined;
-    const vpn = ctx.paloVpn?.has(JSON.stringify([host, src])), to = { action, dst, dport: port, proto: f[29], policy: recorded(f[11]), app: recorded(f[14]),
-      paloSerial: recorded(f[2]), paloVsys: recorded(f[15]), paloFromZone: recorded(f[16]), paloToZone: recorded(f[17]), ...(vpn && { vpn }) };
+    const to = { action, dst, dport: port, proto: f[29], policy: recorded(f[11]), app: recorded(f[14]),
+      paloSerial: serial, paloVsys: recorded(f[15]), paloFromZone: recorded(f[16]), paloToZone: recorded(f[17]) };
     const stopped = /^(?:deny|drop|reset|block|sinkhole)/.test(action);
     if (src && dst && kind === 'TRAFFIC' && (stopped || action === 'allow'))
       return event(stopped ? 'Firewall deny' : 'Firewall allow', 'network', stopped ? 'failure' : 'success', f[12], src, { ...to, ...(!stopped && ipContext(src) !== 'private' && { inbound: true }) });
@@ -855,20 +858,34 @@ function paloalto(line, cfg, ctx) {
     return other([kind, sub, action, f[31]].filter(Boolean).join(' '), f[12], src);
   }
   if (kind === 'GLOBALPROTECT') {
-    const id = f[8], user = f[12], src = ip(f[15]) || ip(f[16]), rank = PALO_LOGIN[id], key = JSON.stringify([host, user, src]), stages = ctx.paloStages ??= new Map();
+    const id = f[8], user = recorded(f[12]), src = vpnIp(f[15], false) || vpnIp(f[16], true), rank = PALO_LOGIN[id], vsys = recorded(f[7]), clock = clockGroup(time);
+    const scope = serial && !/^0+$/.test(serial) && vsys && !/^0+$/.test(vsys) && clock ? JSON.stringify([serial, vsys, clock]) : null, key = scope && user && src ? JSON.stringify([scope, user, src]) : null;
+    const stages = ctx.paloStages ??= new Map(), scopeFields = { paloSerial: serial, paloVsys: vsys };
+    const addresses = [...new Set([vpnIp(f[17], false), vpnIp(f[18], true)].filter(Boolean))];
     if (rank && user && src && f[28] === 'failure' && rank < 3) return failed(user, src, 'VPN', 'vpn');
     if (rank && user && src && f[28] === 'success') {
-      // One login writes a line for each step: the portal, the gateway, then the connection.
-      const before = stages.get(key), same = before && before.rank < rank && before.clock === time.clock && time.time >= before.time && time.time - before.time <= 600000;
-      const address = rank === 3 ? ip(f[17]) || ip(f[18]) : undefined;
-      stages.set(key, { rank, time: time.time, clock: time.clock });
-      if (address) (ctx.paloVpn ??= new Map()).set(JSON.stringify([host, address]), key);
-      if (!same) return event('Successful login', 'auth', 'success', user, src, { method: 'VPN', address });
-      return address ? event('VPN address given', 'system', null, user, src, { address }) : routine('the next step of the same login', user, src);
+      // A portal, gateway and connected row may describe one login on the same recorded device,
+      // virtual system, clock, user and public address. No scope means no inferred match.
+      const before = key && stages.get(key), fresh = before && time.time >= before.time && time.time - before.authAt <= 600000;
+      const same = fresh && before.rank < rank;
+      const address = rank === 3 ? addresses[0] : undefined, authLine = same ? before.authLine : ctx.recordLine, authAt = same ? before.authAt : time.time;
+      // A second incomplete login sequence with identical visible identity is ambiguous.
+      const ambiguous = same ? before.ambiguous : Boolean(fresh && before.rank < 3);
+      if (key) stages.set(key, { rank, time: time.time, authLine, authAt, ambiguous });
+      const fields = { ...scopeFields, address, ...(rank === 3 && addresses[1] && { paloTunnelIPv6: addresses[1] }) };
+      const connection = !same ? event('Successful login', 'auth', 'success', user, src, { ...fields, method: 'VPN' })
+        : address ? event('VPN address given', 'system', null, user, src, fields) : routine('the next step of the same login', user, src);
+      // Keep the physical assignment line separately from the login lead; a portal-only success
+      // or a connection without a recorded tunnel address cannot associate later traffic.
+      if (rank === 3 && scope && address) Object.assign(connection, { paloVpnChange: 'connect', paloVpnAuth: ambiguous ? undefined : authLine, paloTunnelIps: addresses });
+      return connection;
     }
     if (id === 'gateway-logout' && user) {
-      stages.delete(key); for (const [address, whose] of ctx.paloVpn ?? []) if (whose === key) ctx.paloVpn.delete(address);
-      return event('Session closed', 'auth', null, user, src);
+      if (key) stages.delete(key);
+      const closed = event(f[28] === 'success' ? 'Session closed' : 'VPN logout recorded', 'auth', f[28] === 'failure' ? 'failure' : null, user, src, { ...scopeFields, address: addresses[0], ...(addresses[1] && { paloTunnelIPv6: addresses[1] }), paloVpnResult: recorded(f[28]) });
+      // Even an unconfirmed logout is a boundary beyond which the old assignment is uncertain.
+      if (scope) Object.assign(closed, { paloVpnChange: 'close', paloTunnelIps: addresses });
+      return closed;
     }
     return other(['VPN', id, f[28], f[27]].filter(Boolean).join(' '), user, src);
   }
@@ -1448,6 +1465,62 @@ function wordpressLogin(ev) {
   return outcome ? { ...ev, type: outcome === 'success' ? 'Successful login' : 'Failed login', category: 'auth', outcome, fields: { ...ev.fields, app: 'WordPress' } } : ev;
 }
 
+/** Assign traffic only to one earlier, still-unambiguous GlobalProtect record. */
+function paloVpnProof(events) {
+  if (!events.some(e => e.paloVpnChange === 'connect')) return;
+  const scopes = new Map(), clocks = new Map(), sessionClocks = new Map(), userCloseClocks = new Map();
+  const session = e => JSON.stringify([e.user, e.src]);
+  const noteClock = (map, key, clock) => { const set = map.get(key) ?? new Set(); set.add(clock); map.set(key, set); };
+  for (const e of events) {
+    if (e.parser !== 'paloalto' || !e.time || !e.fields?.paloSerial || /^0+$/.test(e.fields.paloSerial) || !e.fields?.paloVsys || /^0+$/.test(e.fields.paloVsys)) continue;
+    const clock = clockGroup(e.time); if (!clock) continue;
+    const base = JSON.stringify([e.fields.paloSerial, e.fields.paloVsys]), scope = JSON.stringify([base, clock]);
+    const flow = ['Firewall allow', 'Firewall deny', 'Network alert'].includes(e.type);
+    if (!e.paloVpnChange && !flow) continue;
+    const group = scopes.get(scope) ?? { base, rows: [] }; group.rows.push(e); scopes.set(scope, group);
+    if (e.paloVpnChange) {
+      for (const address of e.paloTunnelIps) noteClock(clocks, JSON.stringify([base, address]), clock);
+      if (!e.paloTunnelIps.length || e.paloVpnChange === 'connect') noteClock(sessionClocks, JSON.stringify([base, session(e)]), clock);
+      if (e.paloVpnChange === 'close' && !e.paloTunnelIps.length) noteClock(userCloseClocks, JSON.stringify([base, e.user]), clock);
+    }
+  }
+  const order = e => e.paloVpnChange === 'close' ? 0 : e.paloVpnChange === 'connect' ? 1 : 2;
+  for (const { base, rows } of scopes.values()) {
+    const active = new Map(), sessions = new Map(), byPair = new Map(), users = new Map(), closeAt = new Map(), sessionCloseAt = new Map(), userCloseAt = new Map();
+    const add = (map, key, lease) => { const set = map.get(key) ?? new Set(); set.add(lease); map.set(key, set); };
+    const pair = (e, address) => JSON.stringify([session(e), address]);
+    const remove = lease => { active.get(lease.address)?.delete(lease); sessions.get(session(lease.event))?.delete(lease); byPair.get(pair(lease.event, lease.address))?.delete(lease); users.get(lease.event.user)?.delete(lease); };
+    // Compare the recorded clocks, not import order. Close and connect boundaries precede
+    // traffic at the same timestamp, but equal-time connections cannot prove who came first.
+    rows.sort((a,b) => a.time.time - b.time.time || order(a) - order(b) || a.n - b.n);
+    for (const e of rows) {
+      if (e.paloVpnChange === 'connect') {
+        for (const address of e.paloTunnelIps) {
+          const uncertain = closeAt.get(address) === e.time.time || sessionCloseAt.get(session(e)) === e.time.time || userCloseAt.get(e.user) === e.time.time;
+          const lease = { address, event: e, uncertain }; add(active, address, lease); add(sessions, session(e), lease); add(byPair, pair(e, address), lease); add(users, e.user, lease);
+        }
+      } else if (e.paloVpnChange === 'close') {
+        for (const address of e.paloTunnelIps) closeAt.set(address, e.time.time);
+        if (!e.paloTunnelIps.length) { sessionCloseAt.set(session(e), e.time.time); userCloseAt.set(e.user, e.time.time); }
+        const matches = e.paloTunnelIps.length ? e.paloTunnelIps.flatMap(address => [...(byPair.get(pair(e,address)) ?? [])]) : [...(sessions.get(session(e)) ?? [])];
+        for (const lease of matches) remove(lease);
+        // An address-only close with no matching session makes any existing association uncertain.
+        if (!matches.length) {
+          for (const address of e.paloTunnelIps) for (const lease of [...(active.get(address) ?? [])]) remove(lease);
+          if (!e.paloTunnelIps.length) for (const lease of [...(users.get(e.user) ?? [])]) remove(lease);
+        }
+      } else {
+        const candidates = active.get(e.src);
+        if (candidates?.size !== 1 || clocks.get(JSON.stringify([base, e.src]))?.size > 1) continue;
+        const { event: lease, uncertain } = candidates.values().next().value;
+        const closeClocks = userCloseClocks.get(JSON.stringify([base, lease.user]));
+        if (uncertain || closeAt.get(e.src) === e.time.time || userCloseAt.get(lease.user) === e.time.time || lease.time.time >= e.time.time || e.user && e.user !== lease.user || sessionClocks.get(JSON.stringify([base, session(lease)]))?.size > 1 || closeClocks && [...closeClocks].some(clock => clock !== clockGroup(e.time))) continue;
+        e.fields = { ...e.fields, paloVpnLease: lease.n };
+      }
+    }
+  }
+}
+
 /** Parse all text. Returns { events, unparsed, lines } — nothing is dropped silently. Blank lines and column headings aren't log lines. */
 export function parseLogs(text, cfg = {}) {
   const lines = text.split(/\r?\n/).map((raw, i) => ({ n: i + 1, raw })).filter(l => l.raw.trim()), headings = new Set();
@@ -1502,6 +1575,7 @@ export function parseLogs(text, cfg = {}) {
       }
     }
   }
+  paloVpnProof(events);
   return { events, unparsed, lines: headings.size ? lines.filter(l => !headings.has(l)) : lines };
 }
 
