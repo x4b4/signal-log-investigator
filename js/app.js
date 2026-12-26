@@ -1039,11 +1039,11 @@ function inspectLine(n, direction = null, inMatches = false) {
   const dns = e?.parser === 'dns' || (e?.parser === 'ids' && e.type === 'Name looked up');
   const alert = ['ids', 'fortigate', 'paloalto'].includes(e?.parser) && e.type === 'Network alert';
   const forti = e?.parser === 'fortigate', palo = e?.parser === 'paloalto';
-  const fieldLabels = { substatus: 'HTTP substatus', winstatus: 'Win32 status', edgeLocation: 'Edge location', edgeResult: 'Edge result', edgeResponse: 'Edge response result', edgeDetail: 'Edge detailed result', queue: 'Mail queue ID', submission: 'Submission line', dbSession: 'Authorization line', pfRule: 'Rule number', pfTracker: 'Tracker ID', pfInterface: 'Interface', pfDirection: 'Direction', vpnLease: 'VPN address assignment' };
+  const fieldLabels = { substatus: 'HTTP substatus', winstatus: 'Win32 status', edgeLocation: 'Edge location', edgeResult: 'Edge result', edgeResponse: 'Edge response result', edgeDetail: 'Edge detailed result', queue: 'Mail queue ID', submission: 'Submission line', dbSession: 'Authorization line', pfRule: 'Rule number', pfTracker: 'Tracker ID', pfInterface: 'Interface', pfDirection: 'Direction', vpnLease: 'VPN address assignment', paloSerial: 'Firewall serial', paloVsys: 'Virtual system', paloFromZone: 'Source zone', paloToZone: 'Destination zone' };
   const fieldLabel = k => dns && k === 'name' ? 'DNS name' : dns && k === 'kind' ? 'Record type' :
     alert && k === 'alert' ? 'Alert name' : alert && k === 'kind' ? 'Alert class' :
     alert && k === 'priority' ? 'Priority' : (forti || palo) && alert && k === 'severity' ? 'Alert severity' :
-    forti && k === 'policy' ? 'Policy ID' : palo && k === 'policy' ? 'Rule' : Object.hasOwn(fieldLabels, k) ? fieldLabels[k] : k;
+    forti && k === 'policy' ? 'Policy ID' : palo && k === 'policy' ? 'Firewall rule' : palo && k === 'app' ? 'Application' : Object.hasOwn(fieldLabels, k) ? fieldLabels[k] : k;
   const fieldCell = (k, v) => {
     const value = esc(typeof v === 'object' ? JSON.stringify(v) : v);
     if (k === 'vpnLease' && Number.isSafeInteger(v) && state.events.some(x => x.n === v && x.parser === 'openvpn' && x.type === 'Successful login' && x.fields?.address === e.src))
