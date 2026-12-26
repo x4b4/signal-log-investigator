@@ -1707,6 +1707,7 @@ export function buildStorylines(findings, events, cfg) {
     (viaVpn[comp.key] ??= []).push({ to, via: win.user, kind: 'pivot' });
   }
   // Identity hand-off: an account created or changed by one source, then used from another, continues the same storyline.
+  const paloAssignments = new Map((events || []).filter(e => e.parser === 'paloalto' && e.paloVpnChange === 'connect').map(e => [e.n, e]));
   const groups = Object.entries(bySrc).map(([src, fs]) => ({ src, also: (viaVpn[src] || []).map(h => h.to), handoffs: viaVpn[src], fs: [...fs], clock: groupClock(fs) }));
   for (let changed = true; changed;) {
     changed = false;
@@ -1717,8 +1718,12 @@ export function buildStorylines(findings, events, cfg) {
       const win = a.fs.find(f => f.rule.id === 'success-after-fail' && f.key === a.src)?.evidence.at(-1);
       if (win?.user && win.time && win.parser !== 'openvpn' && isPrivate(b.src) && !isPrivate(a.src)) {
         const u = win.user.toLowerCase(), startB = minOf(b.fs.filter(f => !a.fs.includes(f)).map(f => f.first));
-        if (startB >= win.time.time && startB - win.time.time <= cfg.chainHours * 3600000 && b.fs.some(f => f.key?.toLowerCase() === u || f.evidence.some(e => e.user?.toLowerCase() === u))) {
-          for (const f of b.fs) { if (!a.fs.includes(f)) { a.fs.push(f); f.linkedVia ||= `used the "${win.user}" account guessed from ${a.src}, now from inside the network (${b.src})`; } }
+        const paloVpn = win.parser === 'paloalto' && win.fields?.method === 'VPN';
+        const direct = paloVpn ? b.fs.flatMap(f => f.evidence.filter(e => e.src === b.src)) : [];
+        const proven = direct.length > 0 && direct.every(e => e.parser === 'paloalto' && paloAssignments.get(e.fields?.paloVpnLease)?.paloVpnAuth === win.n);
+        const whoMatches = paloVpn ? proven : b.fs.some(f => f.key?.toLowerCase() === u || f.evidence.some(e => e.user?.toLowerCase() === u));
+        if (startB >= win.time.time && startB - win.time.time <= cfg.chainHours * 3600000 && whoMatches) {
+          for (const f of b.fs) { if (!a.fs.includes(f)) { a.fs.push(f); f.linkedVia ||= paloVpn ? `matched the recorded VPN address assignment after the ${win.user} login from ${a.src}` : `used the "${win.user}" account guessed from ${a.src}, now from inside the network (${b.src})`; } }
           a.also.push(b.src, ...b.also); a.handoffs = [...(a.handoffs || []), { to: b.src, via: win.user, kind: 'pivot' }, ...(b.handoffs || [])]; b.fs = []; changed = true; continue;
         }
       }

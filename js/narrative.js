@@ -193,7 +193,12 @@ export function responsePlan(story) {
     if (ids.length && fs.filter(f => ids.includes(f.id)).every(f => onGitHub(f) || onGoogle(f) || ['palo-account-saved', 'palo-logging-saved'].includes(f.rule.id))) continue; // the access is what to stop there, not the address
     const opened = by('document-script').filter(f => f.srcs.includes(src)).map(f => f.id);
     if (opened.length) { add('contain', `Stop your computers from reaching ${src}.`, opened, ['blockout', src]); continue; }
-    if (fs.some(f => f.evidence.some(e => e.src === src && e.fields?.vpn))) { add('contain', `End the VPN session that used ${src}. It was the attacker's address inside the network.`, ids); continue; }
+    const paloTraffic = fs.flatMap(f => f.evidence.filter(e => e.src === src && e.parser === 'paloalto' && e.category === 'network'));
+    if (paloTraffic.some(e => e.fields?.paloVpnLease)) {
+      const exact = paloTraffic.every(e => e.fields?.paloVpnLease) && new Set(paloTraffic.map(e => e.fields.paloVpnLease)).size === 1;
+      add('contain', exact ? `End the VPN session that used ${src} only if the recorded assignment and unauthorized use are confirmed.` : `Review the recorded VPN assignments for ${src} before taking action; the session is uncertain.`, ids); continue;
+    }
+    if (fs.some(f => f.evidence.some(e => e.src === src && e.parser !== 'paloalto' && e.fields?.vpn))) { add('contain', `End the VPN session that used ${src}. It was the attacker's address inside the network.`, ids); continue; }
     add('contain', isPrivate(src) ? `Find and isolate the internal machine at ${src}: the attacker worked from it.` : fs.filter(f => ids.includes(f.id)).every(f => f.evidence.every(e => e.fields?.service === 'microsoft365')) ? `Block ${src} in Microsoft Entra Conditional Access.` : fs.filter(f => ids.includes(f.id)).every(f => f.evidence.every(e => e.fields?.service === 'okta')) ? `Block ${src} with an Okta network zone.` : `Block ${src} at the firewall or web application firewall.`, ids, isPrivate(src) ? null : ['block', src]);
   }
   for (const f of by('malware-found').filter(x => x.severity >= 3)) add('contain', `Disconnect ${hosts(f).length ? list(hosts(f)) : 'the computer'} from the network now, but leave it on.`, [f.id]);
