@@ -18,7 +18,7 @@ import { attackSteps, stepTime } from '../js/narrative.js';
 import { replayFrames, pickLines, holdFor } from '../js/replay.js';
 import { prevention, findingSafeguard } from '../js/prevent.js';
 import { attackPath, attackPace, shortName } from '../js/path.js';
-import { whoLoggedIn } from '../js/logins.js';
+import { whoLoggedIn, loginRowQuery } from '../js/logins.js';
 import { toNavigator } from '../js/navigator.js';
 import { layoutPicture } from '../js/picture.js';
 import { startPractice, inOrder, isRight, LEVELS, KINDS, ofKind } from '../js/practice.js';
@@ -4074,5 +4074,31 @@ test('who logged in lists each account once, flagged ones first, and leaves out 
 
 test('who logged in keeps logins whose log never names the account', () => {
   const events = [{ n: 1, type: 'Successful login', src: '192.0.2.5' }, { n: 2, type: 'Successful login', user: 'constructor' }, { n: 3, type: 'Successful login' }];
-  assert.deepEqual(whoLoggedIn(events).map(a => [a.user, a.count, a.sources]), [['', 1, ['192.0.2.5']], ['constructor', 1, []]]);
+  assert.deepEqual(whoLoggedIn(events).map(a => [a.user, a.count, a.sources]), [['', 2, ['192.0.2.5']], ['constructor', 1, []]]);
+});
+
+
+test('login row opens exactly its successful records, including unnamed accounts from multiple addresses', () => {
+  const events = [
+    { n: 1, type: 'Successful login', user: 'Admin', src: '192.0.2.5' },
+    { n: 2, type: 'Failed login', user: 'Admin', src: '192.0.2.5' },
+    { n: 3, type: 'Successful login', user: 'admin', src: '192.0.2.5' },
+    { n: 4, type: 'Successful login', src: '192.0.2.5' },
+    { n: 5, type: 'Successful login', src: '192.0.2.9' },
+    { n: 6, type: 'Successful login' },
+    { n: 7, type: 'Successful login', user: 'a "quote" \\ test' },
+    { n: 8, type: 'Session closed', src: '192.0.2.5' },
+    { n: 9, type: 'Successful login', user: 'Admin' }
+  ];
+  const report = whoLoggedIn(events);
+  assert.deepEqual(report.map(r => [r.user, r.count]), [['', 3], ['Admin', 2], ['admin', 1], ['a "quote" \\ test', 1]]);
+  for (const row of report) {
+    const selected = events.filter(compile(loginRowQuery(row.user)));
+    assert.equal(selected.length, row.count);
+    assert.ok(selected.every(e => (e.user || '') === row.user && e.type === 'Successful login'));
+  }
+  assert.deepEqual(events.filter(compile(loginRowQuery(''))).map(e => e.n), [4, 5, 6]);
+  assert.deepEqual(events.filter(compile(loginRowQuery('Admin'))).map(e => e.n), [1, 9]);
+  assert.deepEqual(events.filter(compile('user:=Admin')).map(e => e.n), [1, 2, 3, 9], 'existing case-insensitive exact filters are unchanged');
+  assert.deepEqual(events.filter(compile('user:==Admin -type:=="Successful login"')).map(e => e.n), [2]);
 });
