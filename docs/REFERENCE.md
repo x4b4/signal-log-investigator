@@ -152,6 +152,8 @@ Up to three safeguards for each storyline, picked from its most serious findings
 
 The Simple view draws each storyline as a path: the addresses, accounts and computers used, in order, and what was done at each. Click a place to see its history, or a step to see its proof. Failed attempts are left out. If the times come from clocks that can't be compared, no path is drawn.
 
+When a guessed password or a worn-down sign-in prompt worked, a line under the path says how long that took and how long activity went on after it. It's left out if something had already happened inside before that login. The attacker may have started earlier, or stayed longer, than the logs show.
+
 ### Replay
 
 Press **Replay it** on a storyline to watch the attack one step at a time: when it happened, how long after the last step, what it means, and the log lines behind it. Pause it, step with the arrow keys, or jump to any step. It ends at the response plan. If your device asks for less motion, it waits for you to press Next.

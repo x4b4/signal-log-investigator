@@ -1,5 +1,5 @@
 // The short answer, the path and the steps as one picture. Drawn in the browser, so nothing is uploaded.
-import { attackPath, shortName } from './path.js';
+import { attackPath, attackPace, shortName } from './path.js';
 import { isPrivate } from './rules.js';
 import { answerParts } from './report.js';
 
@@ -70,6 +70,8 @@ export function layoutPicture(c, measure, fn = s => s) {
       tall = Math.max(tall, top - y - 14); x += wide + GAP;
     }
     y += tall;
+    const pace = attackPace(a.story).map(p => `${p.time} ${p.text}`).join(' · ');
+    if (pace) { y += 16; para(pace, 18, { weight: 600, color: MUTED }); }
   }
   if (a.steps.length) {
     heading(a.heading);

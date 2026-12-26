@@ -17,7 +17,7 @@ import { SCENARIOS } from '../js/samples.js';
 import { attackSteps, stepTime } from '../js/narrative.js';
 import { replayFrames, pickLines, holdFor } from '../js/replay.js';
 import { prevention, findingSafeguard } from '../js/prevent.js';
-import { attackPath, shortName } from '../js/path.js';
+import { attackPath, attackPace, shortName } from '../js/path.js';
 import { toNavigator } from '../js/navigator.js';
 import { layoutPicture } from '../js/picture.js';
 import { startPractice, inOrder, isRight, LEVELS, KINDS, ofKind } from '../js/practice.js';
@@ -1991,6 +1991,21 @@ test('every step on the path links to a finding whose lines name that place', ()
       if (stop.kind !== 'web') assert.ok(f.key === item.name || f.evidence.some(e => [e.src, e.user, e.host, e.parser === 'ids' && e.fields.dst].some(v => v && v.toLowerCase() === item.name.toLowerCase())), `${s.id}: ${item.name}`);
     }
   }
+});
+test('the path says how long the login took, and how long the attack went on after it', () => {
+  const at = (id, ...times) => ({ id, rule: { id }, evidence: times.map(([min, outcome, label = '', clock = 'abs']) => ({ outcome, time: { time: min * 60000, clock, label } })) });
+  const pace = (...findings) => attackPace({ findings }).map(p => `${p.time} ${p.text}`);
+  const guessed = at('success-after-fail', [2, 'failure'], [10, 'success']);
+  assert.deepEqual(pace(at('port-sweep', [1, 'failure']), guessed, at('risky-sudo', [12, 'success'], [40, 'success'])), ['9 min from first try to login', '30 min from login to last activity seen']);
+  assert.deepEqual(pace(guessed), ['8 min from first try to login']);
+  assert.deepEqual(pace(guessed, at('risky-sudo', [10 + 72 * 60, 'success'])), ['8 min from first try to login', '3 days from login to last activity seen']);
+  assert.deepEqual(pace(at('web-exploit', [1, 'success']), at('risky-sudo', [5, 'success'])), [], 'no login was seen');
+  assert.deepEqual(pace(at('web-shell', [1, 'success']), guessed), [], 'they were already inside');
+  assert.deepEqual(pace(guessed, at('risky-sudo', [12, 'success', 'Nov 30 (no year)', 'local'])), [], 'different clocks');
+  assert.deepEqual(pace({ ...guessed, evidence: guessed.evidence.map(e => ({ ...e, time: { ...e.time, clock: 'local' } })) }, at('risky-sudo', [12, 'success', 'no year', 'local'])), [], 'dated and yearless times');
+  assert.deepEqual(pace(guessed, { id: 'x', rule: { id: 'risky-sudo' }, evidence: [{ outcome: 'success', time: null }] }), [], 'an unknown time');
+  assert.deepEqual(attackPace(analyze(example('breach')).storylines[0]).map(p => p.time), ['9 min', '7 min']);
+  assert.deepEqual(attackPace(analyze(example('webshell')).storylines[0]), []);
 });
 test('the path leaves out failed attempts, and is not drawn when nothing got in or clocks differ', () => {
   assert.ok(!JSON.stringify(pathOf(example('breach'))).includes('oracle'), 'an account that was only guessed at');

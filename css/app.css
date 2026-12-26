@@ -548,7 +548,9 @@ code { font-family: var(--mono); font-size: .92em; }
 
 /* The attack path: a stop per address, account or computer, left to right (top to bottom on a phone). */
 .path { margin-bottom: 8px; } .path-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.path ol { list-style: none; margin: 0 0 20px; display: flex; flex-wrap: wrap; align-items: center; gap: 16px 44px; }
+.path .panel { margin: 0 0 20px; }
+.pace { display: flex; flex-wrap: wrap; gap: 4px 28px; margin: 16px 0 0; padding-top: 12px; border-top: 1px solid var(--line); font-size: 13.5px; color: var(--muted); } .pace b { color: var(--text); font-size: 15px; }
+.path ol { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 16px 44px; }
 .path li { position: relative; display: grid; gap: 12px; min-width: 0; max-width: 100%; }
 .path li + li::before { content: '→'; position: absolute; left: -31px; top: 50%; translate: 0 -50%; font-size: 18px; color: var(--s3); }
 .stop { display: grid; grid-template-columns: 34px minmax(0, auto); gap: 10px; align-items: start; justify-content: start; }

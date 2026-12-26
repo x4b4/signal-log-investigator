@@ -9,7 +9,7 @@ import { prevention, findingSafeguard } from './prevent.js';
 import { narrate, responsePlan, watchList, planProofFindings, PHASES, attackSteps, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
 import { drawPicture } from './picture.js';
 import { compileSigma, toSigma } from './sigma.js';
-import { attackPath, shortName } from './path.js';
+import { attackPath, attackPace, shortName } from './path.js';
 import { STAGES, URGENCY, GLOSSARY, QUICK_FILTERS, meaning, describeEvent, shortAnswer, groupFindings } from './plain.js';
 import { unpack, MAX_BYTES, createImportBudget } from './archive.js';
 import { prepare, decodeFile, SYSTEMS, guessSystem } from './collect.js';
@@ -361,10 +361,10 @@ const pathStop = (kind, { name, did }) => {
     ${where ? `<span class="did muted">${where}</span>` : ''}${did.map(d => `<button class="did${d.severity > 2 ? ' hot' : ''}" data-finding="${esc(d.id)}">${esc(d.text)}</button>`).join('')}</div></div>`;
 };
 /** Too many computers to draw one by one: the ones where the most happened, then a count. */
-const pathHtml = (stops, button) => `<section class="path"><div class="path-head"><h2 class="section">The path</h2>${button}</div><ol class="panel">${stops.map(({ kind, items }) => {
+const pathHtml = (stops, pace, button) => `<section class="path"><div class="path-head"><h2 class="section">The path</h2>${button}</div><div class="panel"><ol>${stops.map(({ kind, items }) => {
   const shown = items.length > 5 ? items.slice().sort((a, b) => b.did.length - a.did.length).slice(0, 4) : items;
   return `<li>${shown.map(i => pathStop(kind, i)).join('')}${shown.length < items.length ? `<p class="muted small">and ${items.length - shown.length} more</p>` : ''}</li>`;
-}).join('')}</ol></section>`;
+}).join('')}</ol>${pace.length ? `<p class="pace">${pace.map(p => `<span><b>${p.time}</b> ${p.text}</span>`).join('')}</p>` : ''}</div></section>`;
 const replayBtn = (s, si) => attackSteps(s).length > 1 ? `<button class="secondary small" data-replay="${si}" aria-haspopup="dialog"><span aria-hidden="true">▶</span> Replay it</button>` : '';
 let replayed = 0;
 const replay = startReplay({
@@ -389,7 +389,7 @@ function renderSimpleOverview() {
     const path = attackPath(s);
     const prevent = preventHtml(s, '<h2 class="section">Stop it next time</h2>', proof, ' panel');
     const missing = ['Persistence', 'Exfiltration'].filter(t => !stagesSeen(s).has(t)).map(t => ({ Persistence: 'leaving a way back in', Exfiltration: 'sending data out' })[t]);
-    return `${path.length ? pathHtml(path, replayBtn(s, si)) : ''}<div class="grid-2 plain-story"><section><h2 class="section">What happened</h2><div class="panel">
+    return `${path.length ? pathHtml(path, attackPace(s), replayBtn(s, si)) : ''}<div class="grid-2 plain-story"><section><h2 class="section">What happened</h2><div class="panel">
         ${path.length ? '' : `<div class="who-row"><p class="who">All of this traces back to <button class="link mono" data-entity="src:${esc(s.src)}">${esc(s.src)}</button>${s.also.length ? `, then ${s.also.map(x => `<button class="link mono" data-entity="src:${esc(x)}">${esc(x)}</button>`).join(', ')}` : ''}.</p>${replayBtn(s, si)}</div>
         <p class="stages">${s.stages.map(t => `<span title="${esc(t)}">${esc(STAGES[t] || t)}</span>`).join('')}</p>`}
         <ol class="plain-steps">${steps.filter(p => !p.caveat).map(p => { const m = p.text.match(/^At ((?:\d\d-\d\d )?\d\d:\d\d): (.*)$/s); return `<li><span class="mono small muted">${m ? esc(m[1]) : ''}</span><span>${code(m ? m[2] : p.text)} ${proof(p.ids)}</span></li>`; }).join('')}</ol>
