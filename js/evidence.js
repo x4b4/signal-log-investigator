@@ -1,5 +1,5 @@
 // Evidence helpers: identifier redaction and indicator extraction. Pure functions, unit-tested.
-import { ipContext } from './parse.js';
+import { ipContext, isAddress } from './parse.js';
 import { outsideMail } from './rules.js';
 
 // Email addresses often occur only in a sender/recipient field or a raw line.
@@ -17,9 +17,16 @@ export function makeRedactor(events, lines) {
     if (e.parser === 'mail') add(e.fields?.to, 'user');
     if (e.type === 'Service ticket requested') { add(e.fields.service, 'user'); add(e.fields.domain, 'host'); }
   }
+  for (const e of events) for (const ip of [e.fields?.dst, e.fields?.awsPacketSrc, e.fields?.awsPacketDst]) if (isAddress(ip)) add(ip, 'ip');
   for (const l of lines) {
     for (const m of l.raw.matchAll(EMAIL_ADDRESS)) add(m[0], 'user');
     for (const m of l.raw.matchAll(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g)) add(m[0], 'ip');
+    // A valid IPv6 address may appear only in an unread raw record. Unlike ordinary
+    // hex words or timestamps, it must pass literal validation before adding an alias.
+    for (const m of l.raw.matchAll(/(?<![\w.:])[a-fA-F0-9:.]{2,45}(?![\w.:])/g)) {
+      const ip = m[0].replace(/\.$/, '');
+      if (ip.includes(':') && isAddress(ip)) add(ip, 'ip');
+    }
   }
   const keys = [...map.keys()].sort((a, b) => b.length - a.length).map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   // Scan in one pass: whole addresses win over their known user/host parts,
