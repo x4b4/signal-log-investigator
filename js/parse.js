@@ -422,6 +422,40 @@ function okta(o, f, time) {
 }
 
 /**
+ * Google Workspace audit activity, as the Admin SDK Reports API lists it. Null when it isn't one.
+ * One activity can hold several events. A file is split into one per line (`splitActivity`); a pasted line shows the first Signal knows.
+ */
+const GOOGLE = {
+  login_success: ['auth', 'Successful login', 'success'], login_failure: ['auth', 'Failed login', 'failure'], logout: ['auth', 'Session closed', null],
+  // Google asked for something more, such as a tap on a phone. Not a wrong password.
+  login_challenge: ['auth', 'Authentication', null], login_verification: ['auth', 'Authentication', null],
+  '2sv_disable': ['account', 'Two-step sign-in turned off'], TURN_OFF_2_STEP_VERIFICATION: ['account', 'Two-step sign-in turned off'],
+  email_forwarding_out_of_domain: ['cloud', 'Mail forwarding set'], authorize: ['cloud', 'App given access'], CREATE_USER: ['account', 'Cloud user created'],
+  GRANT_ADMIN_PRIVILEGE: ['account', 'Policy attached'], ASSIGN_ROLE: ['account', 'Policy attached'], download: ['data', 'File accessed'], view: ['data', 'File accessed']
+};
+// The same event name can mean something else in another Google app.
+const GOOGLE_APPS = { login: /^(log|2sv|email_)/, token: /^authorize$/, admin: /^[A-Z]/, drive: /^(download|view)$/ };
+function googleWorkspace(o, cfg) {
+  const id = o.id, text = v => v == null || v === '' || typeof v === 'object' ? undefined : String(v);
+  if (!id || typeof id !== 'object' || !id.applicationName || !id.time || !Array.isArray(o.events)) return null;
+  const app = String(id.applicationName), events = o.events.filter(e => e && typeof e === 'object' && text(e.name)); if (!events.length) return null;
+  const known = e => GOOGLE_APPS[app]?.test(e.name) && Object.hasOwn(GOOGLE, e.name), event = events.find(known) || events[0], action = String(event.name);
+  const p = {}; for (const x of Array.isArray(event.parameters) ? event.parameters : []) if (x?.name) p[x.name] = x.multiValue ?? x.value ?? x.boolValue;
+  const actor = text(o.actor?.email), target = text(p.USER_EMAIL) || text(p.affected_email_address), region = o.networkInfo?.regionCode;
+  const fields = { action, service: 'google', workload: app, target, ...whereabouts(undefined, region), people: [actor, target].filter(Boolean) };
+  const base = { time: parseTimestamp(String(id.time), cfg), src: text(o.ipAddress), user: actor || target, category: 'cloud', outcome: 'success', type: 'Google Workspace activity', fields };
+  if (!known(event)) return base;
+  const [category, type, outcome = 'success'] = GOOGLE[action], out = { ...base, category, type, outcome };
+  if (type === 'Mail forwarding set') { const to = text(p.email_forwarding_destination_address)?.match(EMAIL); return to ? { ...out, fields: { ...fields, forwardTo: to } } : base; }
+  if (type === 'App given access') return { ...out, fields: { ...fields, app: text(p.app_name), scopes: [p.scope].flat().map(text).filter(Boolean).flatMap(s => s.split(/\s+/)) } };
+  if (type === 'File accessed') return { ...out, fields: { ...fields, path: text(p.doc_title) } };
+  if (type === 'Policy attached') return { ...out, fields: { ...fields, group: (text(p.ROLE_NAME) || 'administrator').replace(/^_SEED_ADMIN_ROLE$/, 'super administrator') } };
+  // The person whose sign-in got weaker, even when an administrator did it.
+  if (type === 'Two-step sign-in turned off') return { ...out, user: target || actor, fields: { ...fields, by: target && target !== actor ? actor : undefined } };
+  return out;
+}
+
+/**
  * GitHub organization audit record, as exported or read through the API. Null when it isn't one.
  * The address is only there if the organization chose to record it.
  */
@@ -1005,7 +1039,7 @@ const parsers = [
   { id: 'auditd', name: 'Linux auditd', parse: (line, ts, cfg, ctx) => auditd(line, ctx) },
   { id: 'ids', name: 'Network monitors (Suricata, Snort)', parse: networkMonitor },
   {
-    id: 'json', name: 'JSON lines (incl. CloudTrail, Google Cloud, Microsoft 365, Microsoft Entra, Okta, GitHub, Kubernetes audit)',
+    id: 'json', name: 'JSON lines (incl. CloudTrail, Google Cloud, Microsoft 365, Microsoft Entra, Google Workspace, Okta, GitHub, Kubernetes audit)',
     parse(line, ts, cfg) {
       const t = line.trim(); if (!t.startsWith('{')) return null;
       let o; try { o = JSON.parse(t); } catch { return null; }
@@ -1022,6 +1056,7 @@ const parsers = [
       if (o.Workload && o.Operation && o.CreationTime) return microsoft365(o, flat, cfg);
       const azure = entra(o, cfg); if (azure) return azure;
       const hub = github(o, time, cfg); if (hub) return hub;
+      const workspace = googleWorkspace(o, cfg); if (workspace) return workspace;
       if (o.eventType && o.published && o.actor) return okta(o, flat, parseTimestamp(String(o.published), cfg));
       if (flat.eventsource && flat.eventname) return cloudTrail(o, flat, time);
       if (o.protoPayload?.serviceName && o.protoPayload.methodName) return googleCloud(o, time);

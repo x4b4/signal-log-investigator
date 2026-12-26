@@ -48,6 +48,7 @@ const stillOpen = f => publicStores(f).filter(s => !f.evidence.some(e => e.type 
 const shellPages = f => uniq(f.evidence.filter(runsCommands).map(e => String(e.fields.path).split('?')[0]));
 
 const repos = f => uniq(f.evidence.map(e => e.fields?.target));
+const onGoogle = f => f.evidence.length > 0 && f.evidence.every(e => e.fields?.service === 'google');
 const onGitHub = f => f.evidence.length > 0 && f.evidence.every(e => e.fields?.service === 'github');
 /** Repositories nobody made private again in these logs. */
 const stillPublic = f => uniq(f.evidence.filter(e => e.type === 'Repository made public').map(e => e.fields.target)).filter(r => !f.evidence.some(e => e.type === 'Repository made private' && e.fields.target === r));
@@ -126,6 +127,7 @@ const SENTENCE = {
   'startup-entry': f => `${f.key} set a program to start at sign-in${startupNames(f).length ? `, named ${list(clip(startupNames(f), 2))}` : ''}.`,
   'credential-dump': f => `${f.key} ${f.evidence.every(e => e.type === 'Program opened another') ? 'read' : 'copied'} ${f.evidence.some(dumpsDomain) ? 'the password database for the whole company' : 'stored passwords'}${hosts(f).length ? ` from ${list(hosts(f))}` : ''}.`,
   kerberoast: f => `${f.key} collected sign-in tickets for service accounts (${list(clip(services(f)))}). Their passwords can be guessed from those tickets without any failed logins.`,
+  'mfa-off': f => `The second sign-in step was turned off for ${f.key}, so a password alone may be enough.`,
   'app-consent': f => `${f.key} let the app ${list(appNames(f))} ${list(uniq(f.evidence.flatMap(appPowers)))}. It keeps that access after a password change.`,
   'mail-blast': f => { const back = f.evidence.filter(e => e.type === 'Email refused').length; return `${f.title}${back ? `, and ${back} of them couldn't be reached` : ''}.`; },
   'mail-forward': f => `${f.key} was set to send email on to ${list(clip(uniq(f.evidence.flatMap(outsideMail)), 2))}, outside the company.`,
@@ -179,7 +181,7 @@ export function responsePlan(story) {
   for (const f of [...by('recovery-off'), ...by('document-script').filter(d => d.srcs?.length)]) add('contain', `Disconnect ${hosts(f).length ? list(hosts(f)) : 'the computer'} from the network now, but leave it on.`, [f.id]);
   for (const src of [story.src, ...story.also]) {
     const ids = fs.filter(f => f.key === src || f.evidence.some(e => e.src === src)).map(f => f.id);
-    if (ids.length && fs.filter(f => ids.includes(f.id)).every(onGitHub)) continue; // the access is what to stop there, not the address
+    if (ids.length && fs.filter(f => ids.includes(f.id)).every(f => onGitHub(f) || onGoogle(f))) continue; // the access is what to stop there, not the address
     const opened = by('document-script').filter(f => f.srcs.includes(src)).map(f => f.id);
     if (opened.length) { add('contain', `Stop your computers from reaching ${src}.`, opened, ['blockout', src]); continue; }
     if (fs.some(f => f.evidence.some(e => e.src === src && e.fields?.vpn))) { add('contain', `End the VPN session that used ${src}. It was the attacker's address inside the network.`, ids); continue; }
@@ -201,13 +203,14 @@ export function responsePlan(story) {
   for (const u of uniq(fs.filter(onGitHub).map(f => f.evidence.find(e => e.user)?.user))) add('contain', `On GitHub, remove every token, SSH key and session ${u} has, then reset the password.`, fs.filter(f => onGitHub(f) && users(f).includes(u)).map(f => f.id));
   for (const f of by('repo-key')) add('contain', `Delete ${list(uniq(f.evidence.map(e => e.fields.key)).map(k => `the key "${k}"`)) || 'the new key'} from ${list(repos(f))}.`, [f.id]);
   for (const f of by('repo-public')) for (const r of stillPublic(f)) add('contain', `Make ${r} private again.`, [f.id]);
-  const accounts = uniq([...[...by('success-after-fail'), ...by('login-after-block')].map(f => f.evidence.at(-1).user), ...by('mfa-prompts').map(f => f.key), ...by('impossible-travel').map(f => f.key), ...by('lateral').map(f => f.key), ...by('cloud-enum').map(f => f.key), ...by('k8s-exec').map(f => f.key), ...by('mfa-registered').map(f => f.key), ...by('kerberoast').map(f => f.key), ...by('credential-dump').map(f => f.key), ...by('document-script').map(f => f.key), ...by('mail-blast').map(f => f.key), ...by('mail-forward').map(f => f.key), ...by('mail-hide').map(f => f.key), ...by('app-consent').map(f => f.key), ...story.handoffs?.filter(h => h.kind !== 'key').map(h => h.via) || []]);
+  const accounts = uniq([...[...by('success-after-fail'), ...by('login-after-block')].map(f => f.evidence.at(-1).user), ...by('mfa-prompts').map(f => f.key), ...by('impossible-travel').map(f => f.key), ...by('lateral').map(f => f.key), ...by('cloud-enum').map(f => f.key), ...by('k8s-exec').map(f => f.key), ...by('mfa-registered').map(f => f.key), ...by('mfa-off').map(f => f.key), ...by('kerberoast').map(f => f.key), ...by('credential-dump').map(f => f.key), ...by('document-script').map(f => f.key), ...by('mail-blast').map(f => f.key), ...by('mail-forward').map(f => f.key), ...by('mail-hide').map(f => f.key), ...by('app-consent').map(f => f.key), ...story.handoffs?.filter(h => h.kind !== 'key').map(h => h.via) || []]);
   for (const u of accounts) add('contain', /\.gserviceaccount\.com$/.test(u) ? `Switch off the keys for ${u}, and give the program that uses it a new one.` : `Reset the password and sessions for ${u}, and anywhere else that password is used.`, fs.filter(f => f.key === u || users(f).includes(u)).map(f => f.id), ['reset', u]);
   const site = by('success-after-fail').filter(f => onWordPress(f.evidence.at(-1)));
   if (site.length) add('contain', 'Change every WordPress administrator\'s password, and remove any administrator you don\'t know.', site.map(f => f.id));
   for (const f of by('mail-blast')) add('contain', `Pause the email still waiting to go out, then delete what ${f.key} didn't write.`, [f.id], ['hold', null]);
-  for (const f of by('app-consent')) add('contain', `Remove the app ${list(appNames(f)) || `${f.key} connected`} in Microsoft Entra, under Enterprise applications. A new password doesn't stop it.`, [f.id], ['apps', f.key]);
+  for (const f of by('app-consent')) add('contain', `Remove the app ${list(appNames(f)) || `${f.key} connected`} in ${onGoogle(f) ? `the Google Admin console, under Security on ${f.key}` : 'Microsoft Entra, under Enterprise applications'}. A new password doesn't stop it.`, [f.id], ['apps', f.key]);
   for (const f of by('account-change')) add('eradicate', `Disable or remove the account ${f.key} unless it was a planned change.`, [f.id], ['disable', f.key]);
+  for (const f of by('mfa-off')) add('eradicate', `Turn two-step sign-in back on for ${f.key}, using a phone or key the owner has in hand.`, [f.id]);
   for (const f of by('mfa-registered')) add('eradicate', `Remove the MFA device added for ${f.key} and confirm with the owner which devices are theirs.`, [f.id]);
   for (const u of uniq([...by('mail-forward'), ...by('mail-hide')].map(f => f.key))) add('eradicate', `Delete the email rules and forwarding on ${u} that the owner didn't make.`, [...by('mail-forward'), ...by('mail-hide')].filter(f => f.key === u).map(f => f.id), ['mailrules', u]);
   for (const f of by('site-changed')) add('eradicate', pluginNames(f).length ? `Delete the plugin ${list(clip(pluginNames(f), 3))}, unless someone can explain it.` : 'Replace the website\'s plugins and themes with fresh copies.', [f.id]);
