@@ -437,6 +437,7 @@ button.mcell { width: 100%; text-align: left; font-weight: 400; min-height: 44px
 .plan-proof summary { width: fit-content; font-size: 12px; color: var(--accent); cursor: pointer; padding: 2px 0; }
 .plan-proof[open] { flex-basis: calc(100% - 21px); margin-left: 21px; }
 .plan-proof-links { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin: 4px 0; }
+.plan li > .plan-proof-link { padding: 2px 0; font-size: 12px; }
 .plan-proof-link { text-align: left; white-space: normal; overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
 .plan input:checked + span { text-decoration: line-through; color: var(--muted); }
 
@@ -470,13 +471,13 @@ code { font-family: var(--mono); font-size: .92em; }
 .plain-story { margin-bottom: 20px; } .plain-story .who { margin: 0 0 12px; }
 .stages { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 0 0 16px; font-weight: 600; font-size: 13px; }
 .stages { gap: 6px 8px; } .stages span:not(:last-child)::after { content: '→'; margin-left: 8px; color: var(--s3); }
-/* The response plan is the tall one: what happened and how to stop it share the column beside it. */
-@media (min-width: 981px) { .plain-story { grid-template-rows: auto 1fr; } .plain-story > section:nth-child(2) { grid-area: 1 / 2 / span 2; } }
 .plain-steps { list-style: none; margin: 0 0 12px; padding: 0; display: grid; }
-.plain-steps li { display: grid; grid-template-columns: 52px 1fr; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.plain-steps li { display: grid; grid-template-columns: 52px 1fr auto; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .plain-steps li:first-child { border-top: 0; padding-top: 0; }
-.prevent { list-style: none; margin: 0; padding: 0; } .prevent.panel { padding: 6px 18px; } .prevent li { padding: 10px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; } .prevent li:first-child { border-top: 0; } .brief .prevent li { padding: 6px 0; font-size: 13px; }
-.plain-steps li > .mono { padding-top: 2px; } .proof { font-size: 13px; white-space: nowrap; }
+.prevent { list-style: none; margin: 0; padding: 0; } .prevent.panel { padding: 6px 18px; } .prevent.panel li { display: flex; justify-content: space-between; gap: 10px; } .prevent li { padding: 10px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; } .prevent li:first-child { border-top: 0; } .brief .prevent li { padding: 6px 0; font-size: 13px; }
+.plain-steps li > .mono { padding-top: 2px; } .proof { flex: none; align-self: start; padding-top: 2px; font-size: 13px; }
+.grid-2 > div > section + section { margin-top: 20px; }
+@media (max-width: 600px) { ol.plain-steps li { grid-template-rows: auto 1fr; gap: 0 10px; } ol.plain-steps li > :nth-child(2) { grid-row: 1 / 3; grid-column: 2; } ol.plain-steps .proof { grid-area: 2 / 1; padding-top: 0; } }
 .quick-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
 .quick { font-weight: 500; cursor: pointer; } .quick:hover, .quick[aria-pressed=true] { border-color: var(--accent); }
 .events td.says { min-width: 300px; overflow-wrap: anywhere; }
@@ -578,5 +579,5 @@ button.did { cursor: pointer; } button.did:hover { text-decoration: underline; }
 
 /* Mixed-clock findings are a priority list, not a timeline. */
 ul.story-steps { border-left: 0; padding-left: 0; }
-ul.story-steps li, ul.plain-steps li { grid-template-columns: minmax(0, 1fr); gap: 0; padding-left: 0; }
+ul.story-steps li, ul.plain-steps li { grid-template-columns: minmax(0, 1fr) auto; gap: 0; padding-left: 0; }
 ul.story-steps li::before, ul.story-steps li > .mono, ul.plain-steps li > .mono { display: none; }

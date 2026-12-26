@@ -391,34 +391,47 @@ const loginRow = a => {
 const loginsHtml = all => all.length ? `<h2 class="section">Who logged in</h2><div class="panel list"><p class="muted small login-hint">Do you know them all?</p>${all.slice(0, LOGINS_SHOWN).map(loginRow).join('')}${all.length > LOGINS_SHOWN ? `<button class="ghost small" data-entity-type-filter="${esc(exactEntityQuery('type', 'Successful login'))}">See all logins</button>` : ''}</div>` : '';
 function renderSimpleOverview() {
   const { findings, storylines } = state;
-  const proof = ids => ids.length ? `<button class="link proof" data-finding="${esc(ids[0])}">See the proof</button>` : '';
+  const proof = ids => ids.length ? `<button class="link proof" data-finding="${esc(ids[0])}">Proof</button>` : '';
   const stories = storylines.slice(0, 3).map((s, si) => {
     const ordered = storyClock(s), steps = narrate(s).slice(1), plan = responsePlan(s), done = plan.filter((p, i) => state.plan[`${s.src}:${i}`]).length;
     const path = attackPath(s);
     const prevent = preventHtml(s, '<h2 class="section">Stop it next time</h2>', proof, ' panel');
     const missing = ['Persistence', 'Exfiltration'].filter(t => !stagesSeen(s).has(t)).map(t => ({ Persistence: 'leaving a way back in', Exfiltration: 'sending data out' })[t]);
-    return `${path.length ? pathHtml(path, attackPace(s), replayBtn(s, si)) : ''}<div class="grid-2 plain-story"><section><h2 class="section">${ordered ? 'What happened' : 'What was flagged'}</h2><div class="panel">
+    return `${path.length ? pathHtml(path, attackPace(s), replayBtn(s, si)) : ''}<div class="grid-2 plain-story"><section data-col="0"><h2 class="section">${ordered ? 'What happened' : 'What was flagged'}</h2><div class="panel">
         ${path.length ? '' : `<div class="who-row"><p class="who">${ordered ? 'All of this traces back to' : 'Related findings from'} <button class="link mono" data-entity="src:${esc(s.src)}">${esc(s.src)}</button>${s.also.length ? `${ordered ? ', then ' : ', also '}${s.also.map(x => `<button class="link mono" data-entity="src:${esc(x)}">${esc(x)}</button>`).join(', ')}` : ''}.</p>${replayBtn(s, si)}</div>
         <p class="stages">${s.stages.map(t => `<span title="${esc(t)}">${esc(STAGES[t] || t)}</span>`).join('')}</p>`}
         ${ordered ? '' : '<p class="muted small">Times cannot be put in one order.</p>'}
-        <${ordered ? 'ol' : 'ul'} class="plain-steps">${steps.filter(p => !p.caveat).map(p => { const m = p.text.match(/^At ((?:\d\d-\d\d )?\d\d:\d\d): (.*)$/s); return `<li><span class="mono small muted">${m ? esc(m[1]) : ''}</span><span>${code(m ? m[2] : p.text)} ${proof(p.ids)}</span></li>`; }).join('')}</${ordered ? 'ol' : 'ul'}>
+        <${ordered ? 'ol' : 'ul'} class="plain-steps">${steps.filter(p => !p.caveat).map(p => { const m = p.text.match(/^At ((?:\d\d-\d\d )?\d\d:\d\d): (.*)$/s); return `<li><span class="mono small muted">${m ? esc(m[1]) : ''}</span><span>${code(m ? m[2] : p.text)}</span>${proof(p.ids)}</li>`; }).join('')}</${ordered ? 'ol' : 'ul'}>
         ${missing.length ? `<p class="muted small">Not seen in these logs: ${missing.join(' or ')}. Signal can only see what the logs recorded.</p>` : ''}
       </div></section>
-      <section id="plan-${si}" tabindex="-1"><h2 class="section">What to do next</h2><div class="panel"><details class="brief flat" open><summary>Response plan <span class="muted small">${done}/${plan.length} steps done</span></summary>
+      <section id="plan-${si}" data-col="1" tabindex="-1"><h2 class="section">What to do next</h2><div class="panel"><details class="brief flat" open><summary>Response plan <span class="muted small">${done}/${plan.length} steps done</span></summary>
         ${Object.entries(PHASES).map(([ph, label]) => { const items = plan.map((p, i) => ({ ...p, i })).filter(p => p.phase === ph); return items.length ? `<p class="phase">${label}</p><ul class="plan">${items.map(p => `<li><label><input type="checkbox" data-plan="${esc(s.src)}:${p.i}" ${state.plan[`${s.src}:${p.i}`] ? 'checked' : ''}> <span>${esc(p.text)}</span></label>${planProofHtml(p, s.findings)}${commandHtml(p)}${watchHtml(p, si)}</li>`).join('')}</ul>` : ''; }).join('')}
-      </details><p class="muted small">This is a draft. Check with whoever runs these computers before you block or remove anything.</p></div></section>${prevent ? `<section>${prevent}</section>` : ''}</div>`;
-  }).join('');
+      </details><p class="muted small">This is a draft. Check with whoever runs these computers before you block or remove anything.</p></div></section>${prevent ? `<section data-col="0">${prevent}</section>` : ''}`;
+  }).join('</div>') || '<div class="grid-2">';
   const groups = groupFindings(findings);
   const flagged = findings.length ? `<h2 class="section">Everything it flagged</h2><div class="panel list">${groups.slice(0, 6).map(groupRow).join('')}${findings.length > 6 ? `<button class="ghost small" data-tab="findings">See all ${findings.length}</button>` : ''}</div>` : '';
   const { events, unparsed } = state;
   if (!events.length) { state.hist = null; $('view-overview').innerHTML = answerHtml() + unreadHtml(unparsed); return; }
   const left = flagged + loginsHtml(whoLoggedIn(events, findings, state.verdicts)) + unreadHtml(unparsed);
-  $('view-overview').innerHTML = `${answerHtml()}${stories}
-    <div class="grid-2">${left ? `<section>${left}</section>` : ''}
-      <section><h2 class="section">When it happened</h2><div class="panel" id="activityChart">${histogram()}</div>
+  $('view-overview').innerHTML = `${answerHtml()}${stories}${left ? `<section data-col="0">${left}</section>` : ''}
+      <section data-col="1"><h2 class="section">When it happened</h2><div class="panel" id="activityChart">${histogram()}</div>
         <h2 class="section">Your notes</h2><textarea id="caseNotes" class="notes" aria-label="Your notes" placeholder="What do you think happened? What do you still need to check?">${esc(state.caseNotes)}</textarea></section></div>`;
   $('caseNotes').oninput = e => { state.caseNotes = e.target.value; };
+  answerParts = [...$('view-overview').querySelectorAll('.grid-2')].map(grid => [grid, [...grid.children]]);
+  arrangeAnswer();
 }
+/** Each column stacks on its own, so a tall panel leaves no gap beside it. On a narrow screen the parts keep their reading order. */
+let answerParts = [];
+const wide = matchMedia('(min-width: 981px)');
+function arrangeAnswer() {
+  for (const [grid, parts] of answerParts) {
+    if (!wide.matches || parts.length < 2) { grid.replaceChildren(...parts); continue; }
+    const cols = [0, 1].map(() => document.createElement('div'));
+    for (const part of parts) cols[part.dataset.col].append(part);
+    grid.replaceChildren(...cols);
+  }
+}
+wide.addEventListener('change', arrangeAnswer);
 
 function renderOverview() {
   if (simple) return renderSimpleOverview();
