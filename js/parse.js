@@ -793,6 +793,89 @@ function pfsense(raw, _, cfg) {
 }
 
 /**
+ * Palo Alto Networks firewalls: comma lists in the default syslog order, where the fourth value names the kind of log.
+ * Their time has no zone. Newer versions add a second copy that does, used only when it shows the same clock time.
+ */
+const PALO = /^(?:<\d{1,3}>)?(.{0,200}?)\b(\d{0,3},\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d,\w{0,32},(?:TRAFFIC|THREAT|SYSTEM|CONFIG|GLOBALPROTECT|HIP-?MATCH|USERID|IPTAG|DECRYPTION|TUNNEL|SCTP|GTP|AUTHENTICATION|CORRELATION|AUDIT),.*)$/;
+const PALO_HOST = /^(?:1 \S{19,35}|[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d|\d{4}-\S{15,30}) ([\w.:-]{1,255}) /;
+const PALO_LOGIN = { 'portal-auth': 1, 'gateway-auth': 2, 'gateway-connected': 3 };
+/** Splits a comma list. A value in quotes may hold commas, and two quotes inside it mean one. */
+function commaList(text) {
+  const out = []; let value = '', quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) { if (c !== '"') value += c; else if (text[i + 1] === '"') { value += c; i++; } else quoted = false; }
+    else if (c === '"' && !value) quoted = true;
+    else if (c === ',') { out.push(value); value = ''; } else value += c;
+  }
+  out.push(value); return out;
+}
+function paloalto(line, cfg, ctx) {
+  const m = line.includes(',') && line.slice(0, 20000).match(PALO); if (!m) return null;
+  const f = commaList(m[2]), kind = f[3], sub = f[4], ip = v => v && pfLiteral(v, v.includes(':')) ? v : undefined;
+  const wrote = (f[6] || f[1]).replaceAll('/', '-').replace(' ', 'T'), local = parseTimestamp(wrote, cfg); if (!local) return null;
+  const exact = f.slice(20).find(v => /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?[+-]\d\d:\d\d$/.test(v) && Math.abs(parseTimestamp(v.slice(0, 19)).time - local.time) <= 2000);
+  const time = exact ? parseTimestamp(exact) : local, host = m[1].match(PALO_HOST)?.[1] || f[2] || undefined;
+  const event = (type, category, outcome, user, src, fields = {}) => ({ time, host, type, category, outcome, user: user || undefined, src, fields });
+  const other = (message, user, src) => event('Other Palo Alto event', 'system', null, user, src, { message: message.trim().slice(0, 500) });
+  const routine = (message, user, src) => event('Routine message', 'system', null, user, src, { program: 'the firewall', message });
+  // A wrong VPN password is written twice, by the VPN and by the system log. That's one try.
+  const failed = (user, src, method, from) => {
+    const seen = ctx.paloFailed ??= new Map(), key = JSON.stringify([host, user, src]), before = seen.get(key);
+    if (before && before.from !== from && before.clock === time.clock && Math.abs(before.time - time.time) <= 5000) { seen.delete(key); return routine('the same wrong password again', user, src); }
+    seen.set(key, { from, time: time.time, clock: time.clock });
+    return event('Failed login', 'auth', 'failure', user, src, { method });
+  };
+  if (kind === 'TRAFFIC' || kind === 'THREAT') {
+    const src = ip(f[7]), dst = ip(f[8]), action = f[30], port = /^\d{1,5}$/.test(f[25] || '') && Number(f[25]) <= 65535 ? Number(f[25]) || undefined : undefined;
+    const vpn = ctx.paloVpn?.has(JSON.stringify([host, src])), to = { action, dst, dport: port, proto: f[29], policy: f[11] || undefined, app: f[14] || undefined, ...(vpn && { vpn }) };
+    const stopped = /^(?:deny|drop|reset|block|sinkhole)/.test(action);
+    if (src && dst && kind === 'TRAFFIC' && (stopped || action === 'allow'))
+      return event(stopped ? 'Firewall deny' : 'Firewall allow', 'network', stopped ? 'failure' : 'success', f[12], src, { ...to, ...(!stopped && ipContext(src) !== 'private' && { inbound: true }) });
+    if (src && dst && kind === 'THREAT' && /^(?:vulnerability|spyware)$/.test(sub)) {
+      const severity = f[34], sick = sub === 'spyware' && /^(?:medium|high|critical)$/.test(severity);
+      // The host is left out, as for network monitors: it's the firewall, not the computer the traffic belongs to.
+      return { ...event('Network alert', 'network', stopped ? 'failure' : null, undefined, src, { ...to, alert: f[32] || 'Unnamed alert', kind: sick ? 'Spyware or command and control' : sub, severity, blocked: stopped }), host: undefined };
+    }
+    return other([kind, sub, action, f[31]].filter(Boolean).join(' '), f[12], src);
+  }
+  if (kind === 'GLOBALPROTECT') {
+    const id = f[8], user = f[12], src = ip(f[15]) || ip(f[16]), rank = PALO_LOGIN[id], key = JSON.stringify([host, user, src]), stages = ctx.paloStages ??= new Map();
+    if (rank && user && src && f[28] === 'failure' && rank < 3) return failed(user, src, 'VPN', 'vpn');
+    if (rank && user && src && f[28] === 'success') {
+      // One login writes a line for each step: the portal, the gateway, then the connection.
+      const before = stages.get(key), same = before && before.rank < rank && before.clock === time.clock && time.time >= before.time && time.time - before.time <= 600000;
+      const address = rank === 3 ? ip(f[17]) || ip(f[18]) : undefined;
+      stages.set(key, { rank, time: time.time, clock: time.clock });
+      if (address) (ctx.paloVpn ??= new Map()).set(JSON.stringify([host, address]), key);
+      if (!same) return event('Successful login', 'auth', 'success', user, src, { method: 'VPN', address });
+      return address ? event('VPN address given', 'system', null, user, src, { address }) : routine('the next step of the same login', user, src);
+    }
+    if (id === 'gateway-logout' && user) {
+      stages.delete(key); for (const [address, whose] of ctx.paloVpn ?? []) if (whose === key) ctx.paloVpn.delete(address);
+      return event('Session closed', 'auth', null, user, src);
+    }
+    return other(['VPN', id, f[28], f[27]].filter(Boolean).join(' '), user, src);
+  }
+  if (kind === 'SYSTEM') {
+    const says = f[14] || ''; let p;
+    // People type the account name, so the address is always the last one.
+    if ((p = says.match(/^failed authentication for user '(.{0,256})'\..{0,1000} From: ([\da-fA-F.:]{3,45}?)\.?$/)) && ip(p[2])) return failed(p[1], p[2], undefined, 'system');
+    if ((p = says.match(/^User (\S{1,256}) logged (in|out) via .{1,40} from (\S{1,45})(?: using \S{1,40})?\s*$/))) return p[2] === 'in' ? event('Successful login', 'auth', 'success', p[1], ip(p[3]), { method: 'admin' }) : event('Session closed', 'auth', null, p[1], ip(p[3]));
+    return other(says || [sub, f[8]].filter(Boolean).join(' '));
+  }
+  if (kind === 'CONFIG') {
+    const [src, , did, user, , result] = f.slice(7), path = (f[13] || '').replace(/\/?entry\[@name='([^']*)'\]/g, ' $1').replaceAll('/', ' ').replace(/\s+/g, ' ').trim().replace(/^config /, '');
+    const command = `${did} ${path}`.trim().slice(0, 500);
+    if (!did || !/^(?:Succeeded|Submitted)$/.test(result)) return other(`${command} ${result || ''}`, user, ip(src));
+    const target = /^(?:set|edit|add|clone)$/.test(did) && path.match(/^mgt-config users (\S+)|\blocal-user-database user (\S+)/), name = target && (target[1] || target[2]);
+    return name ? event('Firewall account changed', 'account', null, user, ip(src), { command, path, target: name, people: [name], ...(/ role-based superuser\b/.test(path) && { group: 'full admin' }) })
+      : event('Firewall setting changed', 'system', null, user, ip(src), { command, path });
+  }
+  return other([kind, sub].filter(Boolean).join(' '));
+}
+
+/**
  * OpenVPN servers, from their own log file or through syslog. A line about someone starts with their address, and their
  * certificate or account name once it's known. OpenVPN writes "Peer Connection Initiated" even when the password was wrong,
  * so a login only counts once that connection is given an address inside the network.
@@ -1180,6 +1263,7 @@ const parsers = [
     id: 'fortigate', name: 'FortiGate firewalls',
     parse: (line, ts, cfg, ctx) => fortigate(line, cfg, ctx)
   },
+  { id: 'paloalto', name: 'Palo Alto firewalls', parse: (line, ts, cfg, ctx) => paloalto(line, cfg, ctx) },
   { id: 'pfsense', name: 'pfSense and OPNsense firewalls', parse: pfsense },
   { id: 'openvpn', name: 'OpenVPN servers', parse: openvpn },
   { id: 'fail2ban', name: 'fail2ban', parse: fail2ban },

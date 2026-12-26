@@ -5,8 +5,9 @@
 
 const dnsFields = e => e.parser === 'dns' || (e.parser === 'ids' && e.type === 'Name looked up');
 const alertFields = e => e.parser === 'ids' && e.type === 'Network alert';
-const fortiAlert = e => e.parser === 'fortigate' && e.type === 'Network alert';
-const fortiTraffic = e => e.parser === 'fortigate' && ['Firewall allow', 'Firewall deny'].includes(e.type);
+const ratesAlerts = e => e.parser === 'fortigate' || e.parser === 'paloalto';
+const fortiAlert = e => ratesAlerts(e) && e.type === 'Network alert';
+const fortiTraffic = e => ratesAlerts(e) && ['Firewall allow', 'Firewall deny'].includes(e.type);
 const pfTraffic = e => e.parser === 'pfsense' && ['Firewall allow', 'Firewall deny'].includes(e.type);
 const alertName = e => fortiAlert(e) || (alertFields(e) && e.fields?.alert !== 'Unnamed alert') ? e.fields?.alert : undefined;
 const webResponseFields = (e, service) => e.parser === 'w3c' && e.type === 'Web request' && e.fields?.service === service;
