@@ -880,7 +880,7 @@ test('short answer: password guessing that never worked says so, and nothing els
   const c = run(dana), a = shortAnswer(c);
   assert.equal(a.title, 'Password guessing, but no sign it worked'); assert.equal(a.level, 'medium');
   assert.match(a.text, /^6 addresses failed to log in 48 times, and these logs don't show any of them getting in\./);
-  assert.match(a.next[0], /Turn off password logins for SSH on web-01/); assert.match(a.next.at(-1), /dana from 192\.0\.2\.10\.$/);
+  assert.match(a.next[0], /Turn off SSH password logins on web-01/); assert.match(a.next.at(-1), /dana from 192\.0\.2\.10\.$/);
   assert.ok(c.findings.some(f => f.id === a.focus));
   assert.match(shortAnswer(run()).next.at(-1), /if you can/, 'nobody logged in, so there is nobody to check');
   const other = c => assert.doesNotMatch(shortAnswer(c).title, /no sign it worked/);
@@ -2577,7 +2577,7 @@ test('hunt lead filter preserves access to empty and unavailable hunts', () => {
 test('stop it next time: safeguards fit the attack, name real findings and stay short', () => {
   const says = (id, verdicts) => analyze(SCENARIOS.find(s => s.id === id).text).storylines.flatMap(s => prevention(s, verdicts));
   const text = id => says(id).map(p => p.text).join('\n');
-  assert.match(text('breach'), /Turn off password logins for SSH on web-01/);
+  assert.match(text('breach'), /Turn off SSH password logins on web-01/);
   assert.match(text('ransomware'), /one backup that this network can't reach/);
   assert.match(text('ransomware'), /second step/, 'Windows logins are not told to use SSH keys');
   assert.match(text('webshell'), /files that people upload[\s\S]*admin rights away from www-data/);
@@ -2591,24 +2591,24 @@ test('stop it next time: safeguards fit the attack, name real findings and stay 
   }
 });
 
-test('stop it next time: safeguards one command can set show it, and the rest show none', () => {
+test('stop it next time: applicable safeguards offer read-only checks, and the rest show none', () => {
   const all = SCENARIOS.flatMap(s => analyze(s.text).storylines.flatMap(story => prevention(story).map(p => ({ id: s.id, ...p }))));
   const about = pattern => all.filter(p => pattern.test(p.text));
   const only = (p, start) => { assert.equal(p.commands.length, 1, `${p.id}: ${p.text}`); assert.ok(p.commands[0].text.startsWith(start), p.commands[0].text); };
-  const ssh = about(/^Turn off password logins for SSH/); assert.ok(ssh.length);
+  const ssh = about(/^Turn off SSH password logins/); assert.ok(ssh.length);
   for (const p of ssh) {
-    only(p, "echo 'PasswordAuthentication no' | sudo tee /etc/ssh/sshd_config.d/00-keys-only.conf\nsudo sshd -t && ");
-    assert.match(p.commands[0].system, /key first/, 'nobody is locked out by surprise');
+    only(p, "sudo sshd -T | grep");
+    assert.match(p.commands[0].system, /test key access/, 'nobody is locked out by surprise');
   }
   // Nothing from the log goes into these commands.
   const known = new Map(); for (const p of all) for (const c of p.commands) { const text = known.get(c.system) ?? c.text; assert.equal(c.text, text, p.id); known.set(c.system, text); }
-  for (const p of all) if (!/SSH|direct logins as root|LSA protection|email forwarding|public access/.test(p.text)) assert.deepEqual(p.commands, [], p.text);
+  for (const p of all) if (!/SSH|direct logins as root|LSA protection|email forwarding|S3 Block Public Access/.test(p.text)) assert.deepEqual(p.commands, [], p.text);
   // Each command only fits the system that wrote the evidence.
-  const linux = [{ parser: 'sshd', fields: {} }], windows = [{ parser: 'windows', fields: {} }], m365 = [{ parser: 'json', fields: { service: 'microsoft365' } }], aws = [{ parser: 'json', fields: { arn: 'x' } }];
+  const linux = [{ parser: 'sshd', category: 'auth', fields: {} }], windows = [{ parser: 'windows', fields: {} }], m365 = [{ parser: 'json', fields: { service: 'microsoft365' } }], aws = [{ parser: 'json', type: 'Cloud files made public', fields: { arn: 'x', service: 's3', action: 'PutBucketPolicy' } }];
   const fits = { keysonly: linux, noroot: linux, lsa: windows, noforward: m365, nopublic: aws };
   for (const [action, own] of Object.entries(fits)) for (const events of [linux, windows, m365, aws]) assert.equal(commandsFor(action, null, events).length, events === own ? 1 : 0, action);
-  assert.match(commandsFor('noroot', null, linux)[0].text, /PermitRootLogin no/);
-  assert.ok(commandsFor('lsa', null, windows)[0].text.includes('"HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa" /v RunAsPPL /t REG_DWORD /d 2'));
+  assert.match(commandsFor('noroot', null, linux)[0].text, /permitrootlogin/i);
+  assert.ok(commandsFor('lsa', null, windows)[0].text.includes('reg query "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa" /v RunAsPPL'));
 });
 
 test('stop it next time: harmless findings and blocked probing add nothing, and the report lists the rest', () => {
@@ -2626,7 +2626,7 @@ test('one finding offers only its own safeguard, even outside a storyline', () =
   const r = analyze(SCENARIOS.find(s => s.id === 'breach').text);
   const f = r.findings.find(f => f.rule.id === 'success-after-fail');
   assert.ok(f);
-  assert.match(findingSafeguard(f), /Turn off password logins for SSH/);
+  assert.match(findingSafeguard(f), /Turn off SSH password logins/);
   assert.equal(findingSafeguard(f, 'confirmed'), findingSafeguard(f));
   assert.equal(findingSafeguard(f, 'benign'), null);
   assert.equal(findingSafeguard({ ...f, rule: { ...f.rule, id: 'custom-unmapped' } }), null);
@@ -4510,4 +4510,28 @@ test('raw-only search and inspector highlighting keep original and displayed wor
   const many = Array.from({length:129},(_,i)=>'word'+i).join(' ');
   assert.deepEqual(splitMatches(many,compile(many).terms),[many],'long query keeps all text, no highlight flood');
   assert.deepEqual(rows('raw:"failed password"',shown),[1,3],'highlight limits do not change query rows');
+});
+
+
+test('prevention checks distinguish recorded SSH and S3 opening from misleading or mixed evidence', () => {
+  const rule = id => ({ id, severity: 3, rule: { id }, evidence: [], first: 0, last: 0 });
+  const ssh = one('Dec 24 10:00:00 web-01 sshd[1]: Failed password for pat from 203.0.113.5 port 50000 ssh2');
+  const fake = { ...rule('brute-force'), evidence: [{ parser: 'web', raw: 'GET /sshd', category: 'auth', type: 'Failed login', fields: {} }] };
+  const item = f => prevention({ findings: [f] })[0];
+  assert.doesNotMatch(item(fake).text, /SSH/); assert.deepEqual(item(fake).commands, []);
+  const positive = { ...fake, evidence: [ssh] };
+  assert.match(item(positive).text, /testing key access/); assert.match(item(positive).commands[0].text, /^sudo sshd -T/);
+  assert.deepEqual(item({ ...fake, evidence: [ssh,...fake.evidence] }).commands, []);
+  const cloud = (service, action, requestParameters) => JSON.stringify({ eventTime: '2026-12-24T10:00:00Z', eventSource: service+'.amazonaws.com', eventName: action, awsRegion: 'us-east-1', sourceIPAddress: '203.0.113.5', userIdentity: { type: 'IAMUser', userName: 'pat', arn: 'arn:aws:iam::111122223333:user/pat' }, requestParameters });
+  const s3 = cloud('s3','PutBucketPolicy',{bucketName:'sample-bucket',bucketPolicy:{Statement:[{Effect:'Allow',Principal:'*'}]}});
+  const snap = cloud('ec2','ModifySnapshotAttribute',{snapshotId:'snap-1234',createVolumePermission:{add:{items:[{group:'all'}]}}});
+  const found = (...logs) => analyze(logs.join('\n')).findings.find(f=>f.rule.id==='storage-public');
+  const bucket = item(found(s3));
+  assert.match(bucket.text,/S3 Block Public Access/); assert.equal(bucket.commands.length,1);
+  assert.match(bucket.commands[0].text,/get-public-access-block/); assert.doesNotMatch(bucket.commands[0].text,/put-public-access-block/);
+  const snapshot = item(found(snap));
+  assert.match(snapshot.text,/does not protect snapshots/); assert.deepEqual(snapshot.commands,[]);
+  assert.deepEqual(item(found(s3,snap)).commands,[]);
+  assert.deepEqual(prevention({findings:[found(s3)]},{[found(s3).id]:'benign'}),[]);
+  for(const action of ['keysonly','noroot','lsa','noforward','nopublic']) assert.deepEqual(commandsFor(action,null,[]),[]);
 });

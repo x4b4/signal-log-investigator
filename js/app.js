@@ -338,7 +338,7 @@ function storyBrief(s, si) {
   </details>`;
 }
 
-const preventHtml = (s, heading, proof, cls = '') => { const items = prevention(s, state.verdicts); return items.length ? `${heading}<ul class="prevent${cls}">${items.map(p => `<li><span>${esc(p.text)}</span> ${proof([p.finding.id])}${commandHtml(p)}</li>`).join('')}</ul>` : ''; };
+const preventHtml = (s, heading, proof, cls = '') => { const items = prevention(s, state.verdicts); return items.length ? `${heading}<ul class="prevent${cls}">${items.map(p => `<li><span>${esc(p.text)}</span> ${proof([p.finding.id])}${commandHtml(p, 'Show checks')}</li>`).join('')}</ul>` : ''; };
 const planProofHtml = (step, findings) => {
   const cited = planProofFindings(step, findings);
   if (!cited.length) return '';
@@ -346,7 +346,7 @@ const planProofHtml = (step, findings) => {
   if (cited.length === 1) return link(cited[0], 'Proof');
   return `<details class="plan-proof"><summary>Proof (${cited.length})</summary><div class="plan-proof-links">${cited.map(f => link(f, f.title)).join('')}</div></details>`;
 };
-const commandHtml = p => p.commands.length ? `<details class="plan-command"><summary>Show command</summary>${p.commands.map(c => `<p class="muted small">${esc(c.system)}</p><div><pre tabindex="0" aria-label="${esc(c.system)} command">${esc(c.text)}</pre><button class="secondary small" data-copy-command aria-label="Copy the ${esc(c.system)} command">Copy</button></div>`).join('')}</details>` : '';
+const commandHtml = (p, caption = 'Show command') => p.commands.length ? `<details class="plan-command"><summary>${esc(caption)}</summary>${p.commands.map(c => `<p class="muted small">${esc(c.system)}</p><div><pre tabindex="0" aria-label="${esc(c.system)} command">${esc(c.text)}</pre><button class="secondary small" data-copy-command aria-label="Copy the ${esc(c.system)} command">Copy</button></div>`).join('')}</details>` : '';
 const watchHtml = (p, si) => p.watch?.length ? `<button type="button" class="secondary small plan-watch" data-watch="${si}">Check newer logs</button>` : '';
 const code = t => esc(t).replace(/`([^`]+)`/g, '<code>$1</code>');
 const answer = () => shortAnswer({ ...state, listed: state.badList?.size });
