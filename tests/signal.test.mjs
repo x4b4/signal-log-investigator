@@ -19,6 +19,7 @@ import { replayFrames, pickLines, holdFor } from '../js/replay.js';
 import { prevention, findingSafeguard } from '../js/prevent.js';
 import { attackPath, shortName } from '../js/path.js';
 import { toNavigator } from '../js/navigator.js';
+import { layoutPicture } from '../js/picture.js';
 import { startPractice, inOrder, isRight, LEVELS, KINDS, ofKind } from '../js/practice.js';
 
 const one = line => parseLogs(line).events[0];
@@ -2107,7 +2108,7 @@ test('every export format on the page has a handler, and one is picked by defaul
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   const app = readFileSync(new URL('../js/app.js', import.meta.url), 'utf8');
   const formats = [...html.matchAll(/name="fmt" value="(\w+)"( checked)?/g)];
-  assert.deepEqual(formats.map(m => m[1]).sort(), ['csv', 'ioc', 'json', 'matches', 'md', 'nav', 'print']);
+  assert.deepEqual(formats.map(m => m[1]).sort(), ['csv', 'ioc', 'json', 'matches', 'md', 'nav', 'png', 'print']);
   assert.equal(formats.filter(m => m[2]).length, 1);
   for (const [, f] of formats) if (f !== 'ioc') assert.ok(app.includes(`fmt === '${f}'`), f);
 });
@@ -3913,4 +3914,21 @@ test('PostgreSQL statement findings distinguish requested actions from confirmed
   assert.ok(exported.every(f => /requested/.test(f.title) && /not confirmed/.test(f.summary)));
   const refused = parseLogs([...pgIn(20, 7), pgRun(30, 7, 'DROP TABLE orders;'), pgLine(30, 7, 'ERROR:  must be owner of table orders', 'postgres@shop '), pgLine(30, 7, 'STATEMENT:  DROP TABLE orders;', 'postgres@shop ')].join('\n')).events.find(e => e.fields?.refused);
   assert.match(describeEvent(refused), /failed/, 'a matched refusal is still called out as failed');
+});
+
+test('a picture holds the answer, the path and the steps, and stays inside its edges', () => {
+  const measure = (s, font) => s.length * Number(/(\d+)px/.exec(font)[1]) * .55;
+  for (const s of SCENARIOS) {
+    const c = { ...caseOf(s.id), name: s.name }, { width, height, ops } = layoutPicture(c, measure), words = ops.filter(o => o.s);
+    assert.ok(words.map(o => o.s).join(' ').includes(shortAnswer(c).title), s.id);
+    for (const o of words) assert.ok(o.x >= 56 && o.x + measure(o.s, o.font) <= width - 55 && o.y < height, `${s.id}: ${o.s}`);
+    assert.ok(!words.some(o => /https?:\/\//i.test(o.s)), s.id);
+  }
+  const c = { ...caseOf('breach'), name: 'web-01 on fire' }, all = fn => layoutPicture(c, measure, fn).ops.map(o => o.s || '').join(' ');
+  assert.match(all(), /The path .*203\.0\.113\.42 .*Login worked.*What happened \(2026-11-30, UTC\).*Do this first/);
+  const hidden = all(makeRedactor(c.events, c.lines));
+  assert.match(hidden, /ip-\d+ .*user-\d+/);
+  for (const name of ['203.0.113.42', '198.51.100.200', 'deploy', 'sysupdate', 'web-01']) assert.ok(!hidden.includes(name), name);
+  const long = { ...c, name: `${'x'.repeat(400)}\u202e` };
+  assert.ok(layoutPicture(long, measure).ops.every(o => !o.s || (!o.s.includes('\u202e') && o.x + measure(o.s, o.font) <= 1145)));
 });

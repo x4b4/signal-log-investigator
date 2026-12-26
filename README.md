@@ -22,7 +22,7 @@ Computers write down what happens on them in logs. Signal reads those logs and a
 - **Check** the logs against a list of known-bad addresses from a security warning.
 - **Explain** the attack in plain English, replay it step by step, draft a response plan, and suggest how to stop it next time.
 - **Dig deeper** in the Expert view: guided hunts, relationship maps, your own rules, and Sigma import and export.
-- **Share** a short summary, or export a full report or spreadsheet with names and addresses hidden.
+- **Share** a short summary or a picture of the attack, or export a full report or spreadsheet. Names and addresses can be hidden.
 - **Practice** on made-up cases, from beginner to advanced. Hide the answer and solve them yourself.
 
 The [reference](docs/REFERENCE.md) covers every log format, rule and export.
