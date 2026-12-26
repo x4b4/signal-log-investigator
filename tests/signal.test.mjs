@@ -2591,6 +2591,26 @@ test('stop it next time: safeguards fit the attack, name real findings and stay 
   }
 });
 
+test('stop it next time: safeguards one command can set show it, and the rest show none', () => {
+  const all = SCENARIOS.flatMap(s => analyze(s.text).storylines.flatMap(story => prevention(story).map(p => ({ id: s.id, ...p }))));
+  const about = pattern => all.filter(p => pattern.test(p.text));
+  const only = (p, start) => { assert.equal(p.commands.length, 1, `${p.id}: ${p.text}`); assert.ok(p.commands[0].text.startsWith(start), p.commands[0].text); };
+  const ssh = about(/^Turn off password logins for SSH/); assert.ok(ssh.length);
+  for (const p of ssh) {
+    only(p, "echo 'PasswordAuthentication no' | sudo tee /etc/ssh/sshd_config.d/00-keys-only.conf\nsudo sshd -t && ");
+    assert.match(p.commands[0].system, /key first/, 'nobody is locked out by surprise');
+  }
+  // Nothing from the log goes into these commands.
+  const known = new Map(); for (const p of all) for (const c of p.commands) { const text = known.get(c.system) ?? c.text; assert.equal(c.text, text, p.id); known.set(c.system, text); }
+  for (const p of all) if (!/SSH|direct logins as root|LSA protection|email forwarding|public access/.test(p.text)) assert.deepEqual(p.commands, [], p.text);
+  // Each command only fits the system that wrote the evidence.
+  const linux = [{ parser: 'sshd', fields: {} }], windows = [{ parser: 'windows', fields: {} }], m365 = [{ parser: 'json', fields: { service: 'microsoft365' } }], aws = [{ parser: 'json', fields: { arn: 'x' } }];
+  const fits = { keysonly: linux, noroot: linux, lsa: windows, noforward: m365, nopublic: aws };
+  for (const [action, own] of Object.entries(fits)) for (const events of [linux, windows, m365, aws]) assert.equal(commandsFor(action, null, events).length, events === own ? 1 : 0, action);
+  assert.match(commandsFor('noroot', null, linux)[0].text, /PermitRootLogin no/);
+  assert.ok(commandsFor('lsa', null, windows)[0].text.includes('"HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa" /v RunAsPPL /t REG_DWORD /d 2'));
+});
+
 test('stop it next time: harmless findings and blocked probing add nothing, and the report lists the rest', () => {
   const r = analyze(SCENARIOS.find(s => s.id === 'breach').text), story = r.storylines[0];
   const harmless = Object.fromEntries(story.findings.map(f => [f.id, 'benign']));
