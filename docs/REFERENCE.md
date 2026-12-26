@@ -155,7 +155,7 @@ When strangers only guessed passwords, and none of their addresses logged in, th
 
 ### Who logged in
 
-The Simple view groups successful login records by exact account name, including an unknown-account group. Select a row to open only its successful logins from all recorded addresses. **Flagged** means a finding of "worth checking" or higher points at one of those logins. **Ask the owner** has a question to read out to them, about the first flagged login from each of up to three addresses. Its times are UTC, or the log's own clock when it has no time zone.
+The Simple view groups successful login records by exact account name, including an unknown-account group. Select a row to open only its successful logins from all recorded addresses. **Flagged** means a finding of "worth checking" or higher points at one of those logins. **Ask the owner** has a question to read out to them, about up to three distinct flagged login records, prioritizing different sources and hosts. Each question links to its exact line; the panel says how many other lines still need checking and labels unknown year or time zone.
 
 ### Stop it next time
 
