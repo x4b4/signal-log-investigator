@@ -808,14 +808,27 @@ function commaList(text) {
     else if (c === '"' && !value) quoted = true;
     else if (c === ',') { out.push(value); value = ''; } else value += c;
   }
+  if (quoted) return null;
   out.push(value); return out;
+}
+// Date.parse can normalize impossible dates (for example Feb 30). Check the wall clock literally.
+function paloClock(value) {
+  if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-]\d\d:\d\d)?$/.test(value)) return null;
+  const wall = parseTimestamp(value.slice(0, 19)), parsed = parseTimestamp(value);
+  return wall && parsed && new Date(wall.time).toISOString().slice(0, 19) === value.slice(0, 19) ? { wall, parsed } : null;
 }
 function paloalto(line, cfg, ctx) {
   const m = line.includes(',') && line.slice(0, 20000).match(PALO); if (!m) return null;
-  const f = commaList(m[2]), kind = f[3], sub = f[4], ip = v => v && pfLiteral(v, v.includes(':')) ? v : undefined;
-  const wrote = (f[6] || f[1]).replaceAll('/', '-').replace(' ', 'T'), local = parseTimestamp(wrote, cfg); if (!local) return null;
-  const exact = f.slice(20).find(v => /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?[+-]\d\d:\d\d$/.test(v) && Math.abs(parseTimestamp(v.slice(0, 19)).time - local.time) <= 2000);
-  const time = exact ? parseTimestamp(exact) : local, host = m[1].match(PALO_HOST)?.[1] || f[2] || undefined;
+  // A recognized but oversized or cut record must not be interpreted by a different parser.
+  if (line.length > 20000) return { unread: true };
+  const f = commaList(m[2]); if (!f || f.length < 7) return { unread: true };
+  const kind = f[3], sub = f[4], ip = v => v && pfLiteral(v, v.includes(':')) ? v : undefined;
+  const wrote = (f[6] || f[1]).replaceAll('/', '-').replace(' ', 'T'), local = paloClock(wrote)?.parsed;
+  if (!local || local.clock !== 'local') return { unread: true };
+  // Extra columns can hold arbitrary text. Upgrade only an unambiguous valid high-resolution
+  // timestamp near the recorded wall time; malformed candidates must not throw or assign a zone.
+  const exact = f.slice(20).map(paloClock).filter(v => v?.parsed.clock === 'abs' && Math.abs(v.wall.time - local.time) <= 2000);
+  const time = exact.length && exact.every(t => t.parsed.time === exact[0].parsed.time) ? exact[0].parsed : local, host = m[1].match(PALO_HOST)?.[1] || f[2] || undefined;
   const event = (type, category, outcome, user, src, fields = {}) => ({ time, host, type, category, outcome, user: user || undefined, src, fields });
   const other = (message, user, src) => event('Other Palo Alto event', 'system', null, user, src, { message: message.trim().slice(0, 500) });
   const routine = (message, user, src) => event('Routine message', 'system', null, user, src, { program: 'the firewall', message });
@@ -1385,7 +1398,7 @@ export function parseLogs(text, cfg = {}) {
     ctx.recordTime = ts?.clock === 'local' && inside?.time || ts || inside?.time;
     let ev = null, parser = null;
     for (const p of parsers) { ev = p.parse(text, ts, cfg, ctx); if (ev) { parser = p; break; } }
-    if (!ev) { unparsed.push(l); continue; }
+    if (!ev || ev.unread) { unparsed.push(l); continue; }
     ev = wordpressLogin(ev);
     // The wrapper's time has a zone, so it beats a line that only says "Nov 30 08:12:04".
     const time = ev.time ?? ctx.recordTime;

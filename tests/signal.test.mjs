@@ -4803,3 +4803,22 @@ test('a guessed VPN password, a sweep, an attack and an infected server are one 
   assert.deepEqual(attackPath(s).flatMap(p => p.items.filter(i => i.name === 'PA-CLINIC').flatMap(i => i.did)), [], 'the firewall was not the one attacked');
   for (const e of c.events) assert.doesNotMatch(describeEvent(e), /undefined/);
 });
+
+test('Palo Alto malformed or conflicting high-resolution times cannot crash or invent a clock', () => {
+  const rest = ',general,,0,0,general,informational,"Saved, and ""done""",1,0x0,0,0,0,0,,PA1,,,';
+  const valid = '2026-12-24T02:13:04.500-06:00';
+  const bad = ['2026-99-99T02:13:04.500-06:00','2026-12-24T02:13:04.500-99:99','2026-02-30T02:13:04.500-06:00','2026-12-24T25:13:04.500-06:00'];
+  for (const malformed of bad) {
+    const raw = palo('SYSTEM','general',rest + malformed);
+    const r = parseLogs(raw + '\n' + palo('SYSTEM','general',rest + valid));
+    assert.deepEqual(r.events.map(e => [e.n,e.time.clock]), [[1,'local'],[2,'abs']],malformed);
+    assert.equal(r.unparsed.length,0);
+  }
+  assert.equal(one(palo('SYSTEM','general',rest + valid + ',2026-12-24T02:13:04.500+03:00')).time.clock,'local');
+  assert.equal(one(palo('SYSTEM','general',rest + valid + ',' + valid)).time.clock,'abs');
+  assert.equal(one(palo('SYSTEM','general',rest + '2026-12-24T02:13:04.500Z')).time.clock,'abs');
+  const raw = [palo('SYSTEM','general',rest + valid).replaceAll('2026/12/24','2026/02/30'),palo('SYSTEM','general',',general,,0,0,general,informational,"unfinished'),palo('TRAFFIC','end','203.0.113.9,10.0.5.10,' + 'x'.repeat(21000))].join('\n');
+  const r = parseLogs(raw + '\n' + palo('SYSTEM','general',rest + valid));
+  assert.deepEqual(r.unparsed.map(e=>e.n),[1,2,3]);
+  assert.deepEqual(r.events.map(e=>e.n),[4]);
+});
