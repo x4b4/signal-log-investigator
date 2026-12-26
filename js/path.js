@@ -31,7 +31,7 @@ export function attackPath(story) {
   const seen = [];
   for (const f of attackSteps(story)) {
     if (TRIES.has(f.rule.id)) continue;
-    const lines = ['success-after-fail', 'login-after-block'].includes(f.rule.id) ? f.evidence.slice(-1) : f.evidence;
+    const lines = f.rule.id === 'login-after-block' ? f.evidence.filter(e => e.type === 'Successful login') : f.rule.id === 'success-after-fail' ? f.evidence.slice(-1) : f.evidence;
     for (const e of lines) if (e.time && e.outcome !== 'failure' && e.type !== 'Repository made private') seen.push({ e, f });
   }
   seen.sort((a, b) => a.e.time.time - b.e.time.time);

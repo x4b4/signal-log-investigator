@@ -518,21 +518,24 @@ export const RULES = [
   {
     id: 'login-after-block', name: 'Login from a blocked address', severity: 3, entity: 'src',
     attack: { id: 'T1078', name: 'Valid Accounts', tactic: 'Initial Access' },
-    logic: c => `a successful login within ${c.chainHours} h after fail2ban blocked the same source, on the same clock`,
+    logic: c => `an SSH login within ${c.chainHours} h after fail2ban blocked the same address in the sshd jail on the same host and clock`,
     benign: ['Someone who mistyped a password, was blocked, then got it right later', 'Several people sharing one internet address'],
     next: ['Ask the account\'s owner if it was them', 'If not, reset the password and check what the account did next'],
     run(evs, c) {
-      const blocks = group(evs.filter(e => e.type === 'Address blocked' && e.time), e => e.src), out = [];
+      // An IP may be blocked independently by several hosts and jails. Only a named host's sshd jail
+      // can be linked to an SSH login on that host. Unknown or custom jails remain visible as separate events.
+      const scope = e => JSON.stringify([e.src, e.host, clockGroup(e.time)]);
+      const blocks = group(evs.filter(e => e.parser === 'fail2ban' && e.type === 'Address blocked' && e.fields?.jail === 'sshd' && e.host && e.time && clockGroup(e.time)), scope), out = [];
       if (!Object.keys(blocks).length) return out;
-      // A login right after the wrong guesses already has a finding of its own.
-      const guessed = new Set(guessedLogins(evs, c, () => 'first').map(g => g.src)), ms = c.chainHours * 3600000;
-      for (const [src, wins] of Object.entries(group(evs.filter(e => e.type === 'Successful login' && e.time && blocks[e.src]), e => e.src))) {
-        if (guessed.has(src)) continue;
-        for (const w of wins.sort((a, b) => a.time.time - b.time.time)) {
-          const before = blocks[src].filter(b => clockGroup(b.time) === clockGroup(w.time) && b.time.time <= w.time.time && w.time.time - b.time.time <= ms);
+      // Only the successful login already included in the guessing finding is a duplicate.
+      const guessed = new Set(guessedLogins(evs, c, () => 'first').map(g => g.win.n)), ms = c.chainHours * 3600000;
+      for (const [src, wins] of Object.entries(group(evs.filter(e => e.parser === 'sshd' && e.type === 'Successful login' && e.host && e.time && blocks[scope(e)] && !guessed.has(e.n)), e => e.src))) {
+        for (const w of wins) {
+          // Equal timestamps do not establish order. Sort matching blocks by time, not input line number.
+          const before = blocks[scope(w)].filter(b => b.time.time < w.time.time && w.time.time - b.time.time <= ms).sort((a, b) => a.time.time - b.time.time);
           if (!before.length) continue;
           out.push({ key: src, title: `${src} was blocked, then logged in${w.user ? ` as "${w.user}"` : ''}`, evidence: [...before, w], confidence: 'medium',
-            summary: `fail2ban blocked it ${before.length === 1 ? 'once' : `${before.length} times`}. The login came ${fmtSpan(w.time.time - before.at(-1).time.time)} after the last block.` });
+            summary: `fail2ban blocked it ${before.length === 1 ? 'once' : `${before.length} times`} on ${w.host}. The SSH login came ${fmtSpan(w.time.time - before.at(-1).time.time)} after the last block. The block may have expired.` });
           break;
         }
       }

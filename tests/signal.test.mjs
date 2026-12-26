@@ -4668,3 +4668,22 @@ test('fail2ban: a login from an address it had blocked is flagged only when the 
   assert.equal(answer.title, 'This looks like a break-in'); assert.match(narrate(back.storylines[0]).map(s => s.text ?? s).join(' '), /had blocked 203\.0\.113\.9, but deploy logged in/);
   assert.match(responsePlan(back.storylines[0]).map(p => p.text).join(' '), /Reset the password and sessions for deploy/);
 });
+
+test('fail2ban login proof is scoped to the same host, SSH jail and earlier timestamp', () => {
+  const ban = (at, host = 'web-01', jail = 'sshd') => `Nov 30 ${at} ${host} fail2ban.actions[812]: NOTICE [${jail}] Ban 203.0.113.9`;
+  const login = (at, host = 'web-01') => `Nov 30 ${at} ${host} sshd[9]: Accepted password for deploy from 203.0.113.9 port 5 ssh2`;
+  const find = lines => analyze(lines.join('\n')).findings.find(f => f.rule.id === 'login-after-block');
+  for (const b of [ban('08:12:05', 'db-02'), ban('08:12:05', 'web-01', 'nginx-http-auth'), ban('09:12:05'), fbLine('08:12:05', '[sshd] Ban 203.0.113.9')])
+    assert.equal(find([b, login('09:12:05')]), undefined, b);
+  const lines = [login('09:12:05'), ban('08:52:05'), ban('08:12:05'), ban('08:42:05', 'db-02'), ban('08:50:05', 'web-01', 'nginx-http-auth')];
+  const r = analyze(lines.join('\n')), hit = r.findings.find(f => f.rule.id === 'login-after-block');
+  assert.deepEqual(hit.evidence.map(e => e.n), [1, 2, 3]);
+  assert.match(hit.summary, /2 times on web-01\. The SSH login came 20 min after the last block\. The block may have expired\./);
+  const story = r.storylines.find(s => s.findings.some(f => f.id === hit.id));
+  assert.match(narrate(story).map(s => s.text ?? s).join(' '), /deploy logged in from it later on web-01/);
+  assert.match(responsePlan(story).map(p => p.text).join(' '), /Reset the password and sessions for deploy/);
+  assert.deepEqual(extractIndicators([hit], {}).accounts, ['deploy']);
+  assert.ok(attackPath(story).some(stop => stop.items.some(item => item.name === 'deploy' && item.did.some(d => d.id === hit.id))));
+  const wrong = Array.from({length:5}, (_,i) => `Nov 30 07:12:0${i} db-02 sshd[9]: Failed password for deploy from 203.0.113.9 port 5 ssh2`);
+  assert.deepEqual(find([...wrong, login('07:13:05','db-02'), ban('08:12:05'), login('09:12:05')]).evidence.map(e => e.n), [7,8]);
+});
