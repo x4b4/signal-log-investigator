@@ -4578,3 +4578,56 @@ test('owner question samples exact proof, distinguishes hosts behind one IP and 
   assert.equal(repeated.total,3);
   assert.equal(ownerQuestionDetails(user,events,[{id:'f',severity:3,evidence:[events[5]]}]),null);
 });
+
+const fbLine = (at, text, part = 'actions', level = 'NOTICE ') => `2026-11-30 ${at},123 fail2ban.${part.padEnd(16)}[812]: ${level} ${text}`;
+const fbFound = (at, src, jail = 'sshd') => fbLine(at, `[${jail}] Found ${src} - 2026-11-30 ${at}`, 'filter', 'INFO   ');
+
+test('fail2ban: reads its file and syslog, and never calls a noticed try a failed login', () => {
+  const see = line => { const [e] = parseLogs(line).events; return e && [e.type, e.src, e.host, e.fields.jail, e.fields.again]; };
+  assert.deepEqual(see(fbFound('08:12:04', '203.0.113.9')), ['Failed try noticed', '203.0.113.9', undefined, 'sshd', undefined]);
+  assert.deepEqual(see(fbLine('08:12:05', '[sshd] Ban 203.0.113.9')), ['Address blocked', '203.0.113.9', undefined, 'sshd', undefined]);
+  assert.deepEqual(see(fbLine('08:12:05', '[nginx-http-auth] Restore Ban 2001:db8::9')), ['Address blocked', '2001:db8::9', undefined, 'nginx-http-auth', true]);
+  assert.deepEqual(see(fbLine('08:22:05', '[sshd] Unban 203.0.113.9')), ['Address unblocked', '203.0.113.9', undefined, 'sshd', undefined]);
+  assert.deepEqual(see('Nov 30 08:12:05 web-01 fail2ban.actions[812]: NOTICE [sshd] Ban 203.0.113.9'), ['Address blocked', '203.0.113.9', 'web-01', 'sshd', undefined]);
+  // Counted once already, not about an address, or not about one that was turned away.
+  for (const text of ['[sshd] 203.0.113.9 already banned', '[sshd] Increase Ban 203.0.113.9 (2 # 0:20:00 -> 2026-11-30 08:32:05)', '[sshd] Ban nonsense', '[sshd] Ignore 10.0.0.5 by ip', "Jail 'sshd' started", '[sshd] Ban 203.0.113.9 and more'])
+    assert.equal(see(fbLine('08:12:05', text))?.[0], 'Other fail2ban message', text);
+  // Someone else's text can't pass as fail2ban's own line.
+  assert.notEqual(parseLogs('Nov 30 08:12:05 web-01 sshd[9]: Invalid user fail2ban.actions[1]: NOTICE [sshd] Ban 198.51.100.7 from 203.0.113.9 port 5').events[0]?.parser, 'fail2ban');
+  const e = parseLogs(fbFound('08:12:04', '203.0.113.9')).events[0];
+  assert.notEqual(e.category, 'auth'); assert.equal(clockGroup(e.time), 'dated-local'); assert.match(describeEvent(e), /noticed a failed try from 203\.0\.113\.9/);
+  const t = performance.now(); parseLogs(fbLine('08:12:05', '[sshd] Ban ' + '1.'.repeat(20000))); assert.ok(performance.now() - t < 250);
+});
+
+test('fail2ban: blocked strangers are good news, and one it never blocked is not', () => {
+  const tries = (src, count) => Array.from({ length: count }, (_, i) => fbFound(`08:${String(10 + i).padStart(2, '0')}:00`, src)), ban = src => fbLine('09:00:00', `[sshd] Ban ${src}`);
+  const blocked = analyze([...tries('203.0.113.9', 5), ban('203.0.113.9'), ban('198.51.100.7'), ...tries('192.0.2.5', 3)].join('\n')), good = shortAnswer(blocked);
+  assert.deepEqual(blocked.findings.map(f => f.key).sort(), ['198.51.100.7', '203.0.113.9'], 'three tries are not enough to report');
+  assert.deepEqual([good.level, good.title], ['low', 'Strangers tried to get in and were blocked']);
+  assert.match(good.text, /blocked 2 addresses/); assert.match(good.next.join(' '), /Add your login log too/);
+  const bad = shortAnswer(analyze([...tries('203.0.113.9', 12), ban('198.51.100.7')].join('\n')));
+  assert.deepEqual([bad.level, bad.title], ['medium', 'Someone keeps trying, and isn\'t being blocked']); assert.match(bad.text, /never blocked 203\.0\.113\.9/);
+  assert.notEqual(shortAnswer(analyze(ban('10.0.0.5'))).title, good.title, 'a computer on your own network is not a stranger');
+});
+
+test('fail2ban: a login from an address it had blocked is flagged only when the clocks prove the order', () => {
+  const at = (time, text) => `Nov 30 ${time} web-01 ${text}`, ban = (time, src = '203.0.113.9') => at(time, `fail2ban.actions[812]: NOTICE [sshd] Ban ${src}`), login = (time, src = '203.0.113.9') => at(time, `sshd[9]: Accepted password for deploy from ${src} port 5 ssh2`);
+  const r = analyze([ban('08:12:05'), login('09:12:05')].join('\n')), f = r.findings.find(x => x.rule.id === 'login-after-block');
+  assert.ok(f); assert.deepEqual(f.evidence.map(e => e.n), [1, 2]); assert.match(f.title, /was blocked, then logged in as "deploy"/);
+  assert.doesNotMatch(shortAnswer(r).title, /Strangers|no sign/);
+  const isoLogin = '2026-11-30T09:12:05Z web-01 sshd[9]: Accepted password for deploy from 203.0.113.9 port 5 ssh2';
+  for (const lines of [[login('07:12:05'), ban('08:12:05')], [ban('08:12:05'), login('09:12:05', '198.51.100.7')], [fbLine('08:12:05', '[sshd] Ban 203.0.113.9'), isoLogin]])
+    assert.ok(!ids(analyze(lines.join('\n'))).includes('login-after-block'), lines.join());
+  // With no shared clock it can't say which came first, but it doesn't call the address harmless either.
+  assert.doesNotMatch(shortAnswer(analyze([fbLine('08:12:05', '[sshd] Ban 203.0.113.9'), isoLogin].join('\n'))).title, /Strangers/);
+  // The same guesses then a login already have a finding, and stay one break-in.
+  const wrong = Array.from({ length: 5 }, (_, i) => at(`08:12:0${i}`, `sshd[9]: Failed password for deploy from 203.0.113.9 port 5 ssh2`));
+  const guessed = analyze([...wrong, ban('08:12:05'), login('08:13:05')].join('\n'));
+  assert.ok(ids(guessed).includes('success-after-fail') && !ids(guessed).includes('login-after-block'));
+  const only = shortAnswer(analyze([...wrong, ban('08:12:05')].join('\n')));
+  assert.equal(only.title, 'Password guessing, but no sign it worked'); assert.doesNotMatch(only.text, /other thing/);
+  // Guessed, blocked, and back hours later: one story.
+  const back = analyze([...wrong, ban('08:12:05'), login('11:12:05')].join('\n')), answer = shortAnswer(back);
+  assert.equal(answer.title, 'This looks like a break-in'); assert.match(narrate(back.storylines[0]).map(s => s.text ?? s).join(' '), /had blocked 203\.0\.113\.9, but deploy logged in/);
+  assert.match(responsePlan(back.storylines[0]).map(p => p.text).join(' '), /Reset the password and sessions for deploy/);
+});

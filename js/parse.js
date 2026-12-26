@@ -834,6 +834,20 @@ function selfHosted(raw, ts, cfg) {
 }
 
 /**
+ * fail2ban's own log, straight from its file or through syslog. "Found" is one failed try it saw in another log,
+ * so it isn't counted as a failed login too. It never records logins that worked.
+ */
+const FAIL2BAN = /^(?:[,.]\d{1,6})?\s+(?:([A-Za-z][\w.-]*)\s+)?fail2ban\.(\w+)\s*\[\d+\]:\s+[A-Z]+\s+(?:\[([\w.@-]{1,80})\]\s+)?(.*)$/;
+function fail2ban(raw, ts) {
+  const m = ts?.len && raw.includes('fail2ban.') && raw.slice(ts.len).match(FAIL2BAN); if (!m) return null;
+  const [, host, part, jail, text] = m, says = text.trimEnd();
+  const hit = jail && says.match(part === 'filter' ? /^(Found) (\S+)(?: - .*)?$/ : part === 'actions' ? /^((?:Restore )?Ban|Unban) (\S+)$/ : /$^/), src = hit?.[2];
+  if (!hit || IP_RE.exec(src)?.[0] !== src && !/^(?=(?:[^:]*:){2})[\da-f:]{3,39}$/i.test(src)) return { type: 'Other fail2ban message', category: 'system', outcome: null, host, fields: { jail, message: says.slice(0, 500) } };
+  const type = hit[1] === 'Found' ? 'Failed try noticed' : hit[1] === 'Unban' ? 'Address unblocked' : 'Address blocked';
+  return { type, category: 'network', outcome: type === 'Address unblocked' ? null : 'failure', src, host, fields: { jail, ...(hit[1] === 'Restore Ban' && { again: true }) } };
+}
+
+/**
  * PostgreSQL's own log. Only the "connection received" line has the address, so the process number links it to the login
  * and the commands that follow. Reads the usual start of a line (alone or with user@database), pgBadger's and Amazon RDS's.
  */
@@ -1118,6 +1132,7 @@ const parsers = [
   },
   { id: 'pfsense', name: 'pfSense and OPNsense firewalls', parse: pfsense },
   { id: 'openvpn', name: 'OpenVPN servers', parse: openvpn },
+  { id: 'fail2ban', name: 'fail2ban', parse: fail2ban },
   {
     id: 'asa', name: 'Cisco firewalls (ASA)',
     parse(line, ts, cfg, ctx) { return asa(line, cfg, ctx); }

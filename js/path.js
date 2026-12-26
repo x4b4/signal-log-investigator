@@ -5,7 +5,7 @@ import { fmtSpan, maxOf, minOf, onWordPress } from './rules.js';
 
 /** What a step did, in two or three words. A rule without words here still adds its places to the path. */
 const DID = {
-  'success-after-fail': 'Login worked', 'mfa-worn-down': 'Approved a prompt', 'impossible-travel': 'Signed in from far away', 'mfa-registered': 'New sign-in device', 'ssh-key-added': 'Key added', 'ssh-key-used': 'Used the new key', 'root-login': 'Owner signed in',
+  'success-after-fail': 'Login worked', 'login-after-block': 'Login worked', 'mfa-worn-down': 'Approved a prompt', 'impossible-travel': 'Signed in from far away', 'mfa-registered': 'New sign-in device', 'ssh-key-added': 'Key added', 'ssh-key-used': 'Used the new key', 'root-login': 'Owner signed in',
   'web-exploit': 'Exploit got through', 'web-shell': 'Web shell used', 'site-changed': 'Code added', 'account-change': 'Created or changed', kerberoast: 'Tickets collected',
   'credential-dump': 'Passwords copied', 'risky-sudo': 'Admin commands', 'hidden-powershell': 'Hidden command', 'document-script': 'Opened a bad file', 'malware-found': 'Malware found', 'new-task': 'Task scheduled', 'win-service': 'Service installed', 'startup-entry': 'Set to start at sign-in', 'cron-job': 'Timed job added',
   'defender-off': 'Antivirus weakened', 'guard-off': 'Protection switched off', 'recovery-off': 'Backups deleted', 'log-cleared': 'Logs cleared', 'traces-erased': 'Logs erased', 'router-guard-off': 'Protection removed', 'audit-disabled': 'Audit switched off',
@@ -16,7 +16,7 @@ const DID = {
   'k8s-exec': 'Commands run', 'k8s-priv-pod': 'Risky pod started', 'c2-port': 'Called out', 'dns-tunnel': 'Data hidden in lookups', 'ids-attack': 'Attacked', 'ids-infected': 'Malware called out'
 };
 /** What happened to the account itself, even when the log names a computer. */
-const TO_ACCOUNT = new Set(['success-after-fail', 'account-change', 'ssh-key-added', 'kerberoast', 'app-consent', 'mail-blast']);
+const TO_ACCOUNT = new Set(['success-after-fail', 'login-after-block', 'account-change', 'ssh-key-added', 'kerberoast', 'app-consent', 'mail-blast']);
 /** Attempts. What worked, if anything, has a finding of its own. */
 const TRIES = new Set(['brute-force', 'spray', 'distributed', 'port-sweep', 'web-scan', 'web-burst', 'mfa-prompts', 'priv-denied', 'cloud-enum']);
 const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
@@ -31,7 +31,7 @@ export function attackPath(story) {
   const seen = [];
   for (const f of attackSteps(story)) {
     if (TRIES.has(f.rule.id)) continue;
-    const lines = f.rule.id === 'success-after-fail' ? f.evidence.slice(-1) : f.evidence;
+    const lines = ['success-after-fail', 'login-after-block'].includes(f.rule.id) ? f.evidence.slice(-1) : f.evidence;
     for (const e of lines) if (e.time && e.outcome !== 'failure' && e.type !== 'Repository made private') seen.push({ e, f });
   }
   seen.sort((a, b) => a.e.time.time - b.e.time.time);
@@ -59,7 +59,7 @@ export function attackPath(story) {
 /** Long service names lose the part they all share. */
 export const shortName = name => String(name).replace(/^system:serviceaccount:|\.iam\.gserviceaccount\.com$/g, '');
 
-const LOGIN = new Set(['success-after-fail', 'mfa-worn-down']);
+const LOGIN = new Set(['success-after-fail', 'login-after-block', 'mfa-worn-down']);
 const span = ms => ms < 48 * 3600000 ? fmtSpan(ms) : `${Math.round(ms / 86400000)} days`;
 /**
  * How long the login took and how long the attack went on after it: [{ time, text }], or empty when no login

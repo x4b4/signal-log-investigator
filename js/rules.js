@@ -406,6 +406,9 @@ export const maxOf = a => { let m = -Infinity; for (const x of a) if (x > m) m =
 const span = evs => { const t = evs.filter(e => e.time).map(e => e.time.time); return t.length ? maxOf(t) - minOf(t) : 0; };
 export const fmtSpan = ms => ms < 60000 ? `${Math.round(ms / 1000)}s` : ms < 3600000 ? `${Math.round(ms / 60000)} min` : `${(ms / 3600000).toFixed(1)} h`;
 
+/** Failed tries from one address that fail2ban should have blocked by then. It blocks after 5 unless it was set up differently. */
+const NEVER_BLOCKED = 10;
+
 export const RULES = [
   {
     id: 'brute-force', name: 'Password guessing', severity: 2, entity: 'src',
@@ -475,6 +478,47 @@ export const RULES = [
         out.push({ key: src, title: `Login${w.user ? ' as "' + w.user + '"' : ''}${app} succeeded after ${prior.length} failures from ${src}`, evidence: [...prior, w],
           summary: `${prior.length} failures then ${/^[aeiou]/i.test(how || '') ? 'an' : 'a'} ${how ? how + ' ' : ''}success ${fmtSpan(w.time.time - prior[prior.length - 1].time.time)} later${w.parser === 'home' ? app : ''}${sameUser ? ' for an account that had also failed' : w.user && prior.every(f => f.user) ? ' for a different account than those that failed' : ' with incomplete account details'}.`,
           confidence: sameUser ? 'high' : 'medium' });
+      }
+      return out;
+    }
+  },
+  {
+    id: 'blocked-by-fail2ban', name: 'Seen by fail2ban', severity: 1, entity: 'src',
+    attack: { id: 'T1110', name: 'Brute Force', tactic: 'Credential Access' },
+    logic: () => `fail2ban blocked a source, or noticed ≥ ${NEVER_BLOCKED} failed tries and never blocked it`,
+    benign: ['Someone you know who kept mistyping a password', 'A program with an old saved password'],
+    next: ['Check the login log for this source, because fail2ban doesn\'t record logins that worked', 'If it was never blocked, lower maxretry or raise findtime in fail2ban\'s jail.local'],
+    run(evs) {
+      const out = [];
+      for (const [src, items] of Object.entries(group(evs.filter(e => e.parser === 'fail2ban'), e => e.src))) {
+        const tries = items.filter(e => e.type === 'Failed try noticed').length, blocks = items.filter(e => e.type === 'Address blocked').length, jails = uniq(items.map(e => e.fields.jail)).join(', ');
+        if (!blocks && tries < NEVER_BLOCKED) continue;
+        out.push({ key: src, title: blocks ? `fail2ban blocked ${src}` : `fail2ban saw ${src} fail ${tries} times but never blocked it`, evidence: items, severityBoost: blocks ? 0 : 1,
+          summary: `${tries} failed ${tries === 1 ? 'try' : 'tries'} noticed and ${blocks} ${blocks === 1 ? 'block' : 'blocks'} (${jails}).`, confidence: 'high' });
+      }
+      return out;
+    }
+  },
+  {
+    id: 'login-after-block', name: 'Login from a blocked address', severity: 3, entity: 'src',
+    attack: { id: 'T1078', name: 'Valid Accounts', tactic: 'Initial Access' },
+    logic: c => `a successful login within ${c.chainHours} h after fail2ban blocked the same source, on the same clock`,
+    benign: ['Someone who mistyped a password, was blocked, then got it right later', 'Several people sharing one internet address'],
+    next: ['Ask the account\'s owner if it was them', 'If not, reset the password and check what the account did next'],
+    run(evs, c) {
+      const blocks = group(evs.filter(e => e.type === 'Address blocked' && e.time), e => e.src), out = [];
+      if (!Object.keys(blocks).length) return out;
+      // A login right after the wrong guesses already has a finding of its own.
+      const guessed = new Set(guessedLogins(evs, c, () => 'first').map(g => g.src)), ms = c.chainHours * 3600000;
+      for (const [src, wins] of Object.entries(group(evs.filter(e => e.type === 'Successful login' && e.time && blocks[e.src]), e => e.src))) {
+        if (guessed.has(src)) continue;
+        for (const w of wins.sort((a, b) => a.time.time - b.time.time)) {
+          const before = blocks[src].filter(b => clockGroup(b.time) === clockGroup(w.time) && b.time.time <= w.time.time && w.time.time - b.time.time <= ms);
+          if (!before.length) continue;
+          out.push({ key: src, title: `${src} was blocked, then logged in${w.user ? ` as "${w.user}"` : ''}`, evidence: [...before, w], confidence: 'medium',
+            summary: `fail2ban blocked it ${before.length === 1 ? 'once' : `${before.length} times`}. The login came ${fmtSpan(w.time.time - before.at(-1).time.time)} after the last block.` });
+          break;
+        }
       }
       return out;
     }
