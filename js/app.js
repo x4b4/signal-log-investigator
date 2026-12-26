@@ -6,7 +6,7 @@ import { HUNTS, huntLeadMode } from './hunts.js';
 import { labData, labRow, labVerdict, labNeedsReview } from './lab.js';
 import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
 import { prevention, findingSafeguard } from './prevent.js';
-import { narrate, responsePlan, watchList, planProofFindings, PHASES, attackSteps, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
+import { narrate, responsePlan, watchList, planProofFindings, PHASES, attackSteps, storyClock, storyFindingOrder, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
 import { whoLoggedIn, loginRowQuery } from './logins.js';
 import { drawPicture } from './picture.js';
 import { compileSigma, toSigma } from './sigma.js';
@@ -367,7 +367,7 @@ const pathHtml = (stops, pace, button) => `<section class="path"><div class="pat
   const shown = items.length > 5 ? items.slice().sort((a, b) => b.did.length - a.did.length).slice(0, 4) : items;
   return `<li>${shown.map(i => pathStop(kind, i)).join('')}${shown.length < items.length ? `<p class="muted small">and ${items.length - shown.length} more</p>` : ''}</li>`;
 }).join('')}</ol>${pace.length ? `<p class="pace">${pace.map(p => `<span><b>${p.time}</b> ${p.text}</span>`).join('')}</p>` : ''}</div></section>`;
-const replayBtn = (s, si) => attackSteps(s).length > 1 ? `<button class="secondary small" data-replay="${si}" aria-haspopup="dialog"><span aria-hidden="true">▶</span> Replay it</button>` : '';
+const replayBtn = (s, si) => storyClock(s) && attackSteps(s).length > 1 ? `<button class="secondary small" data-replay="${si}" aria-haspopup="dialog"><span aria-hidden="true">▶</span> Replay it</button>` : '';
 let replayed = 0;
 const replay = startReplay({
   dialog: $('replay'), esc, code, line: (e, id) => highlight(e.raw, state.findings.find(f => f.id === id)), onProof: openFinding,
@@ -393,14 +393,15 @@ function renderSimpleOverview() {
   const { findings, storylines } = state;
   const proof = ids => ids.length ? `<button class="link proof" data-finding="${esc(ids[0])}">See the proof</button>` : '';
   const stories = storylines.slice(0, 3).map((s, si) => {
-    const steps = narrate(s).slice(1), plan = responsePlan(s), done = plan.filter((p, i) => state.plan[`${s.src}:${i}`]).length;
+    const ordered = storyClock(s), steps = narrate(s).slice(1), plan = responsePlan(s), done = plan.filter((p, i) => state.plan[`${s.src}:${i}`]).length;
     const path = attackPath(s);
     const prevent = preventHtml(s, '<h2 class="section">Stop it next time</h2>', proof, ' panel');
     const missing = ['Persistence', 'Exfiltration'].filter(t => !stagesSeen(s).has(t)).map(t => ({ Persistence: 'leaving a way back in', Exfiltration: 'sending data out' })[t]);
-    return `${path.length ? pathHtml(path, attackPace(s), replayBtn(s, si)) : ''}<div class="grid-2 plain-story"><section><h2 class="section">What happened</h2><div class="panel">
-        ${path.length ? '' : `<div class="who-row"><p class="who">All of this traces back to <button class="link mono" data-entity="src:${esc(s.src)}">${esc(s.src)}</button>${s.also.length ? `, then ${s.also.map(x => `<button class="link mono" data-entity="src:${esc(x)}">${esc(x)}</button>`).join(', ')}` : ''}.</p>${replayBtn(s, si)}</div>
+    return `${path.length ? pathHtml(path, attackPace(s), replayBtn(s, si)) : ''}<div class="grid-2 plain-story"><section><h2 class="section">${ordered ? 'What happened' : 'What was flagged'}</h2><div class="panel">
+        ${path.length ? '' : `<div class="who-row"><p class="who">${ordered ? 'All of this traces back to' : 'Related findings from'} <button class="link mono" data-entity="src:${esc(s.src)}">${esc(s.src)}</button>${s.also.length ? `${ordered ? ', then ' : ', also '}${s.also.map(x => `<button class="link mono" data-entity="src:${esc(x)}">${esc(x)}</button>`).join(', ')}` : ''}.</p>${replayBtn(s, si)}</div>
         <p class="stages">${s.stages.map(t => `<span title="${esc(t)}">${esc(STAGES[t] || t)}</span>`).join('')}</p>`}
-        <ol class="plain-steps">${steps.filter(p => !p.caveat).map(p => { const m = p.text.match(/^At ((?:\d\d-\d\d )?\d\d:\d\d): (.*)$/s); return `<li><span class="mono small muted">${m ? esc(m[1]) : ''}</span><span>${code(m ? m[2] : p.text)} ${proof(p.ids)}</span></li>`; }).join('')}</ol>
+        ${ordered ? '' : '<p class="muted small">Times cannot be put in one order.</p>'}
+        <${ordered ? 'ol' : 'ul'} class="plain-steps">${steps.filter(p => !p.caveat).map(p => { const m = p.text.match(/^At ((?:\d\d-\d\d )?\d\d:\d\d): (.*)$/s); return `<li><span class="mono small muted">${m ? esc(m[1]) : ''}</span><span>${code(m ? m[2] : p.text)} ${proof(p.ids)}</span></li>`; }).join('')}</${ordered ? 'ol' : 'ul'}>
         ${missing.length ? `<p class="muted small">Not seen in these logs: ${missing.join(' or ')}. Signal can only see what the logs recorded.</p>` : ''}
       </div></section>
       <section id="plan-${si}" tabindex="-1"><h2 class="section">What to do next</h2><div class="panel"><details class="brief flat" open><summary>Response plan <span class="muted small">${done}/${plan.length} steps done</span></summary>
@@ -422,15 +423,15 @@ function renderSimpleOverview() {
 function renderOverview() {
   if (simple) return renderSimpleOverview();
   const { findings, storylines } = state;
-  const stories = storylines.length ? storylines.slice(0, 3).map((s, si) => `
+  const stories = storylines.length ? storylines.slice(0, 3).map((s, si) => { const ordered = storyClock(s); return `
     <article class="story panel">
-      <header><div><h3 class="mono">${esc(s.src)}${s.also.length ? ` <span class="handoff">→ ${s.also.map(esc).join(" → ")}</span>` : ""}</h3><span class="muted small">${ipContext(s.src)} address · ${s.stages.length} tactics · ${s.findings.length} findings${s.findings[0].first !== Infinity ? ' · ' + fmtSpan(maxOf(attackSteps(s).map(f => f.last)) - minOf(attackSteps(s).map(f => f.first))) : ''}</span></div><span class="story-actions">${replayBtn(s, si)}<button class="secondary small" data-entity="src:${esc(s.src)}">Open source</button></span></header>
+      <header><div><h3 class="mono">${esc(s.src)}${s.also.length ? ` <span class="handoff">${ordered ? '→ ' : ', '}${s.also.map(esc).join(ordered ? ' → ' : ', ')}</span>` : ""}</h3><span class="muted small">${ipContext(s.src)} address · ${s.stages.length} tactics · ${s.findings.length} findings${ordered ? ' · ' + fmtSpan(maxOf(attackSteps(s).map(f => f.last)) - minOf(attackSteps(s).map(f => f.first))) : ' · Time order unknown'}</span></div><span class="story-actions">${replayBtn(s, si)}<button class="secondary small" data-entity="src:${esc(s.src)}">Open source</button></span></header>
       <div class="chain" role="img" aria-label="ATT&CK tactics reached: ${esc(s.stages.join(', '))}">${TACTIC_ORDER.map(t => `<i class="${s.stages.includes(t) ? 'on' : ''}" title="${t}"></i>`).join('')}</div>
-      <p class="chain-path">${s.stages.map(t => `<span>${esc(t)}</span>`).join('<b>→</b>')}</p>
-      ${s.handoffs.map(h => `<p class="note small">⛓ Continues at ${esc(h.to)} as <code>${esc(h.via)}</code>${h.kind === 'pivot' ? ', the account whose password was guessed earlier in this storyline, now used from inside the network' : ', an account created earlier in this storyline'}.</p>`).join('')}
-      <ol class="story-steps">${s.findings.slice().sort((a, b) => a.first - b.first).map(f => `<li><span class="mono small muted">${f.first !== Infinity ? new Date(f.first).toISOString().slice(11, 19) : '—'}</span><button class="step" data-finding="${esc(f.id)}">${sevBadge(f.severity)}<span><small>${esc(f.rule.attack.tactic)} · ${esc(f.rule.attack.id)}</small>${esc(f.title)}</span></button></li>`).join('')}</ol>
+      <p class="chain-path">${s.stages.map(t => `<span>${esc(t)}</span>`).join(ordered ? '<b>→</b>' : ' ')}</p>
+      ${(ordered ? s.handoffs : []).map(h => `<p class="note small">⛓ Continues at ${esc(h.to)} as <code>${esc(h.via)}</code>${h.kind === 'pivot' ? ', the account whose password was guessed earlier in this storyline, now used from inside the network' : ', an account created earlier in this storyline'}.</p>`).join('')}
+      <${ordered ? 'ol' : 'ul'} class="story-steps">${storyFindingOrder(s, f => f.first).map(f => `<li><span class="mono small muted">${ordered && f.first !== Infinity ? new Date(f.first).toISOString().slice(11, 19) : '—'}</span><button class="step" data-finding="${esc(f.id)}">${sevBadge(f.severity)}<span><small>${esc(f.rule.attack.tactic)} · ${esc(f.rule.attack.id)}</small>${esc(f.title)}</span></button></li>`).join('')}</${ordered ? 'ol' : 'ul'}>
       ${storyBrief(s, si)}
-    </article>`).join('')
+    </article>`; }).join('')
     : `<div class="panel quiet"><h3>No multi-stage storylines</h3><p class="muted">Storylines appear when one source shows up in two or more ATT&amp;CK tactics, for example scanning and then a successful login.</p></div>`;
   $('view-overview').innerHTML = `${answerHtml()}
     <div class="grid-2">

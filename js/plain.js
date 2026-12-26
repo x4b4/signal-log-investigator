@@ -1,6 +1,6 @@
 // Plain-English layer: a short answer for the whole case, what each finding means,
 // what a single log line says, and a glossary. Pure functions, no DOM.
-import { attackSteps, responsePlan } from './narrative.js';
+import { attackSteps, storyClock, responsePlan } from './narrative.js';
 import { whyUnread } from './collect.js';
 import { findingSafeguard } from './prevent.js';
 import { alertNames, appPowers, decodeLookup, homes, isPrivate, lookupDomains, malware, onDatabase, openedPorts, portWords, skipped } from './rules.js';
@@ -248,6 +248,8 @@ export function shortAnswer({ findings, storylines, events, lines, unparsed, ver
   const hits = findings.filter(f => f.rule.id === 'on-list').length;
   if (listed) unread = ` ${listed === 1 ? `The entry on your list ${hits ? 'is' : 'isn\'t'}` : `${hits ? hits.toLocaleString('en-US') : 'None'} of the ${listed.toLocaleString('en-US')} entries on your list ${hits === 1 ? 'is' : 'are'}`} in the lines Signal read.${unread}`;
   if (open.some(f => ['db-program', 'db-deleted', 'db-read'].includes(f.rule.id))) unread += ' Database statements show requests, not confirmed results.';
+  const ordered = story && storyClock(story);
+  if (story && !ordered) unread += ' Times cannot be put in one order.';
   const urgent = open.filter(f => f.severity >= 3);
   if (!events.length) return { level: 'unread', title: 'Signal couldn\'t read these logs', text: `None of the ${n(lines.length, 'line')} matched a format Signal knows. That doesn't mean they're safe.`, next: [whyUnread(unparsed.map(l => l.raw)) || 'Compare your lines with the logs Signal can read.'], focus: null };
   // Deleted backups can't wait for the rest of the story, so say so even when nothing shows how someone got in.
@@ -279,7 +281,7 @@ export function shortAnswer({ findings, storylines, events, lines, unparsed, ver
   // Guessing from inside the network is often a program with an old saved password, so say so before "break-in".
   if (inside.length && isPrivate(story.src) && !story.also?.length) return { story, level: 'medium', title: 'This could be a break-in, or a simple mistake', text: `The activity came from ${story.src}, a computer inside your own network. A program with an old password saved can look just like this.${unread}`,
     next: [`Find out what ${story.src} is and who looks after it.`, 'Ask if a password was changed recently.', 'If nobody can explain it, treat it as a real break-in.'], focus: inside.sort((a, b) => b.severity - a.severity || a.first - b.first)[0].id };
-  if (inside.length) return { story, level: 'high', title: 'This looks like a break-in', text: `${story.src} left a trail of ${n(attackSteps(story).length, 'suspicious step')}, and some of them happened after getting in.${unread}`,
+  if (inside.length) return { story, level: 'high', title: 'This looks like a break-in', text: `${story.src} ${ordered ? `left a trail of ${n(attackSteps(story).length, 'suspicious step')}, and some of them happened after getting in.` : `was linked to ${n(attackSteps(story).length, 'suspicious finding')}.`}${unread}`,
     next: responsePlan(story).filter(p => p.phase === 'contain').map(p => p.text).slice(0, 3), focus: inside.sort((a, b) => b.severity - a.severity || a.first - b.first)[0].id };
   if (story?.findings.some(f => ['db-program', 'db-deleted', 'db-read'].includes(f.rule.id))) return { story, level: 'medium', title: 'Suspicious database activity',
     text: `Signal linked suspicious database requests and other findings to ${story.src}.${unread}`,
