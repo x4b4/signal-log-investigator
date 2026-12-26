@@ -33,7 +33,16 @@ function systemsOf(events) {
 
 // People's Google passwords are reset by their admin. Only service accounts, used by programs, have commands.
 const robot = make => user => /\.gserviceaccount\.com$/.test(user) ? make(user) : null;
-const sshSetting = (name, file) => `echo '${name} no' | sudo tee /etc/ssh/sshd_config.d/00-${file}.conf\nsudo sshd -t && sudo systemctl reload ssh`;
+// Preventive changes may affect every account or a whole service. Imported logs do not tell us the
+// active settings, recovery access or approved policy; offer read-only checks rather than blind changes.
+export const isSshAuth = e => e.parser === 'sshd' && e.category === 'auth';
+export const isS3Opening = e => e.parser === 'json' && e.type === 'Cloud files made public' && e.fields?.service === 's3' && ['PutBucketAcl', 'PutBucketPolicy'].includes(e.fields.action);
+const PREVENT_CHECKS = {
+  keysonly: isSshAuth, noroot: isSshAuth,
+  lsa: e => ['windows','sysmon','defender'].includes(e.parser),
+  noforward: e => e.parser === 'json' && e.fields?.service === 'microsoft365',
+  nopublic: isS3Opening
+};
 /** These act on the whole system, so they need no name from the log. */
 const NO_TARGET = new Set(['audit', 'guard', 'defender', 'settings', 'acl', 'hold', 'keysonly', 'noroot', 'lsa', 'noforward', 'nopublic']);
 const COMMANDS = {
@@ -104,19 +113,18 @@ const COMMANDS = {
   },
   task: { Windows: name => `Unregister-ScheduledTask -TaskName ${name}` },
   service: { Windows: name => `Stop-Service -Name ${name}\nsc.exe delete ${name}` },
-  // Files here are read first, and the first value wins. The check stops a bad file from being loaded.
-  keysonly: { Linux: () => sshSetting('PasswordAuthentication', 'keys-only') },
-  noroot: { Linux: () => sshSetting('PermitRootLogin', 'no-root') },
-  // 2 can be undone later. 1 also locks it in the computer's firmware.
-  lsa: { Windows: () => 'reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa" /v RunAsPPL /t REG_DWORD /d 2' },
-  noforward: { 'Microsoft 365': () => 'Set-HostedOutboundSpamFilterPolicy -Identity Default -AutoForwardingMode Off' },
-  nopublic: { AWS: () => 'aws s3control put-public-access-block --account-id "$(aws sts get-caller-identity --query Account --output text)" --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true' },
+  keysonly: { Linux: () => "sudo sshd -T | grep -Ei '^(passwordauthentication|kbdinteractiveauthentication|pubkeyauthentication) '" },
+  noroot: { Linux: () => "sudo sshd -T | grep -Ei '^permitrootlogin '" },
+  lsa: { Windows: () => 'reg query "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa" /v RunAsPPL' },
+  noforward: { 'Microsoft 365': () => 'Get-HostedOutboundSpamFilterPolicy | Format-Table Name,AutoForwardingMode' },
+  nopublic: { AWS: () => 'aws sts get-caller-identity\naws s3control get-public-access-block --account-id "$(aws sts get-caller-identity --query Account --output text)"' },
   defender: { Windows: () => 'Set-MpPreference -DisableRealtimeMonitoring $false\nStart-MpScan -ScanType FullScan' }
 };
-const LABEL = { 'Mail server': { block: 'Linux with ufw' }, Postfix: { hold: 'Postfix: pauses everyone\'s waiting email' }, 'Cisco ASA': { block: 'Cisco ASA: until it restarts', reset: 'Cisco ASA: end the VPN session' }, Cisco: { block: 'Cisco: drop replies to it', settings: 'Cisco: lines marked + are missing now' }, AWS: { nopublic: 'AWS: also closes S3 files you meant to be public' }, Linux: { block: 'Linux with ufw', keysonly: 'Debian or Ubuntu: check that you can log in with a key first', noroot: 'Debian or Ubuntu: check that another admin can log in first' }, Windows: { lsa: 'Windows 11 22H2 or newer: restart it afterwards', block: 'Windows PowerShell', blockout: 'Windows PowerShell', task: 'Windows PowerShell', service: 'Windows PowerShell', defender: 'Windows PowerShell' }, 'Microsoft 365': { reset: 'Microsoft Graph PowerShell', apps: 'Microsoft Graph PowerShell', mailrules: 'Exchange Online PowerShell', noforward: 'Exchange Online PowerShell: stops everyone\'s' } };
+const LABEL = { 'Mail server': { block: 'Linux with ufw' }, Postfix: { hold: 'Postfix: pauses everyone\'s waiting email' }, 'Cisco ASA': { block: 'Cisco ASA: until it restarts', reset: 'Cisco ASA: end the VPN session' }, Cisco: { block: 'Cisco: drop replies to it', settings: 'Cisco: lines marked + are missing now' }, AWS: { nopublic: 'AWS: verify the active account first; reads S3 settings only' }, Linux: { block: 'Linux with ufw', keysonly: 'SSH: check defaults; test key access separately', noroot: 'SSH: check defaults; verify other admin access' }, Windows: { lsa: 'Windows: check LSA settings; registry alone does not prove protection', block: 'Windows PowerShell', blockout: 'Windows PowerShell', task: 'Windows PowerShell', service: 'Windows PowerShell', defender: 'Windows PowerShell' }, 'Microsoft 365': { reset: 'Microsoft Graph PowerShell', apps: 'Microsoft Graph PowerShell', mailrules: 'Exchange Online PowerShell', noforward: 'Exchange Online PowerShell: review all outbound policies' } };
 
 /** [{ system, text }] for one step. `target` is the address or account it acts on. */
 export function commandsFor(action, target, events) {
+  if (Object.hasOwn(PREVENT_CHECKS, action) && (!events.length || !events.every(PREVENT_CHECKS[action]))) return [];
   return [...systemsOf(events)].flatMap(system => {
     const make = COMMANDS[action][system]; if (!make) return [];
     const safe = NO_TARGET.has(action) || (typeof target === 'string' && (action === 'block' || action === 'blockout' ? IPV4.test(target) || IPV6.test(target) : system === 'Kubernetes' || action === 'unshare' || action === 'firewall' || (/^(Microsoft 365|Google Cloud)$/.test(system) ? EMAIL : NAME).test(target)));

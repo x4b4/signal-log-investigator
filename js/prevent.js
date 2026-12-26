@@ -1,6 +1,6 @@
 // "Stop it next time": the few safeguards that would have made this attack harder.
 // Each one names the finding it answers. Pure functions, no DOM.
-import { commandsFor } from './commands.js';
+import { commandsFor, isSshAuth, isS3Opening } from './commands.js';
 import { stepTime } from './narrative.js';
 import { byFirewall, dumpsDomain, onDatabase } from './rules.js';
 
@@ -11,15 +11,20 @@ const hosts = f => uniq(f.evidence.map(e => e.host));
 const byTime = (a, b) => stepTime(a) === stepTime(b) ? 0 : stepTime(a) - stepTime(b);
 const at = f => hosts(f).length === 1 ? ` on ${hosts(f)[0]}` : '';
 const WEB_ACCOUNT = /^(www-data|apache|httpd|nginx|tomcat|nobody)$/;
-const isSsh = f => f.evidence.some(e => /sshd/.test(e.raw));
+const isSsh = f => f.evidence.length > 0 && f.evidence.every(isSshAuth);
 const isMail = f => f.evidence.every(e => e.parser === 'mail');
 const isDatabase = f => f.evidence.every(onDatabase);
 const isCisco = f => f.evidence.every(e => e.parser === 'cisco');
+const publicEvents = f => f.evidence.filter(e => e.type === 'Cloud files made public');
+const allPublic = (f, matches) => publicEvents(f).length > 0 && publicEvents(f).every(matches);
+const s3Only = f => allPublic(f, isS3Opening);
+const snapshotOnly = f => allPublic(f, e => e.parser === 'json' && ['ModifySnapshotAttribute','ModifyDBSnapshotAttribute'].includes(e.fields?.action));
+const googleOnly = f => allPublic(f, e => e.parser === 'json' && e.fields?.cloud === 'Google Cloud');
 
 /** Rules one safeguard answers, what it says for the worst of them, and the command that does it if there is one. */
 const SAFEGUARDS = [
-  { rules: ['mfa-prompts', 'mfa-worn-down', 'impossible-travel'], say: () => 'Sign in with passkeys or security keys. There is no prompt to approve by mistake.' },
-  { rules: ['success-after-fail', 'brute-force', 'spray', 'distributed'], unless: ['mfa-prompts', 'mfa-worn-down'], say: f => isMail(f) ? 'Block an address after a few wrong passwords. The free tool fail2ban does this.' : isDatabase(f) ? 'Let only the computers that need the database reach it, never the whole internet.' : isCisco(f) ? 'Allow router logins only from the computers your admins use.' : isSsh(f) ? `Turn off password logins for SSH${at(f)}, and use keys.` : 'Ask for a second step at sign-in, so a guessed password isn\'t enough.',
+  { rules: ['mfa-prompts', 'mfa-worn-down', 'impossible-travel'], say: () => 'Use passkeys or security keys instead of push approvals.' },
+  { rules: ['success-after-fail', 'brute-force', 'spray', 'distributed'], unless: ['mfa-prompts', 'mfa-worn-down'], say: f => isMail(f) ? 'Block an address after a few wrong passwords. The free tool fail2ban does this.' : isDatabase(f) ? 'Let only the computers that need the database reach it, never the whole internet.' : isCisco(f) ? 'Allow router logins only from the computers your admins use.' : isSsh(f) ? `Turn off SSH password logins${at(f)} only after testing key access.` : 'Ask for a second step at sign-in, so a guessed password isn\'t enough.',
     run: f => !isMail(f) && !isDatabase(f) && !isCisco(f) && isSsh(f) && 'keysonly' },
   { rules: ['web-shell', 'web-exploit'], say: f => f.rule.id === 'web-shell' ? 'Stop the website from running files that people upload.' : 'Keep the website\'s software up to date, and filter attacks with a web application firewall.' },
   { rules: ['site-changed'], say: () => 'Keep one administrator on the website. Editors can write posts, but can\'t add plugins.' },
@@ -40,14 +45,17 @@ const SAFEGUARDS = [
   { rules: ['ids-attack'], say: () => 'Update everything the internet can reach, and take off the internet what doesn\'t need to be there.' },
   { rules: ['ids-infected'], say: f => `Let ${f.key} connect only to the addresses it needs.` },
   { rules: ['dns-tunnel'], say: () => 'Let computers use only your own DNS server, and have it block new domains.' },
-  { rules: ['log-cleared', 'traces-erased', 'audit-disabled'], say: () => 'Copy logs to another computer as they are written, so they can\'t be erased.' },
+  { rules: ['log-cleared', 'traces-erased', 'audit-disabled'], say: () => 'Copy logs to a separate protected computer as they are written.' },
   { rules: ['router-guard-off'], say: f => `Get an alert whenever a ${f.evidence.every(byFirewall) ? 'firewall' : 'router'}\'s settings change.` },
   { rules: ['remote-opened'], say: () => 'Reach computers through the VPN, never straight from the internet.' },
   { rules: ['mail-blast'], say: () => 'Limit how many people one mailbox can email in an hour.' },
   { rules: ['mail-forward'], say: () => 'Block automatic email forwarding to outside addresses.', run: () => 'noforward' },
   { rules: ['app-consent'], say: () => 'Let only an administrator approve apps that ask for access.' },
   { rules: ['root-login'], say: () => 'Protect the main cloud account with a security key, and don\'t use it day to day.' },
-  { rules: ['storage-public'], say: () => 'Block public access for the whole cloud account.', run: () => 'nopublic' },
+  { rules: ['storage-public'], say: f => s3Only(f) ? 'Review S3 Block Public Access; keep approved public services in mind.' :
+    snapshotOnly(f) ? 'Restrict public snapshot sharing; S3 Block Public Access does not protect snapshots.' :
+    googleOnly(f) ? 'Review public access prevention for the affected Cloud Storage buckets.' : 'Review public access controls for each affected bucket or snapshot.',
+    run: f => s3Only(f) && 'nopublic', evidence: publicEvents },
   { rules: ['cloud-logging-off'], say: () => 'Don\'t let everyday accounts change cloud logging.' },
   { rules: ['cloud-firewall'], say: () => 'Don\'t let everyday accounts open cloud ports to everyone.' },
   { rules: ['cloud-enum'], say: f => `Give ${f.key} only the permissions it uses.` },
@@ -60,11 +68,11 @@ const SAFEGUARDS = [
  *  Findings marked harmless don't count. */
 export function prevention(story, verdicts = {}) {
   const found = story.findings.filter(f => verdicts[f.id] !== 'benign'), has = id => found.some(f => f.rule.id === id);
-  return SAFEGUARDS.flatMap(({ rules, unless = [], say, run }) => {
+  return SAFEGUARDS.flatMap(({ rules, unless = [], say, run, evidence }) => {
     const f = found.filter(x => rules.includes(x.rule.id)).sort((a, b) => b.severity - a.severity || byTime(a, b))[0];
     if (!f || unless.some(has)) return [];
     const action = run?.(f);
-    return [{ text: say(f), finding: f, commands: action ? commandsFor(action, null, f.evidence) : [] }];
+    return [{ text: say(f), finding: f, commands: action ? commandsFor(action, null, evidence ? evidence(f) : f.evidence) : [] }];
   }).sort((a, b) => b.finding.severity - a.finding.severity || byTime(a.finding, b.finding)).slice(0, LIMIT)
     .sort((a, b) => byTime(a.finding, b.finding));
 }
