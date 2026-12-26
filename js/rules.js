@@ -108,8 +108,21 @@ export function guardOf(e) {
   const s = e.parser === 'system' && e.fields.service, g = s && GUARDS.find(([, , unit, said]) => unit.test(s) || said.test(s));
   return g ? { unit: g[2].test(s) ? s : g[0], name: g[1] } : undefined;
 }
-const SHUTDOWN = /\bSystem is (?:rebooting|powering|halting)|^(?:Reached|Stopped) target (?:(?:shutdown|reboot|poweroff|halt|multi-user)\.target|(?:System )?(?:Shutdown|Reboot|Power[- ]?Off|Halt)\b|Multi-User System)/i;
-const BACK_SOON = 5 * 60000, STOPS = /\b(?:systemctl|service)\b[^|;&]*\b(?:stop|disable|mask|kill)\b/;
+const SHUTDOWN = /^System is (?:rebooting|powering off|halting)\b|^(?:Reached|Stopped) target (?:(?:shutdown|reboot|poweroff|halt)\.target\b|(?:System )?(?:Shutdown|Reboot|Power[- ]?Off|Halt)\b)/i;
+const BACK_SOON = 5 * 60000;
+// Attribute a service stop only to a direct command that requests a stop of that exact unit.
+// A status query, shell comment, user-level service, disable without --now, or script mentioning a unit is not proof.
+function stoppedUnits(e) {
+  const c = e.fields?.command;
+  if (e.outcome === 'failure' || typeof c !== 'string' || c.length > 4000) return [];
+  const [exe, ...args] = c.trim().split(/\s+/), unit = s => /^[\w@.:\\-]+$/.test(s) && !s.startsWith('-') ? s.replace(/\.service$/, '') : null;
+  if (/^(?:\/(?:usr\/)?(?:s?bin)\/)?service$/.test(exe))
+    return args.length === 2 && args[1] === 'stop' && unit(args[0]) ? [unit(args[0])] : [];
+  if (!/^(?:\/(?:usr\/)?(?:s?bin)\/)?systemctl$/.test(exe)) return [];
+  const options = new Set(['--now', '--no-block', '--system', '--quiet']);
+  const [verb, ...units] = args.filter(x => !options.has(x));
+  return (verb === 'stop' || (['disable','mask'].includes(verb) && args.includes('--now'))) && units.length && units.every(unit) ? units.map(unit) : [];
+}
 /** Protections that stopped and stayed off. An update starts them again within minutes, and a computer shutting down stops everything. */
 function guardsOff(evs) {
   const seen = new Map(), at = (what, e) => JSON.stringify([what, e.host, clockGroup(e.time)]);
@@ -118,7 +131,7 @@ function guardsOff(evs) {
     const g = guardOf(e);
     if (g && e.type === 'Service stopped') stops.push([e, g]);
     else if (g && /^Service (?:started|finished)$/.test(e.type)) note(at(g.unit, e), e);
-    else if (SHUTDOWN.test(e.fields.message)) note(at('shutdown', e), e);
+    else if (['systemd','systemd-logind'].includes(e.fields.program) && e.fields.scope !== 'user instance' && SHUTDOWN.test(e.fields.message)) note(at('shutdown', e), e);
   }
   for (const times of seen.values()) times.sort((a, b) => a - b);
   const between = (k, from, to) => {
@@ -1209,21 +1222,24 @@ export const RULES = [
   {
     id: 'guard-off', name: 'Linux protection switched off', severity: 3, entity: 'user',
     attack: { id: 'T1562.001', name: 'Impair Defenses: Disable or Modify Tools', tactic: 'Defense Evasion' },
-    logic: () => 'systemd says a firewall, log, audit, antivirus or login-guarding service stopped, and it didn\'t start again within 5 minutes. A computer shutting down doesn\'t count',
-    benign: ['Moving to a different tool', 'An administrator testing a connection'],
-    next: ['Start the service again', 'Check what else happened on this computer while it was off'],
+    logic: () => 'systemd says a firewall, log, audit, antivirus or login-guarding service stopped, and no restart is recorded within 5 minutes. A recorded shutdown does not count',
+    benign: ['Moving to a different tool', 'An administrator testing a connection', 'The logs end before the service restarted'],
+    next: ['Check whether the service is still stopped; restore approved protection if needed', 'Check what else happened on this computer'],
     run(evs) {
-      // systemd doesn't say who did it. A command on the same computer in the minute before does.
-      const cmds = evs.filter(e => e.time && e.outcome !== 'failure' && STOPS.test(e.fields?.command || '')), hits = [];
+      // A direct stop request is related evidence, not proof of who ultimately caused systemd to stop.
+      const cmds = evs.filter(e => e.time && e.host && clockGroup(e.time)).map(e => ({ e, units: stoppedUnits(e) })).filter(c => c.units.length), hits = [];
       for (const [e, g] of guardsOff(evs)) {
-        const cmd = cmds.find(c => c.host === e.host && clockGroup(c.time) === clockGroup(e.time) && e.time.time >= c.time.time && e.time.time - c.time.time <= 60000 && c.fields.command.split(/[\s;&|]+/).some(w => w.replace(/\.service$/, '') === g.unit));
-        if (cmd && (erases(cmd) || AUDIT_OFF.test(cmd.fields.command))) continue; // that command has a finding of its own
-        hits.push({ ...e, user: cmd?.user }); if (cmd && !hits.includes(cmd)) hits.push(cmd);
+        const candidates = cmds.filter(c => c.e.host === e.host && clockGroup(c.e.time) === clockGroup(e.time) && e.time.time >= c.e.time.time && e.time.time - c.e.time.time <= 60000 && c.units.includes(g.unit)).map(c => c.e);
+        const sameActor = candidates.length && candidates[0].user && candidates.every(c => c.user === candidates[0].user);
+        const related = sameActor ? candidates : [];
+        if (related.length && related.every(c => erases(c) || AUDIT_OFF.test(c.fields.command))) continue; // those exact requests have findings of their own
+        hits.push({ ...e, user: sameActor ? candidates[0].user : undefined });
+        for (const c of related) if (!hits.includes(c)) hits.push(c);
       }
       return Object.entries(group(hits, e => e.user || e.host || 'unknown')).map(([u, items]) => {
-        const off = items.map(guardOf).filter(Boolean);
-        return { key: u, title: `${uniq(off.map(g => g.name)).join(' and ').replace(/^the /, '').replace(/^./, c => c.toUpperCase())} switched off ${items.some(e => e.user) ? 'by' : 'on'} ${u}`, evidence: items,
-          summary: `${uniq(off.map(g => g.unit)).join(', ')} stopped and no line within 5 minutes says it started again.`, confidence: 'medium' };
+        const off = items.map(guardOf).filter(Boolean), actor = items.some(e => e.user);
+        return { key: u, title: `${uniq(off.map(g => g.name)).join(' and ').replace(/^the /, '').replace(/^./, c => c.toUpperCase())} stopped ${actor ? 'after a command by' : 'on'} ${u}`, evidence: items,
+          summary: `${uniq(off.map(g => g.unit)).join(', ')} stopped; no restart appears in the next 5 minutes of these logs.${actor ? ' The nearby request does not prove who caused the stop.' : ' The stop does not name an account.'}`, confidence: 'medium' };
       });
     }
   },

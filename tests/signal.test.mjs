@@ -4396,9 +4396,9 @@ test('a Linux protection that stops and stays off is flagged; restarts and shutd
   const sudo = c => at('09:00:00', `sudo:   deploy : TTY=pts/0 ; PWD=/ ; USER=root ; COMMAND=/usr/bin/systemctl ${c}`);
 
   const [alone] = found(stop('09:00:01'));
-  assert.equal(alone.title, 'Firewall switched off on web-01'); assert.equal(alone.evidence.length, 1);
+  assert.equal(alone.title, 'Firewall stopped on web-01'); assert.equal(alone.evidence.length, 1);
   const [typed] = found(sudo('stop ufw'), stop('09:00:01'));
-  assert.equal(typed.title, 'Firewall switched off by deploy'); assert.deepEqual(typed.evidence.map(e => e.n).sort(), [1, 2]);
+  assert.equal(typed.title, 'Firewall stopped after a command by deploy'); assert.deepEqual(typed.evidence.map(e => e.n).sort(), [1, 2]);
   assert.equal(found(sudo('stop nginx'), stop('09:00:01'))[0].key, 'web-01', 'another service\'s command is not the cause');
   assert.equal(found(at('09:00:00', 'systemd[1]: Stopped Uncomplicated firewall.')).length, 1, 'older systemd');
   assert.equal(found(stop('09:00:01'), at('09:20:00', 'systemd[1]: Finished ufw.service - Uncomplicated firewall.')).length, 1, 'off for 20 minutes');
@@ -4411,4 +4411,31 @@ test('a Linux protection that stops and stays off is flagged; restarts and shutd
   assert.deepEqual(logs.findings.map(f => f.rule.id).filter(id => id !== 'off-hours'), ['traces-erased'], 'one finding, not two');
 
   assert.deepEqual(commandsFor('guard', null, alone.evidence).map(c => c.text), ['sudo systemctl enable --now ufw']);
+});
+
+
+test('Linux protection stops use only unambiguous direct requests and real shutdown records', () => {
+  const at = (time, text, host = 'web-01') => `2026-12-24T${time}+00:00 ${host} ${text}`;
+  const stop = at('09:00:15','systemd[1]: Stopped ufw.service - Uncomplicated firewall.');
+  const command = (user, c, time = '09:00:00', host = 'web-01') => at(time,`sudo: ${user} : TTY=pts/0 ; PWD=/ ; USER=root ; COMMAND=${c}`,host);
+  const found = (...lines) => analyze(lines.join('\n')).findings.find(f => f.rule.id === 'guard-off');
+  for (const c of ['/usr/bin/systemctl status ufw # stop', '/usr/bin/systemctl show -p stop ufw', '/usr/bin/systemctl disable ufw', '/usr/bin/systemctl mask ufw', '/usr/bin/systemctl --user stop ufw', '/usr/bin/systemctl stop ufw.socket', '/usr/bin/systemctl stop nginx', '/usr/bin/echo systemctl stop ufw']) {
+    const f = found(command('sam',c),stop);
+    assert.equal(f.key,'web-01',c); assert.deepEqual(f.evidence.map(e=>e.n),[2],c);
+    assert.match(f.summary,/does not name an account/);
+  }
+  for (const c of ['/usr/bin/systemctl stop ufw.service', '/usr/sbin/service ufw stop', '/usr/bin/systemctl disable --now ufw', 'systemctl --system --now mask ufw', '/usr/bin/systemctl stop --no-block ufw nginx']) {
+    const f = found(command('sam',c),stop);
+    assert.equal(f.key,'sam',c); assert.deepEqual(f.evidence.map(e=>e.n).sort(),[1,2],c);
+    assert.match(f.summary,/does not prove who caused the stop/);
+  }
+  const ambiguous = found(command('sam','systemctl stop ufw'), command('lee','systemctl stop ufw','09:00:06'), stop);
+  assert.equal(ambiguous.key,'web-01'); assert.deepEqual(ambiguous.evidence.map(e=>e.n),[3]);
+  const matched = found(command('sam','systemctl stop ufw'), command('lee','systemctl stop ufw','09:00:06','db-01'), stop);
+  assert.equal(matched.key,'sam'); assert.deepEqual(matched.evidence.map(e=>e.n).sort(),[1,3]);
+  assert.ok(found(at('09:00:00','NetworkManager[1]: System is rebooting.'),stop), 'a message from another program is not shutdown proof');
+  assert.ok(found(at('09:00:00','systemd[1]: Reached target multi-user.target - Multi-User System.'),stop), 'boot target is not shutdown proof');
+  assert.equal(found(at('09:00:00','systemd-logind[7]: System is rebooting.'),stop),undefined);
+  assert.equal(found(at('09:00:00','systemd[1872]: Stopped ufw.service - Uncomplicated firewall.')),undefined, 'known user-level systemd is not the system firewall');
+  assert.ok(found(at('09:00:00','systemd[1872]: Reached target shutdown.target - Shutdown.'),stop), 'user-level systemd cannot establish system shutdown');
 });
