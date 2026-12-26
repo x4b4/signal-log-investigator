@@ -7,6 +7,7 @@ const dnsFields = e => e.parser === 'dns' || (e.parser === 'ids' && e.type === '
 const alertFields = e => e.parser === 'ids' && e.type === 'Network alert';
 const fortiAlert = e => e.parser === 'fortigate' && e.type === 'Network alert';
 const fortiTraffic = e => e.parser === 'fortigate' && ['Firewall allow', 'Firewall deny'].includes(e.type);
+const pfTraffic = e => e.parser === 'pfsense' && ['Firewall allow', 'Firewall deny'].includes(e.type);
 const alertName = e => fortiAlert(e) || (alertFields(e) && e.fields?.alert !== 'Unnamed alert') ? e.fields?.alert : undefined;
 const webResponseFields = (e, service) => e.parser === 'w3c' && e.type === 'Web request' && e.fields?.service === service;
 
@@ -23,6 +24,10 @@ export const FIELDS = {
   alertpriority: e => alertFields(e) ? e.fields?.priority : undefined,
   alertseverity: e => fortiAlert(e) ? e.fields?.severity : undefined,
   firewallpolicy: e => fortiTraffic(e) ? e.fields?.policy : undefined,
+  pfrule: e => pfTraffic(e) ? e.fields?.pfRule : undefined,
+  pftracker: e => pfTraffic(e) ? e.fields?.pfTracker : undefined,
+  pfinterface: e => pfTraffic(e) ? e.fields?.pfInterface : undefined,
+  pfdirection: e => pfTraffic(e) ? e.fields?.pfDirection : undefined,
   substatus: e => webResponseFields(e, 'iis') ? e.fields?.substatus : undefined,
   winstatus: e => webResponseFields(e, 'iis') ? e.fields?.winstatus : undefined,
   edgelocation: e => webResponseFields(e, 'cloudfront') ? e.fields?.edgeLocation : undefined,
@@ -89,7 +94,7 @@ export function eventFieldFilter(event, field, value) {
     outcome: 'outcome', path: 'path', status: 'status', method: 'method', command: 'cmd',
     dport: 'port', eventId: 'event', dst: 'dst', action: 'action', service: 'service', agent: 'agent',
     substatus: 'substatus', winstatus: 'winstatus', edgeLocation: 'edgelocation', edgeResult: 'edgeresult',
-    edgeResponse: 'edgeresponse', edgeDetail: 'edgedetail', queue: 'mailqueue', submission: 'mailsubmission', dbSession: 'dbsession' };
+    edgeResponse: 'edgeresponse', edgeDetail: 'edgedetail', pfRule: 'pfrule', pfTracker: 'pftracker', pfInterface: 'pfinterface', pfDirection: 'pfdirection', queue: 'mailqueue', submission: 'mailsubmission', dbSession: 'dbsession' };
   const kind = event && dnsFields(event) && field === 'name' ? 'dnsname' :
     event && dnsFields(event) && field === 'kind' ? 'dnstype' :
     event && (alertFields(event) || fortiAlert(event)) && field === 'alert' ? 'alertname' :
