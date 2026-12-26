@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext, databaseAction } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, customRule, DEFAULTS, kmApart } from '../js/rules.js';
-import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview, clockGroup } from '../js/query.js';
+import { compile, splitMatches, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview, clockGroup } from '../js/query.js';
 import { makeRedactor, extractIndicators, pageIndicators, copyRawLine, createEvidenceRequestGate } from '../js/evidence.js';
 import { toMarkdown, toJSON, findingEvidenceText, numberedLogText, exportCaseName } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
@@ -4438,4 +4438,28 @@ test('Linux protection stops use only unambiguous direct requests and real shutd
   assert.equal(found(at('09:00:00','systemd-logind[7]: System is rebooting.'),stop),undefined);
   assert.equal(found(at('09:00:00','systemd[1872]: Stopped ufw.service - Uncomplicated firewall.')),undefined, 'known user-level systemd is not the system firewall');
   assert.ok(found(at('09:00:00','systemd[1872]: Reached target shutdown.target - Shutdown.'),stop), 'user-level systemd cannot establish system shutdown');
+});
+
+test('a view can search the words it shows, without changing what rules match', () => {
+  const events = [
+    { n: 1, raw: 'sshd[1]: Failed password for root from 203.0.113.9', type: 'Failed login', user: 'root', says: 'Someone tried to log in as "root"' },
+    { n: 2, raw: 'sshd[2]: Accepted password for deploy', type: 'Successful login', user: 'deploy', says: '"deploy" logged in' }
+  ];
+  const shown = e => `${e.raw}\n${e.type}\n${e.says}`.toLowerCase();
+  const lines = (query, textOf) => selectEvents(events, query, null, null, textOf).rows.map(e => e.n);
+  assert.deepEqual(lines('failed login', shown), [1]);
+  assert.deepEqual(lines('"logged in"', shown), [2]);
+  assert.deepEqual(lines('login -failed', shown), [2]);
+  assert.deepEqual(lines('accepted user:deploy', shown), [2], 'the raw line and fields still work');
+  assert.deepEqual(lines('"failed login"'), [], 'rules and the Expert view only read the raw line');
+});
+
+test('matched words are marked, and only as text', () => {
+  const marks = (text, query) => splitMatches(text, compile(query).terms).filter((_, i) => i % 2);
+  assert.deepEqual(marks('Root logged in as root', 'root'), ['Root', 'root']);
+  assert.deepEqual(marks('GET /a.php?x=(1)', '".php?x=(1)"'), ['.php?x=(1)']);
+  assert.deepEqual(marks('GET /aXphp', '.php'), []);
+  assert.deepEqual(marks('failed login', 'user:failed -login a'), [], 'fields, excluded words and single letters are left alone');
+  const text = 'try <b>this</b> [now]';
+  assert.equal(splitMatches(text, compile('<b> [now] this').terms).join(''), text);
 });

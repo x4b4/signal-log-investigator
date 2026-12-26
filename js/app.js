@@ -4,7 +4,7 @@ import { SCENARIOS } from './samples.js';
 import { toMarkdown, toMessage, toJSON, download, toHTML, toCSV, findingEvidenceText, numberedLogText, exportCaseName } from './report.js';
 import { HUNTS, huntLeadMode } from './hunts.js';
 import { labData, labRow, labVerdict, labNeedsReview } from './lab.js';
-import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
+import { compile, splitMatches, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
 import { prevention, findingSafeguard } from './prevent.js';
 import { narrate, responsePlan, watchList, planProofFindings, PHASES, attackSteps, storyClock, storyFindingOrder, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
 import { whoLoggedIn, loginRowQuery } from './logins.js';
@@ -771,11 +771,18 @@ function pivots(f) {
 
 // ---------- events ----------
 const ALL_EVIDENCE = Symbol('all finding evidence');
+// The Simple view also finds the words it shows, such as "failed login". Expert searches only the raw line, as rules do.
+const shownText = new WeakMap();
+function plainText(e) {
+  if (!shownText.has(e)) shownText.set(e, `${e.raw}\n${e.type}\n${describeEvent(e)}`.toLowerCase());
+  return shownText.get(e);
+}
+const QUERY_HINTS = [$('query').placeholder, 'Search, such as failed login'];
 function eventSelection() {
   const tr = state.timeRange;
   const finding = state.evidenceFinding === ALL_EVIDENCE ? allFindingEvidence(state.findings) : state.findings.find(f => f.id === state.evidenceFinding);
   if (!finding) state.evidenceFinding = null;
-  return { tr, finding, ...selectEvents(state.events, state.query, tr, finding) };
+  return { tr, finding, ...selectEvents(state.events, state.query, tr, finding, simple ? plainText : undefined) };
 }
 function syncClearEventFilters() {
   $('clearEventFilters').hidden = !eventFiltersActive($('query').value, state.timeRange, state.evidenceFinding);
@@ -820,9 +827,11 @@ function renderEvents() {
     return ` → ${label}${f.substatus !== undefined ? '.' + f.substatus : ''}${f.edgeResult ? ' · ' + f.edgeResult : ''}`;
   };
   const detail = e => (e.parser === 'dns' || e.parser === 'ids') && e.fields?.name ? [e.fields.kind, e.fields.name].filter(Boolean).join(' ') : e.fields?.alert ? e.fields.alert : e.fields?.page ? e.fields.page : e.fields?.path ? `${e.fields.method || ''} ${e.fields.path}${webResult(e)}`.trim() : e.fields?.value ? e.fields.value : e.fields?.command ? e.fields.command : e.fields?.dport ? `port ${e.fields.dport}/${e.fields.proto || ''}` : e.fields?.group ? `group ${e.fields.group}` : e.fields?.eventId ? `event ${e.fields.eventId}` : '';
-  $('eventRows').innerHTML = page.rows.map(e => { const f = flagged.get(e.n); return `<tr role="row" id="row-${e.n}" class="${f ? 'flag sev-row-' + f.severity : ''}">
-    <td role="cell"><button class="link" data-inspect="${e.n}" data-match-inspect title="How Signal read this line">${e.n}</button></td><td role="cell" class="mono">${fmtTime(e)}</td><td role="cell">${f ? `<button class="link" data-finding="${esc(f.id)}" title="${esc(f.title)}">●</button> ` : ''}<span class="ev-type">${esc(e.type)}</span></td>
-    <td role="cell">${e.src ? `<button class="link" data-entity="src:${esc(e.src)}">${esc(e.src)}</button>` : ''}</td><td role="cell">${e.user ? `<button class="link" data-entity="user:${esc(e.user)}">${esc(e.user)}</button>` : ''}</td><td role="cell" class="${simple ? 'says' : 'mono detail'}">${esc(simple ? describeEvent(e) : detail(e))}</td></tr>`; }).join('');
+  $('query').placeholder = QUERY_HINTS[Number(simple)];
+  const marked = text => simple ? splitMatches(text, q.terms).map((part, i) => i % 2 ? `<mark>${esc(part)}</mark>` : esc(part)).join('') : esc(text);
+  $('eventRows').innerHTML = !rows.length ? '<tr role="row"><td role="cell" colspan="6" class="no-lines">No matching lines.</td></tr>' : page.rows.map(e => { const f = flagged.get(e.n); return `<tr role="row" id="row-${e.n}" class="${f ? 'flag sev-row-' + f.severity : ''}">
+    <td role="cell"><button class="link" data-inspect="${e.n}" data-match-inspect title="How Signal read this line">${e.n}</button></td><td role="cell" class="mono">${fmtTime(e)}</td><td role="cell">${f ? `<button class="link" data-finding="${esc(f.id)}" title="${esc(f.title)}">●</button> ` : ''}<span class="ev-type">${marked(e.type)}</span></td>
+    <td role="cell">${e.src ? `<button class="link" data-entity="src:${esc(e.src)}">${esc(e.src)}</button>` : ''}</td><td role="cell">${e.user ? `<button class="link" data-entity="user:${esc(e.user)}">${esc(e.user)}</button>` : ''}</td><td role="cell" class="${simple ? 'says' : 'mono detail'}">${marked(simple ? describeEvent(e) : detail(e))}</td></tr>`; }).join('');
 }
 function resetTableScroll() { $('eventRows').closest('.table-wrap').scrollTop = 0; }
 function moveEventPage(delta) {

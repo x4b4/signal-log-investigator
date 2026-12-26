@@ -40,7 +40,8 @@ export const FIELDS = {
   clock: e => clockGroup(e.time) || "untimed"
 };
 
-export function compile(q) {
+/** `textOf` gives the lowercase text that words without a field search: the raw line, unless a view shows more. */
+export function compile(q, textOf = e => e.raw.toLowerCase()) {
   const terms = [...String(q || '').matchAll(/(-?)(?:(\w+):(==|=|>=|<=|>|<)?)?("((?:\\.|[^"\\])*)"|\S+)/g)].map(m => {
     const op = m[3] || ':', value = m[5] === undefined ? m[4] : m[5].replace(/\\(["\\])/g, '$1');
     return { neg: !!m[1], field: m[2]?.toLowerCase(), op, value: op === '==' ? value : value.toLowerCase() };
@@ -48,7 +49,7 @@ export function compile(q) {
   const bad = terms.filter(t => t.field && !Object.hasOwn(FIELDS, t.field)).map(t => t.field);
   const test = e => terms.every(t => {
     let hit;
-    if (!t.field || !Object.hasOwn(FIELDS, t.field)) hit = e.raw.toLowerCase().includes(t.field && !Object.hasOwn(FIELDS, t.field) ? `${t.field}:${t.value}` : t.value);
+    if (!t.field || !Object.hasOwn(FIELDS, t.field)) hit = textOf(e).includes(t.field && !Object.hasOwn(FIELDS, t.field) ? `${t.field}:${t.value}` : t.value);
     else {
       const v = FIELDS[t.field](e);
       if (['>', '>=', '<', '<='].includes(t.op)) { const a = Number(v), b = Number(t.value); hit = Number.isFinite(a) && ({ '>': a > b, '>=': a >= b, '<': a < b, '<=': a <= b })[t.op]; }
@@ -60,6 +61,12 @@ export function compile(q) {
   });
   test.terms = terms; test.unknownFields = bad;
   return test;
+}
+
+// Split text around the plain words a query searches for, to mark them. Pieces at odd positions are matches.
+export function splitMatches(text, terms) {
+  const words = [...new Set(terms.filter(t => !t.field && !t.neg && t.value.length > 1).map(t => t.value))].sort((a, b) => b.length - a.length);
+  return words.length ? String(text).split(new RegExp(`(${words.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi')) : [String(text)];
 }
 
 // Exact filter from an entity value, including spaces, quotes and backslashes.
@@ -331,8 +338,8 @@ export function emptyEventFilters() {
 }
 
 // The Events view and its filtered CSV use the same selection, before paging.
-export function selectEvents(events, query = '', timeRange = null, finding = null) {
-  const q = compile(query);
+export function selectEvents(events, query = '', timeRange = null, finding = null, textOf) {
+  const q = compile(query, textOf);
   const scoped = finding ? filterEvidenceEvents(events, finding) : events;
   const timeScoped = !timeRange ? scoped : scoped.filter(e => timeRange.group === 'untimed'
     ? !clockGroup(e.time)
