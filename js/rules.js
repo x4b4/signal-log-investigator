@@ -93,6 +93,41 @@ const ERASED = [
 ];
 const LOGGER = String.raw`(?:rsyslog|syslog-ng|syslog|systemd-journald)(?:\.service|\.socket)?\b`;
 const LOGGER_OFF = new RegExp(String.raw`\bsystemctl\b[^|;&]*\s(?:stop|disable|mask|kill)\s[^|;&]*${LOGGER}|\bservice\s+${LOGGER}\s+stop\b|\b(?:pkill|killall)\b[^|;&]*\s(?:rsyslogd|syslog-ng|syslogd)\b`);
+const AUDIT_OFF = /\bauditctl\s+(-D|-e\s*0)|\b(systemctl|service)\s+stop\s+auditd/;
+// Linux services that protect a computer or record what happens on it: name, how to say it, and how older logs describe it.
+const GUARDS = [
+  ['ufw', 'the firewall', /^(?:ufw|firewalld|nftables|iptables|ip6tables|netfilter-persistent)$/, /^(?:Uncomplicated firewall|firewalld - dynamic firewall daemon|netfilter persistent configuration)$/i],
+  ['rsyslog', 'the log service', /^(?:rsyslog|syslog-ng)$/, /^System Logg(?:ing Service|er Daemon)$/i],
+  ['auditd', 'activity recording', /^auditd$/, /^Security Auditing Service$/i],
+  ['fail2ban', 'the password-guessing blocker', /^(?:fail2ban|crowdsec|sshguard)$/, /^Fail2Ban Service$/i],
+  ['clamav-daemon', 'the antivirus', /^clamav-daemon$/, /^Clam AntiVirus userspace daemon$/i],
+  ['wazuh-agent', 'security monitoring', /^(?:wazuh-agent|falcon-sensor|osqueryd)$/, /^Wazuh agent$/i]
+];
+/** { unit, name } of the protection a service line is about, or undefined. */
+export function guardOf(e) {
+  const s = e.parser === 'system' && e.fields.service, g = s && GUARDS.find(([, , unit, said]) => unit.test(s) || said.test(s));
+  return g ? { unit: g[2].test(s) ? s : g[0], name: g[1] } : undefined;
+}
+const SHUTDOWN = /\bSystem is (?:rebooting|powering|halting)|^(?:Reached|Stopped) target (?:(?:shutdown|reboot|poweroff|halt|multi-user)\.target|(?:System )?(?:Shutdown|Reboot|Power[- ]?Off|Halt)\b|Multi-User System)/i;
+const BACK_SOON = 5 * 60000, STOPS = /\b(?:systemctl|service)\b[^|;&]*\b(?:stop|disable|mask|kill)\b/;
+/** Protections that stopped and stayed off. An update starts them again within minutes, and a computer shutting down stops everything. */
+function guardsOff(evs) {
+  const seen = new Map(), at = (what, e) => JSON.stringify([what, e.host, clockGroup(e.time)]);
+  const stops = [], note = (k, e) => seen.has(k) ? seen.get(k).push(e.time.time) : seen.set(k, [e.time.time]);
+  for (const e of evs) if (e.parser === 'system' && e.time) {
+    const g = guardOf(e);
+    if (g && e.type === 'Service stopped') stops.push([e, g]);
+    else if (g && /^Service (?:started|finished)$/.test(e.type)) note(at(g.unit, e), e);
+    else if (SHUTDOWN.test(e.fields.message)) note(at('shutdown', e), e);
+  }
+  for (const times of seen.values()) times.sort((a, b) => a - b);
+  const between = (k, from, to) => {
+    const times = seen.get(k); if (!times) return false;
+    let lo = 0, hi = times.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (times[mid] < from) lo = mid + 1; else hi = mid; }
+    return times[lo] <= to;
+  };
+  return stops.filter(([e, g]) => !between(at(g.unit, e), e.time.time, e.time.time + BACK_SOON) && !between(at('shutdown', e), e.time.time - 3 * 60000, e.time.time + 60000));
+}
 /** What a command wiped: { wiped: ['system logs', 'command history'], stopped }, or null. */
 export function erases(e) {
   const c = e.outcome !== 'failure' && e.fields?.command?.slice(0, 4000); if (!c) return null; // a crafted, very long line must not slow the page
@@ -1039,8 +1074,7 @@ export const RULES = [
     benign: ['A planned change to audit rules by the team that owns them'],
     next: ['Restore the audit rules', 'Treat activity after this point as unrecorded: check other sources (network, cloud, EDR)'],
     run(evs) {
-      const cmdRe = /\bauditctl\s+(-D|-e\s*0)|\b(systemctl|service)\s+stop\s+auditd/;
-      const cmds = evs.filter(e => cmdRe.test(e.fields?.command || ''));
+      const cmds = evs.filter(e => AUDIT_OFF.test(e.fields?.command || ''));
       // An audit CONFIG_CHANGE often carries no user; attribute it to the command that caused it on the same host, if one ran within 10 s.
       const hits = [...cmds, ...evs.filter(e => e.type === 'Audit rules removed').map(e => e.user ? e : { ...e, user: cmds.find(c => c.host === e.host && c.time && e.time && Math.abs(c.time.time - e.time.time) <= 10000)?.user })];
       return Object.entries(group(hits, e => e.user || e.host || 'unknown')).map(([u, items]) => ({ key: u, title: `Audit system tampered with by ${u}`, evidence: items,
@@ -1169,6 +1203,27 @@ export const RULES = [
       return Object.entries(group(evs.filter(erases), e => e.user || e.host || 'unknown')).map(([u, items]) => {
         const wiped = items.some(e => erases(e).wiped.length);
         return { key: u, title: `Logs ${wiped ? 'erased' : 'stopped'} by ${u}`, evidence: items, summary: quoteCmds(items), confidence: 'high', severityBoost: wiped ? 1 : 0 };
+      });
+    }
+  },
+  {
+    id: 'guard-off', name: 'Linux protection switched off', severity: 3, entity: 'user',
+    attack: { id: 'T1562.001', name: 'Impair Defenses: Disable or Modify Tools', tactic: 'Defense Evasion' },
+    logic: () => 'systemd says a firewall, log, audit, antivirus or login-guarding service stopped, and it didn\'t start again within 5 minutes. A computer shutting down doesn\'t count',
+    benign: ['Moving to a different tool', 'An administrator testing a connection'],
+    next: ['Start the service again', 'Check what else happened on this computer while it was off'],
+    run(evs) {
+      // systemd doesn't say who did it. A command on the same computer in the minute before does.
+      const cmds = evs.filter(e => e.time && e.outcome !== 'failure' && STOPS.test(e.fields?.command || '')), hits = [];
+      for (const [e, g] of guardsOff(evs)) {
+        const cmd = cmds.find(c => c.host === e.host && clockGroup(c.time) === clockGroup(e.time) && e.time.time >= c.time.time && e.time.time - c.time.time <= 60000 && c.fields.command.split(/[\s;&|]+/).some(w => w.replace(/\.service$/, '') === g.unit));
+        if (cmd && (erases(cmd) || AUDIT_OFF.test(cmd.fields.command))) continue; // that command has a finding of its own
+        hits.push({ ...e, user: cmd?.user }); if (cmd && !hits.includes(cmd)) hits.push(cmd);
+      }
+      return Object.entries(group(hits, e => e.user || e.host || 'unknown')).map(([u, items]) => {
+        const off = items.map(guardOf).filter(Boolean);
+        return { key: u, title: `${uniq(off.map(g => g.name)).join(' and ').replace(/^the /, '').replace(/^./, c => c.toUpperCase())} switched off ${items.some(e => e.user) ? 'by' : 'on'} ${u}`, evidence: items,
+          summary: `${uniq(off.map(g => g.unit)).join(', ')} stopped and no line within 5 minutes says it started again.`, confidence: 'medium' };
       });
     }
   },

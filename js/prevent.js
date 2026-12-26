@@ -29,6 +29,7 @@ const SAFEGUARDS = [
   { rules: ['credential-dump'], say: f => f.evidence.some(dumpsDomain) ? 'Sign in to domain controllers only from computers kept for that job.' : 'Turn on LSA protection in Windows, which guards stored passwords.' },
   { rules: ['kerberoast'], say: () => 'Use managed service accounts, which change their own long passwords.' },
   { rules: ['recovery-off'], say: () => 'Keep one backup that this network can\'t reach.' },
+  { rules: ['guard-off'], say: f => `Get an alert whenever a protection stops${at(f)}.` },
   { rules: ['defender-off'], say: () => 'Turn on tamper protection in Microsoft Defender.' },
   { rules: ['malware-found'], say: () => 'Let people install programs only from a list you approve.' },
   { rules: ['document-script'], say: () => 'Block Office files from the internet from running macros or starting other programs.' },

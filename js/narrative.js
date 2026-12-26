@@ -1,6 +1,6 @@
 // Plain-English account of a storyline, and a response plan built from its evidence.
 // Both are drafts for the analyst: every sentence and step names the findings it rests on.
-import { TACTIC_ORDER, jobEvery, isPrivate, fmtSpan, decodePowerShell, outsideMail, dumpsDomain, newService, openedPorts, portWords, erases, appPowers, routerWeakened, letsAnyoneIn, fastTrips, placeOf, kmWords, lookupDomains, malware, alertNames, homes, targets, runsCommands, onWordPress, onDatabase, pluginNames, tablesOf } from './rules.js';
+import { TACTIC_ORDER, jobEvery, isPrivate, fmtSpan, decodePowerShell, outsideMail, dumpsDomain, newService, openedPorts, portWords, erases, guardOf, appPowers, routerWeakened, letsAnyoneIn, fastTrips, placeOf, kmWords, lookupDomains, malware, alertNames, homes, targets, runsCommands, onWordPress, onDatabase, pluginNames, tablesOf } from './rules.js';
 import { commandsFor } from './commands.js';
 import { ipContext } from './parse.js';
 import { readBadList } from './badlist.js';
@@ -8,6 +8,7 @@ import { clockGroup } from './query.js';
 
 const uniq = a => [...new Set(a.filter(Boolean))];
 const list = (a, w = 'and') => a.length <= 1 ? (a[0] || '') : a.length === 2 ? `${a[0]} ${w} ${a[1]}` : `${a.slice(0, -1).join(', ')} ${w} ${a.at(-1)}`;
+const guardNames = f => uniq(f.evidence.map(e => guardOf(e)?.name));
 const CONTEXT = new Set(['off-hours', 'new-source', 'baseline-login']);
 /** The findings that are steps of the attack (not context such as off-hours activity). */
 export const attackSteps = story => { const s = story.findings.filter(f => !CONTEXT.has(f.rule.id)); return s.length ? s : story.findings; };
@@ -114,6 +115,7 @@ const SENTENCE = {
   cryptominer: f => `A cryptocurrency miner was started by ${f.key}.`,
   'recovery-off': f => `${f.key} deleted backups or turned off recovery${hosts(f).length ? ` on ${list(hosts(f))}` : ''}, which ransomware does just before it locks files.`,
   'malware-found': f => { const all = malware(f.evidence), left = all.filter(m => m.left); return `Microsoft Defender found ${list(clip(uniq((left.length ? left : all).map(m => m.threat)), 2))}${hosts(f).length ? ` on ${list(clip(hosts(f)))}` : ''}${left.length ? ', and no line says it was removed' : ' and stopped it'}.`; },
+  'guard-off': f => `${f.evidence.some(e => e.user) ? f.key : 'Someone'} switched off ${list(guardNames(f))}${hosts(f).length ? ` on ${list(clip(hosts(f)))}` : ''}.`,
   'defender-off': f => `${f.evidence.some(e => e.user) ? f.key : 'Someone'} weakened the antivirus${hosts(f).length ? ` on ${list(hosts(f))}` : ''}.`,
   'hidden-powershell': f => { const c = f.evidence.map(e => decodePowerShell(e.fields?.command)).find(Boolean); return c ? `${f.key} ran a disguised command. Decoded, it says: \`${c.length > 90 ? c.slice(0, 87) + '…' : c}\`.` : `${f.key} ran a disguised command, or one that downloads and runs code.`; },
   'document-script': f => `${f.key} opened a file that started a command${hosts(f).length ? ` on ${list(hosts(f))}` : ''}${f.srcs?.length ? `, and it contacted ${list(clip(f.srcs, 2))}` : ''}.`,
@@ -221,6 +223,7 @@ export function responsePlan(story) {
   if (touched.length) add('eradicate', `Image, then rebuild or clean ${list(clip(touched, 6))}: suspicious commands ran there.`, fs.filter(f => hosts(f).some(h => touched.includes(h))).map(f => f.id));
   for (const f of [...by('log-cleared'), ...by('traces-erased'), ...by('audit-disabled'), ...by('cloud-logging-off')]) add('recover', `Turn logging back on${hosts(f).length ? ` for ${list(hosts(f))}` : ''} and pull logs from another source (SIEM, EDR, cloud) for the gap.`, [f.id], f.rule.id === 'audit-disabled' ? ['audit', null] : null);
   for (const f of by('router-guard-off')) add('recover', `Put back the last good settings${hosts(f).length ? ` on ${list(hosts(f))}` : ''}, and check that its logs arrive again.`, [f.id], ['settings', null]);
+  for (const f of by('guard-off')) add('recover', `Turn ${list(guardNames(f))} back on${hosts(f).length ? ` for ${list(hosts(f))}` : ''}.`, [f.id], ['guard', null]);
   for (const f of by('defender-off')) add('recover', `Turn Microsoft Defender on again${hosts(f).length ? ` for ${list(hosts(f))}` : ''} and run a full scan.`, [f.id], ['defender', null]);
   for (const f of by('malware-found')) add('recover', `Run a full Microsoft Defender scan${hosts(f).length ? ` on ${list(clip(hosts(f)))}` : ''}.`, [f.id], ['defender', null]);
   for (const f of by('recovery-off')) add('recover', 'Restore from a backup that wasn\'t connected to this computer. Check it opens before you wipe anything.', [f.id]);
