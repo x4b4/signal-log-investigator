@@ -1,7 +1,7 @@
 // The attack path: which addresses, accounts and computers the attacker used, in order, and what they did at each.
 // Built from evidence lines behind the findings. Failed attempts reached nothing; recorded database requests are labeled as requests.
 import { attackSteps } from './narrative.js';
-import { fmtSpan, onWordPress } from './rules.js';
+import { fmtSpan, maxOf, minOf, onWordPress } from './rules.js';
 import { clockGroup } from './query.js';
 
 /** What a step did, in two or three words. A rule without words here still adds its places to the path. */
@@ -72,7 +72,7 @@ export function attackPace(story) {
   if (clocks.size !== 1 || clocks.has(null)) return [];
   const login = Math.min(...steps.filter(f => LOGIN.has(f.rule.id)).map(f => f.evidence.at(-1)?.time?.time ?? Infinity));
   if (login === Infinity || timed.some(x => x.at < login && x.e.outcome !== 'failure' && !TRIES.has(x.f.rule.id) && !LOGIN.has(x.f.rule.id) && !['web-exploit', 'ids-attack'].includes(x.f.rule.id))) return [];
-  const first = Math.min(...timed.map(x => x.at)), last = Math.max(...timed.map(x => x.at));
+  const first = minOf(timed.map(x => x.at)), last = maxOf(timed.map(x => x.at));
   return [{ ms: login - first, text: 'from first try to login' }, { ms: last - login, text: 'from login to last activity seen' }]
     .filter(p => p.ms >= 1000).map(p => ({ time: span(p.ms), text: p.text }));
 }
