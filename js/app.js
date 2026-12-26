@@ -22,6 +22,7 @@ import { startReplay } from './replay.js';
 import { toNavigator, NAVIGATOR_URL } from './navigator.js';
 import { makeRedactor, redactDeep, extractIndicators, pageIndicators, checkCitations, copyRawLine, createEvidenceRequestGate } from './evidence.js';
 import { readBadList, badListCoverage } from './badlist.js';
+import { recognize, recognizedWords } from './recognize.js';
 import { upsertSavedCase, copySavedCase, filterSavedCases, reviewProofs, recheckVerdicts, importedCase } from './cases.js';
 
 const $ = id => document.getElementById(id);
@@ -86,7 +87,9 @@ function rerunIfOpen() { if (!$('workspace').hidden) analyze({ keepView: true })
 
 // ---------- intake ----------
 const logs = $('logs');
-const updateCount = () => { const n = logs.value ? logs.value.split(/\r?\n/).filter(l => l.trim()).length : 0; $('count').textContent = `${n.toLocaleString()} line${n === 1 ? '' : 's'}`; };
+let naming; // waits for a pause in typing
+const updateCount = () => { const n = logs.value ? logs.value.split(/\r?\n/).filter(l => l.trim()).length : 0; $('count').textContent = `${n.toLocaleString()} line${n === 1 ? '' : 's'}`;
+  clearTimeout(naming); naming = setTimeout(() => { $('count').textContent += recognizedWords(recognize(logs.value)); }, 250); };
 logs.addEventListener('input', () => { state.scenario = null; state.own = state.desk = false; invalidateAi('Logs changed. Investigate again first.', true); updateCount(); });
 const updateBaselineCount = () => { const n = $('baselineLogs').value.split(/\r?\n/).filter(l => l.trim()).length; $('baselineCount').textContent = n ? `· ${n.toLocaleString()} lines` : ''; };
 $('baselineLogs').addEventListener('input', () => { invalidateAi('Logs changed. Investigate again first.', true); updateBaselineCount(); });

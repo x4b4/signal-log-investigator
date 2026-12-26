@@ -4,6 +4,7 @@ import { readEvtx } from '../js/evtx.js';
 import { evtxFile } from './evtx-file.mjs';
 import { unpack, createImportBudget } from '../js/archive.js';
 import { prepare, decodeFile, SYSTEMS, guessSystem, whyUnread } from '../js/collect.js';
+import { recognize, recognizedWords } from '../js/recognize.js';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
@@ -4843,4 +4844,27 @@ test('Palo Alto traffic and threat pivots use recorded rule, application, serial
   assert.equal(eventFieldFilter(events[4],'policy','-'),null);
   assert.equal(eventFieldFilter(events[4],'alert','Unnamed alert'),null);
   assert.deepEqual(match('alertname:="Unnamed alert"'),[]);
+});
+
+test('pasted logs are named before they are investigated', () => {
+  const first = id => recognize(SCENARIOS.find(s => s.id === id).text)[0];
+  const expected = { classic: 'Linux', windows: 'Windows', attachment: 'Windows', antivirus: 'Windows', poster: 'IIS', email: 'Microsoft 365', app: 'Microsoft Entra', workspace: 'Google Workspace', prompts: 'Okta', github: 'GitHub',
+    cloud: 'AWS', robot: 'Google Cloud', k8s: 'Kubernetes', router: 'Cisco', vpn: 'Cisco', fortigate: 'FortiGate', paloalto: 'Palo Alto', pfsense: 'pfSense or OPNsense', openvpn: 'OpenVPN', camera: 'Suricata or Snort', dns: 'DNS', mailbox: 'Email server',
+    homeserver: 'Home server', wordpress: 'Website', database: 'PostgreSQL', mysql: 'MySQL' };
+  for (const [id, name] of Object.entries(expected)) assert.equal(first(id), name, id);
+  // Every reader has a name, so nothing shows as "undefined".
+  for (const s of SCENARIOS) assert.ok(recognize(s.text).every(name => typeof name === 'string'), s.id);
+  // A cloud export is one long record until it's split.
+  const cloud = SCENARIOS.find(s => s.id === 'cloud').text.split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(recognize(JSON.stringify({ Records: cloud }, null, 2)), ['AWS']);
+});
+
+test('text that is no log is said so, and only when all of it was looked at', () => {
+  assert.equal(recognize(' \n'), null);
+  assert.deepEqual(recognize('Dear diary,\nnothing happened today.'), []);
+  assert.equal(recognize('Dear diary,\n'.repeat(1000)), null);
+  assert.equal(recognizedWords(null), '');
+  assert.equal(recognizedWords([]), ' · not a log Signal knows');
+  assert.equal(recognizedWords(['Linux', 'Website']), ' · Linux, Website');
+  assert.equal(recognizedWords(['A', 'B', 'C', 'D', 'E']), ' · A, B, C +2');
 });
