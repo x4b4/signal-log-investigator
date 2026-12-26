@@ -1,7 +1,7 @@
 import { SEVERITY } from './rules.js';
 import { narrate, responsePlan, attackSteps, stepTime, storyClock as comparableStoryClock, PHASES } from './narrative.js';
 import { prevention } from './prevent.js';
-import { shortAnswer, groupFindings, meaning } from './plain.js';
+import { shortAnswer, groupFindings, meaning, flowGapCount, flowGapText } from './plain.js';
 import { clockGroup } from './query.js';
 import { reviewProofs } from './cases.js';
 
@@ -34,7 +34,7 @@ function reportAnswer(c) {
   const a = shortAnswer(c);
   if (a.story && !comparableStoryClock(a.story)) {
     const unread = c.unparsed.length ? ` Signal couldn't read ${c.unparsed.length} line(s); check them yourself.` : '';
-    return { ...a, text: `Signal flagged ${attackSteps(a.story).length} suspicious things linked to ${a.story.src}. Their times cannot be put in one order. Check the evidence before drawing a sequence.${unread}` };
+    return { ...a, text: `Signal flagged ${attackSteps(a.story).length} suspicious things linked to ${a.story.src}. Their times cannot be put in one order. Check the evidence before drawing a sequence.${unread}${flowGapText(flowGapCount(c.events))}` };
   }
   return a;
 }
@@ -125,7 +125,7 @@ export function toJSON(c, { redacted = false } = {}) {
   return JSON.stringify({
     tool: 'Signal', schema: 1, log: c.log, generated: new Date().toISOString(), case: c.name, settings: c.cfg, notes: c.caseNotes,
     ...(redacted ? { redacted: true } : { reviewProofs: reviewProofs(c.findings, c.verdicts, true, c.log) }),
-    stats: { lines: c.lines.length, events: c.events.length, unparsed: c.unparsed.length },
+    stats: { lines: c.lines.length, events: c.events.length, unparsed: c.unparsed.length, ...(flowGapCount(c.events) ? { flowGaps: flowGapCount(c.events) } : {}) },
     findings: c.findings.map(f => {
       const { windows, untimed } = evidenceTimes(f.evidence);
       const single = windows.length === 1 && !untimed ? windows[0] : null;
