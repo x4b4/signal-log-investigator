@@ -18,7 +18,7 @@ import { attackSteps, stepTime, storyClock, storyFindingOrder } from '../js/narr
 import { replayFrames, pickLines, holdFor } from '../js/replay.js';
 import { prevention, findingSafeguard } from '../js/prevent.js';
 import { attackPath, attackPace, shortName } from '../js/path.js';
-import { whoLoggedIn, loginRowQuery } from '../js/logins.js';
+import { whoLoggedIn, loginRowQuery, ownerQuestion } from '../js/logins.js';
 import { toNavigator } from '../js/navigator.js';
 import { layoutPicture } from '../js/picture.js';
 import { startPractice, inOrder, isRight, LEVELS, KINDS, ofKind } from '../js/practice.js';
@@ -4144,6 +4144,22 @@ test('who logged in lists each account once, flagged ones first, and leaves out 
     { user: 'maria', count: 3, sources: ['192.0.2.5', '192.0.2.9'], flagged: false }]);
   assert.ok(whoLoggedIn(c.events, guessed, { [guessed[0].id]: 'benign' }).every(a => !a.flagged), 'a harmless finding flags nobody');
   assert.deepEqual(whoLoggedIn([]), []);
+});
+
+test('ask the owner names each flagged login once, on its own clock', () => {
+  const login = (n, src, time, more = {}) => ({ n, type: 'Successful login', user: 'deploy', src, time: parseTimestamp(time), ...more });
+  const finding = (...evidence) => [{ id: 'f', severity: 3, evidence }];
+  const one = login(1, '203.0.113.9', '2026-11-30T08:13:59Z x', { host: 'web-01' }), same = login(2, '203.0.113.9', '2026-11-30T09:00:00Z x');
+  const other = login(3, '192.0.2.5', 'Nov 30 10:20:00 web-01', { fields: { app: 'Nextcloud' } });
+  assert.equal(ownerQuestion('deploy', [one, same, other], finding(one, same)),
+    "Did you log in to web-01 as deploy on November 30, 2026 at 08:13 UTC? If so, where were you? Please don't tell me your password.");
+  // A yes about one address must not cover the other, and a clock with no year or zone claims neither.
+  assert.equal(ownerQuestion('deploy', [one, same, other], finding(one, same, other)),
+    "Did you log in as deploy each of these times?\n- November 30, 2026 at 08:13 UTC to web-01\n- November 30 at 10:20 to Nextcloud\nIf so, where were you each time? Please don't tell me your password.");
+  assert.equal(ownerQuestion('deploy', [one], finding(one), { f: 'benign' }), null, 'nothing to ask about a harmless finding');
+  assert.equal(ownerQuestion('maria', [one], finding(one)), null, 'only that account\'s logins');
+  assert.equal(ownerQuestion('', [{ ...one, user: '' }], finding(one)), null, 'no name, no owner');
+  assert.equal(ownerQuestion('deploy', [{ ...one, time: null }], finding(one)), null, 'no time to ask about');
 });
 
 test('who logged in keeps logins whose log never names the account', () => {
