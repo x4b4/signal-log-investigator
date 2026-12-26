@@ -65,7 +65,7 @@ export const MEANING = {
   'exfil-tool': ['Files were uploaded to another computer with a transfer tool.', 'It\'s normal for backups. It\'s a problem if nobody recognizes the destination.'],
   'archive-staging': ['Files were packed together into an archive.', 'Attackers often zip up data right before they send it out.'],
   'recovery-off': ['Backups or restore points on a Windows computer were deleted, or recovery was turned off.', 'Ransomware does this right before it locks files, so nobody can get them back. Act on this first.'],
-  'guard-off': ['A service that protects this Linux computer, or records what happens on it, was switched off and stayed off.', 'Attackers do this so nothing gets in their way. It also happens during repairs.'],
+  'guard-off': ['A Linux protection service stopped. No restart appears in the next five minutes of these logs.', 'Attackers may do this, but it can also happen during repairs or when the logs end early.'],
   'defender-off': ['Someone turned off part of the antivirus, or told it to skip something.', 'Attackers do this so their programs aren\'t caught.'],
   'malware-found': ['The antivirus found a harmful program.', 'If it was removed, find out how it got there. If not, it may still be running.'],
   'hidden-powershell': ['PowerShell, a built-in Windows tool, ran a command that was disguised or came straight from the internet.', 'Attackers disguise commands so people don\'t notice them. Some management software does it too.'],
