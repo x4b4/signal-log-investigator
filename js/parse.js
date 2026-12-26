@@ -697,6 +697,14 @@ function fortigate(line, cfg, ctx) {
 const PFSENSE = /\bfilterlog\b|(?:authentication error|Successful (?:webConfigurator )?login|User logged out) for |\bConfiguration Change: | changed configuration to /;
 const PF_NEW = /^(?:<\d{1,3}>)?1 (\S{19,35}) ([\w.:-]{1,255}) (filterlog|php-fpm|php|opnsense|audit) \S{1,128} \S{1,32} (?:-|\[[^\]]{0,300}\]) (.*)$/;
 const PF_OLD = /^ (?:([\w.-]{1,255}) )?(filterlog|php-fpm|php|opnsense|audit)(?:\[\d{1,10}\])?: (.*)$/;
+// filterlog records literal addresses, not hostnames or partial hex strings. URL's IPv6 parser only validates
+// the bracketed literal locally; keep the recorded spelling (do not canonicalize the evidence).
+const PF_IPV4 = new RegExp(`^${IPV4}$`);
+function pfLiteral(value, v6) {
+  if (!v6) return PF_IPV4.test(value || '');
+  if (!/^[\da-fA-F:.]{2,45}$/.test(value || '') || !value.includes(':')) return false;
+  try { return Boolean(new URL(`http://[${value}]/`).hostname); } catch { return false; }
+}
 const PF_ADDR = String.raw`'?([\da-fA-F.:]{3,39})'?`;
 // People type the account name, so the address is always the last one on the line.
 const PF_WRONG = new RegExp(String.raw`^(?:webConfigurator|Web GUI) authentication error for (?:user )?'(.*)' from:? ${PF_ADDR}(?: \([^()]*\))?$`);
@@ -711,8 +719,10 @@ function pfsense(raw, _, cfg) {
   const event = (type, category, outcome, user, src, fields) => ({ time: ts, host, type, category, outcome, user: user || undefined, src, fields });
   if (program === 'filterlog') {
     const f = said.split(','), v6 = f[8] === '6', [proto, src, dst] = v6 ? [f[12], f[15], f[16]] : [f[16], f[18], f[19]];
-    if (!/^[46]$/.test(f[8]) || !/^(?:pass|block|reject)$/.test(f[6]) || !/^[\da-fA-F.:]{3,39}$/.test(src || '') || !dst) return null;
-    const passed = f[6] === 'pass', port = /^(?:tcp|udp)$/i.test(proto) ? Number(f[v6 ? 18 : 21]) || undefined : undefined;
+    if (!/^[46]$/.test(f[8]) || !/^(?:pass|block|reject)$/.test(f[6]) || !pfLiteral(src, v6) || !pfLiteral(dst, v6) || !/^[\w-]{1,24}$/.test(proto || '')) return null;
+    const passed = f[6] === 'pass', recordedPort = f[v6 ? 18 : 21];
+    // A damaged or missing port is unknown, not a number to coerce into a detection.
+    const port = /^(?:tcp|udp)$/i.test(proto) && /^\d{1,5}$/.test(recordedPort || '') && Number(recordedPort) <= 65535 ? Number(recordedPort) : undefined;
     return event(passed ? 'Firewall allow' : 'Firewall deny', 'network', passed ? 'success' : 'failure', undefined, src,
       { dst, dport: port, proto: proto.toLowerCase(),
         ...(/^\d{1,20}$/.test(f[0]) && { pfRule: f[0] }),

@@ -4251,3 +4251,30 @@ test('pfSense and OPNsense firewall metadata links exact recorded rule and inter
   assert.deepEqual(match(narrowEventQuery('src:="203.0.113.9"', eventFieldFilter(events[0], 'pfTracker', '1766400112'))), [1]);
   assert.doesNotMatch(JSON.stringify(events[4].fields), /pfRule|pfTracker|pfInterface|pfDirection/);
 });
+
+
+test('pfSense filterlog keeps literal endpoint evidence and never invents ports', () => {
+  const v6 = (src, dst, port) => pfLine(`4,,,1000000105,igb0,match,block,in,6,0x00,0x00000,64,tcp,6,40,${src},${dst},50000,${port},0,S,1,,64240,,mss`, 'filterlog[1]');
+  for (const raw of [pfPass('dead', '192.0.2.2', 22), pfPass('999.0.0.5', '192.0.2.2', 22),
+    pfPass('203.0.113.9', 'oops', 22), pfPass('2001:db8::9', '192.0.2.2', 22),
+    v6('203.0.113.9', '2001:db8::2', 22), v6('2001:::9', '2001:db8::2', 22),
+    v6('2001:db8::9', '2001::db8::2', 22), v6('2001:db8::9', '', 22)]) {
+    const result = parseLogs(raw);
+    assert.equal(result.events.length, 0, raw);
+    assert.equal(result.unparsed.length, 1, raw);
+  }
+  for (const [src, dst] of [['2001:DB8::9', '2001:db8::2'], ['::', '::1'], ['::ffff:192.0.2.2', '2001:db8::4']]) {
+    const e = one(v6(src, dst, 443));
+    assert.deepEqual([e.src, e.fields.dst, e.fields.dport], [src, dst, 443]);
+  }
+  for (const value of ['0x115c', '4.444e3', '4444.0', '-1', '65536', 'Infinity', '', 'NaN']) {
+    const line = pfPass('10.0.4.20', '198.51.100.200', value);
+    assert.equal(one(line).fields.dport, undefined, value);
+    assert.ok(!ids(analyze(line)).includes('c2-port'), value);
+  }
+  const lines = [0, 4444, 65535, '0x115c', 444].map(value => pfPass('10.0.4.20', '198.51.100.200', value)).join('\n');
+  const { events } = parseLogs(lines);
+  assert.deepEqual(events.map(e => e.fields.dport), [0, 4444, 65535, undefined, 444]);
+  assert.deepEqual(events.filter(compile('port:=4444')).map(e => e.n), [2]);
+  assert.ok(ids(analyze(pfPass('10.0.4.20', '198.51.100.200', 4444))).includes('c2-port'));
+});
