@@ -7,6 +7,7 @@ import { labData, labRow, labVerdict, labNeedsReview } from './lab.js';
 import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
 import { prevention, findingSafeguard } from './prevent.js';
 import { narrate, responsePlan, watchList, planProofFindings, PHASES, attackSteps, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
+import { drawPicture } from './picture.js';
 import { compileSigma, toSigma } from './sigma.js';
 import { attackPath, shortName } from './path.js';
 import { STAGES, URGENCY, GLOSSARY, QUICK_FILTERS, meaning, describeEvent, shortAnswer, groupFindings } from './plain.js';
@@ -1417,6 +1418,7 @@ $('exportDlg').addEventListener('close', () => {
   const c = caseData(); if (!keepBenign) c.findings = c.findings.filter(f => c.verdicts[f.id] !== 'benign');
   if (fmt === 'md') download(`${slug()}${sfx}.md`, fn(toMarkdown(c)), 'text/markdown');
   else if (fmt === 'json') download(`${slug()}${sfx}.json`, JSON.stringify(redactDeep(JSON.parse(toJSON(c, { redacted: redact })), fn), null, 2), 'application/json');
+  else if (fmt === 'png') drawPicture(c, fn).then(png => download(`${slug()}${sfx}.png`, png, 'image/png'), () => alert('Your browser couldn\'t make the picture. Try the report.'));
   else if (fmt === 'print') printHTML(toHTML(c, fn(toMarkdown(c))));
   else if (fmt === 'nav') download(`${slug()}${sfx}-attack-layer.json`, JSON.stringify(toNavigator(c, fn), null, 2), 'application/json');
   else if (fmt === 'csv') download(`${slug()}${sfx}-timeline.csv`, toCSV(c, fn), 'text/csv');

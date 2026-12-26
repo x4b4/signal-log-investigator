@@ -19,8 +19,8 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90' fill='%23c9ef89'>✳</text></svg>">
 <script>try{const t=localStorage.getItem("signal.theme")||(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");document.documentElement.dataset.theme=t}catch{}</script>
-<link rel="stylesheet" href="css/app.css?v=162">
-<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=162", "./js/archive.js": "./js/archive.js?v=162", "./js/badlist.js": "./js/badlist.js?v=162", "./js/cases.js": "./js/cases.js?v=162", "./js/collect.js": "./js/collect.js?v=162", "./js/commands.js": "./js/commands.js?v=162", "./js/desktop.js": "./js/desktop.js?v=162", "./js/evidence.js": "./js/evidence.js?v=162", "./js/evtx.js": "./js/evtx.js?v=162", "./js/hunts.js": "./js/hunts.js?v=162", "./js/lab.js": "./js/lab.js?v=162", "./js/narrative.js": "./js/narrative.js?v=162", "./js/navigator.js": "./js/navigator.js?v=162", "./js/parse.js": "./js/parse.js?v=162", "./js/path.js": "./js/path.js?v=162", "./js/plain.js": "./js/plain.js?v=162", "./js/practice.js": "./js/practice.js?v=162", "./js/prevent.js": "./js/prevent.js?v=162", "./js/query.js": "./js/query.js?v=162", "./js/replay.js": "./js/replay.js?v=162", "./js/report.js": "./js/report.js?v=162", "./js/route.js": "./js/route.js?v=162", "./js/rules.js": "./js/rules.js?v=162", "./js/samples.js": "./js/samples.js?v=162", "./js/sigma.js": "./js/sigma.js?v=162"}}</script>
+<link rel="stylesheet" href="css/app.css?v=163">
+<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=163", "./js/archive.js": "./js/archive.js?v=163", "./js/badlist.js": "./js/badlist.js?v=163", "./js/cases.js": "./js/cases.js?v=163", "./js/collect.js": "./js/collect.js?v=163", "./js/commands.js": "./js/commands.js?v=163", "./js/desktop.js": "./js/desktop.js?v=163", "./js/evidence.js": "./js/evidence.js?v=163", "./js/evtx.js": "./js/evtx.js?v=163", "./js/hunts.js": "./js/hunts.js?v=163", "./js/lab.js": "./js/lab.js?v=163", "./js/narrative.js": "./js/narrative.js?v=163", "./js/navigator.js": "./js/navigator.js?v=163", "./js/parse.js": "./js/parse.js?v=163", "./js/path.js": "./js/path.js?v=163", "./js/picture.js": "./js/picture.js?v=163", "./js/plain.js": "./js/plain.js?v=163", "./js/practice.js": "./js/practice.js?v=163", "./js/prevent.js": "./js/prevent.js?v=163", "./js/query.js": "./js/query.js?v=163", "./js/replay.js": "./js/replay.js?v=163", "./js/report.js": "./js/report.js?v=163", "./js/route.js": "./js/route.js?v=163", "./js/rules.js": "./js/rules.js?v=163", "./js/samples.js": "./js/samples.js?v=163", "./js/sigma.js": "./js/sigma.js?v=163"}}</script>
 </head>
 <body class="simple">
 <a class="skip" href="#main">Skip to content</a>
@@ -259,6 +259,7 @@
   <form method="dialog" id="exportForm">
     <fieldset><legend>Format</legend>
       <label class="check"><input type="radio" name="fmt" value="print" checked> <span>Report <small>Print it or save a PDF</small></span></label>
+      <label class="check"><input type="radio" name="fmt" value="png"> <span>Picture <small>The answer on one page, as .png</small></span></label>
       <label class="check"><input type="radio" name="fmt" value="md"> <span>Text report <small>Markdown, for tickets</small></span></label>
       <label class="check"><input type="radio" name="fmt" value="csv"> <span>Spreadsheet <small>Every event, as .csv</small></span></label>
       <label class="check" id="exportMatchesOption" hidden><input type="radio" name="fmt" value="matches" id="exportMatches" disabled> <span>Only these <span id="exportMatchesCount"></span> lines <small>Your filtered events, as .csv</small></span></label>

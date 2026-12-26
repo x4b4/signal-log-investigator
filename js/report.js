@@ -45,18 +45,28 @@ function reportAnswer(c) {
 const fence = s => s.replace(/`/g, 'ˋ');
 
 const MESSAGE_STEPS = 10;
-/** The short answer as plain text, to paste into an email, chat or ticket. Web addresses are broken on purpose
- *  (hxxp), so nobody opens an attacker's link by accident. Log text can't add lines of its own. */
-export function toMessage(c) {
-  const a = reportAnswer(c), chronological = a.story && comparableStoryClock(a.story), safe = s => String(s).replace(/\s+/g, ' ').replace(/`/g, '').replace(/\bhttp(s?):\/\//gi, 'hxxp$1://').trim();
+/** The short answer in pieces, for a message or a picture. Web addresses are broken on purpose (hxxp), so nobody
+ *  opens an attacker's link by accident. Log text can't add lines of its own. `fn` hides names. */
+export function answerParts(c, fn = s => s) {
+  const a = reportAnswer(c), chronological = a.story && comparableStoryClock(a.story), safe = s => fn(String(s)).replace(/\s+/g, ' ').replace(/`/g, '').replace(/\bhttp(s?):\/\//gi, 'hxxp$1://').trim();
   const open = c.findings.filter(f => c.verdicts[f.id] !== 'benign'), steps = chronological ? narrate(a.story).filter(p => p.ids.length).map(p => p.text.replace(/^At (?:(an unknown time)|((?:\d\d-\d\d )?\d\d:\d\d)): /, (_, no, time) => no ? '' : `${time} `)) : groupFindings(open).map(g => g.title);
   const time = chronological && attackSteps(a.story).flatMap(f => f.evidence.map(e => e.time).filter(t => t && t.time === stepTime(f))).sort((x, y) => x.time - y.time)[0];
   const dated = steps.some(s => /^\d\d-\d\d /.test(s)); // over several days, each step has its own date
   const day = time ? ` (${dated ? '' : `${new Date(time.time).toISOString().slice(time.label?.includes('no year') ? 5 : 0, 10)}, `}${time.clock === 'abs' ? 'UTC' : 'time zone not in the logs'})` : '';
-  return [`${c.name && c.name !== 'Untitled case' ? `${safe(c.name)}: ` : ''}${a.title}`, safe(a.text),
-    ...(steps.length ? ['', `${chronological ? 'What happened' : 'What was flagged'}${day}${a.story && !chronological ? ' (time order not established)' : ''}`, ...steps.slice(0, MESSAGE_STEPS).map(s => `- ${safe(s)}`), ...(steps.length > MESSAGE_STEPS ? [`- and ${steps.length - MESSAGE_STEPS} more`] : [])] : []),
-    ...(a.next.length ? ['', 'Do this first', ...a.next.map((x, i) => `${i + 1}. ${safe(x)}`)] : []),
-    '', 'From Signal, which can be wrong. Check the log lines before you act.'].join('\n');
+  return {
+    name: c.name && c.name !== 'Untitled case' ? safe(c.name) : '', title: a.title, text: safe(a.text), level: a.level, story: chronological ? a.story : null,
+    heading: `${chronological ? 'What happened' : 'What was flagged'}${day}${a.story && !chronological ? ' (time order not established)' : ''}`,
+    steps: steps.slice(0, MESSAGE_STEPS).map(safe), more: Math.max(0, steps.length - MESSAGE_STEPS), next: a.next.map(safe),
+    footer: 'From Signal, which can be wrong. Check the log lines before you act.'
+  };
+}
+/** The short answer as plain text, to paste into an email, chat or ticket. */
+export function toMessage(c) {
+  const a = answerParts(c);
+  return [`${a.name ? `${a.name}: ` : ''}${a.title}`, a.text,
+    ...(a.steps.length ? ['', a.heading, ...a.steps.map(s => `- ${s}`), ...(a.more ? [`- and ${a.more} more`] : [])] : []),
+    ...(a.next.length ? ['', 'Do this first', ...a.next.map((x, i) => `${i + 1}. ${x}`)] : []),
+    '', a.footer].join('\n');
 }
 
 export function toMarkdown(c) {
