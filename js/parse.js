@@ -1171,12 +1171,14 @@ function aws(raw, ctx) {
   const f = Object.fromEntries(names.map((name, i) => [name, cells[i] === '-' ? undefined : cells[i]])), at = /^\d{9,11}$/.test(f.start || '') ? Number(f.start) * 1000 : null;
   if (!at) return null;
   const event = (type, category, outcome, src, fields) => ({ time: { time: at, clock: 'abs', label: 'VPC Flow Logs (UTC)' }, host: undefined, type, category, outcome, src, fields });
-  if (/^(?:NODATA|SKIPDATA)$/.test(f['log-status'] || '')) return event('Routine message', 'system', null, undefined, { program: 'VPC Flow Logs', message: f['log-status'] === 'NODATA' ? 'no traffic in this period' : 'AWS missed some traffic in this period' });
+  const flowStatus = /^(?:OK|NODATA|SKIPDATA)$/.test(f['log-status'] || '') ? f['log-status'] : undefined;
+  const endTime = /^\d{9,11}$/.test(f.end || '') && Number(f.end) * 1000 >= at ? new Date(Number(f.end) * 1000).toISOString() : undefined;
+  if (flowStatus === 'NODATA' || flowStatus === 'SKIPDATA') return event(flowStatus === 'SKIPDATA' ? 'Flow log gap' : 'Routine message', 'system', null, undefined, { program: 'VPC Flow Logs', message: flowStatus === 'NODATA' ? 'no traffic in this period' : 'AWS missed some traffic in this period', flowStatus, interface: f['interface-id'], flowEnd: endTime });
   if (!isAddress(f.srcaddr) || !isAddress(f.dstaddr) || !/^(?:ACCEPT|REJECT)$/.test(f.action || '')) return null;
   const number = k => /^\d{1,15}$/.test(f[k] || '') ? Number(f[k]) : undefined, sport = number('srcport'), dport = number('dstport'), denied = f.action === 'REJECT';
   // The log doesn't say who spoke first. Answers go from a service's low port back to a high one, or carry the SYN-ACK flags.
   const answer = number('tcp-flags') === 18 || sport > 0 && (sport < 32768 && dport >= 32768 || !denied && sport < 1024 && dport >= 1024);
-  const fields = { dst: f.dstaddr, dport: dport || undefined, proto: FLOW_PROTO[f.protocol] || f.protocol, bytes: number('bytes'), interface: f['interface-id'] };
+  const fields = { dst: f.dstaddr, dport: dport || undefined, proto: FLOW_PROTO[f.protocol] || f.protocol, bytes: number('bytes'), interface: f['interface-id'], flowStatus, flowEnd: endTime };
   // The same private IP can appear in unrelated accounts, and a flow can be logged by multiple interfaces.
   // Keep a stable scope and deduplication key only when the required recorded fields are present.
   const account = /^\d{12}$/.test(f['account-id'] || '') ? f['account-id'] : null, iface = /^eni-\w+$/.test(f['interface-id'] || '') ? f['interface-id'] : null;

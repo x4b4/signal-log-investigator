@@ -12,7 +12,7 @@ import { drawPicture } from './picture.js';
 import { compileSigma, toSigma } from './sigma.js';
 import { attackPath, attackPace, shortName } from './path.js';
 import { commandOf, explainCommand, explainCommands } from './explain.js';
-import { STAGES, URGENCY, GLOSSARY, QUICK_FILTERS, meaning, describeEvent, shortAnswer, groupFindings } from './plain.js';
+import { STAGES, URGENCY, GLOSSARY, QUICK_FILTERS, meaning, describeEvent, shortAnswer, groupFindings, flowGapCount } from './plain.js';
 import { unpack, MAX_BYTES, createImportBudget } from './archive.js';
 import { prepare, decodeFile, SYSTEMS, guessSystem } from './collect.js';
 import { desktopKey, startDesktop } from './desktop.js';
@@ -354,10 +354,10 @@ const watchHtml = (p, si) => p.watch?.length ? `<button type="button" class="sec
 const code = t => esc(t).replace(/`([^`]+)`/g, '<code>$1</code>');
 const answer = () => shortAnswer({ ...state, listed: state.badList?.size });
 function answerHtml() {
-  const a = answer();
+  const a = answer(), gaps = flowGapCount(state.events);
   return `<section class="answer panel lv-${a.level}" aria-label="The short answer"><p class="eyebrow">The short answer</p><h2>${esc(a.title)}</h2><p class="answer-text">${esc(a.text)}</p>
     ${a.next.length ? `<h3>Do this first</h3><ol>${a.next.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}
-    <div class="row">${a.focus ? `<button class="primary" data-finding="${esc(a.focus)}">Show me the proof</button>` : ''}${a.level === 'unread' ? '<button class="primary" data-log-kinds>What logs can I use?</button>' : '<button class="secondary" id="copySummary" title="Copy a short version to send to someone">Copy summary</button>'}</div></section>`;
+    <div class="row">${a.focus ? `<button class="primary" data-finding="${esc(a.focus)}">Show me the proof</button>` : ''}${a.level === 'unread' ? '<button class="primary" data-log-kinds>What logs can I use?</button>' : '<button class="secondary" id="copySummary" title="Copy a short version to send to someone">Copy summary</button>'}${gaps ? '<button class="secondary" data-filter="flowstatus:SKIPDATA">See missing traffic</button>' : ''}</div></section>`;
 }
 const STOP = { user: ['Account', '<circle cx="8" cy="5" r="3"/><path d="M2.5 14c.6-3 2.8-4.5 5.5-4.5s4.9 1.5 5.5 4.5"/>'], host: ['Computer', '<rect x="1.5" y="2.5" width="13" height="8.5" rx="1.5"/><path d="M5 14h6M8 11v3"/>'], web: ['Website', '<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M1.5 6h13"/>'], src: ['Address', '<circle cx="8" cy="8" r="6.5"/><path d="M1.5 8h13M8 1.5c4 4 4 9 0 13M8 1.5c-4 4-4 9 0 13"/>'] };
 const pathStop = (kind, { name, did }) => {
@@ -1042,11 +1042,11 @@ function inspectLine(n, direction = null, inMatches = false) {
   const dns = e?.parser === 'dns' || (e?.parser === 'ids' && e.type === 'Name looked up');
   const alert = ['ids', 'fortigate', 'paloalto'].includes(e?.parser) && e.type === 'Network alert';
   const forti = e?.parser === 'fortigate', palo = e?.parser === 'paloalto';
-  const fieldLabels = { substatus: 'HTTP substatus', winstatus: 'Win32 status', edgeLocation: 'Edge location', edgeResult: 'Edge result', edgeResponse: 'Edge response result', edgeDetail: 'Edge detailed result', queue: 'Mail queue ID', submission: 'Submission line', dbSession: 'Authorization line', pfRule: 'Rule number', pfTracker: 'Tracker ID', pfInterface: 'Interface', pfDirection: 'Direction', vpnLease: 'VPN address assignment', paloSerial: 'Firewall serial', paloVsys: 'Virtual system', paloFromZone: 'Source zone', paloToZone: 'Destination zone' };
+  const fieldLabels = { substatus: 'HTTP substatus', winstatus: 'Win32 status', edgeLocation: 'Edge location', edgeResult: 'Edge result', edgeResponse: 'Edge response result', edgeDetail: 'Edge detailed result', queue: 'Mail queue ID', submission: 'Submission line', dbSession: 'Authorization line', pfRule: 'Rule number', pfTracker: 'Tracker ID', pfInterface: 'Interface', pfDirection: 'Direction', vpnLease: 'VPN address assignment', flowStatus: 'Flow log status', flowEnd: 'Period end (UTC)', paloSerial: 'Firewall serial', paloVsys: 'Virtual system', paloFromZone: 'Source zone', paloToZone: 'Destination zone' };
   const fieldLabel = k => dns && k === 'name' ? 'DNS name' : dns && k === 'kind' ? 'Record type' :
     alert && k === 'alert' ? 'Alert name' : alert && k === 'kind' ? 'Alert class' :
     alert && k === 'priority' ? 'Priority' : (forti || palo) && alert && k === 'severity' ? 'Alert severity' :
-    forti && k === 'policy' ? 'Policy ID' : palo && k === 'policy' ? 'Firewall rule' : palo && k === 'app' ? 'Application' : Object.hasOwn(fieldLabels, k) ? fieldLabels[k] : k;
+    forti && k === 'policy' ? 'Policy ID' : palo && k === 'policy' ? 'Firewall rule' : palo && k === 'app' ? 'Application' : e?.parser === 'aws' && k === 'interface' ? 'Network interface' : Object.hasOwn(fieldLabels, k) ? fieldLabels[k] : k;
   const fieldCell = (k, v) => {
     const value = esc(typeof v === 'object' ? JSON.stringify(v) : v);
     if (k === 'vpnLease' && Number.isSafeInteger(v) && state.events.some(x => x.n === v && x.parser === 'openvpn' && x.type === 'Successful login' && x.fields?.address === e.src))
@@ -1151,11 +1151,11 @@ function renderCoverage() {
   const pivot = (field, id, label, count) => count
     ? `<button type="button" class="link" data-filter="${esc(field + ':' + id)}" aria-label="Show ${count} events: ${esc(label)}">${esc(label)}</button>`
     : esc(label);
-  const pct = Math.round(state.events.length / Math.max(1, state.lines.length) * 100);
+  const pct = Math.round(state.events.length / Math.max(1, state.lines.length) * 100), gaps = flowGapCount(state.events);
   $('view-coverage').innerHTML = `
     <div class="grid-2">
       <section><h2 class="section">What Signal could read</h2><div class="panel">
-        <div class="cov-meter"><i style="width:${pct}%"></i></div><p><strong>${pct}%</strong> of ${state.lines.length.toLocaleString()} non-empty lines became events.</p>
+        <div class="cov-meter"><i style="width:${pct}%"></i></div><p><strong>${pct}%</strong> of ${state.lines.length.toLocaleString()} non-empty lines became events.</p>${gaps ? `<p class="note">AWS reports missing traffic in ${gaps.toLocaleString()} flow log record(s). ${pivot('flowstatus','SKIPDATA','See missing traffic',gaps)}</p>` : ''}
         <table class="ents"><thead><tr><th>Parser</th><th>Lines</th></tr></thead><tbody>${PARSERS.map(p => `<tr><td>${pivot('parser', p.id, p.name, byParser[p.id] || 0)}</td><td>${byParser[p.id] || 0}</td></tr>`).join('')}</tbody></table>
         <h3>Timestamps</h3><table class="ents"><tbody>${clocks.map(({ id, count }) => `<tr><td>${pivot('clock', id, CLOCK_NAMES[id], count)}</td><td>${count}</td></tr>`).join('')}</tbody></table>
         <h3>Baseline</h3><p class="small">${state.baseline ? `${state.baseline.events} known-good events: ${state.baseline.logins.size} login pairs, ${state.baseline.cmds.size} privileged programs, ${state.baseline.egress.size} outbound destinations. Baseline rules are active.` : 'None. Add known-good logs on the start screen to enable the three baseline rules.'}</p>

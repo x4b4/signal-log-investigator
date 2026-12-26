@@ -123,6 +123,7 @@ export function describeEvent(e) {
     case 'Antivirus settings changed': return skipped(e) ? `Microsoft Defender was told to skip ${skipped(e)}${on}.` : `A Microsoft Defender setting changed${on}${f.value ? `: ${f.value}` : ''}.`;
     case 'Email sent': return `${who} queued an email with ${f.recipients === 1 ? 'one recipient' : `${f.recipients} recipient entries`}${from}${on}.`;
     case 'Email refused': return `An email from ${who} to ${f.to || 'someone'} came back as undeliverable${on}.`;
+    case 'Flow log gap': return `AWS missed some network traffic${f.interface ? ` on ${f.interface}` : ''} in this period.`;
     case 'Routine message': return `A routine message from ${f.program}${on}: ${f.message}`;
     case 'Service started': return `${f.service} started${on}.`;
     case 'Service stopped': return `${f.service} stopped${on}.`;
@@ -270,11 +271,15 @@ function onlyBlocked(open, events, unread) {
  * Findings marked harmless are left out, so the answer follows the person's own decisions.
  * `story` is the attack the answer is about, when there is one.
  */
+export const flowGapCount = events => events.filter(e => e.parser === 'aws' && e.fields?.flowStatus === 'SKIPDATA').length;
+export const flowGapText = count => count ? ` AWS reports missing network traffic in ${n(count, 'flow log record')}. These logs are incomplete.` : '';
+
 export function shortAnswer({ findings, storylines, events, lines, unparsed, verdicts = {}, listed = 0 }) {
   const open = findings.filter(f => verdicts[f.id] !== 'benign'), ids = new Set(open.map(f => f.id));
   const story = storylines.map(s => ({ ...s, findings: s.findings.filter(f => ids.has(f.id)) })).find(s => attackSteps(s).length > 1 && s.findings.some(f => f.severity >= 3));
   const inside = story?.findings.filter(f => (INSIDE.has(f.rule.id) || (OPENED.has(f.rule.id) && attacked(story))) && f.severity >= 3) ?? [];
   let unread = unparsed.length ? ` Signal couldn't read ${n(unparsed.length, 'line')}, so check ${unparsed.length === 1 ? 'it' : 'those'} yourself.` : '';
+  const gaps = flowGapCount(events); unread += flowGapText(gaps);
   const hits = findings.filter(f => f.rule.id === 'on-list').length;
   if (listed) unread = ` ${listed === 1 ? `The entry on your list ${hits ? 'is' : 'isn\'t'}` : `${hits ? hits.toLocaleString('en-US') : 'None'} of the ${listed.toLocaleString('en-US')} entries on your list ${hits === 1 ? 'is' : 'are'}`} in the lines Signal read.${unread}`;
   if (open.some(f => ['db-program', 'db-deleted', 'db-read'].includes(f.rule.id))) unread += ' Database statements show requests, not confirmed results.';
@@ -324,13 +329,14 @@ export function shortAnswer({ findings, storylines, events, lines, unparsed, ver
     text: `Signal flagged ${n(open.length, 'thing')}${open.length === 1 ? '. It' : ', but they don\'t add up to one clear attack. They'} could have a normal explanation.${unread}`,
     next: ['Open each finding and compare it with what you know about these computers.', 'Mark it harmless if you can explain it.'], focus: open[0].id };
   if (findings.length) return { level: 'clear', title: 'You explained everything Signal flagged', text: `You marked ${findings.length === 1 ? 'the finding' : `all ${findings.length} findings`} harmless.${unread}`, next: ['Export the case so you have a record of why.'], focus: null };
+  if (gaps) return { level: 'medium', title: 'Some network traffic is missing', text: `No checks matched the lines Signal read.${unread}`, next: ['Check the affected flow logs and compare with other records for the same time.'], focus: null };
   return { level: 'clear', title: 'Nothing suspicious found', text: `Signal read ${n(events.length, 'line')} and none of its checks matched. That's a good sign, but it isn't proof that nothing happened.${unread}`, next: ['Make sure the logs cover the time you care about.'], focus: null };
 }
 
 /** One-click filters for the log table. Only the ones that match something are shown. */
 export const QUICK_FILTERS = [
   ['Failed logins', 'type:"Failed login"'], ['Successful logins', 'type:"Successful login"'], ['Admin commands', 'cat:priv'], ['Account changes', 'cat:account'],
-  ['Website requests', 'cat:web'], ['Email sent', 'type:"Email sent"'], ['Blocked by firewall', 'type:"Firewall deny"'], ['Cloud activity', 'cat:cloud'], ['Programs started', 'type:"Process created"'], ['Files opened', 'cat:data']
+  ['Website requests', 'cat:web'], ['Email sent', 'type:"Email sent"'], ['Blocked by firewall', 'type:"Firewall deny"'], ['Missing AWS traffic', 'flowstatus:=SKIPDATA'], ['Cloud activity', 'cat:cloud'], ['Programs started', 'type:"Process created"'], ['Files opened', 'cat:data']
 ];
 
 export const GLOSSARY = [

@@ -45,6 +45,8 @@ export const FIELDS = {
   mailqueue: e => e.parser === 'mail' ? e.fields?.queue : undefined,
   mailsubmission: e => e.parser === 'mail' ? e.fields?.submission : undefined,
   dbsession: e => e.parser === 'postgres' || e.parser === 'mysql' ? e.fields?.dbSession : undefined,
+  flowstatus: e => e.parser === 'aws' ? e.fields?.flowStatus : undefined,
+  awsinterface: e => e.parser === 'aws' ? e.fields?.interface : undefined,
   clock: e => clockGroup(e.time) || "untimed"
 };
 
@@ -134,6 +136,8 @@ export function eventFieldFilter(event, field, value) {
     event && paloFlow(event) && field === 'paloVsys' ? 'palovsys' :
     event && paloFlow(event) && field === 'paloFromZone' ? 'palofromzone' :
     event && paloFlow(event) && field === 'paloToZone' ? 'palotozone' :
+    event?.parser === 'aws' && field === 'flowStatus' ? 'flowstatus' :
+    event?.parser === 'aws' && field === 'interface' ? 'awsinterface' :
     event && fortiTraffic(event) && field === 'policy' ? 'firewallpolicy' :
     Object.hasOwn(kinds, field) ? kinds[field] : null;
   const scalar = typeof value === 'string' && value.length > 0 || typeof value === 'number' && Number.isFinite(value);

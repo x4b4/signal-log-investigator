@@ -4958,3 +4958,24 @@ test('VPC outbound volume does not combine duplicate records or unrelated interf
   const header='start srcaddr dstaddr srcport dstport action bytes';
   assert.deepEqual(findings(header,'1766455200 10.0.1.15 198.51.100.9 50123 443 ACCEPT 60000000','1766455210 10.0.1.15 198.51.100.9 50124 443 ACCEPT 60000000'),[]);
 });
+
+test('AWS SKIPDATA gaps are visibly incomplete, distinct from NODATA and filterable by exact proof', () => {
+  const gap = '2 123456789012 eni-a - - - - - - - 1766455200 1766455258 - SKIPDATA', noData = gap.replace('SKIPDATA','NODATA'), ok = awsFlow('203.0.113.5','10.0.1.15',50123,22);
+  const r = analyze([gap,noData,ok].join('\n')), answer = shortAnswer(r);
+  assert.equal(r.unparsed.length,0);
+  assert.deepEqual([r.events[0].type,r.events[0].fields.flowStatus,r.events[0].fields.interface,r.events[0].fields.flowEnd],['Flow log gap','SKIPDATA','eni-a','2025-12-23T02:00:58.000Z']);
+  assert.equal(answer.level,'medium');assert.equal(answer.title,'Some network traffic is missing');assert.match(answer.text,/missing network traffic in 1 flow log record\. These logs are incomplete/);
+  assert.match(describeEvent(r.events[0]),/AWS missed some network traffic on eni-a/);
+  const exported = { ...r, name:'gap',cfg:DEFAULTS,notes:{},verdicts:{},caseNotes:'',plan:{},log:[gap,noData,ok].join('\n') };
+  assert.match(toMarkdown(exported),/These logs are incomplete/);
+  assert.equal(JSON.parse(toJSON(exported)).stats.flowGaps,1);
+  assert.deepEqual(r.events.filter(compile('flowstatus:=SKIPDATA')).map(e=>e.n),[1]);
+  assert.deepEqual(r.events.filter(compile('awsinterface:=eni-a')).map(e=>e.n),[1,2]);
+  assert.equal(eventFieldFilter(r.events[0],'flowStatus','SKIPDATA'),'flowstatus:SKIPDATA');
+  assert.equal(eventFieldFilter(r.events[0],'interface','eni-a'),'awsinterface:eni-a');
+  assert.doesNotMatch(shortAnswer(analyze(noData)).text,/missing network traffic|incomplete/);
+  assert.equal(shortAnswer(analyze(noData)).level,'clear');
+  const risky = awsFlow('10.0.1.15','198.51.100.9',50123,443,150e6), flagged = analyze([gap,risky].join('\n'));
+  assert.match(shortAnswer(flagged).text,/missing network traffic/);
+  assert.ok(flagged.findings.some(f=>f.rule.id==='data-out'));
+});
