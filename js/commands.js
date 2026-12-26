@@ -20,6 +20,7 @@ function systemsOf(events) {
     else if (e.parser === 'cisco') out.add('Cisco');
     else if (e.parser === 'asa') out.add('Cisco ASA');
     else if (e.parser === 'fortigate') out.add('FortiGate');
+    else if (e.parser === 'pfsense' && e.fields.product) out.add('pfSense'); // OPNsense has no easyrule
     else if (e.parser === 'json' && e.fields?.service === 'kubernetes') out.add('Kubernetes');
     else if (e.parser === 'json' && e.fields?.service === 'microsoft365') out.add('Microsoft 365');
     else if (e.parser === 'json' && e.fields?.cloud) out.add(e.fields.cloud);
@@ -37,7 +38,8 @@ const COMMANDS = {
     Windows: ip => `New-NetFirewallRule -DisplayName "Block ${ip}" -Direction Inbound -RemoteAddress ${ip} -Action Block`,
     // Dropping the replies ends its connections without touching an access list, where a wrong line could lock people out.
     Cisco: ip => `configure terminal\n${ip.includes(':') ? `ipv6 route ${ip}/128` : `ip route ${ip} 255.255.255.255`} Null0\nend`,
-    'Cisco ASA': ip => IPV4.test(ip) ? `shun ${ip}` : null
+    'Cisco ASA': ip => IPV4.test(ip) ? `shun ${ip}` : null,
+    pfSense: ip => `easyrule block wan ${ip}`
   },
   blockout: { Windows: ip => `New-NetFirewallRule -DisplayName "Block ${ip}" -Direction Outbound -RemoteAddress ${ip} -Action Block` },
   reset: {

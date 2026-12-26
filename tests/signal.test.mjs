@@ -2827,6 +2827,60 @@ test('a guessed firewall password, a planted VPN account and its first use are o
   for (const e of c.events) assert.doesNotMatch(describeEvent(e), /undefined/);
 });
 
+// pfSense and OPNsense: comma lists from the firewall, sentences from its web page.
+const pfLine = (said, program = 'php-fpm[341]') => `Dec 23 23:04:12 fw1 ${program}: ${said}`;
+const pfPass = (src, dst, port, action = 'pass', way = 'in') => pfLine(`88,,,1766400112,igb0,match,${action},${way},4,0x0,,64,5000,0,DF,6,tcp,60,${src},${dst},50000,${port},0,S,1,,64240,,mss`, 'filterlog[43211]');
+
+test('pfSense: firewall lines are read in every layout', () => {
+  const see = line => { const e = one(line); return [e.parser, e.host, e.type, e.src, e.fields.dst, e.fields.dport, e.time.clock]; };
+  assert.deepEqual(see(pfPass('203.0.113.9', '192.0.2.2', 22, 'block')), ['pfsense', 'fw1', 'Firewall deny', '203.0.113.9', '192.0.2.2', 22, 'local']);
+  const old = pfPass('10.0.4.9', '192.0.2.80', 443);
+  assert.deepEqual(see(`<134>${old}`), ['pfsense', 'fw1', 'Firewall allow', '10.0.4.9', '192.0.2.80', 443, 'local']);
+  assert.deepEqual(see(old.replace('fw1 ', ''))[1], undefined, 'pfSense can leave its name out');
+  const body = old.split(']: ')[1];
+  for (const extra of ['-', '[meta sequenceId="7"]'])
+    assert.deepEqual(see(`<134>1 2026-12-23T23:04:12.123456-06:00 fw1.example filterlog 43211 - ${extra} ${body}`), ['pfsense', 'fw1.example', 'Firewall allow', '10.0.4.9', '192.0.2.80', 443, 'abs']);
+  assert.deepEqual(see(pfLine('4,,,1000000105,igb0,match,block,in,6,0x00,0x00000,64,tcp,6,40,2001:db8::9,2001:db8::2,50000,3389,0,S,1,,64240,,mss', 'filterlog[1]')).slice(2, 6), ['Firewall deny', '2001:db8::9', '2001:db8::2', 3389]);
+  assert.equal(one(pfLine('4,,,1000000103,igb0,match,block,in,4,0x0,,64,1,0,none,1,icmp,84,203.0.113.9,192.0.2.2,request,1234,1', 'filterlog[1]')).fields.dport, undefined, 'a ping has no port');
+  assert.equal(parseLogs(pfLine('4,,,1000000103,igb0,match', 'filterlog[1]')).unparsed.length, 1, 'a cut line is not guessed at');
+});
+
+test('pfSense: only traffic from inside counts as calling out', () => {
+  const c2 = (...a) => ids(analyze(pfPass(...a))).includes('c2-port');
+  assert.equal(c2('10.0.4.20', '198.51.100.200', 4444), true);
+  assert.equal(c2('10.0.4.20', '198.51.100.200', 443), false);
+  assert.equal(c2('10.0.4.20', '198.51.100.200', 4444, 'block'), false);
+  assert.equal(c2('203.0.113.9', '10.0.4.20', 4444), false);
+});
+
+test('pfSense and OPNsense: logins and changes, and a typed name cannot fake its address', () => {
+  const see = said => { const e = one(pfLine(said)); return [e.type, e.user, e.src]; };
+  assert.deepEqual(see("/index.php: webConfigurator authentication error for user 'admin' from: 203.0.113.9"), ['Failed login', 'admin', '203.0.113.9']);
+  assert.deepEqual(see("/index.php: Web GUI authentication error for 'root' from '203.0.113.9'"), ['Failed login', 'root', '203.0.113.9']);
+  assert.deepEqual(see("/index.php: webConfigurator authentication error for user 'x' from: 10.0.4.10' from: 203.0.113.9")[2], '203.0.113.9');
+  assert.deepEqual(see("/index.php: Successful login for user 'admin' from: 203.0.113.9 (Local Database)"), ['Successful login', 'admin', '203.0.113.9']);
+  assert.deepEqual(see("/index.php: User logged out for user 'admin' from: 203.0.113.9 (Local Database)")[0], 'Session closed');
+  assert.deepEqual(see('/firewall_rules_edit.php: Configuration Change: admin@10.0.4.10 (Local Database): Firewall: Rules - saved/edited a firewall rule.'), ['Firewall setting changed', 'admin', '10.0.4.10']);
+  assert.deepEqual(see('user root@10.0.4.10 changed configuration to /conf/backup/config-1766.1.xml in /firewall_rules_edit.php made changes'), ['Firewall setting changed', 'root', '10.0.4.10']);
+  const made = analyze(pfLine('/system_usermanager.php: Configuration Change: admin@10.0.4.10 (Local Database): Successfully created user helper'));
+  assert.equal(made.findings.find(f => f.rule.id === 'account-change').key, 'helper');
+  assert.deepEqual(ids(analyze(pfLine('/firewall_rules_edit.php: Configuration Change: admin@10.0.4.10 (Local Database): Firewall: Rules - saved/edited a firewall rule.'))), [], 'an ordinary change is not a finding');
+});
+
+test('pfSense: made-up lines meant to stall the page stay quick', () => {
+  for (const said of ["webConfigurator authentication error for user '" + "' from: 1.1.1.1 (".repeat(200), 'Configuration Change: ' + 'a@'.repeat(1900), ','.repeat(3900), 'filterlog '.repeat(20000)]) {
+    const line = pfLine(said, 'filterlog[1]'), t = performance.now(); parseLogs(line); parseLogs(pfLine(said)); assert.ok(performance.now() - t < 250, said.slice(0, 40));
+  }
+});
+
+test('a guessed pfSense password, a new account and an opened computer are one break-in', () => {
+  const c = caseOf('pfsense'), s = c.storylines[0], text = responsePlan(s).flatMap(p => p.commands).map(x => x.text);
+  assert.deepEqual(c.unparsed, []); assert.equal(shortAnswer(c).title, 'This looks like a break-in'); assert.equal(s.src, '203.0.113.88');
+  for (const id of ['port-sweep', 'success-after-fail', 'account-change']) assert.ok(s.findings.some(f => f.rule.id === id), id);
+  assert.ok(text.includes('easyrule block wan 203.0.113.88'));
+  for (const e of c.events) assert.doesNotMatch(describeEvent(e), /undefined/);
+});
+
 test('remote access opened to everyone fires; ordinary access list lines do not', () => {
   const opened = line => analyze(line).findings.find(f => f.rule.id === 'remote-opened');
   for (const c of ['access-list out extended permit tcp any host 10.0.5.20 eq 3389', 'access-list out line 3 extended permit tcp any4 any4 eq ssh', 'access-list out extended permit tcp any 10.0.5.0 255.255.255.0 eq 445']) assert.ok(opened(ran(c)), c);
