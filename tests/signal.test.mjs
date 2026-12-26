@@ -4938,3 +4938,23 @@ test('AWS lines meant to stall the page stay quick', () => {
   for (const line of [`https 2025-12-23T02:00:00Z a ${'1:'.repeat(50000)}`, `srcaddr dstaddr ${'a '.repeat(50000)}!`, awsWeb('/').replace('curl', '\\'.repeat(50001))]) parseLogs(line);
   assert.ok(performance.now() - start < 1000);
 });
+
+test('VPC outbound volume does not combine duplicate records or unrelated interface/account scopes', () => {
+  const a = awsFlow('10.0.1.15','198.51.100.9',50123,443,60e6);
+  const b = awsFlow('10.0.1.15','198.51.100.9',50124,443,50e6,{at:1766456000});
+  const findings = (...lines) => analyze(lines.join('\n')).findings.filter(f=>f.rule.id==='data-out');
+  assert.deepEqual(findings(a,a),[]);
+  assert.deepEqual(findings(a,'2025-12-23T02:01:00+00:00 eni-0a1b2c3d-all '+a),[]);
+  assert.deepEqual(findings(a,b.replace('eni-0a1b2c3d','eni-0a1b2c3e')),[]);
+  assert.deepEqual(findings(a,b.replace('123456789012','987654321098')),[]);
+  assert.deepEqual(findings(a,b.replace('123456789012','unknown')),[]);
+  const hit = findings(a,a,b)[0];
+  assert.deepEqual(hit.evidence.map(e=>e.n),[1,3]);
+  assert.equal(hit.title,'110 MB sent from 10.0.1.15 to 198.51.100.9');
+  assert.match(hit.summary,/eni-0a1b2c3d/);
+  const large = awsFlow('10.0.1.15','198.51.100.9',50123,443,150e6);
+  assert.equal(findings(large,large)[0].evidence.length,1);
+  assert.equal(findings(large.replace('123456789012','unknown'))[0].evidence.length,1);
+  const header='start srcaddr dstaddr srcport dstport action bytes';
+  assert.deepEqual(findings(header,'1766455200 10.0.1.15 198.51.100.9 50123 443 ACCEPT 60000000','1766455210 10.0.1.15 198.51.100.9 50124 443 ACCEPT 60000000'),[]);
+});

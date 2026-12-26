@@ -1177,8 +1177,16 @@ function aws(raw, ctx) {
   // The log doesn't say who spoke first. Answers go from a service's low port back to a high one, or carry the SYN-ACK flags.
   const answer = number('tcp-flags') === 18 || sport > 0 && (sport < 32768 && dport >= 32768 || !denied && sport < 1024 && dport >= 1024);
   const fields = { dst: f.dstaddr, dport: dport || undefined, proto: FLOW_PROTO[f.protocol] || f.protocol, bytes: number('bytes'), interface: f['interface-id'] };
-  if (answer) return event('Network answer', 'network', denied ? 'failure' : 'success', f.srcaddr, { ...fields, sport });
-  return event(denied ? 'Firewall deny' : 'Firewall allow', 'network', denied ? 'failure' : 'success', f.srcaddr, { ...fields, ...(!denied && ipContext(f.srcaddr) !== 'private' && { inbound: true }) });
+  // The same private IP can appear in unrelated accounts, and a flow can be logged by multiple interfaces.
+  // Keep a stable scope and deduplication key only when the required recorded fields are present.
+  const account = /^\d{12}$/.test(f['account-id'] || '') ? f['account-id'] : null, iface = /^eni-\w+$/.test(f['interface-id'] || '') ? f['interface-id'] : null;
+  const end = number('end'), packets = number('packets'), protocol = number('protocol');
+  const scope = account && iface ? JSON.stringify([account, iface, f['vpc-id'] || null]) : null;
+  const identity = scope && Number.isSafeInteger(sport) && sport <= 65535 && Number.isSafeInteger(dport) && dport <= 65535 && Number.isSafeInteger(protocol) && protocol <= 255 && Number.isSafeInteger(packets) && Number.isSafeInteger(fields.bytes) && Number.isSafeInteger(end) && end >= at / 1000 && f['log-status'] === 'OK'
+    ? JSON.stringify([scope, f.srcaddr, f.dstaddr, sport, dport, protocol, packets, fields.bytes, at, end, f.action]) : null;
+  const flow = (type, extra) => ({ ...event(type, 'network', denied ? 'failure' : 'success', f.srcaddr, { ...fields, ...extra }), flowScope: identity ? scope : null, flowIdentity: identity });
+  if (answer) return flow('Network answer', { sport });
+  return flow(denied ? 'Firewall deny' : 'Firewall allow', !denied && ipContext(f.srcaddr) !== 'private' ? { inbound: true } : {});
 }
 
 const SYSTEM = /^\s+[\w.:-]{1,255}\s+(systemd(?:-[a-z-]+)?|kernel|dbus-daemon|NetworkManager|nm-dispatcher|wpa_supplicant|dhclient|dhcpcd|rsyslogd|chronyd|ntpd|snapd|udisksd|avahi-daemon|ModemManager|irqbalance|thermald|smartd|anacron|multipathd|auditd|firewalld)(?:\[(\d+)\])?:\s+(\S.*)/;
