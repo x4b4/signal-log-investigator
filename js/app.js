@@ -338,7 +338,7 @@ function storyBrief(s, si) {
   </details>`;
 }
 
-const preventHtml = (s, heading, proof, cls = '') => { const items = prevention(s, state.verdicts); return items.length ? `${heading}<ul class="prevent${cls}">${items.map(p => `<li>${esc(p.text)} ${proof([p.finding.id])}</li>`).join('')}</ul>` : ''; };
+const preventHtml = (s, heading, proof, cls = '') => { const items = prevention(s, state.verdicts); return items.length ? `${heading}<ul class="prevent${cls}">${items.map(p => `<li><span>${esc(p.text)}</span> ${proof([p.finding.id])}${commandHtml(p)}</li>`).join('')}</ul>` : ''; };
 const planProofHtml = (step, findings) => {
   const cited = planProofFindings(step, findings);
   if (!cited.length) return '';

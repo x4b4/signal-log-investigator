@@ -474,7 +474,7 @@ code { font-family: var(--mono); font-size: .92em; }
 .plain-steps { list-style: none; margin: 0 0 12px; padding: 0; display: grid; }
 .plain-steps li { display: grid; grid-template-columns: 52px 1fr auto; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .plain-steps li:first-child { border-top: 0; padding-top: 0; }
-.prevent { list-style: none; margin: 0; padding: 0; } .prevent.panel { padding: 6px 18px; } .prevent.panel li { display: flex; justify-content: space-between; gap: 10px; } .prevent li { padding: 10px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; } .prevent li:first-child { border-top: 0; } .brief .prevent li { padding: 6px 0; font-size: 13px; }
+.prevent { list-style: none; margin: 0; padding: 0; } .prevent.panel { padding: 6px 18px; } .prevent.panel li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; } .prevent.panel li > span { flex: 1; min-width: 0; } .prevent.panel .plan-command { margin-left: 0; } .prevent li { padding: 10px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; } .prevent li:first-child { border-top: 0; } .brief .prevent li { padding: 6px 0; font-size: 13px; }
 .plain-steps li > .mono { padding-top: 2px; } .proof { flex: none; align-self: start; padding-top: 2px; font-size: 13px; }
 .grid-2 > div > section + section { margin-top: 20px; }
 @media (max-width: 600px) { ol.plain-steps li { grid-template-rows: auto 1fr; gap: 0 10px; } ol.plain-steps li > :nth-child(2) { grid-row: 1 / 3; grid-column: 2; } ol.plain-steps .proof { grid-area: 2 / 1; padding-top: 0; } }
