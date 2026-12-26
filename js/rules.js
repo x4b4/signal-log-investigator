@@ -1227,24 +1227,32 @@ export const RULES = [
   {
     id: 'data-out', name: 'Large data transfer to an outside address', severity: 3, entity: 'src', inside: true,
     attack: { id: 'T1048', name: 'Exfiltration Over Alternative Protocol', tactic: 'Exfiltration' },
-    logic: c => `VPC Flow Logs show a computer on your network sending ≥ ${c.exfilMB} MB to one outside address within ${c.windowMin * 12} min, not counting its answers to website visitors`,
+    logic: c => `VPC Flow Logs show ≥ ${c.exfilMB} MB to one outside address within ${c.windowMin * 12} min, in one recorded account and interface or one large record, excluding duplicate records and website answers`,
     benign: ['A backup or upload to a cloud service', 'A software release being published'],
     next: ['Find out who owns the outside address', 'Find the program on the computer that sent it'],
     run(evs, c) {
-      const limit = c.exfilMB * 1e6, ms = c.windowMin * 12 * 60000, sent = evs.filter(e => sentOut(e) && e.time).sort((a, b) => a.time.time - b.time.time), found = {};
-      for (const items of Object.values(group(sent, e => `${e.src} ${e.fields.dst} ${e.fields.sport ?? ''} ${e.fields.sport ? '' : e.fields.dport}`))) {
+      const limit = c.exfilMB * 1e6, ms = c.windowMin * 12 * 60000, seen = new Set(), found = {};
+      const sent = evs.filter(e => {
+        if (!sentOut(e) || !e.time) return false;
+        const id = e.flowIdentity || e.raw;
+        if (seen.has(id)) return false;
+        seen.add(id); return true;
+      }).sort((a, b) => a.time.time - b.time.time);
+      // Without a complete recorded scope and identity, one record may show substantial volume,
+      // but several cannot safely be added together.
+      for (const items of Object.values(group(sent, e => JSON.stringify([e.flowScope || ['line', e.n], e.src, e.fields.dst, e.fields.sport ?? '', e.fields.sport ? '' : e.fields.dport, e.fields.proto])))) {
         let best = null, most = 0, sum = 0, j = 0;
         items.forEach((e, i) => {
           sum += e.fields.bytes;
           while (e.time.time - items[j].time.time > ms) sum -= items[j++].fields.bytes;
           if (sum > most) { most = sum; best = [j, i + 1]; }
         });
-        if (most >= limit) (found[items[0].src] ??= []).push({ to: items[0].fields.dst, mb: Math.round(most / 1e6), lines: items.slice(...best) });
+        if (most >= limit) (found[items[0].src] ??= []).push({ to: items[0].fields.dst, iface: items[0].fields.interface, mb: Math.round(most / 1e6), lines: items.slice(...best) });
       }
       return Object.entries(found).map(([key, all]) => {
         all.sort((a, b) => b.mb - a.mb);
-        return { key, srcs: [key], title: `${all[0].mb} MB sent from ${key} to ${all[0].to}${all.length > 1 ? ` and ${all.length - 1} more` : ''}`, evidence: all.flatMap(x => x.lines), confidence: 'medium',
-          summary: `${all.slice(0, 3).map(x => `${x.mb} MB to ${x.to} in ${x.lines.length} record(s)`).join('; ')}.` };
+        return { key, srcs: [key], title: `${all[0].mb} MB sent from ${key} to ${all[0].to}${all.length > 1 ? ` (+${all.length - 1} separate group(s))` : ''}`, evidence: all.flatMap(x => x.lines), confidence: 'medium',
+          summary: `${all.slice(0, 3).map(x => `${x.mb} MB to ${x.to} in ${x.lines.length} record(s)${x.iface ? ` on ${x.iface}` : ''}`).join('; ')}.` };
       });
     }
   },
