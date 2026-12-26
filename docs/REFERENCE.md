@@ -64,7 +64,7 @@ Private, loopback, CGNAT, and documentation ranges are recognized, and confidenc
 Every ATT&CK tactic in the matrix has at least one rule.
 
 - **Passwords and logins:** password guessing, password spraying, coordinated multi-source attacks, success after failures on one comparable clock (for home servers, the same recorded app and device if both device names are known), files the same address and account opened after a guessed login (T1213), new MFA device registration, and logins from a source an account hasn't used before.
-- **fail2ban:** addresses it blocked or let try 10 times or more (T1110), and a login from an address it had blocked, on the same clock (T1078).
+- **fail2ban:** addresses it blocked or let try 10 times or more (T1110), and an SSH login from an address the sshd jail had blocked earlier on the same named host and clock (T1078). A different jail or unknown host does not prove a connection; the block may have expired.
 - **WordPress:** the password rules, for one website at a time, and a plugin or theme uploaded, switched on or edited after a guessed login (T1505). WordPress saves some edits through `admin-ajax.php`, which the log can't tell apart, so those don't show.
 - **PostgreSQL:** the password rules, server program requests (T1059), and table read (T1213) or deletion (T1485) requests in the same recorded session after a guessed login.
 - **MySQL and MariaDB:** the same, except server program requests.
