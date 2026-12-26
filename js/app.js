@@ -4,7 +4,7 @@ import { SCENARIOS } from './samples.js';
 import { toMarkdown, toMessage, toJSON, download, toHTML, toCSV, findingEvidenceText, numberedLogText, exportCaseName } from './report.js';
 import { HUNTS, huntLeadMode } from './hunts.js';
 import { labData, labRow, labVerdict, labNeedsReview } from './lab.js';
-import { compile, splitMatches, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
+import { compile, splitMatches, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
 import { prevention, findingSafeguard } from './prevent.js';
 import { narrate, untold, responsePlan, watchList, planProofFindings, PHASES, attackSteps, storyClock, storyFindingOrder, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
 import { whoLoggedIn, loginRowQuery, ownerQuestionDetails } from './logins.js';
@@ -192,6 +192,11 @@ $('soloPick').onchange = e => { try { localStorage.setItem(SOLO_KEY, e.target.ch
 let decided = null; // your decisions so far, put back when Signal's findings return
 function setSolo(on) {
   closeDrawer(); if (on) { decided = { verdicts: state.verdicts, plan: state.plan }; state.verdicts = {}; state.plan = {}; }
+  // Starting a hidden-answer practice session deliberately opens the original logs;
+  // a selected finding queue cannot remain active when all findings are hidden.
+  if (on && state.evidenceFinding?.kind === 'finding-selection') {
+    clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); $('query').value = '';
+  }
   state.solo = on; analyze({ keepView: true });
   if (!on && decided) { Object.assign(state, decided); renderAll(); }
   selectTab(on ? 'events' : 'overview'); window.scrollTo({ top: 0 }); $(on ? 'q0' : 'tab-overview').focus({ preventScroll: true });
@@ -603,7 +608,13 @@ function renderFindingResults() {
   const count = $('findingSearchCount');
   if (count) count.textContent = `${visible.length} of ${state.findings.length}`;
   const clear = $('clearFindingFilters');
-  if (clear) clear.hidden = !findingFiltersActive(state.findingFilter, state.findingSearch);
+  const filtered = findingFiltersActive(state.findingFilter, state.findingSearch);
+  if (clear) clear.hidden = !filtered;
+  const view = $('viewMatchingEvidence');
+  if (view) {
+    view.hidden = !filtered || !visible.length;
+    view.setAttribute('aria-label', `View evidence for ${visible.length} matching finding${visible.length === 1 ? '' : 's'}`);
+  }
   const groups = [4, 3, 2, 1, 0].map(s => [s, visible.filter(f => f.severity === s)]).filter(([, l]) => l.length);
   $('findingResults').innerHTML = groups.length ? groups.map(([s, list]) => `<h2 class="section">${sevBadge(s)} ${list.length}</h2><div class="panel list">${list.map(findingRow).join('')}</div>`).join('')
     : state.findings.length ? '<p class="muted">No findings match these filters.</p>' : '<div class="panel quiet"><h3>No findings</h3><p class="muted">These rules did not match. Review Coverage for lines Signal could not read, and remember that absence of a finding is not absence of an attack.</p></div>';
@@ -612,7 +623,7 @@ function renderFindings() {
   const nearOpen = document.querySelector('details.near')?.open;
   const filters = [['all', 'All'], ['pending', 'Unreviewed'], ['priority', 'Priority review'], ['confirmed', simple ? 'Real problem' : 'Confirmed'], ['benign', simple ? 'Harmless' : 'Benign']];
   const controls = state.findings.length ? `<div class="chips finding-filters" role="group" aria-label="Filter findings by review status">${filters.map(([id, label]) => `<button class="chip quick" data-find-filter="${id}"${id === 'priority' ? ` title="Unreviewed ${simple ? 'important and urgent' : 'high and critical'} findings"` : ''}>${label} <b></b></button>`).join('')}</div>
-    <div class="query-row finding-search"><label class="sr-only" for="findingSearch">Search findings</label><input id="findingSearch" type="search" placeholder="Search titles, entities or techniques" value="${esc(state.findingSearch)}"><span id="findingSearchCount" class="muted small" role="status"></span><button class="secondary small" id="clearFindingFilters" type="button" hidden>Clear filters</button></div>` : '';
+    <div class="query-row finding-search"><label class="sr-only" for="findingSearch">Search findings</label><input id="findingSearch" type="search" placeholder="Search titles, entities or techniques" value="${esc(state.findingSearch)}"><span id="findingSearchCount" class="muted small" role="status"></span><button class="secondary small" id="clearFindingFilters" type="button" hidden>Clear filters</button><button class="secondary small" id="viewMatchingEvidence" type="button" hidden>View evidence</button></div>` : '';
   $('view-findings').innerHTML = controls + '<div id="findingResults"></div>';
   $('view-findings').querySelectorAll('[data-find-filter]').forEach(b => { b.onclick = () => {
     state.findingFilter = b.dataset.findFilter; renderFindingResults();
@@ -625,6 +636,11 @@ function renderFindings() {
     search.value = '';
     renderFindingResults();
     search.focus();
+  };
+  const view = $('viewMatchingEvidence');
+  if (view) view.onclick = () => {
+    const selection = findingEvidenceSelection(state.findings, state.verdicts, state.findingFilter, state.findingSearch);
+    if (selection) showEvidenceScope(selection);
   };
   renderFindingResults();
   const near = state.near ??= nearMisses(state.events, { ...state.cfg, baseline: null }, enabledNow(), state.findings);
@@ -786,7 +802,8 @@ const QUERY_HINTS = [$('query').placeholder, 'Search, such as failed login'];
 const markQueryText = (text, terms, raw = false) => splitMatches(text, terms, raw).map((part, i) => i % 2 ? `<mark>${esc(part)}</mark>` : esc(part)).join('');
 function eventSelection() {
   const tr = state.timeRange;
-  const finding = state.evidenceFinding === ALL_EVIDENCE ? allFindingEvidence(state.findings) : state.findings.find(f => f.id === state.evidenceFinding);
+  const scope = state.evidenceFinding;
+  const finding = scope === ALL_EVIDENCE ? allFindingEvidence(state.findings) : scope?.kind === 'finding-selection' ? resolveFindingEvidenceSelection(scope, state.findings) : state.findings.find(f => f.id === scope);
   if (!finding) state.evidenceFinding = null;
   return { tr, finding, ...selectEvents(state.events, state.query, tr, finding, simple ? plainText : undefined) };
 }
@@ -797,12 +814,20 @@ function renderEvents() {
   const { q, tr, finding, scoped, timeScoped, rows } = eventSelection();
   syncClearEventFilters();
   const allEvidence = state.evidenceFinding === ALL_EVIDENCE;
-  const source = eventSourceFinding(state.findings, state.evidenceFinding, tr);
+  const selection = state.evidenceFinding?.kind === 'finding-selection' ? state.evidenceFinding : null;
+  const source = selection ? null : eventSourceFinding(state.findings, state.evidenceFinding, tr);
   $('queryHint').innerHTML = (q.unknownFields.length ? `Unknown field${q.unknownFields.length > 1 ? 's' : ''}: ${esc(q.unknownFields.join(', '))} (matched as text). ` : '')
     + (tr ? `<span class="chip">${CLOCK_NAMES[tr.group] || "Time"}${tr.group === 'untimed' ? '' : ' · ' + chartRangeLabel(tr)} <button class="link" id="clearTime" aria-label="Clear time filter">✕</button></span>` : '')
-    + (finding ? `<span class="chip" title="${esc(finding.title)}">${allEvidence ? 'All finding evidence' : 'Finding evidence'} · ${scoped.length.toLocaleString()} lines <button class="link" id="clearFindingEvidence" aria-label="Clear finding evidence filter">✕</button></span>` : '')
-    + (source ? `<button type="button" class="secondary small" id="returnToFinding" title="${esc(source.title)}" aria-label="Back to finding: ${esc(source.title)}">← Back to finding</button>` : '');
+    + (finding ? `<span class="chip" title="${esc(finding.title)}">${allEvidence ? 'All finding evidence' : selection ? 'Selected evidence' : 'Finding evidence'} · ${scoped.length.toLocaleString()} lines <button class="link" id="clearFindingEvidence" aria-label="Clear finding evidence filter">✕</button></span>` : '')
+    + (source ? `<button type="button" class="secondary small" id="returnToFinding" title="${esc(source.title)}" aria-label="Back to finding: ${esc(source.title)}">← Back to finding</button>` : '')
+    + (selection ? '<button type="button" class="secondary small" id="returnToFindingSelection">← Back to findings</button>' : '');
   if (source) $('returnToFinding').onclick = () => openFinding(source.id);
+  if (selection) $('returnToFindingSelection').onclick = () => {
+    state.findingFilter = selection.filter; state.findingSearch = selection.search;
+    selectTab('findings'); renderFindings();
+    const button = $('viewMatchingEvidence');
+    (button && !button.hidden ? button : $('findingSearch') || $('tab-findings')).focus({ preventScroll: true });
+  };
   if (finding) $('clearFindingEvidence').onclick = () => { state.evidenceFinding = null; state.eventPage = 0; renderEvents(); resetTableScroll(); $('tab-events').focus({ preventScroll: true }); };
   if (tr) $('clearTime').onclick = () => { state.timeRange = null; state.eventPage = 0; renderEvents(); resetTableScroll(); $('query').focus(); };
   const flagged = new Map(); for (const f of state.findings) for (const e of f.evidence) if (!flagged.has(e.n) || flagged.get(e.n).severity < f.severity) flagged.set(e.n, f);
@@ -817,7 +842,7 @@ function renderEvents() {
   const evidenceCount = allEvidence ? timeScoped.length : timeScoped.filter(e => flagged.has(e.n)).length;
   const evidenceToggle = (!finding || allEvidence) && (evidenceCount || allEvidence)
     ? `<button class="chip quick" id="allEvidenceToggle" aria-pressed="${allEvidence}">Evidence only <b>${evidenceCount.toLocaleString()}</b></button>` : '';
-  $('quickFilters').innerHTML = evidenceToggle + [[finding ? 'All evidence' : tr ? 'All in range' : 'Everything', ''], ...QUICK_FILTERS].map(([label, fq]) => [label, fq, fq ? timeScoped.filter(compile(fq)).length : timeScoped.length]).filter(x => x[2]).map(([label, fq, c]) => `<button class="chip quick" data-filter-q="${esc(fq)}" aria-pressed="${state.query === fq}">${label} <b>${c.toLocaleString()}</b></button>`).join('');
+  $('quickFilters').innerHTML = evidenceToggle + [[selection ? 'Selected lines' : finding ? 'All evidence' : tr ? 'All in range' : 'Everything', ''], ...QUICK_FILTERS].map(([label, fq]) => [label, fq, fq ? timeScoped.filter(compile(fq)).length : timeScoped.length]).filter(x => x[2]).map(([label, fq, c]) => `<button class="chip quick" data-filter-q="${esc(fq)}" aria-pressed="${state.query === fq}">${label} <b>${c.toLocaleString()}</b></button>`).join('');
   const toggle = $('allEvidenceToggle');
   if (toggle) toggle.onclick = () => {
     clearTimeout(qTimer); state.query = $('query').value; state.eventPage = 0;
@@ -872,8 +897,9 @@ $('clearEventFilters').onclick = () => {
   renderEvents(); resetTableScroll(); $('query').focus({ preventScroll: true });
 };
 function filterEvents(q, keepEvidence = false) { clearTimeout(qTimer); if (!keepEvidence) state.evidenceFinding = null; state.query = q; state.eventPage = 0; $('query').value = q; selectTab('events'); renderEvents(); resetTableScroll(); }
-function showFindingEvents(id) {
-  closeDrawer(); clearTimeout(qTimer); state.evidenceFinding = id;
+function showFindingEvents(id) { showEvidenceScope(id); }
+function showEvidenceScope(scope) {
+  closeDrawer(); clearTimeout(qTimer); state.evidenceFinding = scope;
   state.query = ''; state.timeRange = null; state.eventPage = 0; $('query').value = '';
   selectTab('events'); renderEvents(); resetTableScroll(); $('tab-events').focus({ preventScroll: true });
 }
