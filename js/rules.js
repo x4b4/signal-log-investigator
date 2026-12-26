@@ -793,9 +793,10 @@ export const RULES = [
     benign: ['A new laptop, phone, or home network', 'A VPN or cloud egress address that changed', 'The logs only cover a short period, so "new" may just mean "first seen here"'],
     next: ['Ask the account owner whether they recognize the source', 'Compare with longer-term login history if you have it'],
     run(evs) {
-      const out = []; const seen = {};
+      const out = []; const seen = {}, vpnUsers = new Set(evs.filter(e => e.type === 'Successful login' && e.fields?.app === 'OpenVPN').map(e => e.user));
       const wins = evs.filter(e => e.type === 'Successful login' && e.user && e.src).sort((a, b) => (a.time && b.time && a.time.clock === b.time.clock) ? a.time.time - b.time.time : a.n - b.n);
       for (const e of wins) {
+        if (e.fields?.vpn && vpnUsers.has(e.user)) continue; // the VPN changed their address, not them
         const prior = seen[e.user] ??= new Map();
         if (prior.size && !prior.has(e.src)) {
           const shift = ![...prior.keys()].some(k => ipContext(k) === ipContext(e.src));
@@ -1467,8 +1468,24 @@ export function buildStorylines(findings, events, cfg) {
     const after = e => e.time && login.time && e.time.time >= login.time.time && e.time.time - login.time.time <= cfg.chainHours * 3600000 && (!e.host || !login.host || e.host === login.host);
     if (f.evidence.every(after)) { (bySrc[login.src] ??= []).push(f); f.linkedVia = `followed the ${used.key} login from ${login.src}`; }
   }
+  // Through the VPN: a guessed VPN login is given an address inside the network. What that account did from it joins the storyline.
+  const viaVpn = {};
+  for (const comp of findings.filter(f => f.rule.id === 'success-after-fail')) {
+    const win = comp.evidence.at(-1), to = win.fields?.address; if (!to || !win.time || !win.user) continue;
+    const after = e => e.time && clockGroup(e.time) === findingClock(comp) && e.time.time >= win.time.time && e.time.time - win.time.time <= cfg.chainHours * 3600000;
+    const used = events.filter(e => e.src === to && e.fields?.vpn && e.type === 'Successful login' && after(e)); if (!used.length) continue;
+    const theirs = e => after(e) && (e.src === to ? e.fields?.vpn : !e.src && used.some(l => l.user === e.user && l.host === e.host && l.time.time <= e.time.time));
+    // An account it made is named in one of its commands.
+    const made = events.filter(e => e.fields?.command && theirs(e)), byThem = f => e => theirs(e) || !e.src && after(e) && made.some(c => c.host === e.host && c.time.time <= e.time.time && c.fields.command.split(/\s+/).includes(f.key));
+    const inside = findings.filter(f => f.evidence.some(byThem(f)) && (f.focus || f.evidence).every(byThem(f)));
+    for (const f of inside) {
+      if (bySrc[to]) bySrc[to] = bySrc[to].filter(x => x !== f);
+      if (!bySrc[comp.key].includes(f)) { bySrc[comp.key].push(f); f.linkedVia ||= `came through the VPN from ${comp.key}, as ${to}`; }
+    }
+    (viaVpn[comp.key] ??= []).push({ to, via: win.user, kind: 'pivot' });
+  }
   // Identity hand-off: an account created or changed by one source, then used from another, continues the same storyline.
-  const groups = Object.entries(bySrc).map(([src, fs]) => ({ src, also: [], fs: [...fs], clock: groupClock(fs) }));
+  const groups = Object.entries(bySrc).map(([src, fs]) => ({ src, also: (viaVpn[src] || []).map(h => h.to), handoffs: viaVpn[src], fs: [...fs], clock: groupClock(fs) }));
   for (let changed = true; changed;) {
     changed = false;
     for (const a of groups) for (const b of groups) {

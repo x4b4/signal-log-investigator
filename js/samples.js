@@ -1231,5 +1231,44 @@ export const SCENARIOS = [
     "why": "It connected three times, 30 seconds apart, on port 4444."
    }
   ]
+ },
+ {
+  "id": "openvpn",
+  "title": "Working late",
+  "level": "Beginner",
+  "system": "OpenVPN",
+  "blurb": "An accounting office's staff work from home over a VPN. One evening login wasn't staff. Find out what they saw, and how they could come back.",
+  "text": "Dec 24 08:03:10 vpn-01 ovpn-office[612]: 198.51.100.31:49210 TLS: Initial packet from [AF_INET]198.51.100.31:49210, sid=5c1e07aa 9f2b61d3\nDec 24 08:03:11 vpn-01 ovpn-office[612]: 198.51.100.31:49210 TLS: Username/Password authentication succeeded for username 'p.lindqvist' [CN SET]\nDec 24 08:03:11 vpn-01 ovpn-office[612]: 198.51.100.31:49210 [p.lindqvist] Peer Connection Initiated with [AF_INET]198.51.100.31:49210\nDec 24 08:03:11 vpn-01 ovpn-office[612]: p.lindqvist/198.51.100.31:49210 MULTI: Learn: 10.8.0.6 -> p.lindqvist/198.51.100.31:49210\nDec 24 08:03:11 vpn-01 ovpn-office[612]: p.lindqvist/198.51.100.31:49210 MULTI: primary virtual IP for p.lindqvist/198.51.100.31:49210: 10.8.0.6\nDec 24 08:06:42 files-01 sshd[2204]: Accepted publickey for p.lindqvist from 10.8.0.6 port 50214 ssh2: ED25519 SHA256:kQ1\nDec 24 08:09:15 files-01 sudo: p.lindqvist : TTY=pts/0 ; PWD=/srv ; USER=root ; COMMAND=/usr/bin/systemctl restart smbd\nDec 24 09:40:27 vpn-01 ovpn-office[612]: 198.51.100.77:40822 VERIFY ERROR: depth=0, error=certificate revoked: C=US, O=Harbor Accounting, CN=old-laptop, serial=14\nDec 24 09:40:27 vpn-01 ovpn-office[612]: 198.51.100.77:40822 TLS Error: TLS handshake failed\nDec 24 12:01:55 vpn-01 ovpn-office[612]: p.lindqvist/198.51.100.31:49210 SIGTERM[soft,remote-exit] received, client-instance exiting\nDec 24 22:14:03 vpn-01 ovpn-office[612]: 203.0.113.61:50110 TLS Auth Error: Auth Username/Password verification failed for peer\nDec 24 22:14:03 vpn-01 ovpn-office[612]: 203.0.113.61:50110 [client] Peer Connection Initiated with [AF_INET]203.0.113.61:50110\nDec 24 22:14:21 vpn-01 ovpn-office[612]: 203.0.113.61:50117 TLS Auth Error: Auth Username/Password verification failed for peer\nDec 24 22:14:21 vpn-01 ovpn-office[612]: 203.0.113.61:50117 [client] Peer Connection Initiated with [AF_INET]203.0.113.61:50117\nDec 24 22:14:40 vpn-01 ovpn-office[612]: 203.0.113.61:50124 TLS Auth Error: Auth Username/Password verification failed for peer\nDec 24 22:14:40 vpn-01 ovpn-office[612]: 203.0.113.61:50124 [client] Peer Connection Initiated with [AF_INET]203.0.113.61:50124\nDec 24 22:15:02 vpn-01 ovpn-office[612]: 203.0.113.61:50131 TLS Auth Error: Auth Username/Password verification failed for peer\nDec 24 22:15:02 vpn-01 ovpn-office[612]: 203.0.113.61:50131 [client] Peer Connection Initiated with [AF_INET]203.0.113.61:50131\nDec 24 22:15:19 vpn-01 ovpn-office[612]: 203.0.113.61:50138 TLS Auth Error: Auth Username/Password verification failed for peer\nDec 24 22:15:19 vpn-01 ovpn-office[612]: 203.0.113.61:50138 [client] Peer Connection Initiated with [AF_INET]203.0.113.61:50138\nDec 24 22:15:38 vpn-01 ovpn-office[612]: 203.0.113.61:50145 TLS Auth Error: Auth Username/Password verification failed for peer\nDec 24 22:15:38 vpn-01 ovpn-office[612]: 203.0.113.61:50145 [client] Peer Connection Initiated with [AF_INET]203.0.113.61:50145\nDec 24 22:16:03 vpn-01 ovpn-office[612]: 203.0.113.61:50158 TLS: Initial packet from [AF_INET]203.0.113.61:50158, sid=5c1e07aa 9f2b61d3\nDec 24 22:16:04 vpn-01 ovpn-office[612]: 203.0.113.61:50158 TLS: Username/Password authentication succeeded for username 'g.moreau' [CN SET]\nDec 24 22:16:04 vpn-01 ovpn-office[612]: 203.0.113.61:50158 [g.moreau] Peer Connection Initiated with [AF_INET]203.0.113.61:50158\nDec 24 22:16:04 vpn-01 ovpn-office[612]: g.moreau/203.0.113.61:50158 MULTI: Learn: 10.8.0.10 -> g.moreau/203.0.113.61:50158\nDec 24 22:16:04 vpn-01 ovpn-office[612]: g.moreau/203.0.113.61:50158 MULTI: primary virtual IP for g.moreau/203.0.113.61:50158: 10.8.0.10\nDec 24 22:19:30 files-01 sshd[3120]: Accepted password for g.moreau from 10.8.0.10 port 51802 ssh2\nDec 24 22:21:12 files-01 sudo: g.moreau : TTY=pts/1 ; PWD=/srv ; USER=root ; COMMAND=/usr/bin/less /srv/clients/tax-2026.csv\nDec 24 22:24:48 files-01 sudo: g.moreau : TTY=pts/1 ; PWD=/srv ; USER=root ; COMMAND=/usr/sbin/useradd -m -G sudo scanner\nDec 24 22:24:48 files-01 useradd[3181]: new user: name=scanner, UID=1009, GID=1009, home=/home/scanner, shell=/bin/bash, from=/dev/pts/1\nDec 24 22:31:09 vpn-01 ovpn-office[612]: g.moreau/203.0.113.61:50158 SIGTERM[soft,remote-exit] received, client-instance exiting",
+  "questions": [
+   {
+    "q": "Whose password was guessed?",
+    "a": "g.moreau",
+    "why": "Six wrong passwords, then a right one from the same address."
+   },
+   {
+    "q": "Which address did the VPN give the attacker inside the network?",
+    "a": "10.8.0.10",
+    "why": "The file server only ever saw this address, not the one they came from."
+   },
+   {
+    "q": "Which file did they open?",
+    "a": "/srv/clients/tax-2026.csv",
+    "also": [
+     "tax-2026.csv",
+     "tax-2026"
+    ],
+    "why": "They used less, a program that shows a file, with admin rights."
+   },
+   {
+    "q": "Which account did they add?",
+    "a": "scanner",
+    "why": "It has admin rights on the file server. Changing g.moreau's password won't remove it."
+   },
+   {
+    "q": "Which computer's certificate was refused that morning?",
+    "a": "old-laptop",
+    "why": "It had been cancelled, so the VPN turned it away. One refusal isn't an attack."
+   }
+  ]
  }
 ];
