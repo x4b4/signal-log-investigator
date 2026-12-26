@@ -106,6 +106,7 @@ const SENTENCE = {
   'archive-staging': f => `${f.key} packed data into an archive: ${list(clip(cmds(f), 1))}.`,
   'exfil-tool': f => `Data was sent out: ${f.title.replace(/^Upload by \S+ /, `${f.key} uploaded files `)}.`,
   'exfil-web': f => `${f.title}, mostly from ${f.summary.match(/Most bytes: ([^ (]+)/)?.[1] || 'the web server'}: data leaving through the website.`,
+  'data-out': f => `${f.title}.`,
   'dns-tunnel': f => `${f.key} looked up many long names under ${list(lookupDomains(f))}, which can carry data out.`,
   'ids-attack': f => `${f.key} attacked ${list(clip(targets(f)))}${f.evidence.every(e => e.fields.blocked) ? ', and was blocked' : ''}. The network monitor called it: ${list(clip(alertNames(f), 2))}.`,
   'ids-infected': f => `${f.key} was in touch with ${list(clip(homes(f)))}, in traffic the network monitor knows as malware.`,
@@ -200,6 +201,10 @@ export function responsePlan(story) {
     for (const ip of homes(f).slice(0, 4)) add('contain', `Stop your computers from reaching ${ip}.`, [f.id], ['blockout', ip]);
     add('eradicate', `Reinstall ${f.key}, or reset it if it's a device. Update it and change its passwords before it goes back online.`, [f.id]);
   }
+  for (const f of by('data-out')) {
+    add('contain', `Disconnect ${f.key} from the network now, but leave it on.`, [f.id]);
+    for (const ip of uniq(f.evidence.map(e => e.fields.dst)).slice(0, 4)) add('contain', `Stop your computers from reaching ${ip}.`, [f.id], ['blockout', ip]);
+  }
   for (const f of by('ssh-key-added')) add(by('ssh-key-used').some(u => u.key === f.key) ? 'contain' : 'eradicate', `Remove the SSH key added to ${f.key}. Changing the password doesn't stop it.`, [f.id], ['keys', f.key]);
   for (const f of by('credential-dump')) add('contain', f.evidence.some(dumpsDomain) ? 'Treat every company password as stolen. Plan to reset them all, and the krbtgt account twice.' : `Reset the password of everyone who has signed in to ${hosts(f).length ? list(hosts(f)) : 'this computer'}.`, [f.id]);
   for (const f of by('kerberoast')) add('contain', `Give ${list(clip(services(f), 6))} long, random new passwords.`, [f.id]);
@@ -263,6 +268,7 @@ export function watchList(story) {
   const out = [story.src, ...story.also];
   for (const f of story.findings) {
     if (f.rule.id === 'ids-infected') out.push(...homes(f));
+    if (f.rule.id === 'data-out') out.push(...f.evidence.map(e => e.fields.dst));
     if (f.rule.id === 'dns-tunnel') out.push(...lookupDomains(f));
     // A path that is itself a web address names your own site. One further in is something it was told to fetch.
     for (const { fields = {} } of f.evidence) for (const [text, from] of [[fields.command, 0], [decodePowerShell(fields.command), 0], [fields.path, 1]])

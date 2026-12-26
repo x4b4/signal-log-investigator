@@ -203,6 +203,8 @@ const ADDS_CODE = /^[^?]*\/wp-admin\/(?:network\/)?(?:update\.php\?(?:.*&)?actio
 export const pluginNames = f => [...new Set(f.evidence.map(e => decodeSafe(e.fields.path).match(/[?&]plugin=([\w.-]{1,80})/)?.[1]).filter(Boolean))];
 /** A connection a computer on this network opened: seen by a firewall, or by Sysmon. */
 export const goesOut = e => (e.type === 'Firewall allow' && !e.fields.inbound) || e.type === 'Program connected out';
+/** Bytes a computer on this network sent outside, by VPC Flow Logs. Answering website visitors is what a web server is for. */
+const sentOut = e => e.parser === 'aws' && e.outcome === 'success' && e.fields.bytes > 0 && isPrivate(e.src) && !isPrivate(e.fields.dst) && (e.type === 'Firewall allow' || e.type === 'Network answer' && ![80, 443].includes(e.fields.sport));
 // Office and PDF programs open files. They have no everyday reason to start a command window or a script.
 const DOCUMENT_APP = /^(?:winword|excel|powerpnt|outlook|onenote|msaccess|mspub|eqnedt32|acrord32|acrobat)\.exe$/i;
 const COMMAND_APP = /^(?:cmd|powershell|pwsh|wscript|cscript|mshta|certutil|bitsadmin|regsvr32)\.exe$/i;
@@ -1223,6 +1225,30 @@ export const RULES = [
     }
   },
   {
+    id: 'data-out', name: 'Large data transfer to an outside address', severity: 3, entity: 'src', inside: true,
+    attack: { id: 'T1048', name: 'Exfiltration Over Alternative Protocol', tactic: 'Exfiltration' },
+    logic: c => `VPC Flow Logs show a computer on your network sending ≥ ${c.exfilMB} MB to one outside address within ${c.windowMin * 12} min, not counting its answers to website visitors`,
+    benign: ['A backup or upload to a cloud service', 'A software release being published'],
+    next: ['Find out who owns the outside address', 'Find the program on the computer that sent it'],
+    run(evs, c) {
+      const limit = c.exfilMB * 1e6, ms = c.windowMin * 12 * 60000, sent = evs.filter(e => sentOut(e) && e.time).sort((a, b) => a.time.time - b.time.time), found = {};
+      for (const items of Object.values(group(sent, e => `${e.src} ${e.fields.dst} ${e.fields.sport ?? ''} ${e.fields.sport ? '' : e.fields.dport}`))) {
+        let best = null, most = 0, sum = 0, j = 0;
+        items.forEach((e, i) => {
+          sum += e.fields.bytes;
+          while (e.time.time - items[j].time.time > ms) sum -= items[j++].fields.bytes;
+          if (sum > most) { most = sum; best = [j, i + 1]; }
+        });
+        if (most >= limit) (found[items[0].src] ??= []).push({ to: items[0].fields.dst, mb: Math.round(most / 1e6), lines: items.slice(...best) });
+      }
+      return Object.entries(found).map(([key, all]) => {
+        all.sort((a, b) => b.mb - a.mb);
+        return { key, srcs: [key], title: `${all[0].mb} MB sent from ${key} to ${all[0].to}${all.length > 1 ? ` and ${all.length - 1} more` : ''}`, evidence: all.flatMap(x => x.lines), confidence: 'medium',
+          summary: `${all.slice(0, 3).map(x => `${x.mb} MB to ${x.to} in ${x.lines.length} record(s)`).join('; ')}.` };
+      });
+    }
+  },
+  {
     id: 'exfil-tool', name: 'Data uploaded with a transfer tool', severity: 3, entity: 'user',
     attack: { id: 'T1048', name: 'Exfiltration Over Alternative Protocol', tactic: 'Exfiltration' },
     logic: () => 'a command uploads files to a remote host or cloud storage: scp or rsync to host:path, rclone copy/sync/move, curl -T / --upload-file / -F @file, aws s3 cp to s3://, gsutil cp to gs://, azcopy',
@@ -1592,6 +1618,14 @@ export function buildStorylines(findings, events, cfg) {
     const hits = findings.filter(a => a.rule.id === 'ids-attack' && sameClock(a, f)).flatMap(a => a.evidence.filter(e => e.fields.dst === f.key && !e.fields.blocked && e.time.time <= f.first && f.first - e.time.time <= cfg.chainHours * 3600000).map(e => ({ by: a.key, at: e.time.time })));
     const last = hits.sort((a, b) => b.at - a.at)[0]; if (!last || bySrc[last.by]?.includes(f)) continue;
     (bySrc[last.by] ??= []).push(f); f.linkedVia ||= `came from ${f.key} after ${last.by} attacked it`;
+  }
+  // The same behind a load balancer, which names the server that answered an exploit. What that server did next was the attacker's work.
+  const answered = findings.filter(a => ['web-exploit', 'web-shell'].includes(a.rule.id)).flatMap(a => a.evidence.filter(e => e.parser === 'aws' && e.fields.dst && e.outcome === 'success').map(e => ({ a, by: a.key, server: e.fields.dst, at: e.time.time })));
+  if (answered.length) for (const f of findings.filter(f => ['c2-port', 'port-sweep', 'data-out'].includes(f.rule.id))) {
+    const last = answered.filter(x => x.server === f.key && x.by !== f.key && sameClock(x.a, f) && x.at <= f.first && f.first - x.at <= cfg.chainHours * 3600000).sort((a, b) => b.at - a.at)[0];
+    if (!last) continue;
+    if (!bySrc[last.by].includes(f)) bySrc[last.by].push(f);
+    bySrc[f.key] = bySrc[f.key].filter(x => x !== f); f.linkedVia ||= `came from ${f.key} after it answered an attack from ${last.by}`;
   }
   // Account hops: user findings on the hosts an account hopped to, after the hop, belong to the hop's source.
   for (const lat of findings.filter(f => f.rule.id === 'lateral' && f.srcs?.length === 1)) {

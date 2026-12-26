@@ -30,6 +30,7 @@ Everything Signal reads, detects and exports. New here? Start with the [README](
 - **MySQL and MariaDB:** the general log, and wrong passwords from the error log. MySQL can write `Connect` before it checks the password, so Signal counts a login only once that connection runs something. Commands are linked by connection number until it closes, is used again or the server restarts. Quoted table and column names are kept separate from SQL keywords, including names with commas or semicolons. The log doesn't say if a command worked, and a command with line breaks can imitate other lines ([MySQL general log reference](https://dev.mysql.com/doc/refman/8.4/en/query-log.html)). Tested with made-up lines, not real files yet.
 - **JSON lines:** ECS-style and flat keys.
 - **AWS CloudTrail:** console logins, access denials, IAM changes, logging changes, S3 and Secrets reads, and files, snapshots or ports opened to everyone.
+- **AWS load balancers and VPC Flow Logs:** web requests from Application and Classic Load Balancers, with the server that answered, and allowed or blocked connections from VPC Flow Logs in the default format, or any other if its heading line is there. Flow logs don't say who spoke first, so Signal tells answers apart by their port numbers and can be wrong. Lines where AWS missed traffic are listed. Tested with made-up lines, not real files yet.
 - **Google Cloud audit logs:** denials, roles and service account keys, logging changes, secret and file reads, and files or ports opened to everyone. A list from `gcloud logging read --format=json` works as it is. Google never logs downloads of public files. Tested with made-up events, not real files yet.
 - **Kubernetes API audit** (`audit.k8s.io`): exec and attach with the command decoded, privileged pods, role bindings, secret reads and denials.
 - **Okta System Log:** sign-ins, prompts sent, refused and approved, new devices, accounts and admin roles.
@@ -79,7 +80,7 @@ Every ATT&CK tactic in the matrix has at least one rule.
 - **Palo Alto:** log forwarding deleted (T1562), accounts added, attacks rated critical (T1190), and spyware rated medium or higher that calls out (T1071). The password and network rules work here too.
 - **pfSense:** accounts added (T1136). The password and network rules work here and for OPNsense.
 - **Cisco:** logging, an access list or sign-in protection removed (T1562), remote access opened to every address (T1562.004), and accounts added or changed. The password rules work here too.
-- **AWS:** permission probing (T1580), logging disabled (T1562.008), root console login (T1078.004), S3 buckets and snapshots opened to everyone (T1537), and security groups opened to any address (T1562.007). Downloads only show if S3 data events are on. A bucket policy with a condition isn't judged, and neither is an account-wide setting.
+- **AWS:** permission probing (T1580), logging disabled (T1562.008), root console login (T1078.004), S3 buckets and snapshots opened to everyone (T1537), and security groups opened to any address (T1562.007). Downloads only show if S3 data events are on. A bucket policy with a condition isn't judged, and neither is an account-wide setting. In VPC Flow Logs, a computer sending 100 MB or more to one outside address within an hour (T1048), not counting website answers.
 - **Email servers:** one account queueing 200 or more recipient deliveries on one server within an hour (T1496), not unique people or confirmed delivery. The password rules work here too.
 - **Kubernetes:** commands run in pods (T1609), and privileged pods that can reach the host (T1611).
 - **Okta:** sign-in prompt bombing (T1621), and a sign-in approved after refusals.
@@ -99,7 +100,7 @@ When an account created from one source is later used from another, both sources
 
 ### Web foothold
 
-After an exploit request that succeeded, findings for a web service account (`www-data`, `jenkins`, `tomcat`…) shortly afterwards join the exploiting source's storyline, with a note saying why.
+After an exploit request that succeeded, findings for a web service account (`www-data`, `jenkins`, `tomcat`…) shortly afterwards join the exploiting source's storyline, with a note saying why. An AWS load balancer names the server that answered, so that server's port sweeps, risky connections and large transfers in VPC Flow Logs join too.
 
 ### Planted key
 

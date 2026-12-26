@@ -2040,7 +2040,7 @@ test('every step on the path links to a finding whose lines name that place', ()
     const r = analyze(s.text);
     for (const story of r.storylines) for (const stop of attackPath(story)) for (const item of stop.items) for (const d of item.did) {
       const f = r.findings.find(x => x.id === d.id); assert.ok(f, `${s.id}: ${d.text}`);
-      if (stop.kind !== 'web') assert.ok(f.key === item.name || f.evidence.some(e => [e.src, e.user, e.host, e.parser === 'ids' && e.fields.dst].some(v => v && v.toLowerCase() === item.name.toLowerCase())), `${s.id}: ${item.name}`);
+      if (stop.kind !== 'web') assert.ok(f.key === item.name || f.evidence.some(e => [e.src, e.user, e.host, ['ids', 'aws'].includes(e.parser) && e.fields.dst].some(v => v && v.toLowerCase() === item.name.toLowerCase())), `${s.id}: ${item.name}`);
     }
   }
 });
@@ -4867,4 +4867,74 @@ test('text that is no log is said so, and only when all of it was looked at', ()
   assert.equal(recognizedWords([]), ' · not a log Signal knows');
   assert.equal(recognizedWords(['Linux', 'Website']), ' · Linux, Website');
   assert.equal(recognizedWords(['A', 'B', 'C', 'D', 'E']), ' · A, B, C +2');
+});
+
+// AWS load balancers and VPC Flow Logs.
+const awsFlow = (from, to, sport, dport, bytes = 60, { act = 'ACCEPT', at = 1766455200, status = 'OK' } = {}) => `2 123456789012 eni-0a1b2c3d ${from} ${to} ${sport} ${dport} 6 4 ${bytes} ${at} ${at + 58} ${act} ${status}`;
+const awsWeb = (path, { status = 200, src = '203.0.113.64', target = '10.0.1.15:80', at = '2025-12-23T01:59:00.123456Z' } = {}) => `https ${at} app/web/50dc ${src}:39000 ${target} 0.001 0.012 0.000 ${status} ${status} 412 1874 "GET https://shop.example:443${path} HTTP/2.0" "curl/8" TLS TLSv1.3`;
+
+test('AWS load balancers: requests, the server that answered, and visitors who left early', () => {
+  const [e] = parseLogs(awsWeb('/a?b=1')).events;
+  assert.deepEqual([e.parser, e.type, e.src, e.fields.dst, e.fields.site, e.fields.path, e.fields.status, e.fields.bytes, e.time.clock, e.host], ['aws', 'Web request', '203.0.113.64', '10.0.1.15', 'shop.example', '/a?b=1', 200, 1874, 'abs', undefined]);
+  const [left] = parseLogs(awsWeb('/', { status: '-', target: '-' })).events;
+  assert.deepEqual([left.outcome, left.fields.status, left.fields.dst], [null, undefined, undefined]);
+  const [classic] = parseLogs('2026-12-23T02:00:00.943958Z my-elb 192.0.2.140:2817 10.0.0.1:80 0.000073 0.001048 0.000057 404 404 0 29 "GET http://www.example.com:80/old HTTP/1.1" "curl/7.38.0" - -').events;
+  assert.deepEqual([classic.src, classic.fields.path, classic.fields.status, classic.fields.dst, classic.host], ['192.0.2.140', '/old', 404, '10.0.0.1', undefined]);
+  assert.equal(parseLogs(awsWeb('/', { src: '999.0.0.1' })).events.length, 0);
+});
+
+test('VPC Flow Logs: the default format, a heading, CloudWatch lines, gaps and damaged lines', () => {
+  const one = line => parseLogs(line).events[0];
+  const e = one(awsFlow('203.0.113.5', '10.0.1.15', 50123, 22));
+  assert.deepEqual([e.parser, e.type, e.fields.dport, e.fields.proto, e.fields.inbound, new Date(e.time.time).toISOString()], ['aws', 'Firewall allow', 22, 'TCP', true, '2025-12-23T02:00:00.000Z']);
+  assert.equal(one(`2025-12-23T02:01:00+00:00 eni-0a1b2c3d-all ${awsFlow('203.0.113.5', '10.0.1.15', 50123, 22, 60, { act: 'REJECT' })}`).type, 'Firewall deny');
+  const own = parseLogs('start srcaddr dstaddr srcport dstport action tcp-flags\n1766455200 10.0.1.15 198.51.100.9 50123 443 ACCEPT 2\n1766455200 198.51.100.9 10.0.1.15 443 50123 ACCEPT 18');
+  assert.deepEqual([own.lines.length, own.unparsed.length, ...own.events.map(e => e.type)], [2, 0, 'Firewall allow', 'Network answer']);
+  assert.match(one('2 123456789012 eni-0a1b2c3d - - - - - - - 1766455200 1766455258 - SKIPDATA').fields.message, /missed/);
+  for (const bad of [awsFlow('10.0.1', '10.0.1.15', 1, 2), awsFlow('10.0.1.1', '10.0.1.15', 1, 2, 60, { act: 'MAYBE' }), awsFlow('10.0.1.1', '10.0.1.15', 1, 2).replace('1766455200', 'x')]) assert.equal(parseLogs(bad).unparsed.length, 1, bad);
+});
+
+test('VPC Flow Logs: an answer is not a new connection', () => {
+  const type = (...a) => parseLogs(awsFlow(...a)).events[0].type;
+  assert.equal(type('10.0.1.15', '203.0.113.5', 443, 4444), 'Network answer', 'a visitor who happened to use port 4444');
+  assert.equal(type('10.0.1.15', '203.0.113.5', 3389, 50123), 'Network answer');
+  assert.equal(type('10.0.1.15', '203.0.113.5', 50123, 4444), 'Firewall allow');
+  assert.ok(!analyze(awsFlow('10.0.1.15', '203.0.113.5', 443, 4444)).findings.some(f => f.rule.id === 'c2-port'));
+});
+
+test('a large transfer out is flagged, but website answers, inside copies and slow ones are not', () => {
+  const out = lines => analyze(lines.join('\n')).findings.filter(f => f.rule.id === 'data-out');
+  const [f] = out([awsFlow('10.0.1.15', '198.51.100.9', 50123, 443, 60e6), awsFlow('10.0.1.15', '198.51.100.9', 50124, 443, 50e6, { at: 1766456000 })]);
+  assert.equal(f.title, '110 MB sent from 10.0.1.15 to 198.51.100.9'); assert.equal(f.evidence.length, 2);
+  assert.equal(out([awsFlow('10.0.1.15', '198.51.100.9', 22, 50123, 150e6)]).length, 1, 'files copied out over SSH');
+  assert.equal(out([awsFlow('10.0.1.15', '198.51.100.9', 443, 50123, 900e6)]).length, 0, 'a visitor downloading');
+  assert.equal(out([awsFlow('10.0.1.15', '10.0.2.20', 50123, 443, 900e6)]).length, 0, 'inside the network');
+  assert.equal(out([awsFlow('10.0.1.15', '198.51.100.9', 50123, 443, 900e6, { act: 'REJECT' })]).length, 0, 'blocked');
+  assert.equal(out([awsFlow('10.0.1.15', '198.51.100.9', 50123, 443, 60e6), awsFlow('10.0.1.15', '198.51.100.9', 50124, 443, 60e6, { at: 1766455200 + 7200 })]).length, 0, 'two hours apart');
+});
+
+test('what a server did after answering an attack joins the attacker, and only then', () => {
+  const calls = awsFlow('10.0.1.15', '198.51.100.9', 50123, 4444), linked = lines => analyze(lines.join('\n')).findings.find(f => f.rule.id === 'c2-port').linkedVia;
+  const path = '/print?file=../../../../etc/passwd';
+  assert.match(linked([awsWeb(path), calls]), /10\.0\.1\.15 after it answered an attack from 203\.0\.113\.64/);
+  assert.equal(linked([awsWeb(path, { status: 403 }), calls]), undefined, 'the attack was refused');
+  assert.equal(linked([awsWeb(path, { target: '10.0.1.16:80' }), calls]), undefined, 'another server');
+  assert.equal(linked([awsWeb(path, { at: '2025-12-23T03:00:00Z' }), calls]), undefined, 'the attack came later');
+});
+
+test('a website break-in and what the server did next are one story', () => {
+  const c = caseOf('museum'), s = c.storylines[0];
+  assert.deepEqual(c.unparsed, []); assert.equal(shortAnswer(c).title, 'This looks like a break-in');
+  assert.deepEqual(c.storylines.map(s => s.src), ['203.0.113.64']);
+  for (const id of ['web-exploit', 'web-shell', 'c2-port', 'port-sweep', 'data-out']) assert.ok(s.findings.some(f => f.rule.id === id), id);
+  assert.match(responsePlan(s).map(p => p.text).join('\n'), /Disconnect 10\.0\.1\.15[\s\S]*Stop your computers from reaching 198\.51\.100\.90/);
+  assert.deepEqual(attackPath(s).map(p => p.items[0].name), ['203.0.113.64', '10.0.1.15']);
+  assert.deepEqual(recognize(SCENARIOS.find(s => s.id === 'museum').text), ['AWS']);
+  for (const e of c.events) assert.doesNotMatch(describeEvent(e), /undefined/);
+});
+
+test('AWS lines meant to stall the page stay quick', () => {
+  const start = performance.now();
+  for (const line of [`https 2025-12-23T02:00:00Z a ${'1:'.repeat(50000)}`, `srcaddr dstaddr ${'a '.repeat(50000)}!`, awsWeb('/').replace('curl', '\\'.repeat(50001))]) parseLogs(line);
+  assert.ok(performance.now() - start < 1000);
 });

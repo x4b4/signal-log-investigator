@@ -6,7 +6,7 @@ const LINES = 400, CHARS = 1_000_000;
 const NAMES = {
   postgres: 'PostgreSQL', mysql: 'MySQL', ids: 'Suricata or Snort', web: 'Website', sysmon: 'Windows', defender: 'Windows', windows: 'Windows',
   cisco: 'Cisco', asa: 'Cisco', fortigate: 'FortiGate', paloalto: 'Palo Alto', pfsense: 'pfSense or OPNsense', openvpn: 'OpenVPN', fail2ban: 'fail2ban',
-  mail: 'Email server', dns: 'DNS', firewall: 'Firewall', home: 'Home server', mac: 'Mac', json: 'JSON',
+  mail: 'Email server', dns: 'DNS', firewall: 'Firewall', home: 'Home server', mac: 'Mac', json: 'JSON', aws: 'AWS',
   auditd: 'Linux', sshd: 'Linux', sudo: 'Linux', routine: 'Linux', accounts: 'Linux', system: 'Linux'
 };
 const SERVICES = { iis: 'IIS', cloudfront: 'CloudFront', 'windows-firewall': 'Windows Firewall', github: 'GitHub', google: 'Google Workspace', okta: 'Okta', kubernetes: 'Kubernetes' };

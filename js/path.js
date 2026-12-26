@@ -10,7 +10,7 @@ const DID = {
   'credential-dump': 'Passwords copied', 'risky-sudo': 'Admin commands', 'hidden-powershell': 'Hidden command', 'document-script': 'Opened a bad file', 'malware-found': 'Malware found', 'new-task': 'Task scheduled', 'win-service': 'Service installed', 'startup-entry': 'Set to start at sign-in', 'cron-job': 'Timed job added',
   'defender-off': 'Antivirus weakened', 'guard-off': 'Protection switched off', 'recovery-off': 'Backups deleted', 'log-cleared': 'Logs cleared', 'traces-erased': 'Logs erased', 'router-guard-off': 'Protection removed', 'audit-disabled': 'Audit switched off',
   'cloud-logging-off': 'Logging switched off', cryptominer: 'Miner started', 'archive-staging': 'Files packed', 'exfil-tool': 'Files sent out',
-  'exfil-web': 'Large download', 'files-after-guess': 'Files opened', 'db-read': 'Data requested', 'db-deleted': 'Deletion requested', 'db-program': 'Program requested', 'sensitive-data': 'Sensitive data opened', 'mail-blast': 'Bulk email sent', 'mail-forward': 'Email sent on', 'app-consent': 'App given access', 'mail-hide': 'Email hidden',
+  'exfil-web': 'Large download', 'data-out': 'Data sent out', 'files-after-guess': 'Files opened', 'db-read': 'Data requested', 'db-deleted': 'Deletion requested', 'db-program': 'Program requested', 'sensitive-data': 'Sensitive data opened', 'mail-blast': 'Bulk email sent', 'mail-forward': 'Email sent on', 'app-consent': 'App given access', 'mail-hide': 'Email hidden',
   'repo-copied': 'Code copied', 'repo-public': 'Code made public', 'repo-guard-off': 'Protection removed', 'repo-key': 'Key added',
   'storage-public': 'Files made public', 'cloud-firewall': 'Firewall opened', 'remote-opened': 'Remote access opened',
   'k8s-exec': 'Commands run', 'k8s-priv-pod': 'Risky pod started', 'c2-port': 'Called out', 'dns-tunnel': 'Data hidden in lookups', 'ids-attack': 'Attacked', 'ids-infected': 'Malware called out'
@@ -45,8 +45,8 @@ export function attackPath(story) {
   };
   for (const { e, f } of seen) {
     const from = e.src && !e.fields?.vpn && (story.also.includes(e.src) || f.rule.id === 'ssh-key-used') ? visit('src', e.src) : null;
-    // A network monitor knows which computer a request went to.
-    const seenAt = e.parser === 'ids' && (f.rule.id === 'ids-infected' ? f.key : e.fields.dst || e.src), web = (e.category === 'web' || onWordPress(e)) && !e.user && !seenAt ? visit('web', 'Website') : null;
+    // A network monitor or a load balancer knows which computer a request went to.
+    const seenAt = (e.parser === 'ids' || e.parser === 'aws') && (['ids-infected', 'c2-port', 'data-out'].includes(f.rule.id) ? f.key : e.fields.dst || e.src), web = (e.category === 'web' || onWordPress(e)) && !e.user && !seenAt ? visit('web', 'Website') : null;
     const user = e.user ? visit('user', e.user) : null, host = seenAt || e.host ? visit('host', seenAt || e.host) : null;
     const subject = f.rule.entity === 'user' && f.key && !same(f.key, e.user) ? visit('user', f.key) : user;
     const at = web || (f.rule.id === 'ssh-key-used' && from) || (TO_ACCOUNT.has(f.rule.id) ? subject || host : host || subject), text = DID[f.rule.id];
