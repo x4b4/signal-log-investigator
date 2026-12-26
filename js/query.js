@@ -8,8 +8,9 @@ const alertFields = e => e.parser === 'ids' && e.type === 'Network alert';
 const ratesAlerts = e => e.parser === 'fortigate' || e.parser === 'paloalto';
 const fortiAlert = e => ratesAlerts(e) && e.type === 'Network alert';
 const fortiTraffic = e => ratesAlerts(e) && ['Firewall allow', 'Firewall deny'].includes(e.type);
+const paloFlow = e => e.parser === 'paloalto' && ['Firewall allow', 'Firewall deny', 'Network alert'].includes(e.type);
 const pfTraffic = e => e.parser === 'pfsense' && ['Firewall allow', 'Firewall deny'].includes(e.type);
-const alertName = e => fortiAlert(e) || (alertFields(e) && e.fields?.alert !== 'Unnamed alert') ? e.fields?.alert : undefined;
+const alertName = e => (fortiAlert(e) || alertFields(e)) && e.fields?.alert !== 'Unnamed alert' ? e.fields?.alert : undefined;
 const webResponseFields = (e, service) => e.parser === 'w3c' && e.type === 'Web request' && e.fields?.service === service;
 
 export const FIELDS = {
@@ -25,6 +26,12 @@ export const FIELDS = {
   alertpriority: e => alertFields(e) ? e.fields?.priority : undefined,
   alertseverity: e => fortiAlert(e) ? e.fields?.severity : undefined,
   firewallpolicy: e => fortiTraffic(e) ? e.fields?.policy : undefined,
+  palorule: e => paloFlow(e) ? e.fields?.policy : undefined,
+  paloapp: e => paloFlow(e) ? e.fields?.app : undefined,
+  paloserial: e => paloFlow(e) ? e.fields?.paloSerial : undefined,
+  palovsys: e => paloFlow(e) ? e.fields?.paloVsys : undefined,
+  palofromzone: e => paloFlow(e) ? e.fields?.paloFromZone : undefined,
+  palotozone: e => paloFlow(e) ? e.fields?.paloToZone : undefined,
   pfrule: e => pfTraffic(e) ? e.fields?.pfRule : undefined,
   pftracker: e => pfTraffic(e) ? e.fields?.pfTracker : undefined,
   pfinterface: e => pfTraffic(e) ? e.fields?.pfInterface : undefined,
@@ -121,6 +128,12 @@ export function eventFieldFilter(event, field, value) {
     event && alertFields(event) && field === 'kind' ? 'alertclass' :
     event && alertFields(event) && field === 'priority' ? 'alertpriority' :
     event && fortiAlert(event) && field === 'severity' ? 'alertseverity' :
+    event && paloFlow(event) && field === 'policy' ? 'palorule' :
+    event && paloFlow(event) && field === 'app' ? 'paloapp' :
+    event && paloFlow(event) && field === 'paloSerial' ? 'paloserial' :
+    event && paloFlow(event) && field === 'paloVsys' ? 'palovsys' :
+    event && paloFlow(event) && field === 'paloFromZone' ? 'palofromzone' :
+    event && paloFlow(event) && field === 'paloToZone' ? 'palotozone' :
     event && fortiTraffic(event) && field === 'policy' ? 'firewallpolicy' :
     Object.hasOwn(kinds, field) ? kinds[field] : null;
   const scalar = typeof value === 'string' && value.length > 0 || typeof value === 'number' && Number.isFinite(value);

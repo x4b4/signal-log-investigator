@@ -4822,3 +4822,25 @@ test('Palo Alto malformed or conflicting high-resolution times cannot crash or i
   assert.deepEqual(r.unparsed.map(e=>e.n),[1,2,3]);
   assert.deepEqual(r.events.map(e=>e.n),[4]);
 });
+
+test('Palo Alto traffic and threat pivots use recorded rule, application, serial, system and zones only', () => {
+  const flow = (kind, opts = {}) => {
+    const fields = ['203.0.113.9','10.0.5.10','0.0.0.0','0.0.0.0',opts.rule ?? 'Review "main": \\ group','','',opts.app ?? 'ssl',opts.vsys ?? 'vsys1',opts.from ?? 'trust',opts.to ?? 'untrust','e1','e2','log','','1','1','5000','443','0','0','0x0','tcp',kind === 'TRAFFIC' ? 'allow' : 'alert'];
+    if (kind === 'THREAT') fields.push('','',opts.alert ?? 'Training alert','any','critical','client-to-server');
+    return palo(kind,kind === 'TRAFFIC' ? 'end' : 'vulnerability',fields.map(x => /[",]/.test(x) ? '"' + x.replaceAll('"','""') + '"' : x).join(',')).replace('007951000000001', opts.serial ?? '007951000000001');
+  };
+  const events = parseLogs([flow('TRAFFIC'),flow('THREAT'),flow('THREAT',{serial:'007951000000002'}),flow('TRAFFIC',{rule:'Review other',vsys:'vsys2',app:'web-browsing',from:'other',to:'trust'}),flow('THREAT',{alert:'',rule:'-',app:'-',vsys:'-',from:'-',to:'-'}),forti('traffic','forward','srcip=203.0.113.9 dstip=10.0.5.10 dstport=443 action="accept" policyid=7')].join('\n')).events;
+  const match = q => events.filter(compile(q)).map(e => e.n), e = events[0];
+  for(const [field,query,value] of [['policy','palorule',e.fields.policy],['app','paloapp','ssl'],['paloSerial','paloserial','007951000000001'],['paloVsys','palovsys','vsys1'],['paloFromZone','palofromzone','trust'],['paloToZone','palotozone','untrust']]){
+    assert.equal(eventFieldFilter(e,field,value),query+':'+value);
+    assert.equal(eventFieldFilter(events[1],field,value),query+':'+value);
+    assert.equal(eventFieldFilter(events[5],field,value),null);
+  }
+  assert.deepEqual(match(exactEntityQuery('palorule',e.fields.policy)),[1,2,3]);
+  assert.deepEqual(match(narrowEventQuery('paloserial:=007951000000001',eventFieldFilter(e,'policy',e.fields.policy))),[1,2]);
+  assert.deepEqual(match('palovsys:=vsys2 palofromzone:=other'),[4]);
+  assert.deepEqual(match('firewallpolicy:=7'),[6]);
+  assert.equal(eventFieldFilter(events[4],'policy','-'),null);
+  assert.equal(eventFieldFilter(events[4],'alert','Unnamed alert'),null);
+  assert.deepEqual(match('alertname:="Unnamed alert"'),[]);
+});

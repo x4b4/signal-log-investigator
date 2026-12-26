@@ -841,7 +841,9 @@ function paloalto(line, cfg, ctx) {
   };
   if (kind === 'TRAFFIC' || kind === 'THREAT') {
     const src = ip(f[7]), dst = ip(f[8]), action = f[30], port = /^\d{1,5}$/.test(f[25] || '') && Number(f[25]) <= 65535 ? Number(f[25]) || undefined : undefined;
-    const vpn = ctx.paloVpn?.has(JSON.stringify([host, src])), to = { action, dst, dport: port, proto: f[29], policy: f[11] || undefined, app: f[14] || undefined, ...(vpn && { vpn }) };
+    const recorded = v => v && v !== '-' ? v : undefined;
+    const vpn = ctx.paloVpn?.has(JSON.stringify([host, src])), to = { action, dst, dport: port, proto: f[29], policy: recorded(f[11]), app: recorded(f[14]),
+      paloSerial: recorded(f[2]), paloVsys: recorded(f[15]), paloFromZone: recorded(f[16]), paloToZone: recorded(f[17]), ...(vpn && { vpn }) };
     const stopped = /^(?:deny|drop|reset|block|sinkhole)/.test(action);
     if (src && dst && kind === 'TRAFFIC' && (stopped || action === 'allow'))
       return event(stopped ? 'Firewall deny' : 'Firewall allow', 'network', stopped ? 'failure' : 'success', f[12], src, { ...to, ...(!stopped && ipContext(src) !== 'private' && { inbound: true }) });
