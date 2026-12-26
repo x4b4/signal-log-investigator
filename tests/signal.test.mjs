@@ -4735,3 +4735,71 @@ test('Google Workspace admin proof never substitutes the acting admin for an unk
   assert.equal(analyze(J(wrongRole)).findings[0].severity,3);
   assert.equal(one(J(google('constructor',googleEvent('ASSIGN_ROLE')))).type,'Google Workspace activity');
 });
+
+// Palo Alto firewalls: comma lists in the default syslog order.
+const palo = (kind, sub, rest, at = '02:13:04', head = 'Dec 24 02:13:05 PA1 ') => `${head}1,2026/12/24 ${at},007951000000001,${kind},${sub},2562,2026/12/24 ${at},${rest}`;
+const paloFlow = (kind, sub, src, dst, port, action, more = '') => palo(kind, sub, `${src},${dst},0.0.0.0,0.0.0.0,rule-1,,,ssl,vsys1,trust,untrust,e1,e2,log,,1,1,5000,${port},0,0,0x0,tcp,${action}${more}`);
+const paloVpn = (id, status, at, { user = 'bob', src = '203.0.113.9', inside = '0.0.0.0' } = {}) => palo('GLOBALPROTECT', '0', `vsys1,${id},login,LDAP,,${user},US,,${src},0.0.0.0,${inside},0.0.0.0,,,6.2,Windows,,1,,,,${status},,0,,0,vpn`, at);
+const paloSays = (text, at) => palo('SYSTEM', 'auth', `,auth,,0,0,general,medium,"${text}",1,0x0`, at);
+
+test('Palo Alto: every way a line can start is read, and clocks stay honest', () => {
+  const rest = ',general,,0,0,general,informational,"Saved, and ""done""",1,0x0', clock = line => { const e = one(line); return [e.parser, e.host, e.time.clock, new Date(e.time.time).toISOString()]; };
+  const local = '2026-12-24T02:13:04.000Z';
+  assert.deepEqual(clock(palo('SYSTEM', 'general', rest)), ['paloalto', 'PA1', 'local', local]);
+  assert.deepEqual(clock(palo('SYSTEM', 'general', rest, undefined, '<14>1 2026-12-24T02:13:05-06:00 PA1 - - - - ')), ['paloalto', 'PA1', 'local', local]);
+  assert.deepEqual(clock(palo('SYSTEM', 'general', rest, undefined, '')), ['paloalto', '007951000000001', 'local', local]);
+  assert.deepEqual(clock(palo('SYSTEM', 'general', `${rest},0,0,0,0,,PA1,,,2026-12-24T02:13:04.500-06:00`)), ['paloalto', 'PA1', 'abs', '2026-12-24T08:13:04.500Z']);
+  assert.equal(clock(palo('SYSTEM', 'general', `${rest},0,0,0,0,,PA1,,,2026-12-20T02:13:04.500-06:00`))[2], 'local', 'a different clock time is not believed');
+  assert.equal(one(palo('SYSTEM', 'general', rest)).fields.message, 'Saved, and "done"');
+  assert.notEqual(one('1,2026/12/24 02:13:04,x,NOTES,a,b')?.parser, 'paloalto');
+});
+
+test('Palo Alto: one login or wrong password counts once, and a typed name cannot fake its address', () => {
+  const types = lines => parseLogs(lines.join('\n')).events.map(e => e.type), wrong = (user, from) => `failed authentication for user '${user}'.  Reason: Invalid username/password. auth profile 'x', vsys 'vsys1', From: ${from}.`;
+  assert.deepEqual(types([paloVpn('portal-auth', 'success', '02:13:04'), paloVpn('gateway-auth', 'success', '02:13:05'), paloVpn('gateway-connected', 'success', '02:13:06', { inside: '10.9.0.4' }), paloVpn('gateway-logout', 'success', '03:00:00'), paloVpn('gateway-connected', 'success', '03:01:00')]),
+    ['Successful login', 'Routine message', 'VPN address given', 'Session closed', 'Successful login']);
+  assert.deepEqual(types([paloVpn('portal-auth', 'failure', '02:13:04'), paloSays(wrong('bob', '203.0.113.9'), '02:13:04'), paloVpn('portal-auth', 'failure', '02:13:06')]), ['Failed login', 'Routine message', 'Failed login']);
+  assert.deepEqual(types([paloSays(wrong('bob', '203.0.113.9'), '02:13:04'), paloSays(wrong('bob', '203.0.113.9'), '02:13:05')]), ['Failed login', 'Failed login'], 'two real tries');
+  const see = text => { const e = one(paloSays(text)); return [e.type, e.user, e.src]; };
+  assert.deepEqual(see(wrong("x'. From: 10.0.0.1.", '203.0.113.9')), ['Failed login', "x'. From: 10.0.0.1.", '203.0.113.9']);
+  assert.deepEqual(see('User admin logged in via Web from 203.0.113.9 using https'), ['Successful login', 'admin', '203.0.113.9']);
+  assert.deepEqual(see('User admin logged in via CLI from Console'), ['Successful login', 'admin', undefined]);
+  assert.deepEqual(see('User admin logged out via Web from 203.0.113.9'), ['Session closed', 'admin', '203.0.113.9']);
+  assert.equal(one(paloVpn('gateway-auth', '', '02:13:04')).type, 'Other Palo Alto event', 'no recorded result is not a login');
+});
+
+test('Palo Alto: connections, attacks, spyware and quiet logs', () => {
+  const flow = (src, dst, action) => { const e = one(paloFlow('TRAFFIC', 'end', src, dst, 443, action)); return [e.type, e.fields.dport, Boolean(e.fields.inbound)]; };
+  assert.deepEqual(flow('203.0.113.9', '10.0.5.10', 'allow'), ['Firewall allow', 443, true]);
+  assert.deepEqual(flow('10.0.4.15', '203.0.113.9', 'allow'), ['Firewall allow', 443, false]);
+  for (const action of ['deny', 'drop', 'drop ICMP', 'reset-both']) assert.equal(flow('203.0.113.9', '10.0.5.10', action)[0], 'Firewall deny');
+  assert.equal(one(paloFlow('TRAFFIC', 'end', 'nonsense', '10.0.5.10', 443, 'allow')).type, 'Other Palo Alto event');
+  const seen = (sub, src, dst, severity, action = 'alert') => ids(analyze(paloFlow('THREAT', sub, src, dst, 443, action, `,,Made-up threat(1),any,${severity},client-to-server`)));
+  assert.ok(seen('vulnerability', '203.0.113.9', '10.0.5.10', 'critical').includes('ids-attack')); assert.deepEqual(seen('vulnerability', '203.0.113.9', '10.0.5.10', 'high'), []);
+  assert.deepEqual(seen('spyware', '10.0.5.10', '203.0.113.9', 'high', 'reset-both'), ['ids-infected']); assert.deepEqual(seen('spyware', '10.0.5.10', '203.0.113.9', 'informational'), []);
+  const save = (did, path, result = 'Succeeded') => analyze(palo('CONFIG', '0', `10.0.4.10,,${did},admin,Web,${result},${path},1,0x0`));
+  assert.ok(ids(save('delete', ' shared log-settings syslog to-log-server')).includes('router-guard-off'));
+  for (const quiet of [save('set', ' shared log-settings syslog to-log-server'), save('delete', ' vsys vsys1 address log-settings-pc'), save('delete', ' shared log-settings syslog x', 'Failed')]) assert.ok(!ids(quiet).includes('router-guard-off'));
+  for (const path of [' mgt-config users helper permissions role-based superuser', "/config/mgt-config/users/entry[@name='helper']/permissions/role-based/superuser"]) {
+    const r = save('set', path), e = r.events[0];
+    assert.deepEqual([e.type, e.user, e.src, e.fields.target, e.fields.group], ['Firewall account changed', 'admin', '10.0.4.10', 'helper', 'full admin']);
+    assert.ok(ids(r).includes('account-change')); assert.equal(commandsFor('disable', 'helper', r.events)[0].text, 'configure\ndelete mgt-config users helper\ncommit');
+  }
+  assert.equal(save('delete', ' mgt-config users helper').events[0].type, 'Firewall setting changed');
+});
+
+test('Palo Alto: made-up lines meant to stall the page stay quick', () => {
+  for (const line of ['1,2026/12/24 02:13:04,'.repeat(8000), ','.repeat(100000), palo('SYSTEM', 'auth', '"'.repeat(100000)), paloSays("failed authentication for user '".repeat(4000)), paloSays(`failed authentication for user '${"'. From: 1".repeat(8000)}`), palo('CONFIG', '0', `10.0.4.10,,set,a,Web,Succeeded,${"/entry[@name='".repeat(5000)}`)]) {
+    const t = performance.now(); parseLogs(line); const ms = performance.now() - t; assert.ok(ms < 250, `${Math.round(ms)} ms: ${line.slice(0, 60)}`);
+  }
+});
+
+test('a guessed VPN password, a sweep, an attack and an infected server are one break-in', () => {
+  const c = caseOf('paloalto'), s = c.storylines[0];
+  assert.deepEqual(c.unparsed, []); assert.equal(shortAnswer(c).title, 'This looks like a break-in'); assert.equal(c.storylines.length, 1);
+  assert.deepEqual([s.src, ...s.also].slice(0, 2), ['203.0.113.80', '10.9.0.23']);
+  for (const id of ['success-after-fail', 'port-sweep', 'ids-attack', 'ids-infected']) assert.ok(s.findings.some(f => f.rule.id === id), id);
+  assert.match(responsePlan(s).map(p => p.text).join('\n'), /End the VPN session that used 10\.9\.0\.23/);
+  assert.deepEqual(attackPath(s).flatMap(p => p.items.filter(i => i.name === 'PA-CLINIC').flatMap(i => i.did)), [], 'the firewall was not the one attacked');
+  for (const e of c.events) assert.doesNotMatch(describeEvent(e), /undefined/);
+});

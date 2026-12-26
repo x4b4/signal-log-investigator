@@ -22,6 +22,7 @@ function systemsOf(events) {
     else if (e.parser === 'cisco') out.add('Cisco');
     else if (e.parser === 'asa') out.add('Cisco ASA');
     else if (e.parser === 'fortigate') out.add('FortiGate');
+    else if (e.parser === 'paloalto') out.add('Palo Alto');
     else if (e.parser === 'pfsense' && e.fields.product) out.add('pfSense'); // OPNsense has no easyrule
     else if (e.parser === 'json' && e.fields?.service === 'kubernetes') out.add('Kubernetes');
     else if (e.parser === 'json' && e.fields?.service === 'microsoft365') out.add('Microsoft 365');
@@ -81,6 +82,7 @@ const COMMANDS = {
       // A VPN account that is still in a group can't be deleted, so it's switched off.
       return path === 'user.local' ? `config user local\nedit ${user}\nset status disable\nend` : `config system admin\ndelete ${user}\nend`;
     },
+    'Palo Alto': (user, events) => events.some(e => e.fields?.target === user && e.fields.path?.startsWith('mgt-config users ')) ? `configure\ndelete mgt-config users ${user}\ncommit` : null,
     Kubernetes: user => {
       const [, ns, name] = user.match(/^system:serviceaccount:([^:]+):([^:]+)$/) || [];
       return K8S_NAME.test(ns || '') && K8S_NAME.test(name || '') ? `kubectl delete serviceaccount ${name} -n ${ns}` : null;

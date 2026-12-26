@@ -150,12 +150,14 @@ export function erases(e) {
 // Cisco commands that take away a protection. Quieter console messages and other tidying don't count.
 const ROUTER_GUARDS = [[/^no logging(?: (?:on|enable|host|buffered|trap|\d)\b.*)?$|^clear configure logging\b/, 'logging'], [/^(?:no (?:ip )?|clear configure )access-(?:list|group|class)\b/, 'an access list'], [/^no (?:aaa new-model|login block-for)\b/, 'sign-in protection']];
 const typedOnCisco = e => e.type === 'Router command' || e.type === 'Firewall command';
+// A Palo Alto firewall that is told to forget where it sends its logs.
+const paloQuiet = e => e.parser === 'paloalto' && e.type === 'Firewall setting changed' && /^delete (?:.* )?log-settings?(?: |$)/.test(e.fields.command);
 // FortiGate writes what changed, such as status[enable->disable].
 const fortiQuiet = e => e.type === 'Firewall setting changed' && (/^log\.[\w.-]+$/.test(e.fields.path) ? /\bstatus\[enable->disable\]/ : /\blogtraffic\[\w+->disable\]/).test(e.fields.change || '');
 /** Which protection a router or firewall command removed, or undefined. */
-export const routerWeakened = e => typedOnCisco(e) ? ROUTER_GUARDS.find(([re]) => re.test(e.fields.command))?.[1] : fortiQuiet(e) ? 'logging' : undefined;
+export const routerWeakened = e => typedOnCisco(e) ? ROUTER_GUARDS.find(([re]) => re.test(e.fields.command))?.[1] : fortiQuiet(e) || paloQuiet(e) ? 'logging' : undefined;
 /** Written by a firewall, not a router. */
-export const byFirewall = e => e.parser === 'asa' || e.parser === 'fortigate';
+export const byFirewall = e => ['asa', 'fortigate', 'paloalto'].includes(e.parser);
 // Risky when typed by a person, normal for a timed job: every Debian computer runs /etc/cron.hourly.
 const EVERYDAY_JOB = /^(?:creates persistence|downloads remote content)$/;
 const badJob = e => e.type === 'Scheduled task ran' ? BAD_JOB.find(([re]) => re.test(e.fields.command)) : undefined;
@@ -673,7 +675,7 @@ export const RULES = [
   {
     id: 'ids-attack', name: 'Attack seen on the network', severity: 3, entity: 'src', inside: true,
     attack: { id: 'T1190', name: 'Exploit Public-Facing Application', tactic: 'Initial Access' },
-    logic: () => 'Suricata or Snort raised a top-priority alert about an attack from one address, or a FortiGate rated one critical',
+    logic: () => 'Suricata or Snort raised a top-priority alert about an attack from one address, or a FortiGate or Palo Alto firewall rated one critical',
     benign: ['A rule that matches harmless traffic, which is common', 'A security scan you ordered'],
     next: ['Check whether the target even runs the software the alert names', 'See what the target did next: a new connection out is a bad sign'],
     run(evs) {
@@ -687,7 +689,7 @@ export const RULES = [
   {
     id: 'ids-infected', name: 'Infected computer calling out', severity: 3, entity: 'src', inside: true,
     attack: { id: 'T1071', name: 'Application Layer Protocol', tactic: 'Command and Control' },
-    logic: () => 'Suricata or Snort recognized malware traffic between a computer on your network and the internet, blocked or not',
+    logic: () => 'Suricata, Snort or a Palo Alto firewall recognized malware traffic between a computer on your network and the internet, blocked or not',
     benign: ['A security tool that downloads malware samples', 'A rule that matches harmless traffic'],
     next: ['Find the computer or device with this address', 'Look for the same outside address in the traffic of other computers'],
     run(evs) {
@@ -1259,7 +1261,7 @@ export const RULES = [
   {
     id: 'router-guard-off', name: 'Router or firewall protection removed', severity: 3, entity: 'user',
     attack: { id: 'T1562', name: 'Impair Defenses', tactic: 'Defense Evasion' },
-    logic: () => 'a Cisco device or FortiGate was told to stop sending or keeping logs, or an access list or sign-in protection was removed',
+    logic: () => 'a Cisco device, FortiGate or Palo Alto firewall was told to stop sending or keeping logs, or an access list or sign-in protection was removed',
     benign: ['Moving to a new log server', 'Replacing an access list with a newer one'],
     next: ['Compare the settings with your last saved copy', 'Check the log server for gaps after this time'],
     run(evs) {
