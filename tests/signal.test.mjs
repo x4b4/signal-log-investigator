@@ -11,7 +11,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext, databaseAction } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, customRule, DEFAULTS, kmApart } from '../js/rules.js';
-import { compile, splitMatches, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview, clockGroup } from '../js/query.js';
+import { compile, splitMatches, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview, clockGroup } from '../js/query.js';
 import { makeRedactor, redactDeep, extractIndicators, pageIndicators, copyRawLine, createEvidenceRequestGate } from '../js/evidence.js';
 import { answerParts, toMarkdown, toJSON, findingEvidenceText, numberedLogText, exportCaseName } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
@@ -1985,6 +1985,41 @@ test('combined finding evidence filters exact physical lines without duplicates'
   assert.deepEqual(selection.scoped.map(e => e.n), [1, 2, 8]);
   assert.deepEqual(selection.rows.map(e => e.n), [1, 8]);
   assert.deepEqual(selectEvents(events, '', null, allFindingEvidence([])).rows, []);
+});
+
+test('filtered finding evidence snapshots exact raw lines and never expands after review or reanalysis', () => {
+  const events = [
+    {n:1,raw:'one',user:'alice'}, {n:2,raw:'two',user:'bob'},
+    {n:3,raw:'three',user:'alice'}, {n:4,raw:'four',user:'alice'},
+    {n:5,raw:'five',user:'bob'}, {n:6,raw:'six',user:'alice'}
+  ];
+  const [a,b,c,d,e,f]=events;
+  const findings=[
+    {id:'a',title:'Login review',severity:4,evidence:[a,b]},
+    {id:'b',title:'Login change',severity:3,evidence:[b,c]},
+    {id:'c',title:'Login benign',severity:4,evidence:[d]},
+    {id:'d',title:'Login minor',severity:2,evidence:[e]},
+    {id:'e',title:'Unrelated check',severity:4,evidence:[f]}
+  ];
+  const verdicts={c:'benign'};
+  assert.equal(findingEvidenceSelection(findings,verdicts,'all',''),null,'no duplicate shortcut on unfiltered findings');
+  assert.equal(findingEvidenceSelection(findings,verdicts,'priority','nonexistent'),null);
+  const selection=findingEvidenceSelection(findings,verdicts,'priority','Login');
+  assert.deepEqual([selection.filter,selection.search,selection.ids],['priority','Login',['a','b']]);
+  assert.deepEqual(selection.evidence.map(x=>x.n),[1,2,3]);
+  const scope=resolveFindingEvidenceSelection(selection,findings);
+  assert.deepEqual(selectEvents(events,'',null,scope).rows.map(x=>x.n),[1,2,3]);
+  assert.deepEqual(selectEvents(events,'user:=alice',null,scope).rows.map(x=>x.n),[1,3]);
+  assert.equal(eventSourceFinding(findings,selection,null),null,'a combined selection is not one finding');
+  verdicts.a='confirmed'; delete verdicts.c;
+  assert.deepEqual(findingEvidenceSelection(findings,verdicts,'priority','Login').ids,['b','c']);
+  assert.deepEqual(resolveFindingEvidenceSelection(selection,findings).evidence.map(x=>x.n),[1,2,3],'existing selection is not changed by review decisions');
+  const changed=[{...findings[0],evidence:[{...a,raw:'changed'},b,f]}, {...findings[1],evidence:[d]},findings[2]];
+  const retained=resolveFindingEvidenceSelection(selection,changed);
+  assert.deepEqual(selectEvents(events,'',null,retained).rows.map(x=>x.n),[2],'only unchanged physical evidence of selected findings remains');
+  const empty=resolveFindingEvidenceSelection(selection,[]);
+  assert.deepEqual(selectEvents(events,'',null,empty).rows,[]);
+  assert.equal(eventFiltersActive('',null,selection),true,'empty selection remains a scope, never all logs');
 });
 
 test('finding metadata search combines with verdict filters and keyboard stepping', () => {

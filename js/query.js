@@ -361,6 +361,25 @@ export function allFindingEvidence(findings) {
   return { title: 'All finding evidence', evidence: findings.flatMap(f => f.evidence) };
 }
 
+// Snapshot the visible finding queue. A verdict change must not silently add
+// evidence to a selection; after reanalysis, only the same physical raw lines
+// still supporting one of the selected findings may remain.
+export function findingEvidenceSelection(findings, verdicts, filter, search) {
+  if (!findingFiltersActive(filter, search)) return null;
+  const selected = filterFindings(findings, verdicts, filter, search);
+  const evidence = [...new Map(selected.flatMap(f => f.evidence).filter(e => typeof e.raw === 'string').map(e => [e.n, { n: e.n, raw: e.raw }])).values()];
+  if (!evidence.length) return null;
+  return { kind: 'finding-selection', title: 'Selected finding evidence', filter, search, ids: selected.map(f => f.id), evidence };
+}
+
+export function resolveFindingEvidenceSelection(selection, findings) {
+  const ids = new Set(selection.ids), original = new Map(selection.evidence.map(e => [e.n, e.raw]));
+  const evidence = [...new Map(findings.filter(f => ids.has(f.id)).flatMap(f => f.evidence)
+    .filter(e => original.has(e.n) && original.get(e.n) === e.raw).map(e => [e.n, e])).values()];
+  // An empty selection stays a scope, never falls back to all imported logs.
+  return { title: selection.title, evidence };
+}
+
 // Use original log order for a bounded preview without changing the evidence.
 export function evidencePreview(evidence, limit = 40) {
   const rows = evidence.slice(0, limit);
