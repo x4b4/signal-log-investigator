@@ -12,7 +12,7 @@ import { parseLogs, parseTimestamp, ipContext, databaseAction } from '../js/pars
 import { RULES, runRules, buildStorylines, customRule, DEFAULTS, kmApart } from '../js/rules.js';
 import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview, clockGroup } from '../js/query.js';
 import { makeRedactor, extractIndicators, pageIndicators, copyRawLine, createEvidenceRequestGate } from '../js/evidence.js';
-import { toMarkdown, toJSON, findingEvidenceText, numberedLogText } from '../js/report.js';
+import { toMarkdown, toJSON, findingEvidenceText, numberedLogText, exportCaseName } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
 import { attackSteps, stepTime } from '../js/narrative.js';
 import { replayFrames, pickLines, holdFor } from '../js/replay.js';
@@ -3948,4 +3948,27 @@ test('a picture holds the answer, the path and the steps, and stays inside its e
   for (const name of ['203.0.113.42', '198.51.100.200', 'deploy', 'sysupdate', 'web-01']) assert.ok(!hidden.includes(name), name);
   const long = { ...c, name: `${'x'.repeat(400)}\u202e` };
   assert.ok(layoutPicture(long, measure).ops.every(o => !o.s || (!o.s.includes('\u202e') && o.x + measure(o.s, o.font) <= 1145)));
+});
+
+
+test('redacted export case names and filenames hide private labels absent from logs', () => {
+  const c = { ...caseOf('breach'), name: 'Confidential Client Aurora / 203.0.113.42' };
+  const fn = makeRedactor(c.events, c.lines);
+  assert.match(fn(c.name), /Confidential Client Aurora/, 'ordinary redaction cannot know private labels absent from the logs');
+  const plain = exportCaseName(c.name), hidden = exportCaseName(c.name, true);
+  assert.deepEqual(plain, { title: c.name, filename: 'confidential-client-aurora-203-0-113-42' });
+  assert.deepEqual(hidden, { title: 'Redacted case', filename: 'signal-case-redacted' });
+  for (const name of ['', 'Untitled case', '🕵️', 'private/file', 'user-99']) assert.deepEqual(exportCaseName(name, true), hidden);
+  assert.equal(exportCaseName('').filename, 'signal-case');
+  const report = { ...c, name: hidden.title, cfg: DEFAULTS, notes: {}, caseNotes: '', log: SCENARIOS.find(s => s.id === 'breach').text };
+  const md = fn(toMarkdown(report));
+  assert.match(md, /^# Redacted case/);
+  assert.match(toHTML(report, md), /<title>Redacted case<\/title>/);
+  assert.equal(JSON.parse(toJSON(report, { redacted: true })).case, 'Redacted case');
+  assert.equal(toNavigator(report, fn).name, 'Redacted case');
+  const measure = (s, font) => s.length * Number(/(\d+)px/.exec(font)[1]) * .55;
+  const picture = layoutPicture(report, measure, fn).ops.map(o => o.s || '').join(' ');
+  assert.match(picture, /Redacted case/);
+  assert.doesNotMatch(picture, /Confidential Client Aurora|203\.0\.113\.42/);
+  assert.equal(c.name, plain.title, 'exporting never changes the original case');
 });

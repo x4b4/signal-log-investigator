@@ -44,6 +44,15 @@ function reportAnswer(c) {
 }
 const fence = s => s.replace(/`/g, 'ˋ');
 
+/** Case titles may contain private information that is absent from the logs.
+ * Hide them completely when exporting a redacted case, including filenames. */
+export function exportCaseName(name, redacted = false) {
+  if (redacted) return { title: 'Redacted case', filename: 'signal-case-redacted' };
+  const title = name || 'Untitled case';
+  const filename = String(name || 'signal-case').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'signal-case';
+  return { title, filename };
+}
+
 const MESSAGE_STEPS = 10;
 /** The short answer in pieces, for a message or a picture. Web addresses are broken on purpose (hxxp), so nobody
  *  opens an attacker's link by accident. Log text can't add lines of its own. `fn` hides names. */
