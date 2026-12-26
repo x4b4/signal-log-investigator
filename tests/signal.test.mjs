@@ -4367,3 +4367,48 @@ test('OpenVPN: overlapping leases and different clocks do not silently identify 
   const malformed = ovLine('pat/203.0.113.61:50158 MULTI: Learn: 2001:db8:::4 -> pat/203.0.113.61:50158');
   assert.notEqual(one(malformed).type, 'Successful login');
 });
+
+test('ordinary Linux system lines are read, and only services and USB drives get a meaning', () => {
+  const at = (s, text) => `Dec 24 06:${s} web-01 ${text}`;
+  const r = analyze([
+    at('25:03', 'systemd[1]: Starting apt-daily.service - Daily apt download activities...'),
+    at('25:09', 'systemd[1]: Finished apt-daily.service - Daily apt download activities.'),
+    at('25:10', 'systemd[1]: Started nginx.service - A high performance web server.'),
+    at('26:00', "systemd[1]: nginx.service: Failed with result 'exit-code'."),
+    at('26:01', 'systemd[1]: Stopped System Logging Service.'),
+    at('26:02', 'systemd[1]: Started System Logging Service.'),
+    at('26:03', 'systemd[1]: Reached target timers.target - Timer Units.'),
+    at('27:00', 'systemd-logind[701]: New session 12 of user deploy.'),
+    at('28:00', 'kernel: [12345.678901] usb-storage 1-1:1.0: USB Mass Storage device detected'),
+    at('29:00', 'NetworkManager[700]: <info>  [1703400000.1] device (eth0): state change')
+  ].join('\n'));
+  assert.deepEqual(r.unparsed, []); assert.deepEqual(r.findings, []);
+  assert.deepEqual(r.events.map(e => e.type), ['Other system message', 'Service finished', 'Service started', 'Service failed', 'Service stopped', 'Service started', 'Other system message', 'Other system message', 'USB drive plugged in', 'Other system message']);
+  assert.deepEqual([r.events[2].fields.service, r.events[4].fields.service, r.events[2].host], ['nginx', 'System Logging Service', 'web-01']);
+  assert.match(describeEvent(r.events[0]), /Signal has no check for this one/);
+  const unread = ['Dec 24 06:00:00 web-01 kernel: [UFW BLOCK] IN=eth0 OUT=', 'Dec 24 06:00:00 web-01 sudo[4]: something new', 'Dec 24 06:00:00 web-01 app[4]: systemd[1]: Stopped ufw.service - Uncomplicated firewall.', 'systemd[1]: Stopped ufw.service - Uncomplicated firewall.'];
+  assert.equal(parseLogs(unread.join('\n')).unparsed.length, unread.length, 'cut firewall lines, unknown sudo lines and copied text stay unread');
+});
+
+test('a Linux protection that stops and stays off is flagged; restarts and shutdowns are not', () => {
+  const at = (time, text, host = 'web-01') => `2026-12-24T${time}+00:00 ${host} ${text}`, stop = (time, host) => at(time, 'systemd[1]: Stopped ufw.service - Uncomplicated firewall.', host);
+  const found = (...lines) => analyze(lines.join('\n')).findings.filter(f => f.rule.id === 'guard-off');
+  const sudo = c => at('09:00:00', `sudo:   deploy : TTY=pts/0 ; PWD=/ ; USER=root ; COMMAND=/usr/bin/systemctl ${c}`);
+
+  const [alone] = found(stop('09:00:01'));
+  assert.equal(alone.title, 'Firewall switched off on web-01'); assert.equal(alone.evidence.length, 1);
+  const [typed] = found(sudo('stop ufw'), stop('09:00:01'));
+  assert.equal(typed.title, 'Firewall switched off by deploy'); assert.deepEqual(typed.evidence.map(e => e.n).sort(), [1, 2]);
+  assert.equal(found(sudo('stop nginx'), stop('09:00:01'))[0].key, 'web-01', 'another service\'s command is not the cause');
+  assert.equal(found(at('09:00:00', 'systemd[1]: Stopped Uncomplicated firewall.')).length, 1, 'older systemd');
+  assert.equal(found(stop('09:00:01'), at('09:20:00', 'systemd[1]: Finished ufw.service - Uncomplicated firewall.')).length, 1, 'off for 20 minutes');
+  assert.equal(found(stop('09:00:01'), at('09:00:02', 'systemd[1]: Finished ufw.service - Uncomplicated firewall.', 'db-01')).length, 1, 'another computer');
+
+  assert.equal(found(stop('09:00:01'), at('09:00:02', 'systemd[1]: Finished ufw.service - Uncomplicated firewall.')).length, 0, 'restarted by an update');
+  assert.equal(found(at('09:00:00', 'systemd-logind[7]: System is rebooting.'), stop('09:00:05')).length, 0, 'shutting down');
+  assert.equal(found(at('09:00:01', 'systemd[1]: Stopped nginx.service - A high performance web server.')).length, 0);
+  const logs = analyze([sudo('stop rsyslog'), at('09:00:01', 'systemd[1]: Stopped rsyslog.service - System Logging Service.')].join('\n'));
+  assert.deepEqual(logs.findings.map(f => f.rule.id).filter(id => id !== 'off-hours'), ['traces-erased'], 'one finding, not two');
+
+  assert.deepEqual(commandsFor('guard', null, alone.evidence).map(c => c.text), ['sudo systemctl enable --now ufw']);
+});

@@ -1,13 +1,15 @@
 // Commands for response-plan steps, for people to copy and run themselves. Signal never runs them.
 // Names and addresses come from logs, which an attacker can write to. Anything that isn't a plain
 // name or address gets no command at all, rather than an escaped one.
+import { guardOf } from './rules.js';
+
 const NAME = /^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/;
 const EMAIL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}@[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/;
 const K8S_NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 const BUCKET = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
 const IPV4 = /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?!$)|$)){4}$/;
 const IPV6 = /^(?=.*:)[0-9A-Fa-f:]{3,39}$/;
-const LINUX = new Set(['sshd', 'sudo', 'accounts', 'auditd', 'web', 'firewall']);
+const LINUX = new Set(['sshd', 'sudo', 'accounts', 'auditd', 'web', 'firewall', 'system']);
 
 /** Which systems wrote these events. Other kinds, such as a VPN or sign-in service, get no commands. */
 function systemsOf(events) {
@@ -83,6 +85,7 @@ const COMMANDS = {
   cron: { Linux: user => `sudo crontab -l -u ${user}` },
   keys: { Linux: user => `sudo cat ~${user}/.ssh/authorized_keys` },
   audit: { Linux: () => 'sudo auditctl -e 1' },
+  guard: { Linux: (_, events) => [...new Set(events.map(guardOf).filter(Boolean).map(g => `sudo systemctl enable --now ${g.unit}`))].join('\n') || null },
   // The exact line the log recorded, taken back. Anything but plain list words gets no command.
   acl: { 'Cisco ASA': (_, events) => {
     const lines = [...new Set(events.map(e => e.fields?.command).filter(c => /^access-list [\w.-]+ (?:extended )?permit [\w .:\/-]+$/.test(c || '')))];
@@ -106,7 +109,7 @@ const LABEL = { 'Mail server': { block: 'Linux with ufw' }, Postfix: { hold: 'Po
 export function commandsFor(action, target, events) {
   return [...systemsOf(events)].flatMap(system => {
     const make = COMMANDS[action][system]; if (!make) return [];
-    const safe = ['audit', 'defender', 'settings', 'acl', 'hold'].includes(action) || (typeof target === 'string' && (action === 'block' || action === 'blockout' ? IPV4.test(target) || IPV6.test(target) : system === 'Kubernetes' || action === 'unshare' || action === 'firewall' || (/^(Microsoft 365|Google Cloud)$/.test(system) ? EMAIL : NAME).test(target)));
+    const safe = ['audit', 'guard', 'defender', 'settings', 'acl', 'hold'].includes(action) || (typeof target === 'string' && (action === 'block' || action === 'blockout' ? IPV4.test(target) || IPV6.test(target) : system === 'Kubernetes' || action === 'unshare' || action === 'firewall' || (/^(Microsoft 365|Google Cloud)$/.test(system) ? EMAIL : NAME).test(target)));
     const text = safe && make(target, events);
     return text ? [{ system: LABEL[system]?.[action] || system, text }] : [];
   }).filter((c, i, all) => all.findIndex(x => x.system === c.system && x.text === c.text) === i);

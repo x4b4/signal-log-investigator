@@ -65,6 +65,7 @@ export const MEANING = {
   'exfil-tool': ['Files were uploaded to another computer with a transfer tool.', 'It\'s normal for backups. It\'s a problem if nobody recognizes the destination.'],
   'archive-staging': ['Files were packed together into an archive.', 'Attackers often zip up data right before they send it out.'],
   'recovery-off': ['Backups or restore points on a Windows computer were deleted, or recovery was turned off.', 'Ransomware does this right before it locks files, so nobody can get them back. Act on this first.'],
+  'guard-off': ['A service that protects this Linux computer, or records what happens on it, was switched off and stayed off.', 'Attackers do this so nothing gets in their way. It also happens during repairs.'],
   'defender-off': ['Someone turned off part of the antivirus, or told it to skip something.', 'Attackers do this so their programs aren\'t caught.'],
   'malware-found': ['The antivirus found a harmful program.', 'If it was removed, find out how it got there. If not, it may still be running.'],
   'hidden-powershell': ['PowerShell, a built-in Windows tool, ran a command that was disguised or came straight from the internet.', 'Attackers disguise commands so people don\'t notice them. Some management software does it too.'],
@@ -119,6 +120,12 @@ export function describeEvent(e) {
     case 'Email sent': return `${who} queued an email with ${f.recipients === 1 ? 'one recipient' : `${f.recipients} recipient entries`}${from}${on}.`;
     case 'Email refused': return `An email from ${who} to ${f.to || 'someone'} came back as undeliverable${on}.`;
     case 'Routine message': return `A routine message from ${f.program}${on}: ${f.message}`;
+    case 'Service started': return `${f.service} started${on}.`;
+    case 'Service stopped': return `${f.service} stopped${on}.`;
+    case 'Service finished': return `${f.service} did its job${on} and finished.`;
+    case 'Service failed': return `${f.service} crashed or couldn't start${on}.`;
+    case 'USB drive plugged in': return `Someone plugged a USB drive into ${e.host || 'this computer'}.`;
+    case 'Other system message': return `${f.program} recorded${on}: ${f.message.replace(/\.$/, '')}. Signal has no check for this one.`;
     case 'Failed login closed': return `${e.host || 'The firewall'} closed the failed login${from}. The line before it already counted.`;
     case 'Account locked out': return `${who} was locked out${on} after too many wrong passwords.`;
     case 'VPN address given': return `${who}, connected by VPN${from}, uses the address ${f.address} inside the network.`;
@@ -202,7 +209,7 @@ export function describeEvent(e) {
 }
 
 // Findings that mean someone was already inside, not only trying.
-const INSIDE = new Set(['success-after-fail', 'mfa-worn-down', 'web-shell', 'site-changed', 'c2-port', 'dns-tunnel', 'ids-infected', 'mfa-registered', 'risky-sudo', 'account-change', 'cron-job', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'router-guard-off', 'remote-opened', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared', 'traces-erased', 'recovery-off', 'defender-off', 'malware-found', 'hidden-powershell', 'document-script', 'win-service', 'credential-dump', 'kerberoast', 'app-consent', 'mail-blast', 'mail-forward', 'mail-hide', 'repo-copied']);
+const INSIDE = new Set(['success-after-fail', 'mfa-worn-down', 'web-shell', 'site-changed', 'c2-port', 'dns-tunnel', 'ids-infected', 'mfa-registered', 'risky-sudo', 'account-change', 'cron-job', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'router-guard-off', 'remote-opened', 'lateral', 'exfil-web', 'exfil-tool', 'archive-staging', 'log-cleared', 'traces-erased', 'recovery-off', 'defender-off', 'guard-off', 'malware-found', 'hidden-powershell', 'document-script', 'win-service', 'credential-dump', 'kerberoast', 'app-consent', 'mail-blast', 'mail-forward', 'mail-hide', 'repo-copied']);
 // Opening something to everyone is usually a mistake, unless other steps around it look like an attack.
 const OPENED = new Set(['storage-public', 'cloud-firewall', 'repo-public', 'repo-guard-off', 'repo-key']);
 const attacked = story => attackSteps(story).some(f => !OPENED.has(f.rule.id) && !['files-after-guess', 'db-read', 'db-program', 'db-deleted', 'sensitive-data'].includes(f.rule.id));

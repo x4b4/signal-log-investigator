@@ -980,6 +980,10 @@ export function databaseAction(sql, isMysql = false) {
   return read && !/^(?:pg_|(?:information_schema|performance_schema)\b)/i.test(tidy(read[1])) ? { does: 'read', tables: [tidy(read[1])] } : {};
 }
 
+// Programs that belong to Linux itself, right after the time and computer name, so a name inside a message doesn't count.
+// Ones that check passwords or change accounts are left out: a line of theirs that Signal can't follow must stay unread.
+const SYSTEM = /^\s+[\w.:-]{1,255}\s+(systemd(?:-[a-z-]+)?|kernel|dbus-daemon|NetworkManager|nm-dispatcher|wpa_supplicant|dhclient|dhcpcd|rsyslogd|chronyd|ntpd|snapd|udisksd|avahi-daemon|ModemManager|irqbalance|thermald|smartd|anacron|multipathd|auditd|firewalld)(?:\[\d+\])?:\s+(\S.*)/;
+
 const parsers = [
   { id: 'postgres', name: 'PostgreSQL', parse: (line, ts, cfg, ctx) => postgres(line, ctx) },
   { id: 'mysql', name: 'MySQL and MariaDB', parse: (line, ts, cfg, ctx) => mysql(line, ctx) },
@@ -1191,6 +1195,18 @@ const parsers = [
       m = line.match(/\bcrontab(?:\[\d+\])?:\s*\((\S+)\) (REPLACE|DELETE|LIST|BEGIN EDIT|END EDIT) \(([^)\s]+)\)/);
       if (m) return { type: /^(REPLACE|DELETE)$/.test(m[2]) ? 'Timed jobs changed' : 'Routine message', category: 'system', user: m[3], fields: { program: 'crontab', by: m[1], message: m[2] } };
       return null;
+    }
+  },
+  {
+    id: 'system', name: 'Linux services and system messages',
+    parse(line, ts) {
+      const m = ts?.len && line.slice(ts.len).match(SYSTEM); if (!m) return null;
+      const [, program, text] = m, message = text.slice(0, 500).trimEnd(), event = (type, more) => ({ type, category: 'system', outcome: null, fields: { program, message, ...more } });
+      // A cut firewall line stays unread, so nobody takes it for ordinary chatter.
+      if (program === 'kernel' && /\b(?:SRC|DST|IN|OUT)=|\b(?:UFW|IPTABLES)\b/i.test(text)) return null;
+      if (program === 'kernel' && /^(?:\[ *[\d.]+\] )?usb-storage \S+ USB Mass Storage device detected/.test(text)) return event('USB drive plugged in');
+      const s = program === 'systemd' && (message.match(/^(Started|Stopped|Finished) (?:([\w@.\\:-]+)\.service - .*|(?!target |[\w@.\\:-]+\.(?!service\b)[a-z]+ - )(.+?)\.?)$/) || message.match(/^()([\w@.\\:-]+)\.service: Failed with result /));
+      return s ? event(`Service ${s[1].toLowerCase() || 'failed'}`, { service: s[2] || s[3].replace(/\.service$/, '') }) : event('Other system message');
     }
   }
 ];
