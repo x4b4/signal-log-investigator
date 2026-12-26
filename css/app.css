@@ -50,8 +50,8 @@ main { max-width: 1440px; margin: 0 auto; padding: 0 clamp(16px, 3vw, 32px); }
 .drop textarea { width: 100%; height: 260px; resize: vertical; font: 12px/1.7 var(--mono); color: #d3e2cf; padding: 14px; }
 .drop-hint { position: absolute; inset: 30px 0 0; border: 2px dashed var(--accent); border-radius: 8px; display: none; place-items: center; background: rgba(201, 239, 137, .08); color: var(--accent); font-weight: 700; pointer-events: none; }
 .drop.over .drop-hint { display: grid; }
-.fieldlabel { display: flex; justify-content: space-between; font-size: 13px; font-weight: 600; margin-bottom: 8px; }
-.fieldlabel span + span { color: var(--muted); font-weight: 400; }
+.fieldlabel { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; font-weight: 600; margin-bottom: 8px; }
+.fieldlabel span:first-child { flex: none; } .fieldlabel span + span { color: var(--muted); font-weight: 400; text-align: right; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
 .privacy { margin-left: auto; font-size: 12px; color: var(--muted); }
 .advanced { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; font-size: 13px; }

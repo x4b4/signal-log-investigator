@@ -317,6 +317,7 @@ css/app.css       styles
 sw.js             keeps a copy of the page so it opens offline
 js/archive.js     opens .zip, .tar.gz and .gz files
 js/collect.js     how to get logs off your own computer; turns Windows XML into lines
+js/recognize.js   names the kinds of log you pasted, before you press Investigate
 js/evtx.js        opens Windows .evtx files
 js/parse.js       parsers → normalized events, timestamp clocks, IP context
 js/rules.js       detection rules (data + logic), scoring, storyline correlation
