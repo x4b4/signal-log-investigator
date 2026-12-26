@@ -862,18 +862,27 @@ function mysql(raw, ctx) {
   return event('Other MySQL event', 'system', null, { ...fields, message: `${command} ${arg}`.trim().slice(0, 500) }, who);
 }
 
-const MYSQL_QUOTED = /'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*"|`[^`]*`|--(?:\s.*)?$|#.*$|\/\*.*?\*\//g;
-/** MySQL text can use double quotes and backslashes. It runs what is inside a comment that starts with "!". */
-const mysqlBare = sql => sql.replace(MYSQL_QUOTED, m => m[0] === '`' ? m : /['"]/.test(m[0]) ? "''" : m.startsWith('/*!') ? ` ${m.slice(3, -2).replace(/^\d+/, '').replace(MYSQL_QUOTED, x => x[0] === '`' ? x : ' ')} ` : ' ');
+const MYSQL_QUOTED = /'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*"|`(?:[^`]|``)*`|--(?:\s.*)?$|#.*$|\/\*.*?\*\/|[\x01\x02]/g;
+const PG_QUOTED = /'(?:[^']|'')*'|"(?:[^"]|"")*"|--.*$|\/\*.*?\*\/|[\x01\x02]/g;
 
-/** What a database command does that matters after a break-in: runs a program, deletes data or reads a table. */
+/** What a database statement requests: runs a program, deletes data or reads a table. */
 export function databaseAction(sql, isMysql = false) {
-  // Text inside quotes and comments isn't part of the command.
-  const start = sql.slice(0, 20000), part = isMysql ? '(?:`[^`]*`|[\\w$]+)' : '(?:"[^"]*"|[\\w$]+)', name = String.raw`(${part}(?:\.${part})*)`;
-  const bare = isMysql ? mysqlBare(start) : start.replace(/'(?:[^']|'')*'|--.*$|\/\*.*?\*\//g, m => m[0] === "'" ? "''" : ' ');
-  const tidy = s => s.replace(/["`]/g, '').replace(/^public\./, '');
+  // Quoted identifiers can themselves contain words like FROM, semicolons,
+  // or commas. Hide their contents during recognition, then restore their
+  // exact names, including escaped quotes. Never treat them as SQL commands.
+  const start = sql.slice(0, 20000), identifiers = [], quote = isMysql ? '`' : '"';
+  const token = m => `\x01${identifiers.push(m.slice(1, -1).replaceAll(quote + quote, quote)) - 1}\x02`;
+  const mask = m => m[0] === quote ? token(m) : /['"]/.test(m[0]) ? "''" : ' ';
+  const bare = start.replace(isMysql ? MYSQL_QUOTED : PG_QUOTED, m =>
+    isMysql && m.startsWith('/*!') ? ` ${m.slice(3, -2).replace(/^\d+/, '').replace(MYSQL_QUOTED, mask)} ` : mask(m));
+  const part = String.raw`(?:\x01\d+\x02|[\w$]+)`, fullName = String.raw`${part}(?:\.${part})*`, name = `(${fullName})`;
+  const tidy = s => {
+    const parts = s.split('.').map(p => p.replace(/\x01(\d+)\x02/g, (_, i) => identifiers[Number(i)]));
+    if (parts.length > 1 && parts[0] === 'public') parts.shift();
+    return parts.join('.');
+  };
   if (/^\s*COPY\b.*\b(?:FROM|TO)\s+PROGRAM\s+''/i.test(bare)) return { does: 'program', command: sql.match(/\bPROGRAM\s+'((?:[^']|'')*)'/i)?.[1].replace(/''/g, "'") };
-  const gone = [...bare.matchAll(new RegExp(String.raw`(?:^|;)\s*(?:DROP\s+(?:TABLE|DATABASE|SCHEMA)\s+(?:IF\s+EXISTS\s+)?|TRUNCATE\s+(?:TABLE\s+)?(?:ONLY\s+)?|DELETE\s+FROM\s+(?=\S+\s*(?:;|$)))${name}((?:\s*,\s*(?:"[^"]*"|[\w$.\x60]+))*)`, 'gi'))].flatMap(m => (m[1] + m[2]).split(',').map(s => tidy(s.trim())));
+  const gone = [...bare.matchAll(new RegExp(String.raw`(?:^|;)\s*(?:DROP\s+(?:TABLE|DATABASE|SCHEMA)\s+(?:IF\s+EXISTS\s+)?|TRUNCATE\s+(?:TABLE\s+)?(?:ONLY\s+)?|DELETE\s+FROM\s+(?=\S+\s*(?:;|$)))${name}((?:\s*,\s*${fullName})*)`, 'gi'))].flatMap(m => (m[1] + m[2]).split(',').map(s => tidy(s.trim())));
   if (gone.length) return { does: 'delete', tables: gone };
   const read = bare.match(new RegExp(String.raw`^\s*COPY\s+${name}(?:\s*\([^)]*\))?\s+TO\s+STDOUT`, 'i')) || bare.match(new RegExp(String.raw`^\s*(?:COPY\s*\(\s*)?SELECT\b.*?\bFROM\s+(?:ONLY\s+)?${name}`, 'i'));
   return read && !/^(?:pg_|(?:information_schema|performance_schema)\b)/i.test(tidy(read[1])) ? { does: 'read', tables: [tidy(read[1])] } : {};
