@@ -714,7 +714,12 @@ function pfsense(raw, _, cfg) {
     if (!/^[46]$/.test(f[8]) || !/^(?:pass|block|reject)$/.test(f[6]) || !/^[\da-fA-F.:]{3,39}$/.test(src || '') || !dst) return null;
     const passed = f[6] === 'pass', port = /^(?:tcp|udp)$/i.test(proto) ? Number(f[v6 ? 18 : 21]) || undefined : undefined;
     return event(passed ? 'Firewall allow' : 'Firewall deny', 'network', passed ? 'success' : 'failure', undefined, src,
-      { dst, dport: port, proto: proto.toLowerCase(), ...(passed && f[7] === 'in' && ipContext(src) !== 'private' && { inbound: true }) });
+      { dst, dport: port, proto: proto.toLowerCase(),
+        ...(/^\d{1,20}$/.test(f[0]) && { pfRule: f[0] }),
+        ...(/^[\w-]{1,80}$/.test(f[3]) && { pfTracker: f[3] }),
+        ...(/^[\w.:-]{1,64}$/.test(f[4]) && { pfInterface: f[4] }),
+        ...(/^(?:in|out)$/.test(f[7]) && { pfDirection: f[7] }),
+        ...(passed && f[7] === 'in' && ipContext(src) !== 'private' && { inbound: true }) });
   }
   const says = said.replace(/^\/\S{0,200}: /, ''), pf = { product: 'pfSense' };
   let m = says.match(PF_WRONG);

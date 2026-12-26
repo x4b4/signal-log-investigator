@@ -4222,3 +4222,32 @@ test('mixed yearless and dated local clocks never become a long attack timeline'
   const unknown = { ...story, findings: story.findings.map(f => f.rule.id === 'account-change' ? { ...f, evidence: f.evidence.map(e => ({ ...e, time: null })) } : f) };
   assert.equal(storyClock(unknown), null); assert.deepEqual(attackPath(unknown), []); assert.deepEqual(replayFrames(unknown), []);
 });
+
+
+test('pfSense and OPNsense firewall metadata links exact recorded rule and interface evidence', () => {
+  const base = pfPass('203.0.113.9', '192.0.2.2', 22, 'block');
+  const v6 = pfLine('0,,,0,igb0.100,match,pass,out,6,0x00,0x00000,64,tcp,6,40,2001:db8::9,2001:db8::2,50000,443,0,S,1,,64240,,mss', 'filterlog[1]');
+  const other = base.replace('88,,,1766400112,igb0,match,block,in', '880,,,17664001120,igb01,match,block,out');
+  const same = base.replace('203.0.113.9', '203.0.113.10').replace('block,in', 'pass,in');
+  const missing = base.replace('88,,,1766400112,igb0,match,block,in', ',,,,bad interface,match,block,unknown');
+  const auth = pfLine("/index.php: Successful login for user 'admin' from: 203.0.113.9 (Local Database)");
+  const { events, unparsed } = parseLogs([base, other, v6, same, missing, auth].join('\n'));
+  assert.equal(unparsed.length, 0);
+  const pfFields = e => [e.fields.pfRule, e.fields.pfTracker, e.fields.pfInterface, e.fields.pfDirection];
+  assert.deepEqual(pfFields(events[0]), ['88', '1766400112', 'igb0', 'in']);
+  assert.deepEqual(pfFields(events[2]), ['0', '0', 'igb0.100', 'out']);
+  assert.deepEqual(pfFields(events[4]), [undefined, undefined, undefined, undefined]);
+  assert.deepEqual(pfFields(events[5]), [undefined, undefined, undefined, undefined]);
+  const match = q => events.filter(compile(q)).map(e => e.n);
+  assert.deepEqual(match('pfrule:=88'), [1, 4]); assert.deepEqual(match('pftracker:=1766400112'), [1, 4]);
+  assert.deepEqual(match('pfrule:=0 pftracker:=0'), [3]); assert.deepEqual(match('pfinterface:=igb0'), [1, 4]);
+  assert.deepEqual(match('pfdirection:=in'), [1, 4]); assert.deepEqual(match('pfinterface:=igb0.100 pfdirection:=out'), [3]);
+  for (const [field, query, value] of [['pfRule','pfrule','88'], ['pfTracker','pftracker','1766400112'], ['pfInterface','pfinterface','igb0'], ['pfDirection','pfdirection','in']]) {
+    assert.equal(eventFieldFilter(events[0], field, value), `${query}:${value}`);
+    assert.equal(eventFieldFilter(events[5], field, value), null);
+    assert.equal(eventFieldFilter({ ...events[0], parser: 'fortigate' }, field, value), null);
+  }
+  assert.equal(eventFieldFilter(events[2], 'pfTracker', '0'), 'pftracker:0');
+  assert.deepEqual(match(narrowEventQuery('src:="203.0.113.9"', eventFieldFilter(events[0], 'pfTracker', '1766400112'))), [1]);
+  assert.doesNotMatch(JSON.stringify(events[4].fields), /pfRule|pfTracker|pfInterface|pfDirection/);
+});
