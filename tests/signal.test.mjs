@@ -804,7 +804,20 @@ test('lateral movement and exfiltration: hops, uploads, big web transfer, one st
   }
 });
 
-import { narrate, responsePlan, planProofFindings, planCompletionProofs, recheckPlanCompletions } from '../js/narrative.js';
+import { narrate, untold, responsePlan, planProofFindings, planCompletionProofs, recheckPlanCompletions } from '../js/narrative.js';
+test('the answer lists each finding once: as a step of a storyline, or beside it', () => {
+  let beside = 0;
+  for (const sc of SCENARIOS) {
+    const { findings, storylines } = analyze(sc.text), rest = untold(findings, storylines).map(f => f.id);
+    const steps = storylines.flatMap(s => narrate(s).flatMap(p => p.ids));
+    assert.deepEqual([...new Set([...steps, ...rest])].sort(), findings.map(f => f.id).sort(), `nothing is lost in ${sc.id}`);
+    assert.ok(!rest.some(id => steps.includes(id)), `nothing is said twice in ${sc.id}`);
+    if (storylines.length && rest.length) beside++;
+    assert.deepEqual(untold(findings, []), findings, 'without a storyline, every finding is listed');
+  }
+  assert.ok(beside > 0, 'some examples flag more than their storyline tells');
+});
+
 test('narrative and response plan: ordered, cited, honest about gaps', () => {
   const r = analyze(SCENARIOS.find(s => s.id === 'lateral').text), s = r.storylines[0];
   const n = narrate(s);
