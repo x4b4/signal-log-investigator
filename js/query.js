@@ -1,5 +1,5 @@
 // Signal query language: space-separated terms, all must match.
-//   field:value   substring match on a field (src user type cat outcome host parser status path port line cmd agent)
+//   field:value   substring match on a field (raw src user type cat outcome host parser status path port line cmd agent)
 //   field:=value  exact, field:==value  case-sensitive exact   -term  negate      "quoted text"  phrase      bare words match the raw line
 //   status:>=400  numeric compare on numeric fields (>, >=, <, <=)
 
@@ -12,7 +12,7 @@ const alertName = e => fortiAlert(e) || (alertFields(e) && e.fields?.alert !== '
 const webResponseFields = (e, service) => e.parser === 'w3c' && e.type === 'Web request' && e.fields?.service === service;
 
 export const FIELDS = {
-  src: e => e.src, ip: e => e.src, user: e => e.user, type: e => e.type, cat: e => e.category, category: e => e.category,
+  raw: e => e.raw, src: e => e.src, ip: e => e.src, user: e => e.user, type: e => e.type, cat: e => e.category, category: e => e.category,
   outcome: e => e.outcome, host: e => e.host, parser: e => e.parser, line: e => e.n, status: e => e.fields?.status,
   path: e => e.fields?.path, port: e => e.fields?.dport, cmd: e => e.fields?.command, command: e => e.fields?.command,
   agent: e => e.fields?.agent, method: e => e.fields?.method, event: e => e.fields?.eventId,
@@ -63,10 +63,22 @@ export function compile(q, textOf = e => e.raw.toLowerCase()) {
   return test;
 }
 
-// Split text around the plain words a query searches for, to mark them. Pieces at odd positions are matches.
-export function splitMatches(text, terms) {
-  const words = [...new Set(terms.filter(t => !t.field && !t.neg && t.value.length > 1).map(t => t.value))].sort((a, b) => b.length - a.length);
-  return words.length ? String(text).split(new RegExp(`(${words.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi')) : [String(text)];
+// Split text around the words a query searches for, to mark them. Pieces at odd positions are matches.
+// Raw-only filters belong in the raw inspector, not in the interpreted sentence. Limit decorative marks,
+// not search matching, so giant pasted queries or lines cannot exhaust the page with highlight elements.
+export function splitMatches(text, terms, raw = false) {
+  text = String(text);
+  const words = [...new Set(terms.filter(t => (!t.field || (raw && t.field === 'raw' && [':', '=', '=='].includes(t.op))) && !t.neg && t.value.length > 1).map(t => t.value))]
+    .sort((a, b) => b.length - a.length), parts = [];
+  if (!words.length || words.length > 128 || words.reduce((n, w) => n + w.length, 0) > 4096) return [text];
+  const escaped = words.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  let end = 0;
+  for (const m of text.matchAll(new RegExp(escaped.join('|'), 'gi'))) {
+    parts.push(text.slice(end, m.index), m[0]); end = m.index + m[0].length;
+    if (parts.length >= 1000) break;
+  }
+  parts.push(text.slice(end));
+  return parts;
 }
 
 // Exact filter from an entity value, including spaces, quotes and backslashes.

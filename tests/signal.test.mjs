@@ -4463,3 +4463,31 @@ test('matched words are marked, and only as text', () => {
   const text = 'try <b>this</b> [now]';
   assert.equal(splitMatches(text, compile('<b> [now] this').terms).join(''), text);
 });
+
+
+test('raw-only search and inspector highlighting keep original and displayed words distinct', () => {
+  const events = [
+    { n: 1, raw: 'sshd: Failed password for root', type: 'Failed login', says: 'Someone tried root' },
+    { n: 2, raw: 'sshd: Accepted password for deploy <b>x</b>', type: 'Successful login', says: 'Deploy logged in' },
+    { n: 3, raw: 'sshd: Failed password for another', type: 'Failed login', says: 'Another user' }
+  ];
+  const shown = e => [e.raw,e.type,e.says].join('\n').toLowerCase();
+  const rows = (q, textOf) => selectEvents(events,q,null,null,textOf).rows.map(e=>e.n);
+  assert.deepEqual(rows('raw:"failed login"',shown),[],'the generated type is not raw evidence');
+  assert.deepEqual(rows('raw:"failed password" root',shown),[1]);
+  assert.deepEqual(rows('raw:"failed password" -raw:another',shown),[1]);
+  assert.deepEqual(rows('raw:=="sshd: Failed password for root"'),[1]);
+  assert.deepEqual(rows('raw:=="sshd: failed password for root"'),[]);
+  assert.deepEqual(rows('raw:"failed password"'),[1,3]);
+  const query = compile('raw:"<b>x</b>" logged -raw:another');
+  const marks = (text, raw) => splitMatches(text,query.terms,raw).filter((_,i)=>i%2);
+  assert.deepEqual(marks(events[1].raw,true),['<b>x</b>']);
+  assert.deepEqual(marks(events[1].raw,false),[]);
+  assert.deepEqual(marks(events[1].says,false),['logged']);
+  assert.equal(splitMatches(events[1].raw,query.terms,true).join(''),events[1].raw);
+  const long = 'root '.repeat(800), parts = splitMatches(long,compile('root').terms,true);
+  assert.equal(parts.join(''),long); assert.equal(parts.length,1001,'decorative highlighting is bounded');
+  const many = Array.from({length:129},(_,i)=>'word'+i).join(' ');
+  assert.deepEqual(splitMatches(many,compile(many).terms),[many],'long query keeps all text, no highlight flood');
+  assert.deepEqual(rows('raw:"failed password"',shown),[1,3],'highlight limits do not change query rows');
+});

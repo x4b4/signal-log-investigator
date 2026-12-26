@@ -778,6 +778,7 @@ function plainText(e) {
   return shownText.get(e);
 }
 const QUERY_HINTS = [$('query').placeholder, 'Search, such as failed login'];
+const markQueryText = (text, terms, raw = false) => splitMatches(text, terms, raw).map((part, i) => i % 2 ? `<mark>${esc(part)}</mark>` : esc(part)).join('');
 function eventSelection() {
   const tr = state.timeRange;
   const finding = state.evidenceFinding === ALL_EVIDENCE ? allFindingEvidence(state.findings) : state.findings.find(f => f.id === state.evidenceFinding);
@@ -828,10 +829,10 @@ function renderEvents() {
   };
   const detail = e => (e.parser === 'dns' || e.parser === 'ids') && e.fields?.name ? [e.fields.kind, e.fields.name].filter(Boolean).join(' ') : e.fields?.alert ? e.fields.alert : e.fields?.page ? e.fields.page : e.fields?.path ? `${e.fields.method || ''} ${e.fields.path}${webResult(e)}`.trim() : e.fields?.value ? e.fields.value : e.fields?.command ? e.fields.command : e.fields?.dport ? `port ${e.fields.dport}/${e.fields.proto || ''}` : e.fields?.group ? `group ${e.fields.group}` : e.fields?.eventId ? `event ${e.fields.eventId}` : '';
   $('query').placeholder = QUERY_HINTS[Number(simple)];
-  const marked = text => simple ? splitMatches(text, q.terms).map((part, i) => i % 2 ? `<mark>${esc(part)}</mark>` : esc(part)).join('') : esc(text);
+  const marked = text => simple ? markQueryText(text, q.terms) : esc(text);
   $('eventRows').innerHTML = !rows.length ? '<tr role="row"><td role="cell" colspan="6" class="no-lines">No matching lines.</td></tr>' : page.rows.map(e => { const f = flagged.get(e.n); return `<tr role="row" id="row-${e.n}" class="${f ? 'flag sev-row-' + f.severity : ''}">
     <td role="cell"><button class="link" data-inspect="${e.n}" data-match-inspect title="How Signal read this line">${e.n}</button></td><td role="cell" class="mono">${fmtTime(e)}</td><td role="cell">${f ? `<button class="link" data-finding="${esc(f.id)}" title="${esc(f.title)}">●</button> ` : ''}<span class="ev-type">${marked(e.type)}</span></td>
-    <td role="cell">${e.src ? `<button class="link" data-entity="src:${esc(e.src)}">${esc(e.src)}</button>` : ''}</td><td role="cell">${e.user ? `<button class="link" data-entity="user:${esc(e.user)}">${esc(e.user)}</button>` : ''}</td><td role="cell" class="${simple ? 'says' : 'mono detail'}">${marked(simple ? describeEvent(e) : detail(e))}</td></tr>`; }).join('');
+    <td role="cell">${e.src ? `<button class="link" data-entity="src:${esc(e.src)}">${marked(e.src)}</button>` : ''}</td><td role="cell">${e.user ? `<button class="link" data-entity="user:${esc(e.user)}">${marked(e.user)}</button>` : ''}</td><td role="cell" class="${simple ? 'says' : 'mono detail'}">${marked(simple ? describeEvent(e) : detail(e))}</td></tr>`; }).join('');
 }
 function resetTableScroll() { $('eventRows').closest('.table-wrap').scrollTop = 0; }
 function moveEventPage(delta) {
@@ -1029,6 +1030,10 @@ function inspectLine(n, direction = null, inMatches = false) {
   const scoped = Boolean(inMatches && (state.query.trim() || state.timeRange || state.evidenceFinding));
   const matches = inMatches && (scoped || state.lastFirst)
     ? eventMatchNavigation(orderEventRows(eventSelection().rows, state.lastFirst), n) : null;
+  const terms = matches && state.query.trim() ? compile(state.query).terms : [];
+  const rawText = typeof raw === 'string' ? markQueryText(raw, terms, true) : esc(raw);
+  const explanation = e && describeEvent(e);
+  const explained = simple ? markQueryText(explanation, terms) : esc(explanation);
   const dns = e?.parser === 'dns' || (e?.parser === 'ids' && e.type === 'Name looked up');
   const alert = (e?.parser === 'ids' || e?.parser === 'fortigate') && e.type === 'Network alert';
   const forti = e?.parser === 'fortigate';
@@ -1057,9 +1062,9 @@ function inspectLine(n, direction = null, inMatches = false) {
     ? `<nav class="row log-neighbors" aria-label="Nearby lines in log order">${neighborButton('previous', '← Previous line')}${neighborButton('next', 'Next line →')}</nav>` : '';
   $('drawerBody').innerHTML = `<p class="eyebrow" id="inspectedLine">Line ${n}</p><h2>${simple ? 'What this line says' : 'How Signal read this line'}</h2>
     ${matchNav}${neighborNav}
-    ${e ? `<div class="plain-box panel"><h3>In plain English</h3><p>${esc(describeEvent(e))}</p>${does ? `<p><strong>What it does:</strong> ${esc(does)}</p>` : ''}</div>` : ''}
+    ${e ? `<div class="plain-box panel"><h3>In plain English</h3><p>${explained}</p>${does ? `<p><strong>What it does:</strong> ${esc(does)}</p>` : ''}</div>` : ''}
     ${typeof raw === 'string' ? '<div class="row rawline-actions"><button type="button" class="secondary small" id="copyRawLine">Copy line</button><span class="muted small" id="copyRawStatus" role="status"></span></div>' : ''}
-    <pre class="rawline" id="inspectedRaw">${esc(raw)}</pre>
+    <pre class="rawline" id="inspectedRaw">${rawText}</pre>
     ${scoped && matches ? '<p class="muted small">Field links narrow your current matches.</p>' : ''}
     ${e ? `<table class="ents kv"><tbody>${fields.map(([k, v]) => `<tr><th scope="row">${esc(fieldLabel(k))}</th><td class="mono">${fieldCell(k, v)}</td></tr>`).join('')}</tbody></table>` : '<p class="note">No parser recognized this line, so no rule evaluated it. It appears under Coverage → Blind spots.</p>'}
     ${state.solo ? '' : `<h3>Used as evidence by</h3><div class="list">${used.map(findingRow).join('') || '<p class="muted">No finding uses this line.</p>'}</div>`}
