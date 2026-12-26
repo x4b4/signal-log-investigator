@@ -9,7 +9,7 @@ import { clockGroup } from './query.js';
 const uniq = a => [...new Set(a.filter(Boolean))];
 const list = (a, w = 'and') => a.length <= 1 ? (a[0] || '') : a.length === 2 ? `${a[0]} ${w} ${a[1]}` : `${a.slice(0, -1).join(', ')} ${w} ${a.at(-1)}`;
 const guardNames = f => uniq(f.evidence.map(e => guardOf(e)?.name));
-const CONTEXT = new Set(['off-hours', 'new-source', 'baseline-login', 'blocked-by-fail2ban']);
+const CONTEXT = new Set(['off-hours', 'new-source', 'baseline-login', 'blocked-by-fail2ban', 'palo-account-saved', 'palo-logging-saved']);
 /** The findings that are steps of the attack (not context such as off-hours activity). */
 export const attackSteps = story => { const s = story.findings.filter(f => !CONTEXT.has(f.rule.id)); return s.length ? s : story.findings; };
 /** A storyline is comparable only when every supporting line uses one known clock.
@@ -112,6 +112,8 @@ const SENTENCE = {
   'ids-infected': f => `${f.key} was in touch with ${list(clip(homes(f)))}, in traffic the network monitor knows as malware.`,
   'c2-port': f => `${f.key} kept connecting out on a port used by remote-control tools.`,
   'log-cleared': f => `Logs were cleared${hosts(f).length ? ` on ${list(hosts(f))}` : ''}, hiding what came before.`,
+  'palo-account-saved': f => `A firewall account edit for ${f.key} was saved. It may not be active.`,
+  'palo-logging-saved': f => `${f.key} saved a firewall logging deletion. Whether live logging stopped is unknown.`,
   'router-guard-off': f => `${f.key} removed ${list(uniq(f.evidence.map(e => routerWeakened(e) || 'logging')))}${hosts(f).length ? ` on ${list(clip(hosts(f)))}` : ''}.`,
   'traces-erased': f => { const did = f.evidence.map(erases).filter(Boolean), wiped = uniq(did.flatMap(x => x.wiped)), off = did.some(x => x.stopped); return `${f.key} ${[wiped.length && `erased the ${list(wiped)}`, off && 'stopped the log service'].filter(Boolean).join(' and ')}${hosts(f).length ? ` on ${list(clip(hosts(f)))}` : ''}, to hide what happened.`; },
   'audit-disabled': f => `${f.key} switched off the audit system, so later activity may not be recorded.`,
@@ -188,7 +190,7 @@ export function responsePlan(story) {
   for (const f of [...by('recovery-off'), ...by('document-script').filter(d => d.srcs?.length)]) add('contain', `Disconnect ${hosts(f).length ? list(hosts(f)) : 'the computer'} from the network now, but leave it on.`, [f.id]);
   for (const src of [story.src, ...story.also]) {
     const ids = fs.filter(f => f.key === src || f.evidence.some(e => e.src === src)).map(f => f.id);
-    if (ids.length && fs.filter(f => ids.includes(f.id)).every(f => onGitHub(f) || onGoogle(f))) continue; // the access is what to stop there, not the address
+    if (ids.length && fs.filter(f => ids.includes(f.id)).every(f => onGitHub(f) || onGoogle(f) || ['palo-account-saved', 'palo-logging-saved'].includes(f.rule.id))) continue; // the access is what to stop there, not the address
     const opened = by('document-script').filter(f => f.srcs.includes(src)).map(f => f.id);
     if (opened.length) { add('contain', `Stop your computers from reaching ${src}.`, opened, ['blockout', src]); continue; }
     if (fs.some(f => f.evidence.some(e => e.src === src && e.fields?.vpn))) { add('contain', `End the VPN session that used ${src}. It was the attacker's address inside the network.`, ids); continue; }
@@ -235,9 +237,11 @@ export function responsePlan(story) {
   for (const f of by('startup-entry')) add('eradicate', `Remove ${startupNames(f).length ? list(clip(startupNames(f))) : 'the new program'} from the startup list, then the file it opens.`, [f.id]);
   for (const f of by('cron-job')) add('contain', `Remove the timed job from ${f.key}'s crontab or /etc/cron.d, then the file it runs.`, [f.id], ['cron', f.key]);
   for (const f of by('k8s-priv-pod')) add('eradicate', `Delete the privileged pod started by ${f.key} and treat its node as compromised.`, [f.id]);
-  const touched = uniq(fs.filter(f => !['mail-blast', 'files-after-guess', 'db-program', 'db-deleted', 'db-read'].includes(f.rule.id) && ['Execution', 'Privilege Escalation', 'Persistence', 'Defense Evasion', 'Impact', 'Collection'].includes(f.rule.attack.tactic) || f.rule.id === 'credential-dump').flatMap(hosts));
+  const touched = uniq(fs.filter(f => !['mail-blast', 'files-after-guess', 'db-program', 'db-deleted', 'db-read', 'palo-account-saved', 'palo-logging-saved'].includes(f.rule.id) && ['Execution', 'Privilege Escalation', 'Persistence', 'Defense Evasion', 'Impact', 'Collection'].includes(f.rule.attack.tactic) || f.rule.id === 'credential-dump').flatMap(hosts));
   if (touched.length) add('eradicate', `Image, then rebuild or clean ${list(clip(touched, 6))}: suspicious commands ran there.`, fs.filter(f => hosts(f).some(h => touched.includes(h))).map(f => f.id));
   for (const f of [...by('log-cleared'), ...by('traces-erased'), ...by('audit-disabled'), ...by('cloud-logging-off')]) add('recover', `Turn logging back on${hosts(f).length ? ` for ${list(hosts(f))}` : ''} and pull logs from another source (SIEM, EDR, cloud) for the gap.`, [f.id], f.rule.id === 'audit-disabled' ? ['audit', null] : null);
+  for (const f of by('palo-account-saved')) add('recover', `Check whether the account ${f.key} and its permissions are in the running firewall settings before making any change.`, [f.id]);
+  for (const f of by('palo-logging-saved')) add('recover', 'Compare candidate and running firewall logging settings and confirm that logs still arrive.', [f.id]);
   for (const f of by('router-guard-off')) add('recover', `Put back the last good settings${hosts(f).length ? ` on ${list(hosts(f))}` : ''}, and check that its logs arrive again.`, [f.id], ['settings', null]);
   for (const f of by('guard-off')) add('recover', `Check whether ${list(guardNames(f))} is still stopped${hosts(f).length ? ` on ${list(hosts(f))}` : ''}, and restore approved protection if needed.`, [f.id], ['guard', null]);
   for (const f of by('defender-off')) add('recover', `Turn Microsoft Defender on again${hosts(f).length ? ` for ${list(hosts(f))}` : ''} and run a full scan.`, [f.id], ['defender', null]);

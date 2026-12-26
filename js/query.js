@@ -16,7 +16,7 @@ const webResponseFields = (e, service) => e.parser === 'w3c' && e.type === 'Web 
 export const FIELDS = {
   raw: e => e.raw, src: e => e.src, ip: e => e.src, user: e => e.user, type: e => e.type, cat: e => e.category, category: e => e.category,
   outcome: e => e.outcome, host: e => e.host, parser: e => e.parser, line: e => e.n, status: e => e.fields?.status,
-  path: e => e.fields?.path, port: e => e.fields?.dport, cmd: e => e.fields?.command, command: e => e.fields?.command,
+  path: e => e.fields?.path, port: e => e.fields?.dport, cmd: e => e.fields?.command ?? e.fields?.paloConfigCommand, command: e => e.fields?.command ?? e.fields?.paloConfigCommand,
   agent: e => e.fields?.agent, method: e => e.fields?.method, event: e => e.fields?.eventId,
   dst: e => e.fields?.dst, action: e => e.fields?.action, service: e => e.fields?.service,
   dnsname: e => dnsFields(e) ? e.fields?.name : undefined,
@@ -26,6 +26,7 @@ export const FIELDS = {
   alertpriority: e => alertFields(e) ? e.fields?.priority : undefined,
   alertseverity: e => fortiAlert(e) ? e.fields?.severity : undefined,
   firewallpolicy: e => fortiTraffic(e) ? e.fields?.policy : undefined,
+  paloconfigresult: e => e.parser === 'paloalto' ? e.fields?.paloConfigResult : undefined,
   palorule: e => paloFlow(e) ? e.fields?.policy : undefined,
   paloapp: e => paloFlow(e) ? e.fields?.app : undefined,
   paloserial: e => paloFlow(e) ? e.fields?.paloSerial : undefined,
@@ -132,6 +133,8 @@ export function eventFieldFilter(event, field, value) {
     event && alertFields(event) && field === 'kind' ? 'alertclass' :
     event && alertFields(event) && field === 'priority' ? 'alertpriority' :
     event && fortiAlert(event) && field === 'severity' ? 'alertseverity' :
+    event?.parser === 'paloalto' && field === 'paloConfigResult' ? 'paloconfigresult' :
+    event?.parser === 'paloalto' && field === 'paloConfigCommand' ? 'cmd' :
     event && paloFlow(event) && field === 'policy' ? 'palorule' :
     event && paloFlow(event) && field === 'app' ? 'paloapp' :
     event && paloFlow(event) && field === 'paloSerial' ? 'paloserial' :

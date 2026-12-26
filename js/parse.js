@@ -881,11 +881,14 @@ function paloalto(line, cfg, ctx) {
   }
   if (kind === 'CONFIG') {
     const [src, , did, user, , result] = f.slice(7), path = (f[13] || '').replace(/\/?entry\[@name='([^']*)'\]/g, ' $1').replaceAll('/', ' ').replace(/\s+/g, ' ').trim().replace(/^config /, '');
-    const command = `${did} ${path}`.trim().slice(0, 500);
-    if (!did || !/^(?:Succeeded|Submitted)$/.test(result)) return other(`${command} ${result || ''}`, user, ip(src));
+    const command = `${did || ''} ${path}`.trim().slice(0, 500), config = { paloConfigCommand: command, path, paloConfigResult: result || undefined };
+    // PAN-OS writes edits to the candidate configuration. Even Succeeded does not identify
+    // which edits are active; a commit record alone cannot establish its scope.
+    if (result !== 'Succeeded' || !/^(?:add|clone|delete|edit|move|rename|set)$/.test(did))
+      return event('Firewall configuration action', 'system', result === 'Failed' || result === 'Unauthorized' ? 'failure' : null, user, ip(src), config);
     const target = /^(?:set|edit|add|clone)$/.test(did) && path.match(/^mgt-config users (\S+)|\blocal-user-database user (\S+)/), name = target && (target[1] || target[2]);
-    return name ? event('Firewall account changed', 'account', null, user, ip(src), { command, path, target: name, people: [name], ...(/ role-based superuser\b/.test(path) && { group: 'full admin' }) })
-      : event('Firewall setting changed', 'system', null, user, ip(src), { command, path });
+    return name ? event('Firewall account change saved', 'system', null, user, ip(src), { ...config, target: name, people: [name], ...(/ role-based superuser\b/.test(path) && { group: 'full admin' }) })
+      : event('Firewall setting change saved', 'system', null, user, ip(src), config);
   }
   return other([kind, sub].filter(Boolean).join(' '));
 }

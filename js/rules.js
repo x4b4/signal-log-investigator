@@ -150,12 +150,12 @@ export function erases(e) {
 // Cisco commands that take away a protection. Quieter console messages and other tidying don't count.
 const ROUTER_GUARDS = [[/^no logging(?: (?:on|enable|host|buffered|trap|\d)\b.*)?$|^clear configure logging\b/, 'logging'], [/^(?:no (?:ip )?|clear configure )access-(?:list|group|class)\b/, 'an access list'], [/^no (?:aaa new-model|login block-for)\b/, 'sign-in protection']];
 const typedOnCisco = e => e.type === 'Router command' || e.type === 'Firewall command';
-// A Palo Alto firewall that is told to forget where it sends its logs.
-const paloQuiet = e => e.parser === 'paloalto' && e.type === 'Firewall setting changed' && /^delete (?:.* )?log-settings?(?: |$)/.test(e.fields.command);
+// Candidate configuration edits are leads, not proof that active logging was disabled.
+const paloQuiet = e => e.parser === 'paloalto' && e.type === 'Firewall setting change saved' && /^delete (?:.* )?log-settings?(?: |$)/.test(e.fields.paloConfigCommand);
 // FortiGate writes what changed, such as status[enable->disable].
 const fortiQuiet = e => e.type === 'Firewall setting changed' && (/^log\.[\w.-]+$/.test(e.fields.path) ? /\bstatus\[enable->disable\]/ : /\blogtraffic\[\w+->disable\]/).test(e.fields.change || '');
 /** Which protection a router or firewall command removed, or undefined. */
-export const routerWeakened = e => typedOnCisco(e) ? ROUTER_GUARDS.find(([re]) => re.test(e.fields.command))?.[1] : fortiQuiet(e) || paloQuiet(e) ? 'logging' : undefined;
+export const routerWeakened = e => typedOnCisco(e) ? ROUTER_GUARDS.find(([re]) => re.test(e.fields.command))?.[1] : fortiQuiet(e) ? 'logging' : undefined;
 /** Written by a firewall, not a router. */
 export const byFirewall = e => ['asa', 'fortigate', 'paloalto'].includes(e.parser);
 // Risky when typed by a person, normal for a timed job: every Debian computer runs /etc/cron.hourly.
@@ -1295,9 +1295,35 @@ export const RULES = [
     run(evs) { return Object.entries(group(evs.filter(e => e.type === 'Audit log cleared'), e => e.user || e.host || 'unknown')).map(([k, items]) => ({ key: k, title: `Security log cleared (${k})`, evidence: items, summary: `${items.length} log-clear event(s).`, confidence: 'high' })); }
   },
   {
+    id: 'palo-account-saved', name: 'Firewall account edit saved', severity: 2, entity: 'user',
+    attack: { id: 'T1136', name: 'Create Account', tactic: 'Persistence' },
+    logic: () => 'PAN-OS recorded a successful account edit in its candidate settings, not proof the edit was committed',
+    benign: ['A planned account or permissions change', 'An edit that was never committed'],
+    next: ['Compare candidate and running accounts', 'Check the commit history and approved changes'],
+    run(evs) {
+      return Object.entries(group(evs.filter(e => e.type === 'Firewall account change saved'), e => e.fields.target)).map(([key, items]) => ({
+        key, title: `Saved firewall account edit: ${key}`, evidence: items,
+        summary: `${items.length} saved account edit(s). Active permissions are not confirmed.`, confidence: 'medium'
+      }));
+    }
+  },
+  {
+    id: 'palo-logging-saved', name: 'Firewall logging edit saved', severity: 2, entity: 'user',
+    attack: { id: 'T1562', name: 'Impair Defenses', tactic: 'Defense Evasion' },
+    logic: () => 'PAN-OS recorded a successful deletion in candidate logging settings, not proof that live logs stopped',
+    benign: ['Moving to a new log server', 'An edit that was never committed'],
+    next: ['Compare candidate and running logging settings', 'Check the commit history and whether logs still arrive'],
+    run(evs) {
+      return Object.entries(group(evs.filter(paloQuiet), e => e.user || e.host || 'unknown')).map(([key, items]) => ({
+        key, title: `Saved logging deletion by ${key}`, evidence: items,
+        summary: `${items.length} saved logging edit(s). Live logging is not confirmed.`, confidence: 'medium'
+      }));
+    }
+  },
+  {
     id: 'router-guard-off', name: 'Router or firewall protection removed', severity: 3, entity: 'user',
     attack: { id: 'T1562', name: 'Impair Defenses', tactic: 'Defense Evasion' },
-    logic: () => 'a Cisco device, FortiGate or Palo Alto firewall was told to stop sending or keeping logs, or an access list or sign-in protection was removed',
+    logic: () => 'a Cisco device or FortiGate firewall was told to stop sending or keeping logs, or an access list or sign-in protection was removed',
     benign: ['Moving to a new log server', 'Replacing an access list with a newer one'],
     next: ['Compare the settings with your last saved copy', 'Check the log server for gaps after this time'],
     run(evs) {
@@ -1568,6 +1594,8 @@ function decodeSafe(s) { try { return decodeURIComponent(s); } catch { return s;
  * tactic. A source that progresses through more stages is ranked higher.
  */
 export function buildStorylines(findings, events, cfg) {
+  // Saved candidate edits are review leads, not steps proving a break-in or identity hand-off.
+  findings = findings.filter(f => !['palo-account-saved', 'palo-logging-saved'].includes(f.rule.id));
   const bySrc = {};
   // A local date without a year/zone is not a UTC timestamp or a dated local
   // timestamp. Inferred timing links need one known clock across their proof.
