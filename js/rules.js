@@ -206,9 +206,11 @@ const DOCUMENT_APP = /^(?:winword|excel|powerpnt|outlook|onenote|msaccess|mspub|
 const COMMAND_APP = /^(?:cmd|powershell|pwsh|wscript|cscript|mshta|certutil|bitsadmin|regsvr32)\.exe$/i;
 const programOf = e => programName(e.fields.process || String(e.fields.command || '').match(/^["']?([^"'\s]+)/)?.[1]);
 const fromDocument = e => e.type === 'Process created' && DOCUMENT_APP.test(programName(e.fields.parent)) && COMMAND_APP.test(programOf(e));
-/** The outside addresses that a script program, started by the same person on the same computer, contacted in the next 30 minutes. */
-const calledOut = (evs, start) => evs.filter(e => e.type === 'Program connected out' && e.host === start.host && e.user === start.user && COMMAND_APP.test(programName(e.fields.process)) && !['private', 'loopback', 'link-local', 'unknown'].includes(ipContext(e.fields.dst))
-  && e.time && start.time && e.time.clock === start.time.clock && e.time.time >= start.time.time && e.time.time - start.time.time <= 1800000);
+/** Outside addresses that script programs contacted. Picked out once, because a big file can have many suspicious starts. */
+const scriptCalls = evs => evs.filter(e => e.type === 'Program connected out' && e.time && COMMAND_APP.test(programName(e.fields.process)) && !['private', 'loopback', 'link-local', 'unknown'].includes(ipContext(e.fields.dst)));
+/** The ones started by the same person on the same computer, in the 30 minutes after `start`. */
+const calledOut = (calls, start) => calls.filter(e => e.host === start.host && e.user === start.user
+  && start.time && e.time.clock === start.time.clock && e.time.time >= start.time.time && e.time.time - start.time.time <= 1800000);
 // Reading the sign-in process's memory (access bit 0x10). Windows itself and antivirus do it all day.
 const readsPasswords = e => e.type === 'Program opened another' && /\\lsass\.exe$/i.test(e.fields.target || '') && (Number(e.fields.access) & 0x10) !== 0
   && !/^[a-z]:\\(?:Program Files(?: \(x86\))?\\|ProgramData\\Microsoft\\Windows Defender\\|Windows\\System32\\(?:(?:csrss|wininit|winlogon|services|lsass|lsm|smss|svchost|MRT|wbem\\WmiPrvSE)\.exe$))/i.test(e.fields.process || '');
@@ -1320,8 +1322,9 @@ export const RULES = [
     benign: ['A company macro or add-in that runs a script'],
     next: ['Ask the person which file they opened and who sent it', 'Find everyone else who got the same file'],
     run(evs) {
+      const calls = scriptCalls(evs);
       return Object.entries(group(evs.filter(fromDocument), e => e.user || e.host || 'unknown')).map(([u, items]) => {
-        const out = [...new Set(items.flatMap(e => calledOut(evs, e)))], to = uniq(out.map(e => e.fields.dst));
+        const out = [...new Set(items.flatMap(e => calledOut(calls, e)))], to = uniq(out.map(e => e.fields.dst));
         return { key: u, title: `A file opened by ${u} started a command`, evidence: [...items, ...out], focus: items, srcs: to,
           summary: `${uniq(items.map(e => `${programName(e.fields.parent)} started ${programOf(e)}`)).join(', ')}${to.length ? `, which connected to ${to.slice(0, 3).join(', ')}` : ''}.`, confidence: out.length ? 'high' : 'medium' };
       });
