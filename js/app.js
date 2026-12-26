@@ -11,6 +11,7 @@ import { whoLoggedIn, loginRowQuery } from './logins.js';
 import { drawPicture } from './picture.js';
 import { compileSigma, toSigma } from './sigma.js';
 import { attackPath, attackPace, shortName } from './path.js';
+import { commandOf, explainCommand, explainCommands } from './explain.js';
 import { STAGES, URGENCY, GLOSSARY, QUICK_FILTERS, meaning, describeEvent, shortAnswer, groupFindings } from './plain.js';
 import { unpack, MAX_BYTES, createImportBudget } from './archive.js';
 import { prepare, decodeFile, SYSTEMS, guessSystem } from './collect.js';
@@ -632,6 +633,13 @@ function renderFindings() {
 function findingScope() {
   return $('view-findings').hidden ? { filter: 'all', search: '' } : { filter: state.findingFilter, search: state.findingSearch };
 }
+const COMMANDS_SHOWN = 8;
+function summaryHtml(f) {
+  const { known, unknown } = explainCommands(f.evidence); if (!known.length) return `<p>${esc(f.summary)}</p>`;
+  const more = known.slice(COMMANDS_SHOWN).length + unknown;
+  // The summary of this rule is the same list, so it isn't said twice.
+  return `${f.rule.id === 'risky-sudo' && !more ? '' : `<p>${esc(f.summary)}</p>`}<div class="plain-box panel"><h3>What the commands do</h3><dl class="commands">${known.slice(0, COMMANDS_SHOWN).map(c => `<dt><code>${esc(c.command.length > 160 ? `${c.command.slice(0, 157)}…` : c.command)}</code></dt><dd>${esc(c.says)}</dd>`).join('')}</dl>${more ? `<p class="muted small">+${more} more not explained here.</p>` : ''}</div>`;
+}
 function openFinding(id, focusDirection = null) {
   const f = state.findings.find(x => x.id === id); if (!f) return;
   state.openFinding = id;
@@ -651,7 +659,7 @@ function openFinding(id, focusDirection = null) {
       <button type="button" class="secondary small" id="nextFinding" aria-label="Next finding">Next →</button>
     </div>` : ''}
     <div class="plain-box panel"><h3>In plain English</h3><p>${esc(meaning(f)[0])}</p><p><strong>Why it matters:</strong> ${esc(meaning(f)[1])}</p></div>
-    <p>${esc(f.summary)}</p>
+    ${summaryHtml(f)}
     ${says ? `<div class="plain-box panel"><h3>What the names say</h3><p><code>${esc(says)}</code></p></div>` : ''}
     ${f.context ? `<p class="note">ℹ ${esc(f.context)}</p>` : ''}${f.linkedVia ? `<p class="note">⛓ Linked into a storyline because it ${esc(f.linkedVia)}.</p>` : ''}
     ${simple ? '<details class="advanced rule-why"><summary>How Signal spotted this</summary>' : ''}<div class="why panel">
@@ -994,6 +1002,7 @@ function inspectLine(n, direction = null, inMatches = false) {
   const e = state.events.find(x => x.n === n), raw = state.lines.find(l => l.n === n)?.raw;
   const used = state.findings.filter(f => f.evidence.some(x => x.n === n));
   const fields = e ? Object.entries({ type: e.type, category: e.category, outcome: e.outcome, source: e.src, account: e.user, host: e.host, time: clockGroup(e.time) ? `${clockGroup(e.time) === 'abs' ? new Date(e.time.time).toISOString() : fmtTime(e)} (${e.time.label}${e.time.clock === 'local' ? ', not comparable with zoned clocks' : ''})` : 'none found', parser: PARSERS.find(p => p.id === e.parser)?.name, ...Object.fromEntries(Object.entries(e.fields || {}).filter(([, v]) => v !== undefined && v !== '' && v !== false)), decoded: decodePowerShell(e.fields?.command) || undefined }).filter(([, v]) => v !== undefined && v !== null) : [];
+  const does = explainCommand(commandOf(e));
   const scoped = Boolean(inMatches && (state.query.trim() || state.timeRange || state.evidenceFinding));
   const matches = inMatches && (scoped || state.lastFirst)
     ? eventMatchNavigation(orderEventRows(eventSelection().rows, state.lastFirst), n) : null;
@@ -1023,7 +1032,7 @@ function inspectLine(n, direction = null, inMatches = false) {
     ? `<nav class="row log-neighbors" aria-label="Nearby lines in log order">${neighborButton('previous', '← Previous line')}${neighborButton('next', 'Next line →')}</nav>` : '';
   $('drawerBody').innerHTML = `<p class="eyebrow" id="inspectedLine">Line ${n}</p><h2>${simple ? 'What this line says' : 'How Signal read this line'}</h2>
     ${matchNav}${neighborNav}
-    ${e ? `<div class="plain-box panel"><h3>In plain English</h3><p>${esc(describeEvent(e))}</p></div>` : ''}
+    ${e ? `<div class="plain-box panel"><h3>In plain English</h3><p>${esc(describeEvent(e))}</p>${does ? `<p><strong>What it does:</strong> ${esc(does)}</p>` : ''}</div>` : ''}
     ${typeof raw === 'string' ? '<div class="row rawline-actions"><button type="button" class="secondary small" id="copyRawLine">Copy line</button><span class="muted small" id="copyRawStatus" role="status"></span></div>' : ''}
     <pre class="rawline" id="inspectedRaw">${esc(raw)}</pre>
     ${scoped && matches ? '<p class="muted small">Field links narrow your current matches.</p>' : ''}

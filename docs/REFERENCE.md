@@ -172,6 +172,10 @@ Sources → accounts → hosts, with edges colored by success or failure and siz
 
 Use **Last lines first** to reverse imported line order without mixing timestamp clocks. Use **Line #** and **Go** to jump to a physical line anywhere in the import; unread lines open directly in the inspector. Click any line number to see exactly how Signal parsed it (type, fields, timestamp clock, parser) and which findings use it. Unparsed lines say so plainly. Previous and Next line show nearby nonblank input, even when Signal could not read it. In filtered or reversed Events, Previous and Next match follow the full matching list across pages; Show in matches keeps the filter and opens the right page. Select a parsed field to filter events for that exact value. When inspecting a match in a filtered view, the field narrows the current results without clearing its text, time or evidence filters. **View evidence in Events** opens only that finding's supporting log lines, across every page; **5 min before/after** opens the surrounding events on the same clock when all evidence has comparable timestamps. This includes context, not additional proof. **Back to finding** reopens the original finding without clearing either view. **Evidence only** in Events shows the combined evidence from every finding without duplicate rows; clear the evidence filter to see the rest. **Save evidence…** downloads only that finding’s numbered lines, with names and addresses hidden by default. Uncheck that option for the exact original text. Review either file before sharing.
 
+### Commands in plain English
+
+A finding, and a single line, says what each recorded command does. It covers common Linux and Windows commands, encoded PowerShell and commands sent to a web shell. If Signal doesn't know every part of a command, it leaves the command unexplained. A logged command may still have failed.
+
 ### Timeline
 
 Click any bar in the activity histogram to filter the event table to that time slice. **Clear filters** removes text, time and evidence filters together, keeping the chosen line order. Page through all matching events, 250 at a time. Evidence links jump directly to the right page and clear filters so the selected line and nearby events can be seen.
@@ -304,6 +308,7 @@ js/rules.js       detection rules (data + logic), scoring, storyline correlation
 js/sigma.js       Sigma rule compiler (YAML subset, modifiers, conditions)
 js/query.js       query language (shared by the event filter and custom rules)
 js/commands.js    commands to copy for response-plan steps
+js/explain.js     what a recorded command does
 js/evidence.js    redaction and indicator extraction
 js/report.js      Markdown / JSON export
 js/cases.js       local case saving

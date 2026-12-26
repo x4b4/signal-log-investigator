@@ -15,11 +15,11 @@ const SENSITIVE_PATHS = /(\/\.env\b|\/\.git\/|wp-login\.php|xmlrpc\.php|phpmyadm
 const ATTACK_PATTERNS = /(\.execute\(\)|\/scriptText\b|[?&](?:cmd|exec|command)=|\/etc\/passwd|\.\.\/|\.\.%2f|%2e%2e|union(?:\s|%20|\+)+select|<script|%3cscript|\bor\s*1=1|'\s*or\s*'|\$\{jndi:|;\s*(?:cat|wget|curl)\b|\bexec\(|base64_decode)/i;
 const UPLOAD = /\b(?:scp|rsync)\b.*\s(?:\S+@)?[\w.-]+:\S*\s*$|\brclone\s+(?:copy|copyto|sync|move)\b|\bcurl\b.*(?:\s-\w*T\s|--upload-file|\s-F\s*\S*=@|--data-binary\s+@)|\baws\s+s3\s+(?:cp|sync|mv)\s+(?!s3:)\S+\s+s3:\/\/|\bgsutil\s+(?:-m\s+)?cp\b.*\sgs:\/\/|\bazcopy\s+(?:copy|sync)\b/;
 const RISKY_COMMANDS = [
+  [/\buseradd\b|\badduser\b|\busermod\b.*-aG?\s*(?:sudo|wheel|root)/, 'creates or elevates an account'],
   [/(?<![\w./-])(?:ba|z|da)?sh(?:\s+-i)?\s*$|\/bin\/(?:ba)?sh\b|\bsu\s*(?:-|root)?\s*$/, 'opens a root shell'],
   [UPLOAD, 'uploads data to a remote server'],
   [/\b(?:wget|curl)\b.*\|\s*(?:ba)?sh|\b(?:wget|curl)\b.*https?:/, 'downloads remote content'],
   [/\b(?:nc|ncat|netcat|socat)\b/, 'starts a network listener or relay'],
-  [/\buseradd\b|\badduser\b|\busermod\b.*-aG?\s*(?:sudo|wheel|root)/, 'creates or elevates an account'],
   [/\/etc\/(?:shadow|sudoers)|\bvisudo\b|\bpasswd\b/, 'touches credential or sudo configuration'],
   [/\bchmod\b.*(?:777|\+s|u\+s)/, 'sets world-writable or setuid permissions'],
   [/\bbase64\b.*-d|\bpython\d?\s+-c|\bperl\s+-e/, 'runs encoded or inline code'],

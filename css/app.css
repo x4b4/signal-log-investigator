@@ -465,6 +465,7 @@ code { font-family: var(--mono); font-size: .92em; }
 .view-toggle button[aria-pressed=true] { background: var(--panel2); color: var(--text); }
 .simple #metrics, .simple #tab-entities, .simple #tab-hunt, .simple #tab-coverage, .simple #tab-rules, .simple details.near, .simple .keys-btn, .simple .drawer kbd { display: none; }
 .simple .drawer .plain-box ~ p.note { font-size: 14px; }
+.commands { margin: 0; } .commands dt code { overflow-wrap: anywhere; font-size: 12px; color: var(--muted); } .commands dd { margin: 2px 0 12px; } .commands dd:last-child { margin: 0; }
 .plain-box { border-color: var(--line2); margin: 12px 0; } .plain-box h3 { margin: 0 0 6px; } .plain-box p { margin: 0 0 8px; } .plain-box p:last-child { margin: 0; }
 .plain-story { margin-bottom: 20px; } .plain-story .who { margin: 0 0 12px; }
 .stages { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 0 0 16px; font-weight: 600; font-size: 13px; }
