@@ -1,7 +1,7 @@
 // "Stop it next time": the few safeguards that would have made this attack harder.
 // Each one names the finding it answers. Pure functions, no DOM.
 import { stepTime } from './narrative.js';
-import { byFirewall, dumpsDomain } from './rules.js';
+import { byFirewall, dumpsDomain, onDatabase } from './rules.js';
 
 const LIMIT = 3;
 const uniq = a => [...new Set(a.filter(Boolean))];
@@ -12,7 +12,7 @@ const at = f => hosts(f).length === 1 ? ` on ${hosts(f)[0]}` : '';
 const WEB_ACCOUNT = /^(www-data|apache|httpd|nginx|tomcat|nobody)$/;
 const isSsh = f => f.evidence.some(e => /sshd/.test(e.raw));
 const isMail = f => f.evidence.every(e => e.parser === 'mail');
-const isDatabase = f => f.evidence.every(e => e.parser === 'postgres');
+const isDatabase = f => f.evidence.every(onDatabase);
 const isCisco = f => f.evidence.every(e => e.parser === 'cisco');
 
 /** Rules one safeguard answers, and what it says for the worst of them. */

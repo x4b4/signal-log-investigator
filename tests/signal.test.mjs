@@ -3972,3 +3972,69 @@ test('redacted export case names and filenames hide private labels absent from l
   assert.doesNotMatch(picture, /Confidential Client Aurora|203\.0\.113\.42/);
   assert.equal(c.name, plain.title, 'exporting never changes the original case');
 });
+
+const myLine = (s, id, command, text = '') => `2026-12-23T02:14:${String(s).padStart(2, '0')}.100000Z\t${String(id).padStart(5)} ${command}\t${text}`;
+const myTry = (s, id, user = 'root', ip = '203.0.113.9') => myLine(s, id, 'Connect', `${user}@${ip} on  using TCP/IP`);
+const myWrong = (n, ip = '203.0.113.9') => Array.from({ length: n }, (_, i) => [myTry(i, 100 + i, 'root', ip), myLine(i, 100 + i, 'Connect', `Access denied for user 'root'@'${ip}' (using password: YES)`)]).flat();
+const myFind = (lines, id) => analyze(lines.join('\n')).findings.find(f => f.rule.id === id);
+
+test('a MySQL connection only counts as a login once it runs something', () => {
+  const [opened, denied] = parseLogs(myWrong(1).join('\n')).events;
+  assert.deepEqual([opened.type, opened.outcome], ['Database connection opened', null]);
+  assert.deepEqual([denied.type, denied.outcome, denied.user, denied.src, denied.time.clock], ['Failed login', 'failure', 'root', '203.0.113.9', 'abs']);
+  const [ok, run] = parseLogs([myTry(20, 7), myLine(21, 7, 'Query', 'SELECT 1')].join('\n')).events;
+  assert.deepEqual([ok.type, ok.outcome, ok.fields.dbSession], ['Successful login', 'success', 1]);
+  assert.deepEqual([run.type, run.user, run.src, run.fields.dbSession], ['Database command', 'root', '203.0.113.9', 1]);
+  const silent = parseLogs([myTry(20, 7), myLine(21, 7, 'Quit')].join('\n')).events[0];
+  assert.equal(silent.type, 'Database connection opened', 'closing proves nothing');
+});
+
+test('MariaDB times, error log lines and restarts are read', () => {
+  const { events, unparsed } = parseLogs(['261223  2:14:05\t    12 Connect\tapp@10.0.0.5 on shop using TCP/IP', '\t\t    12 Query\tSELECT * FROM `orders`', '261223 12:14:06\t    12 Quit\t'].join('\n'));
+  assert.equal(unparsed.length, 0);
+  assert.deepEqual(events.map(e => [e.type, e.time.clock, new Date(e.time.time).toISOString().slice(11, 19)]), [['Successful login', 'local', '02:14:05'], ['Database command', 'local', '02:14:05'], ['Session closed', 'local', '12:14:06']]);
+  for (const line of ["2026-12-23T02:14:05.100000Z 12 [Note] [MY-010926] [Server] Access denied for user 'root'@'203.0.113.9' (using password: YES)", "2026-12-23  2:14:05 12 [Warning] Access denied for user 'root'@'203.0.113.9' (using password: NO)"]) {
+    const e = one(line); assert.deepEqual([e.type, e.user, e.src, new Date(e.time.time).toISOString().slice(0, 19)], ['Failed login', 'root', '203.0.113.9', '2026-12-23T02:14:05']);
+  }
+  const again = parseLogs([myTry(1, 7), '/usr/sbin/mysqld, Version: 8.0.36 (MySQL Community Server - GPL). started with:', 'Tcp port: 3306  Unix socket: /run/mysqld/mysqld.sock', 'Time                 Id Command    Argument', myLine(9, 7, 'Query', 'SELECT 1')].join('\n'));
+  assert.equal(again.unparsed.length, 0);
+  assert.deepEqual([again.events[0].type, again.events.at(-1).src], ['Database connection opened', undefined], 'numbers start over, so the old connection proves nothing');
+  assert.equal(one('\t\t   12 Query\tSELECT 1'), undefined, 'a line with no time needs a log around it');
+});
+
+test('MySQL names cannot pass as another address', () => {
+  assert.equal(one(myLine(1, 7, 'Connect', "Access denied for user 'x'@'10.0.0.1' (using password: YES)'@'203.0.113.9' (using password: YES)")).src, '203.0.113.9');
+  for (const text of ['a@10.0.0.1 on x@203.0.113.9 on shop using TCP/IP', 'root@203.0.113.9 on a@10.0.0.1 on b using TCP/IP']) {
+    const [e, q] = parseLogs([myLine(1, 7, 'Connect', text), myLine(2, 7, 'Query', 'SELECT 1')].join('\n')).events;
+    assert.deepEqual([e.type, e.src, q.src], ['Other MySQL event', undefined, undefined]);
+  }
+});
+
+test('MySQL quotes, backslashes and comments are not read as commands', () => {
+  const does = sql => { const { does, tables } = databaseAction(sql, true); return [does, ...(tables || [])].join(' '); };
+  assert.equal(does('DROP DATABASE IF EXISTS `my shop`'), 'delete my shop'); assert.equal(does('DROP TABLE `a`.`b`, `c`;'), 'delete a.b c');
+  assert.equal(does('SELECT /*!40001 SQL_NO_CACHE */ * FROM `members`'), 'read members'); assert.equal(does('/*!50000 DROP TABLE orders */'), 'delete orders');
+  assert.equal(does(String.raw`INSERT INTO notes VALUES ('it\'s; DROP TABLE orders; ')`), ''); assert.equal(does('INSERT INTO notes VALUES ("; DROP TABLE orders; ")'), '');
+  assert.equal(does('SELECT 1 # ; DROP TABLE orders'), ''); assert.equal(does('SELECT * FROM information_schema.tables'), '');
+  const start = Date.now(); for (const s of ["'", '"', '`', '/*', '/*!', "\\'", '--', "'\\"]) databaseAction(s.repeat(9000), true); assert.ok(Date.now() - start < 1500, 'a crafted command stays quick');
+});
+
+test('a guessed MySQL password links to what that connection did, and nothing else', () => {
+  const start = [...myWrong(6), myTry(20, 7)], drop = myLine(31, 7, 'Query', 'DROP TABLE orders'), read = myLine(30, 7, 'Query', 'SELECT * FROM customers');
+  assert.equal(myFind([...start, read, drop], 'success-after-fail').title, 'Login as "root" to MySQL succeeded after 6 failures from 203.0.113.9');
+  assert.equal(myFind([...start, read, drop], 'db-deleted').summary, 'orders. Lasting deletion is not confirmed.'); assert.ok(myFind([...start, read, drop], 'db-read'));
+  assert.ok(!myFind(start, 'success-after-fail'), 'connecting is not logging in');
+  for (const id of ['success-after-fail', 'db-deleted', 'db-read']) {
+    assert.ok(!myFind([myTry(20, 7), read, drop], id), 'a normal login');
+    assert.ok(!myFind([...myWrong(6, '198.51.100.7'), myTry(20, 7), read, drop], id), 'someone else guessed');
+    assert.ok(!myFind([...pgWrong(6), ...[myTry(20, 7), read, drop].map(l => l.replace('12-23', '12-21'))], id), 'guesses at PostgreSQL say nothing about MySQL');
+  }
+});
+
+test('the empty shelves case tells the login that worked from the ones that did not', () => {
+  const c = caseOf('mysql'), s = c.storylines.find(x => x.src === '203.0.113.61');
+  assert.equal(c.unparsed.length, 0);
+  assert.deepEqual(c.findings.map(f => f.id).sort(), ['brute-force:198.51.100.23', 'brute-force:203.0.113.61', 'db-deleted:backup', 'db-read:backup', 'spray:198.51.100.23', 'success-after-fail:203.0.113.61']);
+  assert.match(narrate(s).map(l => l.text).join(' '), /backup logged in to the database from 203\.0\.113\.61\..*requested data from members;.*requested deletion of library;/);
+  assert.equal(shortAnswer(c).title, 'This looks like a break-in');
+});
