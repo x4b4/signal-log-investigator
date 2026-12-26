@@ -1155,13 +1155,13 @@ const FLOW_USUAL = 'version account-id interface-id srcaddr dstaddr srcport dstp
 const FLOW_HEADING = /^(?=.*\bsrcaddr\b)(?=.*\bdstaddr\b)[a-z][a-z\d-]*(?: [a-z][a-z\d-]*){3,40}\s*$/;
 const FLOW_LINE = /^\d{1,2} (?:\d{12}|unknown) eni-\w+ /;
 const FLOW_PROTO = { 1: 'ICMP', 6: 'TCP', 17: 'UDP', 58: 'ICMPv6' };
-const isAddress = v => v && (new RegExp(`^${IPV4}$`).test(v) || v.includes(':') && /^[\da-fA-F:.]{2,45}$/.test(v));
+export const isAddress = v => typeof v === 'string' && pfLiteral(v, v.includes(':'));
 function aws(raw, ctx) {
   const lb = raw.match(AWS_LB);
   if (lb) {
     const [, at, balancer, src, dst, code, targetCode, bytes, method, url, agent] = lb, time = parseTimestamp(at), status = Number(code), targetStatus = /^\d{3}$/.test(targetCode) ? Number(targetCode) : undefined;
     // "-" means the visitor left before any answer.
-    if (!time || !isAddress(src) || dst && !isAddress(dst)) return null;
+    if (!time || !isAddress(src) || dst && !isAddress(dst)) return { unread: true };
     const [, site, path] = url.match(/^[a-z]{2,5}:\/\/([^/?]*)(.*)$/i) || [, undefined, url];
     return { time, host: undefined, type: 'Web request', category: 'web', outcome: !status ? null : status >= 400 ? 'failure' : 'success', src,
       fields: { method, path: path || '/', status: status || undefined, bytes: Number(bytes), agent: agent === '-' ? undefined : agent, site: site?.replace(/:(?:80|443)$/, '') || undefined, dst, balancer, targetStatus } };
@@ -1177,11 +1177,19 @@ function aws(raw, ctx) {
   const flowStatus = /^(?:OK|NODATA|SKIPDATA)$/.test(f['log-status'] || '') ? f['log-status'] : undefined;
   const endTime = /^\d{9,11}$/.test(f.end || '') && Number(f.end) * 1000 >= at ? new Date(Number(f.end) * 1000).toISOString() : undefined;
   if (flowStatus === 'NODATA' || flowStatus === 'SKIPDATA') return event(flowStatus === 'SKIPDATA' ? 'Flow log gap' : 'Routine message', 'system', null, undefined, { program: 'VPC Flow Logs', message: flowStatus === 'NODATA' ? 'no traffic in this period' : 'AWS missed some traffic in this period', flowStatus, interface: f['interface-id'], flowEnd: endTime });
-  if (!isAddress(f.srcaddr) || !isAddress(f.dstaddr) || !/^(?:ACCEPT|REJECT)$/.test(f.action || '')) return null;
+  if (!isAddress(f.srcaddr) || !isAddress(f.dstaddr) || !/^(?:ACCEPT|REJECT)$/.test(f.action || '')) return { unread: true };
   const number = k => /^\d{1,15}$/.test(f[k] || '') ? Number(f[k]) : undefined, sport = number('srcport'), dport = number('dstport'), denied = f.action === 'REJECT';
+  // A '-' or an omitted custom column is unavailable, not a bogus port. Reject a present
+  // but invalid endpoint instead of allowing it to drive port or transfer findings.
+  const badPort = (key, value) => f[key] !== undefined && !(Number.isInteger(value) && value >= 0 && value <= 65535);
+  const packetSrc = f['pkt-srcaddr'], packetDst = f['pkt-dstaddr'], flowDirection = f['flow-direction'];
+  if (badPort('srcport', sport) || badPort('dstport', dport) || [packetSrc, packetDst].some(v => v !== undefined && !isAddress(v)) || flowDirection !== undefined && !/^(?:ingress|egress)$/.test(flowDirection)) return { unread: true };
   // The log doesn't say who spoke first. Answers go from a service's low port back to a high one, or carry the SYN-ACK flags.
   const answer = number('tcp-flags') === 18 || sport > 0 && (sport < 32768 && dport >= 32768 || !denied && sport < 1024 && dport >= 1024);
-  const fields = { dst: f.dstaddr, dport: dport || undefined, proto: FLOW_PROTO[f.protocol] || f.protocol, bytes: number('bytes'), interface: f['interface-id'], flowStatus, flowEnd: endTime };
+  // Packet-level addresses can differ from the interface record. Keep both exactly as supplied;
+  // neither proves which device or person sent the traffic.
+  const fields = { dst: f.dstaddr, dport, proto: FLOW_PROTO[f.protocol] || f.protocol, bytes: number('bytes'), interface: f['interface-id'], flowStatus, flowEnd: endTime,
+    awsSourcePort: sport, awsPacketSrc: packetSrc, awsPacketDst: packetDst, awsDirection: flowDirection };
   // The same private IP can appear in unrelated accounts, and a flow can be logged by multiple interfaces.
   // Keep a stable scope and deduplication key only when the required recorded fields are present.
   const account = /^\d{12}$/.test(f['account-id'] || '') ? f['account-id'] : null, iface = /^eni-\w+$/.test(f['interface-id'] || '') ? f['interface-id'] : null;

@@ -12,8 +12,8 @@ import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext, databaseAction } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, customRule, DEFAULTS, kmApart } from '../js/rules.js';
 import { compile, splitMatches, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview, clockGroup } from '../js/query.js';
-import { makeRedactor, extractIndicators, pageIndicators, copyRawLine, createEvidenceRequestGate } from '../js/evidence.js';
-import { toMarkdown, toJSON, findingEvidenceText, numberedLogText, exportCaseName } from '../js/report.js';
+import { makeRedactor, redactDeep, extractIndicators, pageIndicators, copyRawLine, createEvidenceRequestGate } from '../js/evidence.js';
+import { answerParts, toMarkdown, toJSON, findingEvidenceText, numberedLogText, exportCaseName } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
 import { attackSteps, stepTime, storyClock, storyFindingOrder } from '../js/narrative.js';
 import { replayFrames, pickLines, holdFor } from '../js/replay.js';
@@ -4941,6 +4941,61 @@ test('VPC Flow Logs: the default format, a heading, CloudWatch lines, gaps and d
   assert.deepEqual([own.lines.length, own.unparsed.length, ...own.events.map(e => e.type)], [2, 0, 'Firewall allow', 'Network answer']);
   assert.match(one('2 123456789012 eni-0a1b2c3d - - - - - - - 1766455200 1766455258 - SKIPDATA').fields.message, /missed/);
   for (const bad of [awsFlow('10.0.1', '10.0.1.15', 1, 2), awsFlow('10.0.1.1', '10.0.1.15', 1, 2, 60, { act: 'MAYBE' }), awsFlow('10.0.1.1', '10.0.1.15', 1, 2).replace('1766455200', 'x')]) assert.equal(parseLogs(bad).unparsed.length, 1, bad);
+});
+
+test('VPC packet endpoints and direction are exact optional evidence, not inferred ownership', () => {
+  const header='version account-id interface-id srcaddr dstaddr srcport dstport protocol packets bytes start end action log-status pkt-srcaddr pkt-dstaddr flow-direction';
+  const a=awsFlow('10.0.1.15','2001:db8::49',50123,443,150e6)+' 2001:db8::19 2001:db8::29 egress';
+  const b=awsFlow('10.0.1.16','2001:db8::49',0,0)+' 2001:db8::19 2001:db8::39 ingress';
+  const c=awsFlow('10.0.1.17','2001:db8::59','-','-')+' - - -';
+  const bad=[
+    awsFlow('::::','10.0.1.15',1,2)+' - - -',
+    awsFlow('10.0.1.15','2001:db8:::4',1,2)+' - - -',
+    awsFlow('10.0.1.15','10.0.1.16',65536,443)+' - - -',
+    awsFlow('10.0.1.15','10.0.1.16',1,'x')+' - - -',
+    awsFlow('10.0.1.15','10.0.1.16',1,443)+' 2001:db8:::4 - -',
+    awsFlow('10.0.1.15','10.0.1.16',1,443)+' - - outward'
+  ];
+  const r=analyze([header,a,b,c,...bad].join('\n')), [first,zero,missing]=r.events;
+  assert.deepEqual(r.events.map(e=>e.n),[2,3,4]);
+  assert.deepEqual(r.unparsed.map(e=>e.n),[5,6,7,8,9,10]);
+  assert.deepEqual([first.src,first.fields.dst,first.fields.awsPacketSrc,first.fields.awsPacketDst,first.fields.awsSourcePort,first.fields.awsDirection],['10.0.1.15','2001:db8::49','2001:db8::19','2001:db8::29',50123,'egress']);
+  assert.deepEqual([zero.fields.awsSourcePort,zero.fields.dport,missing.fields.awsSourcePort,missing.fields.dport,missing.fields.awsPacketSrc,missing.fields.awsPacketDst,missing.fields.awsDirection],[0,0,undefined,undefined,undefined,undefined,undefined]);
+  assert.deepEqual(r.events.filter(compile('awspacketsrc:=2001:db8::19')).map(e=>e.n),[2,3]);
+  assert.deepEqual(r.events.filter(compile('awspacketdst:=2001:db8::29 awsdirection:=egress')).map(e=>e.n),[2]);
+  assert.deepEqual(r.events.filter(compile('awssourceport:=0 port:=0')).map(e=>e.n),[3]);
+  assert.deepEqual(r.events.filter(compile('src:=2001:db8::19')).map(e=>e.n),[],'packet metadata never replaces recorded source');
+  assert.equal(eventFieldFilter(first,'awsPacketSrc',first.fields.awsPacketSrc),'awspacketsrc:2001:db8::19');
+  assert.equal(eventFieldFilter(first,'awsPacketDst',first.fields.awsPacketDst),'awspacketdst:2001:db8::29');
+  assert.equal(eventFieldFilter(zero,'awsSourcePort',0),'awssourceport:0');
+  assert.equal(eventFieldFilter(first,'awsDirection','egress'),'awsdirection:egress');
+  assert.equal(eventFieldFilter(missing,'awsPacketDst',undefined),null);
+  const transfer=r.findings.find(f=>f.rule.id==='data-out');
+  assert.equal(transfer.key,'10.0.1.15');
+  assert.deepEqual(transfer.evidence.map(e=>e.n),[2]);
+  assert.match(transfer.title,/2001:db8::49/,'packet address does not replace the interface-record destination');
+  assert.equal(one(awsFlow('2001:db8:abcd:1::1','::ffff:192.0.2.1',65535,65535)).src,'2001:db8:abcd:1::1');
+  assert.equal(parseLogs(awsWeb('/',{src:'::::'})).unparsed.length,1);
+});
+
+test('IPv6 interface and packet-only addresses stay hidden in every redacted report', () => {
+  const header='version account-id interface-id srcaddr dstaddr srcport dstport protocol packets bytes start end action log-status pkt-srcaddr pkt-dstaddr flow-direction';
+  const flow=awsFlow('10.0.1.15','2001:db8::49',50123,443,150e6)+' 2001:db8::19 2001:db8::29 egress';
+  const invalid=awsFlow('2001:db8::89','10.0.1.15',65536,443)+' - - -';
+  const raw='unread sample [2001:db8::fa], 2026-12-24T02:13:04Z';
+  const log=[header,flow,invalid,raw].join('\n'), r=analyze(log), fn=makeRedactor(r.events,r.lines);
+  const c={...r,log,name:'Redacted case',verdicts:{},notes:{},caseNotes:'',cfg:DEFAULTS};
+  const md=fn(toMarkdown(c)), json=JSON.stringify(redactDeep(JSON.parse(toJSON(c,{redacted:true})),fn));
+  const parts=answerParts(c,fn), pictureText=[parts.name,parts.title,parts.text,parts.heading,...parts.steps,...parts.next].join(' ');
+  for(const output of [md,json,toCSV(c,fn),toHTML(c,md),numberedLogText(r.lines,fn),findingEvidenceText(r.findings[0],fn),JSON.stringify(toNavigator(c,fn)),pictureText,fn(toMessage(c))]) {
+    for(const ip of ['10.0.1.15','2001:db8::49','2001:db8::19','2001:db8::29','2001:db8::89','2001:db8::fa'])
+      assert.ok(!output.includes(ip),`redacted output exposed ${ip}`);
+  }
+  assert.match(fn(raw),/2026-12-24T02:13:04Z/,'ordinary timestamp remains intact');
+  assert.equal(fn.reverse(fn(flow)),flow);
+  assert.match(JSON.parse(json).events[0].fields.awsPacketSrc,/^ip-\d+$/);
+  assert.notEqual(JSON.parse(json).events[0].fields.awsPacketSrc,JSON.parse(json).events[0].fields.dst);
+  assert.match(toJSON(c),/2001:db8::19/,'unredacted data remains exact');
 });
 
 test('VPC Flow Logs: an answer is not a new connection', () => {

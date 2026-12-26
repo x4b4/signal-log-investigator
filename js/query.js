@@ -50,6 +50,10 @@ export const FIELDS = {
   targetstatus: e => e.parser === 'aws' && e.fields?.balancer ? e.fields?.targetStatus : undefined,
   loadbalancer: e => e.parser === 'aws' ? e.fields?.balancer : undefined,
   awsinterface: e => e.parser === 'aws' ? e.fields?.interface : undefined,
+  awssourceport: e => e.parser === 'aws' ? e.fields?.awsSourcePort : undefined,
+  awspacketsrc: e => e.parser === 'aws' ? e.fields?.awsPacketSrc : undefined,
+  awspacketdst: e => e.parser === 'aws' ? e.fields?.awsPacketDst : undefined,
+  awsdirection: e => e.parser === 'aws' ? e.fields?.awsDirection : undefined,
   clock: e => clockGroup(e.time) || "untimed"
 };
 
@@ -145,6 +149,10 @@ export function eventFieldFilter(event, field, value) {
     event?.parser === 'aws' && field === 'targetStatus' ? 'targetstatus' :
     event?.parser === 'aws' && field === 'balancer' ? 'loadbalancer' :
     event?.parser === 'aws' && field === 'interface' ? 'awsinterface' :
+    event?.parser === 'aws' && field === 'awsSourcePort' ? 'awssourceport' :
+    event?.parser === 'aws' && field === 'awsPacketSrc' ? 'awspacketsrc' :
+    event?.parser === 'aws' && field === 'awsPacketDst' ? 'awspacketdst' :
+    event?.parser === 'aws' && field === 'awsDirection' ? 'awsdirection' :
     event && fortiTraffic(event) && field === 'policy' ? 'firewallpolicy' :
     Object.hasOwn(kinds, field) ? kinds[field] : null;
   const scalar = typeof value === 'string' && value.length > 0 || typeof value === 'number' && Number.isFinite(value);
