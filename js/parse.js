@@ -744,6 +744,41 @@ function pfsense(raw, _, cfg) {
 }
 
 /**
+ * OpenVPN servers, from their own log file or through syslog. A line about someone starts with their address, and their
+ * certificate or account name once it's known. OpenVPN writes "Peer Connection Initiated" even when the password was wrong,
+ * so a login only counts once that connection is given an address inside the network.
+ */
+const OPENVPN = /\b(?:openvpn|ovpn-[\w@.-]{1,64})\[\d{1,10}\]: |^(?:\S{3} )?[\w -]{0,12}[\d:. -]{8,24} (?:[^\/\s]{1,64}\/)?(?:(?:udp|tcp)[46]?(?:-server)?:)?[\da-fA-F.:]{4,45}:\d{1,5} (?:\[|MULTI|TLS|VERIFY|SIG|peer info|PUSH|SENT|Control Channel|Data Channel|Outgoing|Incoming|Delayed)|\b(?:OpenVPN \d|MULTI: |MULTI_sva: |Initialization Sequence Completed)/;
+const OV_SYSLOG = /^ (?:([\w.-]{1,255}) )?(?:openvpn|ovpn-[\w@.-]{1,64})\[\d{1,10}\]: (.*)$/;
+const OV_OLD_TIME = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (\S{3}) ([ \d]\d) (\d\d:\d\d:\d\d) (\d{4}) /;
+const OV_PEER = /^(?:([^\/\s]{1,64})\/)?(?:(?:udp|tcp)[46]?(?:-server)?:)?(?:::ffff:)?([\d.]{7,15}|[\da-fA-F:]{2,39}):(\d{1,5}) (.*)$/;
+function openvpn(raw, ts, cfg, ctx) {
+  if (raw.length > 4000 || !OPENVPN.test(raw)) return null;
+  const line = raw.trimEnd().replace(/^<\d{1,3}>/, ''), old = line.match(OV_OLD_TIME), month = old ? MONTHS.indexOf(old[1]) + 1 : 0;
+  const time = old ? month && parseTimestamp(`${old[4]}-${String(month).padStart(2, '0')}-${old[2].replace(' ', '0')}T${old[3]}`, cfg) : ts ?? parseTimestamp(line, cfg);
+  if (!time) return null;
+  const rest = line.slice(old ? old[0].length - 1 : time.len), [, host, said = rest.trimStart()] = rest.match(OV_SYSLOG) ?? [];
+  const [, name, address, port, text = said] = said.match(OV_PEER) ?? [], src = address && pfLiteral(address, address.includes(':')) ? address : undefined;
+  const peers = ctx.openvpn ??= new Map(), key = `${host} ${src} ${port}`, peer = peers.get(key) ?? {};
+  const event = (type, category, outcome, user, fields = {}) => ({ time, host, type, category, outcome, user: user || undefined, src, fields: { app: 'OpenVPN', ...fields } });
+  let m;
+  if (src) {
+    if (/^TLS Auth Error: Auth Username\/Password verification failed for peer/.test(text)) return event('Failed login', 'auth', 'failure', undefined, { method: 'VPN' });
+    // The server checks a certificate from the top down. Only the last one, depth 0, belongs to the person.
+    if ((m = text.match(/^VERIFY ERROR: depth=0, error=([^:]{1,80}): (.*)$/))) return event('Failed login', 'auth', 'failure', m[2].match(/(?:^|[,\/] ?)CN=([^,\/]{1,64})/)?.[1], { method: 'certificate', reason: m[1] });
+    if ((m = text.match(/^TLS: Username\/Password authentication succeeded for username '(.{1,128}?)'/))) peers.set(key, { ...peer, user: m[1] });
+    else if ((m = text.match(/^(?:MULTI: primary virtual IP for \S+: |MULTI: Learn: |MULTI_sva: pool returned IPv4=)([\da-fA-F.:]{3,39})(?=,| ->|$)/)) && IP_RE.test(m[1])) {
+      const user = peer.user || name, fields = { address: m[1] }, joined = Boolean(peer.lease);
+      if (!peer.lease) (ctx.vpnLeases ??= []).push(peer.lease = { address: m[1], clock: time.clock, start: time.time, end: Infinity });
+      peers.set(key, peer);
+      return joined ? event('VPN address given', 'system', null, user, fields) : event('Successful login', 'auth', 'success', user, { ...fields, method: 'VPN' });
+    }
+    else if (/^SIG\w+\[[^\]]{1,80}\] received, client-instance /.test(text)) { peers.delete(key); if (peer.lease) peer.lease.end = time.time; return event('Session closed', 'auth', null, peer.user || name); }
+  }
+  return event('Other app message', 'system', null, peer.user || name, { message: text.slice(0, 500) });
+}
+
+/**
  * Apps people run at home: Home Assistant, Nextcloud, Jellyfin, Vaultwarden, Synology and Proxmox. Each writes its own
  * login lines. People type the names in them, so every pattern is fixed at both ends and none takes an address from a typed name.
  */
@@ -1074,6 +1109,7 @@ const parsers = [
     parse: (line, ts, cfg, ctx) => fortigate(line, cfg, ctx)
   },
   { id: 'pfsense', name: 'pfSense and OPNsense firewalls', parse: pfsense },
+  { id: 'openvpn', name: 'OpenVPN servers', parse: openvpn },
   {
     id: 'asa', name: 'Cisco firewalls (ASA)',
     parse(line, ts, cfg, ctx) { return asa(line, cfg, ctx); }
@@ -1188,6 +1224,8 @@ export function parseLogs(text, cfg = {}) {
     events.push({ n: l.n, raw: l.raw, parser: parser.id, host, ...ev, time: time ? { time: time.time, clock: time.clock, label: time.label } : null, id: `e${l.n}` });
   }
   if (ctx.loggedIn) for (const e of events) if (e.type === 'Database connection opened' && ctx.loggedIn.has(e.n)) Object.assign(e, { type: 'Successful login', category: 'auth', outcome: 'success', fields: { ...e.fields, dbSession: e.n } });
+  // While a VPN lends someone an address, whatever comes from it is theirs, in every log.
+  for (const e of ctx.vpnLeases ? events : []) if (e.time && e.fields && e.parser !== 'openvpn' && ctx.vpnLeases.some(l => l.address === e.src && l.clock === e.time.clock && l.start <= e.time.time && e.time.time <= l.end)) e.fields = { ...e.fields, vpn: true };
   return { events, unparsed, lines: headings.size ? lines.filter(l => !headings.has(l)) : lines };
 }
 

@@ -4278,3 +4278,57 @@ test('pfSense filterlog keeps literal endpoint evidence and never invents ports'
   assert.deepEqual(events.filter(compile('port:=4444')).map(e => e.n), [2]);
   assert.ok(ids(analyze(pfPass('10.0.4.20', '198.51.100.200', 4444))).includes('c2-port'));
 });
+
+// OpenVPN: the server's own log, or the same lines through syslog.
+const ovLine = (said, at = '22:14:03') => `Dec 24 ${at} vpn-01 ovpn-server[612]: ${said}`;
+const ovWrong = (ip, port, at) => ovLine(`${ip}:${port} TLS Auth Error: Auth Username/Password verification failed for peer`, at);
+const ovRight = (user, ip, port, at, inside = '10.8.0.10') => [`TLS: Username/Password authentication succeeded for username '${user}' [CN SET]`, `[${user}] Peer Connection Initiated with [AF_INET]${ip}:${port}`]
+  .map(x => ovLine(`${ip}:${port} ${x}`, at)).concat([`MULTI: Learn: ${inside} -> ${user}/${ip}:${port}`, `MULTI: primary virtual IP for ${user}/${ip}:${port}: ${inside}`].map(x => ovLine(`${user}/${ip}:${port} ${x}`, at)));
+
+test('OpenVPN: logins are read in every layout, once each', () => {
+  const see = line => { const e = one(line); return [e.parser, e.host, e.type, e.user, e.src]; };
+  const wrong = '203.0.113.9:50110 TLS Auth Error: Auth Username/Password verification failed for peer';
+  for (const [line, host] of [[ovLine(wrong), 'vpn-01'], [`Dec 24 22:14:03 vpn-01 openvpn[7]: ${wrong}`, 'vpn-01'], [`2026-12-24 22:14:03 ${wrong}`], [`Thu Dec 24 22:14:03 2026 ${wrong}`], [`Thu Dec  4 22:14:03 2026 udp4:${wrong}`], [`2026-12-24 22:14:03 ::ffff:${wrong}`]])
+    assert.deepEqual(see(line), ['openvpn', host, 'Failed login', undefined, '203.0.113.9'], line);
+  assert.equal(new Date(one(`Thu Dec 24 22:14:03 2026 ${wrong}`).time.time).toISOString(), '2026-12-24T22:14:03.000Z');
+  assert.deepEqual(see(ovLine('198.51.100.7:4000 VERIFY ERROR: depth=0, error=certificate revoked: C=US, CN=old-laptop, serial=14')).slice(2), ['Failed login', 'old-laptop', '198.51.100.7']);
+  const joined = parseLogs(ovRight('pat', '203.0.113.9', 50110).join('\n')), logins = joined.events.filter(e => e.type === 'Successful login');
+  assert.equal(logins.length, 1); assert.equal(logins[0].user, 'pat'); assert.equal(logins[0].fields.address, '10.8.0.10'); assert.deepEqual(joined.unparsed, []);
+});
+
+test('OpenVPN: a wrong password is not a login, though the server says the connection was initiated', () => {
+  const p = parseLogs([ovWrong('203.0.113.9', 50110), ovLine('203.0.113.9:50110 [pat] Peer Connection Initiated with [AF_INET]203.0.113.9:50110')].join('\n'));
+  assert.deepEqual(p.events.map(e => e.type), ['Failed login', 'Other app message']);
+});
+
+test('OpenVPN: an address is only its user\'s while they are connected', () => {
+  const ssh = (at, user = 'pat', from = '10.8.0.10') => `Dec 24 ${at} files-01 sshd[9]: Accepted password for ${user} from ${from} port 5 ssh2`;
+  const bye = ovLine('pat/203.0.113.9:50110 SIGTERM[soft,remote-exit] received, client-instance exiting', '22:30:00');
+  const p = parseLogs([ssh('22:00:00'), ...ovRight('pat', '203.0.113.9', 50110, '22:16:04'), ssh('22:20:00'), ssh('22:21:00', 'pat', '10.8.0.99'), bye, ssh('22:40:00')].join('\n'));
+  assert.deepEqual(p.events.filter(e => e.parser === 'sshd').map(e => Boolean(e.fields.vpn)), [false, true, false, false]);
+  assert.ok(!runRules(p.events.filter(e => e.time.time < p.events.at(-1).time.time && e.src !== '10.8.0.99').slice(1), DEFAULTS).some(f => f.rule.id === 'new-source'), 'joining by VPN is not a new place');
+});
+
+test('OpenVPN: someone else on the file server is not blamed on the VPN attacker', () => {
+  const wrong = Array.from({ length: 6 }, (_, i) => ovWrong('203.0.113.61', 50110 + i, `22:14:0${i}`)), sudo = (at, user, cmd) => `Dec 24 ${at} files-01 sudo: ${user} : TTY=pts/1 ; PWD=/ ; USER=root ; COMMAND=${cmd}`;
+  const r = analyze([...wrong, ...ovRight('pat', '203.0.113.61', 50158, '22:16:04'), 'Dec 24 22:19:30 files-01 sshd[9]: Accepted password for pat from 10.8.0.10 port 5 ssh2',
+    sudo('22:20:00', 'lee', '/usr/sbin/useradd mine'), 'Dec 24 22:20:00 files-01 useradd[5]: new user: name=mine, UID=1', sudo('22:21:00', 'pat', '/usr/sbin/useradd theirs'), 'Dec 24 22:21:00 files-01 useradd[6]: new user: name=theirs, UID=2'].join('\n'));
+  assert.equal(r.storylines.length, 1); const keys = r.storylines[0].findings.map(f => f.key);
+  assert.ok(keys.includes('theirs')); assert.ok(!keys.includes('mine')); assert.ok(!keys.includes('lee'));
+});
+
+test('OpenVPN: made-up lines meant to stall the page stay quick', () => {
+  for (const said of ['MULTI: Learn: ' + '1.'.repeat(1900), 'a/'.repeat(1900), "1.1.1.1:1 TLS: Username/Password authentication succeeded for username '" + 'x'.repeat(3800), '203.0.113.9:1 VERIFY ERROR: depth=0, error=x: ' + 'CN='.repeat(1200), '1:'.repeat(1900) + ' MULTI']) {
+    const t = performance.now(); parseLogs(ovLine(said)); parseLogs(`2026-12-24 22:14:03 ${said}`); assert.ok(performance.now() - t < 250, said.slice(0, 40));
+  }
+});
+
+test('a guessed VPN password and what was done through the VPN are one break-in', () => {
+  const c = caseOf('openvpn'), s = c.storylines[0], plan = responsePlan(s).map(p => p.text).join('\n');
+  assert.deepEqual(c.unparsed, []); assert.equal(c.storylines.length, 1); assert.equal(shortAnswer(c).title, 'This looks like a break-in');
+  assert.equal(s.src, '203.0.113.61'); assert.deepEqual(s.also, ['10.8.0.10']);
+  for (const id of ['success-after-fail', 'risky-sudo', 'account-change']) assert.ok(s.findings.some(f => f.rule.id === id), id);
+  assert.match(plan, /End the VPN session that used 10\.8\.0\.10/); assert.doesNotMatch(plan, /isolate the internal machine/); assert.match(plan, /account scanner/);
+  assert.ok(!c.findings.some(f => f.evidence.some(e => e.user === 'old-laptop')), 'one refused certificate is not an attack');
+  for (const e of c.events) assert.doesNotMatch(describeEvent(e), /undefined/);
+});
