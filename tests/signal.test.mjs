@@ -18,7 +18,7 @@ import { attackSteps, stepTime, storyClock, storyFindingOrder } from '../js/narr
 import { replayFrames, pickLines, holdFor } from '../js/replay.js';
 import { prevention, findingSafeguard } from '../js/prevent.js';
 import { attackPath, attackPace, shortName } from '../js/path.js';
-import { whoLoggedIn, loginRowQuery, ownerQuestion } from '../js/logins.js';
+import { whoLoggedIn, loginRowQuery, ownerQuestion, ownerQuestionDetails } from '../js/logins.js';
 import { toNavigator } from '../js/navigator.js';
 import { layoutPicture } from '../js/picture.js';
 import { startPractice, inOrder, isRight, LEVELS, KINDS, ofKind } from '../js/practice.js';
@@ -4152,10 +4152,10 @@ test('ask the owner names each flagged login once, on its own clock', () => {
   const one = login(1, '203.0.113.9', '2026-11-30T08:13:59Z x', { host: 'web-01' }), same = login(2, '203.0.113.9', '2026-11-30T09:00:00Z x');
   const other = login(3, '192.0.2.5', 'Nov 30 10:20:00 web-01', { fields: { app: 'Nextcloud' } });
   assert.equal(ownerQuestion('deploy', [one, same, other], finding(one, same)),
-    "Did you log in to web-01 as deploy on November 30, 2026 at 08:13 UTC? If so, where were you? Please don't tell me your password.");
+    "Did you log in as deploy each of these times?\n- November 30, 2026 at 08:13:59 UTC to web-01\n- November 30, 2026 at 09:00:00 UTC\nIf so, where were you each time? Please don't tell me your password.");
   // A yes about one address must not cover the other, and a clock with no year or zone claims neither.
   assert.equal(ownerQuestion('deploy', [one, same, other], finding(one, same, other)),
-    "Did you log in as deploy each of these times?\n- November 30, 2026 at 08:13 UTC to web-01\n- November 30 at 10:20 to Nextcloud\nIf so, where were you each time? Please don't tell me your password.");
+    "Did you log in as deploy each of these times?\n- November 30, 2026 at 08:13:59 UTC to web-01\n- November 30, 2026 at 09:00:00 UTC\n- November 30 at 10:20:00 (log year and time zone unknown) to Nextcloud\nIf so, where were you each time? Please don't tell me your password.");
   assert.equal(ownerQuestion('deploy', [one], finding(one), { f: 'benign' }), null, 'nothing to ask about a harmless finding');
   assert.equal(ownerQuestion('maria', [one], finding(one)), null, 'only that account\'s logins');
   assert.equal(ownerQuestion('', [{ ...one, user: '' }], finding(one)), null, 'no name, no owner');
@@ -4550,4 +4550,31 @@ test('prevention checks distinguish recorded SSH and S3 opening from misleading 
   assert.deepEqual(item(found(s3,snap)).commands,[]);
   assert.deepEqual(prevention({findings:[found(s3)]},{[found(s3).id]:'benign'}),[]);
   for(const action of ['keysonly','noroot','lsa','noforward','nopublic']) assert.deepEqual(commandsFor(action,null,[]),[]);
+});
+
+
+test('owner question samples exact proof, distinguishes hosts behind one IP and admits omitted records', () => {
+  const user = 'svc-test@sample.iam.gserviceaccount.com';
+  const login = (n, host, at, src = '203.0.113.9') => ({ n, user, host, src, type: 'Successful login', time: at ? parseTimestamp(at) : null });
+  const events = [
+    login(1,'web-01','Dec 24 08:00:00 x'),
+    login(2,'web-01','Dec 24 08:01:00 x'),
+    login(3,'db-01','Dec 24 08:00:01 x'),
+    login(4,'nas-01','2026-12-24T08:00:02 x'),
+    login(5,'web-01','Dec 24 08:00:00 x'),
+    login(6,'vpn-01',null),
+    login(7,'outside','2026-12-24T08:00:00Z x','192.0.2.5')
+  ];
+  const findings = [{ id:'f',severity:3,evidence:events.slice(0,6) },{id:'benign',severity:3,evidence:[events[6]]}];
+  const q = ownerQuestionDetails(user,events,findings,{benign:'benign'});
+  assert.deepEqual(q.lines,[1,3,4],'different hosts/clock types sampled before repeats on the same address');
+  assert.equal(q.total,6);assert.equal(q.untimed,1);
+  assert.match(q.text,/svc-test@sample\.iam\.gserviceaccount\.com/);
+  assert.match(q.text,/08:00:01 \(log year and time zone unknown\) to db-01/);
+  assert.match(q.text,/08:00:02 \(log time zone unknown\) to nas-01/);
+  assert.doesNotMatch(q.text,/outside|192\.0\.2\.5|203\.0\.113\.9/,'the copied question does not share IPs or benign evidence');
+  const repeated = ownerQuestionDetails(user,events,[{id:'f',severity:3,evidence:[events[0],events[1],events[4]]}]);
+  assert.deepEqual(repeated.lines,[1,2],'different times on one host still need separate questions; identical question is not duplicated');
+  assert.equal(repeated.total,3);
+  assert.equal(ownerQuestionDetails(user,events,[{id:'f',severity:3,evidence:[events[5]]}]),null);
 });
