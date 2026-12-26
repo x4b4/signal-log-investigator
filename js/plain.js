@@ -166,7 +166,7 @@ export function describeEvent(e) {
     case 'Sign-in prompt refused': return `${who} refused to approve a sign-in${from}.`;
     case 'Sign-in prompt approved': return `${who} approved a sign-in${from}.`;
     case 'Two-step sign-in turned off': return `${f.by ? `"${f.by}"` : 'Someone'} turned off the second sign-in step for ${who}${from}.`;
-    case 'Google Workspace activity': return `Google recorded "${f.action}" for ${who}${f.target && f.target !== e.user ? `, about "${f.target}"` : ''}${from}.`;
+    case 'Google Workspace activity': return `Google recorded "${f.action}" for ${who}${f.target && f.target !== e.user ? `, about "${f.target}"` : ''}${from}.${f.accountMissing ? ' The affected account is not clear from this record.' : ''}`;
     case 'Okta activity': return f.app ? `${who} opened ${f.app}${from}.` : `Okta recorded "${f.message || f.action}" for ${who}${from}.`;
     case 'MFA device registered': return `A new sign-in approval device was added for ${who}${from}.`;
     case 'File accessed': return `${e.user === 'anonymous' ? 'Someone who wasn\'t signed in' : who} opened or downloaded ${f.path || 'a file'}${from}.`;
@@ -175,8 +175,8 @@ export function describeEvent(e) {
     case 'Public access block removed': return `${who} removed the protection that keeps ${f.target || 'cloud files'} private${from}.`;
     case 'Public access blocked': return `${who} blocked public access to ${f.target || 'cloud files'}${from}.`;
     case 'Cloud firewall opened': return `${who} opened ${portWords(f.ports)} on ${f.target || 'a cloud firewall'} to everyone${from}.`;
-    case 'Cloud user created': return `${who} created a new cloud user${from}.`;
-    case 'Policy attached': return `${who} gave an account more cloud permissions${from}.`;
+    case 'Cloud user created': return `${who} created ${f.service === 'google' && f.target ? `the account "${f.target}"` : 'a new cloud user'}${from}.`;
+    case 'Policy attached': return f.service === 'google' ? `${who} assigned a role to "${f.target}"${from}${f.group ? `: ${f.group}` : ' (role not recorded)'}.` : `${who} gave an account more cloud permissions${from}.`;
     case 'Access key created': return `${who} made a new cloud access key${from}.`;
     case 'Inbox rule set': { const does = [f.forwardTo && `sends mail on to ${f.forwardTo.join(', ')}`, f.deletes && 'deletes mail', f.moveTo && `moves mail to "${f.moveTo}"`].filter(Boolean).join(' and '); return `${who} ${e.outcome === 'failure' ? 'tried to set up' : 'set up'} an email rule${from}${does ? ` that ${does}` : ''}${f.words ? ` if it mentions ${f.words}` : ''}.`; }
     case 'Mail forwarding set': return `${who} ${e.outcome === 'failure' ? 'tried to set' : 'set'} a mailbox${from} to send its email on to ${f.forwardTo.join(', ')}.`;

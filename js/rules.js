@@ -858,7 +858,7 @@ export const RULES = [
     next: ['Check for a matching change ticket', 'Disable the account if nobody can explain it'],
     run(evs) {
       return Object.entries(group(evs.filter(e => e.category === 'account' && !/^(MFA device registered|Two-step sign-in turned off)$/.test(e.type)), e => e.fields?.target || e.user)).map(([user, items]) => ({ key: user, title: `Account changes for "${user}"`, evidence: items,
-        summary: uniq(items.map(e => e.type + (e.fields?.group ? ` (${e.fields.group})` : ''))).join(', ') + '.' + (items.some(e => e.fields?.target && e.fields.target !== e.user) ? ` Made by ${uniq(items.filter(e => e.fields?.target).map(e => e.user)).join(', ')}.` : ''), confidence: 'medium',
+        summary: uniq(items.map(e => e.type + (e.fields?.group ? ` (${e.fields.group})` : ''))).join(', ') + '.' + (items.some(e => e.fields?.target && e.user && e.fields.target !== e.user) ? ` Made by ${uniq(items.filter(e => e.fields?.target).map(e => e.user)).join(', ')}.` : ''), confidence: 'medium',
         severityBoost: items.some(e => /sudo|wheel|admin|root|roles\/(?:owner|editor)\b/i.test(e.fields?.group || '')) ? 1 : 0 }));
     }
   },

@@ -4687,3 +4687,38 @@ test('fail2ban login proof is scoped to the same host, SSH jail and earlier time
   const wrong = Array.from({length:5}, (_,i) => `Nov 30 07:12:0${i} db-02 sshd[9]: Failed password for deploy from 203.0.113.9 port 5 ssh2`);
   assert.deepEqual(find([...wrong, login('07:13:05','db-02'), ban('08:12:05'), login('09:12:05')]).evidence.map(e => e.n), [7,8]);
 });
+
+test('Google Workspace admin proof never substitutes the acting admin for an unknown affected account', () => {
+  const rec = (action, params = {}, extra = {}) => google('admin', googleEvent(action, params), extra);
+  for (const action of ['TURN_OFF_2_STEP_VERIFICATION', 'CREATE_USER', 'ASSIGN_ROLE', 'GRANT_ADMIN_PRIVILEGE']) {
+    const e = one(J(rec(action)));
+    assert.deepEqual([e.type,e.user,e.fields.target,e.outcome], ['Google Workspace activity','pat@corp.example',undefined,null]);
+    assert.match(describeEvent(e), /affected account is not clear/);
+    assert.deepEqual(googleRules(rec(action)), []);
+  }
+  const unknown = rec('ASSIGN_ROLE', {USER_EMAIL:'kim@corp.example'});
+  const hit = analyze(J(unknown)).findings[0];
+  assert.deepEqual([hit.key, hit.severity], ['kim@corp.example',3]);
+  assert.doesNotMatch(hit.summary,/administrator/);
+  assert.match(describeEvent(one(J(unknown))), /role not recorded/);
+  const known = rec('ASSIGN_ROLE', {USER_EMAIL:'kim@corp.example',ROLE_NAME:'_SEED_ADMIN_ROLE'});
+  assert.equal(analyze(J(known)).findings[0].severity,4);
+  assert.match(describeEvent(one(J(known))), /kim@corp.example.*super administrator/);
+  const noActor = rec('CREATE_USER',{USER_EMAIL:'kim@corp.example'},{actor:null});
+  const anonymous = analyze(J(noActor)).findings[0];
+  assert.equal(anonymous.key,'kim@corp.example');
+  assert.equal(one(J(noActor)).user,undefined);
+  assert.doesNotMatch(anonymous.summary,/Made by/);
+  const off = rec('TURN_OFF_2_STEP_VERIFICATION',{USER_EMAIL:'kim@corp.example'});
+  assert.equal(analyze(J(off)).findings[0].key,'kim@corp.example');
+  const ambiguous = rec('ASSIGN_ROLE',{USER_EMAIL:'kim@corp.example',affected_email_address:'lee@corp.example',ROLE_NAME:'_SEED_ADMIN_ROLE'});
+  assert.deepEqual(googleRules(ambiguous),[]);
+  assert.deepEqual(googleRules(google('login',googleEvent('2sv_disable',{USER_EMAIL:'kim@corp.example',affected_email_address:'lee@corp.example'}))),[]);
+  const repeated = rec('ASSIGN_ROLE',{USER_EMAIL:'kim@corp.example',ROLE_NAME:'_SEED_ADMIN_ROLE'});
+  repeated.events[0].parameters.push({name:'USER_EMAIL',value:'lee@corp.example'});
+  assert.deepEqual(googleRules(repeated),[]);
+  const wrongRole = rec('ASSIGN_ROLE',{USER_EMAIL:'kim@corp.example',ROLE_NAME:'_SEED_ADMIN_ROLE'});
+  wrongRole.events[0].parameters.push({name:'ROLE_NAME',value:'custom role'});
+  assert.equal(analyze(J(wrongRole)).findings[0].severity,3);
+  assert.equal(one(J(google('constructor',googleEvent('ASSIGN_ROLE')))).type,'Google Workspace activity');
+});

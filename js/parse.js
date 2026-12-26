@@ -439,19 +439,33 @@ function googleWorkspace(o, cfg) {
   const id = o.id, text = v => v == null || v === '' || typeof v === 'object' ? undefined : String(v);
   if (!id || typeof id !== 'object' || !id.applicationName || !id.time || !Array.isArray(o.events)) return null;
   const app = String(id.applicationName), events = o.events.filter(e => e && typeof e === 'object' && text(e.name)); if (!events.length) return null;
-  const known = e => GOOGLE_APPS[app]?.test(e.name) && Object.hasOwn(GOOGLE, e.name), event = events.find(known) || events[0], action = String(event.name);
-  const p = {}; for (const x of Array.isArray(event.parameters) ? event.parameters : []) if (x?.name) p[x.name] = x.multiValue ?? x.value ?? x.boolValue;
-  const actor = text(o.actor?.email), target = text(p.USER_EMAIL) || text(p.affected_email_address), region = o.networkInfo?.regionCode;
+  const known = e => Object.hasOwn(GOOGLE_APPS, app) && GOOGLE_APPS[app].test(e.name) && Object.hasOwn(GOOGLE, e.name), event = events.find(known) || events[0], action = String(event.name);
+  const params = Array.isArray(event.parameters) ? event.parameters : [], p = Object.create(null);
+  for (const x of params) if (x?.name) p[x.name] = x.multiValue ?? x.value ?? x.boolValue;
+  // Missing or conflicting account/role values must never turn the administrator into the affected user.
+  const oneValue = (names, valid) => {
+    const values = params.filter(x => names.includes(x?.name)).map(x => x.multiValue ?? x.value ?? x.boolValue);
+    return values.length && values.every(v => typeof v === 'string' && valid(v) && v === values[0]) ? values[0] : undefined;
+  };
+  const email = v => typeof v === 'string' && /^[^\s@]+@[^\s@]+$/.test(v);
+  const accountFields = ['USER_EMAIL', 'affected_email_address'], actor = email(o.actor?.email) ? o.actor.email : undefined, target = oneValue(accountFields, email), region = o.networkInfo?.regionCode;
   const fields = { action, service: 'google', workload: app, target, ...whereabouts(undefined, region), people: [actor, target].filter(Boolean) };
-  const base = { time: parseTimestamp(String(id.time), cfg), src: text(o.ipAddress), user: actor || target, category: 'cloud', outcome: 'success', type: 'Google Workspace activity', fields };
+  const base = { time: parseTimestamp(String(id.time), cfg), src: text(o.ipAddress), user: actor, category: 'cloud', outcome: null, type: 'Google Workspace activity', fields };
   if (!known(event)) return base;
   const [category, type, outcome = 'success'] = GOOGLE[action], out = { ...base, category, type, outcome };
   if (type === 'Mail forwarding set') { const to = text(p.email_forwarding_destination_address)?.match(EMAIL); return to ? { ...out, fields: { ...fields, forwardTo: to } } : base; }
   if (type === 'App given access') return { ...out, fields: { ...fields, app: text(p.app_name), scopes: [p.scope].flat().map(text).filter(Boolean).flatMap(s => s.split(/\s+/)) } };
   if (type === 'File accessed') return { ...out, fields: { ...fields, path: text(p.doc_title) } };
-  if (type === 'Policy attached') return { ...out, fields: { ...fields, group: (text(p.ROLE_NAME) || 'administrator').replace(/^_SEED_ADMIN_ROLE$/, 'super administrator') } };
-  // The person whose sign-in got weaker, even when an administrator did it.
-  if (type === 'Two-step sign-in turned off') return { ...out, user: target || actor, fields: { ...fields, by: target && target !== actor ? actor : undefined } };
+  if (app === 'admin' && category === 'account' && !target) return { ...base, fields: { ...fields, accountMissing: true } };
+  if (type === 'Policy attached') {
+    const group = oneValue(['ROLE_NAME'], v => Boolean(v.trim()))?.replace(/^_SEED_ADMIN_ROLE$/, 'super administrator');
+    return { ...out, fields: { ...fields, group: group || (action === 'GRANT_ADMIN_PRIVILEGE' ? 'admin privilege (role not recorded)' : undefined) } };
+  }
+  // A self-service login event can identify its own account; an admin event must identify the affected account.
+  if (type === 'Two-step sign-in turned off') {
+    const user = target || (app === 'login' && !params.some(x => accountFields.includes(x?.name)) && actor);
+    return user ? { ...out, user, fields: { ...fields, by: target && target !== actor ? actor : undefined } } : { ...base, fields: { ...fields, accountMissing: true } };
+  }
   return out;
 }
 
