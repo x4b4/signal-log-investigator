@@ -4831,6 +4831,9 @@ test('Palo Alto configuration requests, saved edits and commit records have dist
   const plan = responsePlan({ src: '10.0.4.10', also: [], findings: r.findings });
   assert.ok(plan.every(p => !p.commands.length && ['preserve','recover'].includes(p.phase)));
   assert.match(plan.map(p=>p.text).join(' '), /running firewall settings.*running firewall logging settings/);
+  assert.doesNotMatch(describeEvent(one(palo('CONFIG','0',''))), /undefined/);
+  const repeated = analyze([rows[5], rows[5], rows[6]].join('\n'));
+  assert.match(shortAnswer(repeated).text, /3 saved configuration changes/);
   const login = paloSays('User helper logged in via Web from 203.0.113.40 using https', '02:14:00');
   assert.ok(!analyze([...rows,login].join('\n')).storylines.some(s=>s.handoffs?.length), 'no hand-off inferred from a saved edit');
 });

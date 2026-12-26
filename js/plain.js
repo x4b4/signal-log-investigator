@@ -330,7 +330,7 @@ export function shortAnswer({ findings, storylines, events, lines, unparsed, ver
     next: ['Check the recorded logins and whether the requested actions succeeded.', 'Preserve the evidence and review the findings.'], focus: story.findings.sort((a, b) => b.severity - a.severity)[0].id };
   if (story) return { story, level: 'medium', title: 'Someone tried to get in', text: `${story.src} did ${n(attackSteps(story).length, 'suspicious thing')}, but Signal found no sign that it worked.${unread}`,
     next: [`Block ${story.src} if you don't recognize it.`, 'Open each finding below and decide if it\'s a real problem.'], focus: story.findings.sort((a, b) => b.severity - a.severity)[0].id };
-  if (savedConfig.length && savedConfig.length === open.length) return { level: 'low', title: 'Firewall edits worth checking', text: `Signal found ${n(savedConfig.length, 'saved configuration change')}.${unread}`,
+  if (savedConfig.length && savedConfig.length === open.length) return { level: 'low', title: 'Firewall edits worth checking', text: `Signal found ${n(new Set(savedConfig.flatMap(f => f.evidence.map(e => e.n))).size, 'saved configuration change')}.${unread}`,
     next: ['Compare candidate and running settings.', 'Check the commit history before making changes.'], focus: savedConfig[0].id };
   const guessing = onlyGuessing(open, events, unread) ?? onlyBlocked(open, events, unread);
   if (guessing) return guessing;

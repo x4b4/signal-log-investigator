@@ -881,7 +881,7 @@ function paloalto(line, cfg, ctx) {
   }
   if (kind === 'CONFIG') {
     const [src, , did, user, , result] = f.slice(7), path = (f[13] || '').replace(/\/?entry\[@name='([^']*)'\]/g, ' $1').replaceAll('/', ' ').replace(/\s+/g, ' ').trim().replace(/^config /, '');
-    const command = `${did} ${path}`.trim().slice(0, 500), config = { paloConfigCommand: command, path, paloConfigResult: result || undefined };
+    const command = `${did || ''} ${path}`.trim().slice(0, 500), config = { paloConfigCommand: command, path, paloConfigResult: result || undefined };
     // PAN-OS writes edits to the candidate configuration. Even Succeeded does not identify
     // which edits are active; a commit record alone cannot establish its scope.
     if (result !== 'Succeeded' || !/^(?:add|clone|delete|edit|move|rename|set)$/.test(did))
