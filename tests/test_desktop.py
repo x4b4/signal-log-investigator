@@ -1,4 +1,4 @@
-import http.client, json, subprocess, sys, tempfile, threading, types, unittest
+import http.client, json, os, subprocess, sys, tempfile, threading, types, unittest
 from pathlib import Path
 from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -45,6 +45,33 @@ class Desktop(unittest.TestCase):
         for path in ('/', '/js/app.js?v=1', '/css/app.css'):
             r, data = self.ask('GET', path); self.assertEqual(r.status, 200); self.assertNotIn(self.server.key.encode(), data)
         csp = r.getheader('Content-Security-Policy'); self.assertIn("default-src 'none'", csp); self.assertNotIn('https:', csp); self.assertIsNone(r.getheader('Access-Control-Allow-Origin'))
+    @unittest.skipUnless(os.name == 'posix', 'requires POSIX links and FIFOs')
+    def test_scan_never_follows_linked_or_special_log_paths(self):
+        d = Path(self.dir.name)
+        outside = d / 'outside'; outside.mkdir()
+        (outside / 'other.log').write_text('SYNTHETIC_UNSELECTED_FILE\n')
+        link = d / 'link.log'; link.symlink_to(outside / 'other.log')
+        linked_directory = d / 'linked-dir'; linked_directory.symlink_to(outside, target_is_directory=True)
+        fifo = d / 'pipe.log'; os.mkfifo(fifo)
+        dangling = d / 'dangling.log'; dangling.symlink_to(d / 'not-present.log')
+        def source(id, *paths):
+            self.server.available[id] = {'id': id, 'name': id, 'what': '', 'paths': tuple(map(str, paths))}
+        for id, path in [('link',link), ('parent',linked_directory/'other.log'), ('pipe',fifo), ('dangling',dangling), ('directory',outside)]:
+            source(id,path)
+            # The HTTP client has a timeout: a blocking FIFO read must not hang the test runner.
+            r, data = self.ask('POST', '/api/scan', {'allow':[id], 'days':1}, **self.good())
+            self.assertEqual(r.status,200,id)
+            item = json.loads(data)['results'][0]
+            self.assertEqual((item['status'],item['lines'],item['text']),('error',0,''),id)
+            self.assertIn('skipped',item['message'],id)
+            self.assertNotIn(b'SYNTHETIC_UNSELECTED_FILE',data,id)
+        source('mixed',d/'yes.log',link,linked_directory/'other.log',fifo)
+        r, data = self.ask('POST', '/api/scan', {'allow':['mixed'], 'days':1}, **self.good())
+        self.assertEqual(r.status,200)
+        item = json.loads(data)['results'][0]
+        self.assertEqual((item['status'],item['lines'],item['text']),('error',1,'allowed line'))
+        self.assertIn('skipped',item['message']); self.assertNotIn(b'SYNTHETIC_UNSELECTED_FILE',data)
+
     def test_only_listens_on_this_computer(self): self.assertEqual(self.server.server_address[0], '127.0.0.1')
 
 
@@ -71,7 +98,7 @@ class Reading(unittest.TestCase):
 
     def test_file_errors_are_not_reported_as_missing_or_empty(self):
         source = {'id': 'x', 'name': 'X', 'paths': ('broken',)}
-        with patch('builtins.open', side_effect=OSError('private path')):
+        with patch.object(desk, 'read_log_file', side_effect=OSError('private path')):
             result = desk.read_source(source, 1)
         self.assertEqual(result['status'], 'error')
         self.assertNotIn('private path', result['message'])
@@ -79,19 +106,28 @@ class Reading(unittest.TestCase):
             valid = Path(tmp) / 'valid.log'
             valid.write_text('one event\n')
             source['paths'] += (str(valid),)
-            real_open = open
-            def sometimes_fails(path, *args, **kwargs):
+            real_read = desk.read_log_file
+            def sometimes_fails(path):
                 if path == 'broken': raise OSError('private path')
-                return real_open(path, *args, **kwargs)
-            with patch('builtins.open', side_effect=sometimes_fails):
+                return real_read(path)
+            with patch.object(desk, 'read_log_file', side_effect=sometimes_fails):
                 partial = desk.read_source(source, 1)
             self.assertEqual((partial['status'], partial['lines']), ('ok', 1))
             self.assertIn('Some of these files could not be read', partial['message'])
             self.assertIn('outside your selected days', partial['message'])
             valid.write_text('')
-            with patch('builtins.open', side_effect=sometimes_fails):
+            with patch.object(desk, 'read_log_file', side_effect=sometimes_fails):
                 empty = desk.read_source(source, 1)
             self.assertEqual(empty['status'], 'error')
+
+    def test_changed_file_identity_is_not_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'safe.log'; path.write_text('approved synthetic log\n')
+            st = path.stat()
+            changed = types.SimpleNamespace(st_mode=st.st_mode, st_dev=st.st_dev, st_ino=st.st_ino + 1)
+            with patch.object(desk.os, 'fstat', return_value=changed), patch.object(desk.os, 'fdopen') as reader:
+                with self.assertRaises(desk.UnsafeLog): desk.read_log_file(path)
+                reader.assert_not_called()
 
     def test_long_logs_keep_the_newest_lines(self):
         lines, cut = desk.newest(b''.join(b'line %d\n' % i for i in range(desk.MAX_LINES + 5))); self.assertTrue(cut); self.assertEqual((len(lines), lines[-1]), (desk.MAX_LINES, 'line %d' % (desk.MAX_LINES + 4)))

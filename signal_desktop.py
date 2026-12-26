@@ -9,7 +9,7 @@ them anywhere. It only listens on this computer, and it can only read the logs l
 in sources() below. Uses nothing but the Python standard library.
 """
 from __future__ import annotations
-import argparse, hmac, json, mimetypes, os, secrets, shutil, subprocess, sys, threading, webbrowser
+import argparse, errno, hmac, json, mimetypes, os, secrets, shutil, stat, subprocess, sys, threading, webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -66,7 +66,7 @@ def describe(source):
     else:
         here = [p for p in source['paths'] if os.path.lexists(p)]
         found, shows = bool(here), ', '.join(here or source['paths'])
-        what += ' Reads the newest saved lines, which may be outside your selected days.'
+        what += ' Reads the newest saved lines, which may be outside your selected days. Links and special files are skipped.'
     return {'id': source['id'], 'name': source['name'], 'what': what, 'reads': shows, 'found': found, 'suggested': found and source['id'] != 'auth'}
 
 
@@ -77,6 +77,61 @@ def newest(raw):
     lines = [x for x in raw.decode('utf-8', 'replace').lstrip('\ufeff').splitlines() if x.strip()]
     return lines[-MAX_LINES:], cut or len(lines) > MAX_LINES
 
+
+
+class UnsafeLog(OSError):
+    """A selected path is a link, non-regular file, or changed during inspection."""
+
+
+def read_log_file(path):
+    """Read only a regular selected file, never follow links or wait on a pipe.
+
+    Walk the approved directory path with no-follow descriptors where supported so a
+    parent symlink cannot redirect the scan. macOS's fixed /var and /tmp aliases are
+    accepted only when they point at their standard /private directories.
+    """
+    path = os.path.abspath(path)
+    if sys.platform == 'darwin':
+        for alias in ('/var', '/tmp'):
+            if path.startswith(alias + '/') and os.path.realpath(alias) == '/private' + alias:
+                path = '/private' + path
+                break
+    flags = os.O_RDONLY | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_BINARY', 0)
+    folder = fd = None
+    try:
+        if os.open in os.supports_dir_fd and hasattr(os, 'O_DIRECTORY') and hasattr(os, 'O_NOFOLLOW'):
+            parts = Path(path).parts
+            directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+            folder = os.open(parts[0], directory_flags)
+            for part in parts[1:-1]:
+                if not stat.S_ISDIR(os.stat(part, dir_fd=folder, follow_symlinks=False).st_mode):
+                    raise UnsafeLog
+                try: child = os.open(part, directory_flags, dir_fd=folder)
+                except NotADirectoryError as error: raise UnsafeLog from error
+                os.close(folder); folder = child
+            name = parts[-1]
+            before = os.stat(name, dir_fd=folder, follow_symlinks=False)
+            if not stat.S_ISREG(before.st_mode): raise UnsafeLog
+            fd = os.open(name, flags, dir_fd=folder)
+        else:
+            # No file sources use this fallback on Windows, but still reject redirected paths.
+            before = os.lstat(path)
+            if not stat.S_ISREG(before.st_mode) or os.path.normcase(os.path.realpath(path)) != os.path.normcase(path):
+                raise UnsafeLog
+            fd = os.open(path, flags)
+        after = os.fstat(fd)
+        if not stat.S_ISREG(after.st_mode) or (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino):
+            raise UnsafeLog
+        with os.fdopen(fd, 'rb') as f:
+            fd = None
+            size = f.seek(0, os.SEEK_END); f.seek(max(0, size - MAX_BYTES - 1))
+            return f.read(MAX_BYTES + 1)
+    except OSError as error:
+        if error.errno == errno.ELOOP: raise UnsafeLog from error
+        raise
+    finally:
+        if fd is not None: os.close(fd)
+        if folder is not None: os.close(folder)
 
 def read_source(source, days, run=subprocess.run):
     out = {'id': source['id'], 'name': source['name'], 'status': 'ok', 'lines': 0, 'shortened': False, 'text': ''}
@@ -99,26 +154,29 @@ def read_source(source, days, run=subprocess.run):
             notices.append('The log tool stopped early. This may be only part of the log.')
         parts = [raw]
     else:
-        parts, blocked, failed = [], False, False
+        parts, blocked, failed, unsafe = [], False, False, False
         for path in source['paths']:
-            try:
-                with open(path, 'rb') as f:
-                    size = f.seek(0, os.SEEK_END); f.seek(max(0, size - MAX_BYTES - 1)); parts.append(f.read(MAX_BYTES + 1))
+            try: parts.append(read_log_file(path))
+            except UnsafeLog: unsafe = True
             except (FileNotFoundError, NotADirectoryError, IsADirectoryError): continue
             except PermissionError: blocked = True
             except OSError: failed = True
         if not parts:
+            if unsafe: return {**out, 'status': 'error', 'message': 'A selected log path was a link, special file or changed while reading. It was skipped.'}
             if failed: return {**out, 'status': 'error', 'message': 'The log file could not be read.'}
             return {**out, 'status': 'denied' if blocked else 'missing', 'message': denied if blocked else 'This computer doesn\'t have it.'}
-        if blocked or failed:
-            incomplete = 'error' if failed else 'denied'
+        if blocked or failed or unsafe:
+            incomplete = 'error' if failed or unsafe else 'denied'
             notices.append('Some of these files could not be read.')
+        if unsafe: notices.append('Links, special files or paths changed while reading were skipped.')
         notices.append('Reads the newest saved lines, which may be outside your selected days.')
     lines = []
     for part in parts:
         got, cut = newest(part); out['shortened'] |= cut
         lines += [x for x in got if not x.startswith('Timestamp  ') and not x.startswith('-- ')]
     out.update(lines=len(lines), text='\n'.join(lines))
+    # Keep valid lines, but make a skipped unsafe path visible in the desktop scan summary.
+    if 'paths' in source and unsafe: out['status'] = 'error'
     if not lines:
         out['status'] = incomplete or 'empty'
         if not incomplete:
