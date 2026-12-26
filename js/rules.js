@@ -793,10 +793,10 @@ export const RULES = [
     benign: ['A new laptop, phone, or home network', 'A VPN or cloud egress address that changed', 'The logs only cover a short period, so "new" may just mean "first seen here"'],
     next: ['Ask the account owner whether they recognize the source', 'Compare with longer-term login history if you have it'],
     run(evs) {
-      const out = []; const seen = {}, vpnUsers = new Set(evs.filter(e => e.type === 'Successful login' && e.fields?.app === 'OpenVPN').map(e => e.user));
+      const out = []; const seen = {}, vpnUsers = new Map(evs.filter(e => e.type === 'Successful login' && e.parser === 'openvpn').map(e => [e.n, e.user]));
       const wins = evs.filter(e => e.type === 'Successful login' && e.user && e.src).sort((a, b) => (a.time && b.time && a.time.clock === b.time.clock) ? a.time.time - b.time.time : a.n - b.n);
       for (const e of wins) {
-        if (e.fields?.vpn && vpnUsers.has(e.user)) continue; // the VPN changed their address, not them
+        if (e.fields?.vpnLease && vpnUsers.get(e.fields.vpnLease) === e.user) continue; // this exact lease belongs to the same account
         const prior = seen[e.user] ??= new Map();
         if (prior.size && !prior.has(e.src)) {
           const shift = ![...prior.keys()].some(k => ipContext(k) === ipContext(e.src));
@@ -1471,10 +1471,11 @@ export function buildStorylines(findings, events, cfg) {
   // Through the VPN: a guessed VPN login is given an address inside the network. What that account did from it joins the storyline.
   const viaVpn = {};
   for (const comp of findings.filter(f => f.rule.id === 'success-after-fail')) {
-    const win = comp.evidence.at(-1), to = win.fields?.address; if (!to || !win.time || !win.user) continue;
-    const after = e => e.time && clockGroup(e.time) === findingClock(comp) && e.time.time >= win.time.time && e.time.time - win.time.time <= cfg.chainHours * 3600000;
-    const used = events.filter(e => e.src === to && e.fields?.vpn && e.type === 'Successful login' && after(e)); if (!used.length) continue;
-    const theirs = e => after(e) && (e.src === to ? e.fields?.vpn : !e.src && used.some(l => l.user === e.user && l.host === e.host && l.time.time <= e.time.time));
+    const win = comp.evidence.at(-1), to = win.fields?.address; if (win.parser !== 'openvpn' || !to || !win.time || !win.user) continue;
+    const after = e => e.time && clockGroup(e.time) === findingClock(comp) && e.time.time >= win.time.time && e.time.time < (win.vpnEnd ?? Infinity) && e.time.time - win.time.time <= cfg.chainHours * 3600000;
+    const viaLease = e => e.src === to && e.fields?.vpnLease === win.n;
+    const used = events.filter(e => viaLease(e) && e.type === 'Successful login' && after(e)); if (!used.length) continue;
+    const theirs = e => after(e) && (e.src ? viaLease(e) : used.some(l => l.user === e.user && l.host === e.host && l.time.time <= e.time.time));
     // An account it made is named in one of its commands.
     const made = events.filter(e => e.fields?.command && theirs(e)), byThem = f => e => theirs(e) || !e.src && after(e) && made.some(c => c.host === e.host && c.time.time <= e.time.time && c.fields.command.split(/\s+/).includes(f.key));
     const inside = findings.filter(f => f.evidence.some(byThem(f)) && (f.focus || f.evidence).every(byThem(f)));
@@ -1493,7 +1494,7 @@ export function buildStorylines(findings, events, cfg) {
       if (!a.clock || a.clock !== b.clock) continue;
       // Compromised account moved inward: guessed from outside (a), then used from an internal address (b).
       const win = a.fs.find(f => f.rule.id === 'success-after-fail' && f.key === a.src)?.evidence.at(-1);
-      if (win?.user && win.time && isPrivate(b.src) && !isPrivate(a.src)) {
+      if (win?.user && win.time && win.parser !== 'openvpn' && isPrivate(b.src) && !isPrivate(a.src)) {
         const u = win.user.toLowerCase(), startB = minOf(b.fs.filter(f => !a.fs.includes(f)).map(f => f.first));
         if (startB >= win.time.time && startB - win.time.time <= cfg.chainHours * 3600000 && b.fs.some(f => f.key?.toLowerCase() === u || f.evidence.some(e => e.user?.toLowerCase() === u))) {
           for (const f of b.fs) { if (!a.fs.includes(f)) { a.fs.push(f); f.linkedVia ||= `used the "${win.user}" account guessed from ${a.src}, now from inside the network (${b.src})`; } }

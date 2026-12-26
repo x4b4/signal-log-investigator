@@ -749,7 +749,7 @@ function pfsense(raw, _, cfg) {
  * so a login only counts once that connection is given an address inside the network.
  */
 const OPENVPN = /\b(?:openvpn|ovpn-[\w@.-]{1,64})\[\d{1,10}\]: |^(?:\S{3} )?[\w -]{0,12}[\d:. -]{8,24} (?:[^\/\s]{1,64}\/)?(?:(?:udp|tcp)[46]?(?:-server)?:)?[\da-fA-F.:]{4,45}:\d{1,5} (?:\[|MULTI|TLS|VERIFY|SIG|peer info|PUSH|SENT|Control Channel|Data Channel|Outgoing|Incoming|Delayed)|\b(?:OpenVPN \d|MULTI: |MULTI_sva: |Initialization Sequence Completed)/;
-const OV_SYSLOG = /^ (?:([\w.-]{1,255}) )?(?:openvpn|ovpn-[\w@.-]{1,64})\[\d{1,10}\]: (.*)$/;
+const OV_SYSLOG = /^ (?:([\w.-]{1,255}) )?((?:openvpn|ovpn-[\w@.-]{1,64})\[\d{1,10}\]): (.*)$/;
 const OV_OLD_TIME = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (\S{3}) ([ \d]\d) (\d\d:\d\d:\d\d) (\d{4}) /;
 const OV_PEER = /^(?:([^\/\s]{1,64})\/)?(?:(?:udp|tcp)[46]?(?:-server)?:)?(?:::ffff:)?([\d.]{7,15}|[\da-fA-F:]{2,39}):(\d{1,5}) (.*)$/;
 function openvpn(raw, ts, cfg, ctx) {
@@ -757,9 +757,9 @@ function openvpn(raw, ts, cfg, ctx) {
   const line = raw.trimEnd().replace(/^<\d{1,3}>/, ''), old = line.match(OV_OLD_TIME), month = old ? MONTHS.indexOf(old[1]) + 1 : 0;
   const time = old ? month && parseTimestamp(`${old[4]}-${String(month).padStart(2, '0')}-${old[2].replace(' ', '0')}T${old[3]}`, cfg) : ts ?? parseTimestamp(line, cfg);
   if (!time) return null;
-  const rest = line.slice(old ? old[0].length - 1 : time.len), [, host, said = rest.trimStart()] = rest.match(OV_SYSLOG) ?? [];
+  const rest = line.slice(old ? old[0].length - 1 : time.len), [, host, instance, said = rest.trimStart()] = rest.match(OV_SYSLOG) ?? [];
   const [, name, address, port, text = said] = said.match(OV_PEER) ?? [], src = address && pfLiteral(address, address.includes(':')) ? address : undefined;
-  const peers = ctx.openvpn ??= new Map(), key = `${host} ${src} ${port}`, peer = peers.get(key) ?? {};
+  const peers = ctx.openvpn ??= new Map(), clock = clockGroup(time), key = JSON.stringify([host, instance, clock, src, port]), peer = peers.get(key) ?? {};
   const event = (type, category, outcome, user, fields = {}) => ({ time, host, type, category, outcome, user: user || undefined, src, fields: { app: 'OpenVPN', ...fields } });
   let m;
   if (src) {
@@ -767,9 +767,13 @@ function openvpn(raw, ts, cfg, ctx) {
     // The server checks a certificate from the top down. Only the last one, depth 0, belongs to the person.
     if ((m = text.match(/^VERIFY ERROR: depth=0, error=([^:]{1,80}): (.*)$/))) return event('Failed login', 'auth', 'failure', m[2].match(/(?:^|[,\/] ?)CN=([^,\/]{1,64})/)?.[1], { method: 'certificate', reason: m[1] });
     if ((m = text.match(/^TLS: Username\/Password authentication succeeded for username '(.{1,128}?)'/))) peers.set(key, { ...peer, user: m[1] });
-    else if ((m = text.match(/^(?:MULTI: primary virtual IP for \S+: |MULTI: Learn: |MULTI_sva: pool returned IPv4=)([\da-fA-F.:]{3,39})(?=,| ->|$)/)) && IP_RE.test(m[1])) {
+    else if ((m = text.match(/^(?:MULTI: primary virtual IP for \S+: |MULTI: Learn: |MULTI_sva: pool returned IPv4=)([\da-fA-F.:]{3,45})(?=,| ->|$)/)) && pfLiteral(m[1], m[1].includes(':'))) {
       const user = peer.user || name, fields = { address: m[1] }, joined = Boolean(peer.lease);
-      if (!peer.lease) (ctx.vpnLeases ??= []).push(peer.lease = { address: m[1], clock: time.clock, start: time.time, end: Infinity });
+      if (!peer.lease) {
+        const leases = ctx.vpnLeases ??= [];
+        peer.lease = { n: ctx.recordLine, address: m[1], clock, start: time.time, end: Infinity };
+        leases.push(peer.lease);
+      }
       peers.set(key, peer);
       return joined ? event('VPN address given', 'system', null, user, fields) : event('Successful login', 'auth', 'success', user, { ...fields, method: 'VPN' });
     }
@@ -1224,8 +1228,39 @@ export function parseLogs(text, cfg = {}) {
     events.push({ n: l.n, raw: l.raw, parser: parser.id, host, ...ev, time: time ? { time: time.time, clock: time.clock, label: time.label } : null, id: `e${l.n}` });
   }
   if (ctx.loggedIn) for (const e of events) if (e.type === 'Database connection opened' && ctx.loggedIn.has(e.n)) Object.assign(e, { type: 'Successful login', category: 'auth', outcome: 'success', fields: { ...e.fields, dbSession: e.n } });
-  // While a VPN lends someone an address, whatever comes from it is theirs, in every log.
-  for (const e of ctx.vpnLeases ? events : []) if (e.time && e.fields && e.parser !== 'openvpn' && ctx.vpnLeases.some(l => l.address === e.src && l.clock === e.time.clock && l.start <= e.time.time && e.time.time <= l.end)) e.fields = { ...e.fields, vpn: true };
+  // An address can be reused or shared by different VPN servers. Link only one matching lease,
+  // on the same kind of clock, and keep the exact assignment line instead of a loose true/false.
+  if (ctx.vpnLeases) {
+    const groups = new Map(), byLine = new Map(events.map(e => [e.n, e]));
+    const key = (address, clock) => JSON.stringify([address, clock]);
+    for (const lease of ctx.vpnLeases) {
+      if (!lease.clock || lease.start >= lease.end) continue;
+      const k = key(lease.address, lease.clock), group = groups.get(k) ?? { leases: [], rows: [] };
+      group.leases.push(lease); groups.set(k, group);
+    }
+    for (const e of events) if (e.time && e.fields && e.parser !== 'openvpn' && e.src)
+      groups.get(key(e.src, clockGroup(e.time)))?.rows.push(e);
+    for (const { leases, rows } of groups.values()) {
+      // Sort once, then sweep active leases; large logs of reused addresses need no quadratic scans.
+      leases.sort((a, b) => a.start - b.start);
+      let priorEnd = -Infinity;
+      for (let i = 0; i < leases.length; i++) {
+        const l = leases[i], e = byLine.get(l.n);
+        // Stop following source-less activity once a competing lease could belong to the address.
+        const end = priorEnd > l.start ? l.start : Math.min(l.end, leases[i + 1]?.start ?? Infinity);
+        if (e && Number.isFinite(end)) e.vpnEnd = end;
+        priorEnd = Math.max(priorEnd, l.end);
+      }
+      const points = leases.flatMap(l => [[l.start, 1, l], ...(Number.isFinite(l.end) ? [[l.end, 0, l]] : [])])
+        .concat(rows.map(e => [e.time.time, 2, e])).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      const active = new Set();
+      for (const [, kind, x] of points) {
+        if (kind === 0) active.delete(x);
+        else if (kind === 1) active.add(x);
+        else if (active.size === 1) x.fields = { ...x.fields, vpn: true, vpnLease: active.values().next().value.n };
+      }
+    }
+  }
   return { events, unparsed, lines: headings.size ? lines.filter(l => !headings.has(l)) : lines };
 }
 

@@ -4332,3 +4332,38 @@ test('a guessed VPN password and what was done through the VPN are one break-in'
   assert.ok(!c.findings.some(f => f.evidence.some(e => e.user === 'old-laptop')), 'one refused certificate is not an attack');
   for (const e of c.events) assert.doesNotMatch(describeEvent(e), /undefined/);
 });
+
+
+test('OpenVPN: a reused virtual address does not link a different lease into a prior break-in', () => {
+  const wrong = Array.from({ length: 6 }, (_, i) => ovWrong('203.0.113.61', 50110 + i, `22:14:0${i}`));
+  const ssh = (at, user) => `Dec 24 ${at} files-01 sshd[9]: Accepted password for ${user} from 10.8.0.10 port 5 ssh2`;
+  const cmd = (at, user, target) => [
+    `Dec 24 ${at} files-01 sudo: ${user} : TTY=pts/1 ; PWD=/ ; USER=root ; COMMAND=/usr/sbin/useradd ${target}`,
+    `Dec 24 ${at} files-01 useradd[6]: new user: name=${target}, UID=2`];
+  const bye = ovLine('pat/203.0.113.61:50158 SIGTERM[soft,remote-exit] received, client-instance exiting', '22:18:00');
+  const first = [...wrong, ...ovRight('pat', '203.0.113.61', 50158, '22:16:04'), ssh('22:17:00','pat'), ...cmd('22:17:30','pat','first'), bye];
+  const later = [...ovRight('lee','203.0.113.62',50159,'22:19:00'), ssh('22:20:00','lee'), ...cmd('22:21:00','lee','unrelated'), ...cmd('22:22:00','pat','after_disconnect')];
+  const result = analyze([...first, ...later].join('\n'));
+  const leaseLogins = result.events.filter(e => e.parser === 'openvpn' && e.type === 'Successful login');
+  assert.deepEqual(result.events.filter(e => e.parser === 'sshd').map(e => e.fields.vpnLease), leaseLogins.map(e => e.n));
+  const story = result.storylines.find(s => s.src === '203.0.113.61');
+  assert.ok(story.findings.some(f => f.key === 'first'));
+  assert.ok(!story.findings.some(f => ['unrelated','lee','after_disconnect'].includes(f.key)));
+  const reused = analyze([...wrong, ...ovRight('pat', '203.0.113.61', 50158, '22:16:04'), bye, ...later].join('\n'));
+  const earlier = reused.storylines.find(s => s.src === '203.0.113.61');
+  assert.ok(!earlier || !earlier.also.includes('10.8.0.10'), 'no linked activity from the original lease');
+});
+
+test('OpenVPN: overlapping leases and different clocks do not silently identify a user', () => {
+  const first = ovRight('pat','203.0.113.61',50158,'22:16:04');
+  const other = ovRight('lee','203.0.113.62',50159,'22:17:00').map(line => line.replace('vpn-01','vpn-02'));
+  const ssh = 'Dec 24 22:20:00 files-01 sshd[9]: Accepted password for pat from 10.8.0.10 port 5 ssh2';
+  assert.equal(parseLogs([...first,...other,ssh].join('\n')).events.at(-1).fields.vpnLease, undefined);
+  const typed = '2000-12-24T22:20:00 files-01 sshd[9]: Accepted password for pat from 10.8.0.10 port 5 ssh2';
+  assert.equal(parseLogs([...first,typed].join('\n')).events.at(-1).fields.vpn, undefined, 'yearless vs dated local clocks');
+  const differentUser = first.concat(ovRight('lee','203.0.113.62',50159,'22:16:04','10.8.0.11'), ssh.replace('pat','lee'));
+  const result = analyze(differentUser.join('\n'));
+  assert.ok(result.findings.some(f => f.rule.id === 'new-source' && f.key === 'lee@10.8.0.10'), 'another user having some VPN session does not suppress a new source');
+  const malformed = ovLine('pat/203.0.113.61:50158 MULTI: Learn: 2001:db8:::4 -> pat/203.0.113.61:50158');
+  assert.notEqual(one(malformed).type, 'Successful login');
+});
