@@ -18,6 +18,7 @@ import { attackSteps, stepTime } from '../js/narrative.js';
 import { replayFrames, pickLines, holdFor } from '../js/replay.js';
 import { prevention, findingSafeguard } from '../js/prevent.js';
 import { attackPath, attackPace, shortName } from '../js/path.js';
+import { whoLoggedIn } from '../js/logins.js';
 import { toNavigator } from '../js/navigator.js';
 import { layoutPicture } from '../js/picture.js';
 import { startPractice, inOrder, isRight, LEVELS, KINDS, ofKind } from '../js/practice.js';
@@ -4056,4 +4057,22 @@ test('SQL quoted identifiers never become commands or the wrong table name', () 
   const actual = [...lines, myLine(31, 7, 'Query', 'DROP TABLE `archive, old`')];
   assert.equal(myFind(actual, 'db-deleted').summary, 'archive, old. Lasting deletion is not confirmed.');
   assert.deepEqual(myFind(actual, 'db-deleted').evidence.map(e => e.n), [actual.length]);
+});
+
+
+test('who logged in lists each account once, flagged ones first, and leaves out failures', () => {
+  const ssh = (m, what, user, src) => `2026-11-30T09:${String(m).padStart(2, '0')}:00Z web-01 sshd[1]: ${what} password for ${user} from ${src} port 1 ssh2`;
+  const usual = [1, 2, 3].map(m => ssh(m, 'Accepted', 'maria', m < 3 ? '192.0.2.5' : '192.0.2.9'));
+  const c = analyze([...usual, ssh(4, 'Accepted', 'deploy', '192.0.2.5'), ssh(5, 'Accepted', 'deploy', '192.0.2.5'), ...[10, 11, 12, 13, 14, 15].map(m => ssh(m, 'Failed', 'deploy', '203.0.113.9')), ssh(16, 'Accepted', 'deploy', '203.0.113.9'), ssh(17, 'Failed', 'nobody', '203.0.113.9')].join('\n'));
+  const guessed = c.findings.filter(f => f.rule.id === 'success-after-fail');
+  assert.deepEqual(whoLoggedIn(c.events, guessed), [
+    { user: 'deploy', count: 3, sources: ['203.0.113.9', '192.0.2.5'], flagged: true },
+    { user: 'maria', count: 3, sources: ['192.0.2.5', '192.0.2.9'], flagged: false }]);
+  assert.ok(whoLoggedIn(c.events, guessed, { [guessed[0].id]: 'benign' }).every(a => !a.flagged), 'a harmless finding flags nobody');
+  assert.deepEqual(whoLoggedIn([]), []);
+});
+
+test('who logged in keeps logins whose log never names the account', () => {
+  const events = [{ n: 1, type: 'Successful login', src: '192.0.2.5' }, { n: 2, type: 'Successful login', user: 'constructor' }, { n: 3, type: 'Successful login' }];
+  assert.deepEqual(whoLoggedIn(events).map(a => [a.user, a.count, a.sources]), [['', 1, ['192.0.2.5']], ['constructor', 1, []]]);
 });

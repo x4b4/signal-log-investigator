@@ -146,6 +146,10 @@ The last step of the plan opens the start page with the attacker's outside addre
 
 When strangers only guessed passwords, and none of their addresses logged in, the short answer says so. It names who did log in, so you can check them. Four or more findings from one rule share a row; open it to see them all.
 
+### Who logged in
+
+The Simple view lists every account with a login that worked, how often, and from where. **Flagged** means a finding of "worth checking" or higher points at one of those logins.
+
 ### Stop it next time
 
 Up to three safeguards for each storyline, picked from its most serious findings and linked to them, such as turning off password logins or keeping a backup out of reach. They make a repeat harder, not impossible. Findings you mark benign are left out. The report lists them too. Open a finding for its own applicable safeguard, even if no storyline formed. Undecided findings label it conditional; harmless findings show no safeguard.
@@ -304,6 +308,7 @@ js/evidence.js    redaction and indicator extraction
 js/report.js      Markdown / JSON export
 js/cases.js       local case saving
 js/navigator.js   ATT&CK Navigator layer export
+js/logins.js      who logged in, for the Simple view
 js/picture.js     The answer, path and steps as a PNG
 js/route.js       links to examples and the Back button
 js/practice.js    kinds of example, and questions answered in them (kept in this browser)

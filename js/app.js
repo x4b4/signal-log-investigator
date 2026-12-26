@@ -7,6 +7,7 @@ import { labData, labRow, labVerdict, labNeedsReview } from './lab.js';
 import { compile, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
 import { prevention, findingSafeguard } from './prevent.js';
 import { narrate, responsePlan, watchList, planProofFindings, PHASES, attackSteps, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
+import { whoLoggedIn } from './logins.js';
 import { drawPicture } from './picture.js';
 import { compileSigma, toSigma } from './sigma.js';
 import { attackPath, attackPace, shortName } from './path.js';
@@ -381,6 +382,12 @@ function openReplay(id) {
 const UNREAD_SHOWN = 5;
 const blindLine = l => `<div class="blind-line"><button class="link" data-inspect="${l.n}" aria-label="Inspect unread line ${l.n}">L${l.n}</button><span>${esc(l.raw)}</span></div>`;
 const unreadHtml = lines => lines.length ? `<h2 class="section">Lines it couldn't read</h2><div class="panel"><div class="blind-lines">${lines.slice(0, UNREAD_SHOWN).map(blindLine).join('')}</div>${lines.length > UNREAD_SHOWN ? `<button class="ghost small" data-tab="coverage">See all ${lines.length.toLocaleString('en-US')}</button>` : ''}</div>` : '';
+const LOGINS_SHOWN = 6;
+const loginRow = a => {
+  const from = a.sources.length ? `from ${a.sources[0]}${a.sources.length > 1 ? ` and ${a.sources.length - 1} more` : ''}` : '';
+  return `<button class="finding-row login-row" ${a.user ? `data-entity="user:${esc(a.user)}"` : `data-entity="src:${esc(a.sources[0])}"`}><span class="mono fr-title">${a.user ? esc(shortName(a.user)) : 'Account not recorded'}</span><span class="muted small">${esc(from)}</span><span class="fr-meta">${a.flagged ? '<b class="hot">Flagged</b> · ' : ''}${a.count.toLocaleString('en-US')} login${a.count === 1 ? '' : 's'}</span></button>`;
+};
+const loginsHtml = all => all.length ? `<h2 class="section">Who logged in</h2><div class="panel list"><p class="muted small login-hint">Do you know them all?</p>${all.slice(0, LOGINS_SHOWN).map(loginRow).join('')}${all.length > LOGINS_SHOWN ? `<button class="ghost small" data-filter-q="${esc(exactEntityQuery('type', 'Successful login'))}">See all ${all.length.toLocaleString('en-US')}</button>` : ''}</div>` : '';
 function renderSimpleOverview() {
   const { findings, storylines } = state;
   const proof = ids => ids.length ? `<button class="link proof" data-finding="${esc(ids[0])}">See the proof</button>` : '';
@@ -403,8 +410,9 @@ function renderSimpleOverview() {
   const flagged = findings.length ? `<h2 class="section">Everything it flagged</h2><div class="panel list">${groups.slice(0, 6).map(groupRow).join('')}${findings.length > 6 ? `<button class="ghost small" data-tab="findings">See all ${findings.length}</button>` : ''}</div>` : '';
   const { events, unparsed } = state;
   if (!events.length) { state.hist = null; $('view-overview').innerHTML = answerHtml() + unreadHtml(unparsed); return; }
+  const left = flagged + loginsHtml(whoLoggedIn(events, findings, state.verdicts)) + unreadHtml(unparsed);
   $('view-overview').innerHTML = `${answerHtml()}${stories}
-    <div class="grid-2">${flagged || unparsed.length ? `<section>${flagged}${unreadHtml(unparsed)}</section>` : ''}
+    <div class="grid-2">${left ? `<section>${left}</section>` : ''}
       <section><h2 class="section">When it happened</h2><div class="panel" id="activityChart">${histogram()}</div>
         <h2 class="section">Your notes</h2><textarea id="caseNotes" class="notes" aria-label="Your notes" placeholder="What do you think happened? What do you still need to check?">${esc(state.caseNotes)}</textarea></section></div>`;
   $('caseNotes').oninput = e => { state.caseNotes = e.target.value; };
