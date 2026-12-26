@@ -1196,5 +1196,40 @@ export const SCENARIOS = [
     "why": "DROP DATABASE removes a whole database. Lasting deletion still needs checking on the server."
    }
   ]
+ },
+ {
+  "id": "pfsense",
+  "title": "The forgotten setup page",
+  "level": "Intermediate",
+  "system": "pfSense",
+  "blurb": "A clinic's firewall could be managed from the internet. Find out who used that, and what they opened.",
+  "text": "Dec 23 08:31:02 fw-clinic php-fpm[341]: /index.php: Successful login for user 'r.okafor' from: 10.0.4.10 (Local Database)\nDec 23 08:36:40 fw-clinic php-fpm[341]: /services_dhcp_edit.php: Configuration Change: r.okafor@10.0.4.10 (Local Database): Services: DHCP Server: Static Mapping - saved printer-2\nDec 23 09:12:18 fw-clinic filterlog[43211]: 88,,,1766400112,igb1,match,pass,in,4,0x0,,53,40137,0,DF,6,tcp,60,10.0.4.31,192.0.2.80,51820,443,0,S,317844903,,64240,,mss;sackOK;TS;nop;wscale\nDec 23 11:47:05 fw-clinic filterlog[43211]: 4,,,1000000103,igb0,match,block,in,4,0x0,,53,40274,0,DF,6,tcp,60,198.51.100.77,192.0.2.2,40112,23,0,S,318929806,,64240,,mss;sackOK;TS;nop;wscale\nDec 23 15:20:33 fw-clinic filterlog[43211]: 88,,,1766400112,igb1,match,pass,in,4,0x0,,53,40411,0,DF,6,tcp,60,10.0.4.20,192.0.2.80,50211,443,0,S,320014709,,64240,,mss;sackOK;TS;nop;wscale\nDec 23 19:03:51 fw-clinic filterlog[43211]: 4,,,1000000103,igb0,match,block,in,4,0x0,,53,40548,0,DF,17,udp,60,198.51.100.14,192.0.2.2,55190,5060,40\nDec 23 23:02:10 fw-clinic filterlog[43211]: 4,,,1000000103,igb0,match,block,in,4,0x0,,53,40685,0,DF,6,tcp,60,203.0.113.88,192.0.2.2,47001,21,0,S,322184515,,64240,,mss;sackOK;TS;nop;wscale\nDec 23 23:02:11 fw-clinic filterlog[43211]: 4,,,1000000103,igb0,match,block,in,4,0x0,,53,40822,0,DF,6,tcp,60,203.0.113.88,192.0.2.2,47002,22,0,S,323269418,,64240,,mss;sackOK;TS;nop;wscale\nDec 23 23:02:12 fw-clinic filterlog[43211]: 4,,,1000000103,igb0,match,block,in,4,0x0,,53,40959,0,DF,6,tcp,60,203.0.113.88,192.0.2.2,47003,23,0,S,324354321,,64240,,mss;sackOK;TS;nop;wscale\nDec 23 23:02:13 fw-clinic filterlog[43211]: 4,,,1000000103,igb0,match,block,in,4,0x0,,53,41096,0,DF,6,tcp,60,203.0.113.88,192.0.2.2,47004,25,0,S,325439224,,64240,,mss;sackOK;TS;nop;wscale\nDec 23 23:02:14 fw-clinic filterlog[43211]: 4,,,1000000103,igb0,match,block,in,4,0x0,,53,41233,0,DF,6,tcp,60,203.0.113.88,192.0.2.2,47005,80,0,S,326524127,,64240,,mss;sackOK;TS;nop;wscale\nDec 23 23:02:15 fw-clinic filterlog[43211]: 4,,,1000000103,igb0,match,block,in,4,0x0,,53,41370,0,DF,6,tcp,60,203.0.113.88,192.0.2.2,47006,110,0,S,327609030,,64240,,mss;sackOK;TS;nop;wscale\nDec 23 23:02:16 fw-clinic filterlog[43211]: 4,,,1000000103,igb0,match,block,in,4,0x0,,53,41507,0,DF,6,tcp,60,203.0.113.88,192.0.2.2,47007,445,0,S,328693933,,64240,,mss;sackOK;TS;nop;wscale\nDec 23 23:02:17 fw-clinic filterlog[43211]: 4,,,1000000103,igb0,match,block,in,4,0x0,,53,41644,0,DF,6,tcp,60,203.0.113.88,192.0.2.2,47008,3389,0,S,329778836,,64240,,mss;sackOK;TS;nop;wscale\nDec 23 23:02:18 fw-clinic filterlog[43211]: 4,,,1000000103,igb0,match,block,in,4,0x0,,53,41781,0,DF,6,tcp,60,203.0.113.88,192.0.2.2,47009,8080,0,S,330863739,,64240,,mss;sackOK;TS;nop;wscale\nDec 23 23:02:19 fw-clinic filterlog[43211]: 88,,,1766400112,igb0,match,pass,in,4,0x0,,53,41918,0,DF,6,tcp,60,203.0.113.88,192.0.2.2,47010,8443,0,S,331948642,,64240,,mss;sackOK;TS;nop;wscale\nDec 23 23:04:12 fw-clinic php-fpm[341]: /index.php: webConfigurator authentication error for user 'admin' from: 203.0.113.88\nDec 23 23:04:19 fw-clinic php-fpm[341]: /index.php: webConfigurator authentication error for user 'admin' from: 203.0.113.88\nDec 23 23:04:27 fw-clinic php-fpm[341]: /index.php: webConfigurator authentication error for user 'admin' from: 203.0.113.88\nDec 23 23:04:40 fw-clinic php-fpm[341]: /index.php: webConfigurator authentication error for user 'admin' from: 203.0.113.88\nDec 23 23:04:52 fw-clinic php-fpm[341]: /index.php: webConfigurator authentication error for user 'admin' from: 203.0.113.88\nDec 23 23:05:06 fw-clinic php-fpm[341]: /index.php: webConfigurator authentication error for user 'admin' from: 203.0.113.88\nDec 23 23:05:21 fw-clinic php-fpm[341]: /index.php: Successful login for user 'admin' from: 203.0.113.88 (Local Database)\nDec 23 23:08:47 fw-clinic php-fpm[341]: /system_usermanager.php: Configuration Change: admin@203.0.113.88 (Local Database): Successfully created user netgate-support\nDec 23 23:11:09 fw-clinic php-fpm[341]: /firewall_nat_edit.php: Configuration Change: admin@203.0.113.88 (Local Database): Firewall: NAT: Port Forward - saved/edited a port forward rule.\nDec 23 23:12:30 fw-clinic filterlog[43211]: 88,,,1766400112,igb0,match,pass,in,4,0x0,,53,42055,0,DF,6,tcp,60,203.0.113.88,10.0.4.20,49320,3389,0,S,333033545,,64240,,mss;sackOK;TS;nop;wscale\nDec 23 23:19:02 fw-clinic filterlog[43211]: 88,,,1766400112,igb1,match,pass,in,4,0x0,,53,42192,0,DF,6,tcp,60,10.0.4.20,198.51.100.200,50377,4444,0,S,334118448,,64240,,mss;sackOK;TS;nop;wscale\nDec 23 23:19:32 fw-clinic filterlog[43211]: 88,,,1766400112,igb1,match,pass,in,4,0x0,,53,42329,0,DF,6,tcp,60,10.0.4.20,198.51.100.200,50378,4444,0,S,335203351,,64240,,mss;sackOK;TS;nop;wscale\nDec 23 23:20:02 fw-clinic filterlog[43211]: 88,,,1766400112,igb1,match,pass,in,4,0x0,,53,42466,0,DF,6,tcp,60,10.0.4.20,198.51.100.200,50379,4444,0,S,336288254,,64240,,mss;sackOK;TS;nop;wscale\nDec 24 02:44:10 fw-clinic filterlog[43211]: 4,,,1000000103,igb0,match,block,in,4,0x0,,53,42603,0,DF,6,tcp,60,198.51.100.77,192.0.2.2,40555,23,0,S,337373157,,64240,,mss;sackOK;TS;nop;wscale\nDec 24 07:58:26 fw-clinic filterlog[43211]: 88,,,1766400112,igb1,match,pass,in,4,0x0,,53,42740,0,DF,6,tcp,60,10.0.4.31,192.0.2.80,52011,443,0,S,338458060,,64240,,mss;sackOK;TS;nop;wscale",
+  "questions": [
+   {
+    "q": "Which port let the stranger reach the firewall's settings page?",
+    "a": "8443",
+    "why": "Nine tries were blocked. The next line, port 8443, says pass."
+   },
+   {
+    "q": "Which account's password did they guess?",
+    "a": "admin",
+    "why": "Six wrong passwords, then a login that worked fifteen seconds later."
+   },
+   {
+    "q": "Which account did they add?",
+    "a": "netgate-support",
+    "why": "Netgate makes pfSense, so the name looks official."
+   },
+   {
+    "q": "Which computer did they open to the internet?",
+    "a": "10.0.4.20",
+    "why": "After they saved a port forward, their address reached it on port 3389, Remote Desktop."
+   },
+   {
+    "q": "Which address did that computer call afterwards?",
+    "a": "198.51.100.200",
+    "why": "It connected three times, 30 seconds apart, on port 4444."
+   }
+  ]
  }
 ];

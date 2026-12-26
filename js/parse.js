@@ -691,6 +691,44 @@ function fortigate(line, cfg, ctx) {
 }
 
 /**
+ * pfSense and OPNsense: firewall lines are comma lists whose layout depends on the IP version. The rest are their web page's
+ * logins and saved settings. Both write the older syslog style or RFC 5424, whose time comes after "<134>1 ".
+ */
+const PFSENSE = /\bfilterlog\b|(?:authentication error|Successful (?:webConfigurator )?login|User logged out) for |\bConfiguration Change: | changed configuration to /;
+const PF_NEW = /^(?:<\d{1,3}>)?1 (\S{19,35}) ([\w.:-]{1,255}) (filterlog|php-fpm|php|opnsense|audit) \S{1,128} \S{1,32} (?:-|\[[^\]]{0,300}\]) (.*)$/;
+const PF_OLD = /^ (?:([\w.-]{1,255}) )?(filterlog|php-fpm|php|opnsense|audit)(?:\[\d{1,10}\])?: (.*)$/;
+const PF_ADDR = String.raw`'?([\da-fA-F.:]{3,39})'?`;
+// People type the account name, so the address is always the last one on the line.
+const PF_WRONG = new RegExp(String.raw`^(?:webConfigurator|Web GUI) authentication error for (?:user )?'(.*)' from:? ${PF_ADDR}(?: \([^()]*\))?$`);
+const PF_RIGHT = new RegExp(String.raw`^(Successful (?:webConfigurator )?login|User logged out) for user '(.*)' from:? ${PF_ADDR}(?: \([^()]*\))?$`);
+const PF_SAVED = new RegExp(String.raw`^Configuration Change: (\S+)@${PF_ADDR}(?: \([^()]*\))?: (.*)$`);
+const OPN_SAVED = new RegExp(String.raw`^user (\S+)@${PF_ADDR} changed configuration to \S+ in (\S+)`, 'i');
+function pfsense(raw, _, cfg) {
+  if (raw.length > 4000 || !PFSENSE.test(raw)) return null;
+  const line = raw.trimEnd(), fresh = line.match(PF_NEW), old = fresh ? '' : line.replace(/^<\d{1,3}>/, '');
+  const ts = fresh ? parseTimestamp(fresh[1], cfg) : parseTimestamp(old, cfg); if (!ts) return null;
+  const [host, program, said] = (fresh?.slice(2) || old.slice(ts.len).match(PF_OLD)?.slice(1)) ?? []; if (!said) return null;
+  const event = (type, category, outcome, user, src, fields) => ({ time: ts, host, type, category, outcome, user: user || undefined, src, fields });
+  if (program === 'filterlog') {
+    const f = said.split(','), v6 = f[8] === '6', [proto, src, dst] = v6 ? [f[12], f[15], f[16]] : [f[16], f[18], f[19]];
+    if (!/^[46]$/.test(f[8]) || !/^(?:pass|block|reject)$/.test(f[6]) || !/^[\da-fA-F.:]{3,39}$/.test(src || '') || !dst) return null;
+    const passed = f[6] === 'pass', port = /^(?:tcp|udp)$/i.test(proto) ? Number(f[v6 ? 18 : 21]) || undefined : undefined;
+    return event(passed ? 'Firewall allow' : 'Firewall deny', 'network', passed ? 'success' : 'failure', undefined, src,
+      { dst, dport: port, proto: proto.toLowerCase(), ...(passed && f[7] === 'in' && ipContext(src) !== 'private' && { inbound: true }) });
+  }
+  const says = said.replace(/^\/\S{0,200}: /, ''), pf = { product: 'pfSense' };
+  let m = says.match(PF_WRONG);
+  if (m) return event('Failed login', 'auth', 'failure', m[1], m[2], { method: 'admin', ...(/^webC/.test(says) && pf) });
+  if ((m = says.match(PF_RIGHT))) return /^User/.test(m[1]) ? event('Session closed', 'auth', null, m[2], m[3], {}) : event('Successful login', 'auth', 'success', m[2], m[3], { method: 'admin' });
+  if ((m = says.match(PF_SAVED))) {
+    const change = m[3].slice(0, 500), target = change.match(/\bSuccessfully (?:created|edited) user:? (\S+?)\.?$/)?.[1];
+    return target ? event('Firewall account changed', 'account', null, m[1], m[2], { ...pf, change, target, people: [target] }) : event('Firewall setting changed', 'system', null, m[1], m[2], { ...pf, change });
+  }
+  if ((m = says.match(OPN_SAVED))) return event('Firewall setting changed', 'system', null, m[1], m[2], { change: m[3].slice(0, 500) });
+  return null;
+}
+
+/**
  * Apps people run at home: Home Assistant, Nextcloud, Jellyfin, Vaultwarden, Synology and Proxmox. Each writes its own
  * login lines. People type the names in them, so every pattern is fixed at both ends and none takes an address from a typed name.
  */
@@ -1020,6 +1058,7 @@ const parsers = [
     id: 'fortigate', name: 'FortiGate firewalls',
     parse: (line, ts, cfg, ctx) => fortigate(line, cfg, ctx)
   },
+  { id: 'pfsense', name: 'pfSense and OPNsense firewalls', parse: pfsense },
   {
     id: 'asa', name: 'Cisco firewalls (ASA)',
     parse(line, ts, cfg, ctx) { return asa(line, cfg, ctx); }
