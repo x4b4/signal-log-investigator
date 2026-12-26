@@ -365,14 +365,24 @@ const uniq = arr => [...new Set(arr.filter(Boolean))];
 const sameLoginScope = (a, b) => onDatabase(a) || onDatabase(b) ? a.parser === b.parser : onWordPress(a) || onWordPress(b) ? onWordPress(a) && onWordPress(b) && wordpressSite(a) === wordpressSite(b) : a.parser !== 'home' && b.parser !== 'home' ||
   a.parser === 'home' && b.parser === 'home' && Boolean(a.fields?.app) &&
   a.fields.app === b.fields?.app && (!a.host || !b.host || a.host === b.host);
+/** Logins and failed logins for each source, oldest failure first. Several rules ask for them, so they are sorted out once per set of events. */
+const authCache = new WeakMap();
+function authBySource(evs) {
+  const kept = authCache.get(evs);
+  if (kept?.size === evs.length) return kept.sources;
+  const sources = Object.entries(group(evs.filter(e => e.category === 'auth' && e.time), e => e.src)).map(([src, items]) =>
+    [src, items.filter(e => e.outcome === 'failure').sort((a, b) => a.time.time - b.time.time), items.filter(e => e.outcome === 'success' && e.type === 'Successful login')]);
+  authCache.set(evs, { size: evs.length, sources });
+  return sources;
+}
 /** Logins that worked soon after enough wrong passwords from the same address, with the failures before each.
  *  Only the first for each `keyOf(login)` counts. A login with no key is skipped. */
 function guessedLogins(evs, c, keyOf) {
   const out = [], ms = c.windowMin * 60000;
-  for (const [src, items] of Object.entries(group(evs.filter(e => e.category === 'auth' && e.time), e => e.src))) {
-    const fails = items.filter(e => e.outcome === 'failure').sort((a, b) => a.time.time - b.time.time), done = new Set();
+  for (const [src, fails, wins] of authBySource(evs)) {
+    const done = new Set();
     if (fails.length < c.failThreshold) continue;
-    for (const win of items.filter(e => e.outcome === 'success' && e.type === 'Successful login')) {
+    for (const win of wins) {
       const clock = clockGroup(win.time), key = keyOf(win);
       if (!clock || !key || done.has(key)) continue;
       const prior = fails.filter(f => clockGroup(f.time) === clock && f.time.time <= win.time.time &&
@@ -867,11 +877,11 @@ export const RULES = [
     benign: ['The new key belongs to someone who was meant to get access'],
     next: ['Ask who added the key and who logged in', 'Compare the keys on the account with the ones you know'],
     run(evs) {
-      const out = [], logins = evs.filter(e => e.type === 'Successful login' && e.src && e.time);
+      const out = [], byUser = group(evs.filter(e => e.type === 'Successful login' && e.src && e.time), e => e.user);
       for (const [owner, items] of Object.entries(group(evs.filter(e => e.time && addsKey(e)), keyOwner))) {
-        const hits = logins.filter(l => l.user === owner && l.fields?.method === 'publickey' && items.some(k => {
+        const logins = byUser[owner] ?? [], hits = logins.filter(l => l.fields?.method === 'publickey' && items.some(k => {
           const later = (a, b) => a.time.clock === b.time.clock && a.time.time >= b.time.time, here = e => !e.host || !k.host || e.host === k.host;
-          return here(l) && later(l, k) && !logins.some(o => o.user === owner && o.src === l.src && here(o) && later(k, o));
+          return here(l) && later(l, k) && !logins.some(o => o.src === l.src && here(o) && later(k, o));
         }));
         if (hits.length) out.push({ key: owner, title: `Login to ${owner} with a newly added key`, evidence: hits, srcs: uniq(hits.map(e => e.src)),
           summary: `Logged in from ${uniq(hits.map(e => e.src)).slice(0, 5).join(', ')} after a key was added.`, confidence: 'medium' });
