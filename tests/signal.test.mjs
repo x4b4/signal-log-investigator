@@ -5897,6 +5897,10 @@ test('mixed SSH method review indexes large repeated windows instead of scanning
   const guess=guessRule.run(events,DEFAULTS);
   assert.equal(guess.length,1); assert.deepEqual(guess[0].evidence.map(e=>e.n),[...Array.from({length:N},(_,i)=>i+1),N+2]);
   assert.equal(events.length,2*N+5);
+  for (const cfg of [{...DEFAULTS,windowMin:'invalid'},{...DEFAULTS,failThreshold:'invalid'},{...DEFAULTS,windowMin:-1},{...DEFAULTS,failThreshold:0}]) {
+    assert.deepEqual(reviewRule.run(events,cfg),[]);
+    assert.deepEqual(guessRule.run(events,cfg),[]);
+  }
   // Check both strict upper boundary and inclusive exact lower boundary on
   // an independent fresh source/input; neither needs a cross-clock guess.
   const edge=['2026-12-01T01:50:00Z sample-a sshd[1]: Failed password for sam from 203.0.113.9 port 22 ssh2',

@@ -441,6 +441,9 @@ function sshPrior(fails, win, clock, ms, threshold, review) {
  *  Only the first for each `keyOf(login)` counts. A login with no key is skipped. */
 function guessedLogins(evs, c, keyOf, reviewSSH = false) {
   const out = [], ms = c.windowMin * 60000;
+  // A damaged saved setting must not turn an invalid comparison into
+  // an open-ended binary-search window or a zero-failure finding.
+  if (!(ms >= 0) || !(c.failThreshold >= 1)) return out;
   for (const [src, fails, wins] of authBySource(evs)) {
     const done = new Set();
     if (fails.length < c.failThreshold) continue;
