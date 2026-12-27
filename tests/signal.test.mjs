@@ -9,11 +9,11 @@ import { gzipSync, gunzipSync } from 'node:zlib';
 import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseLogs, parseTimestamp, ipContext, databaseAction } from '../js/parse.js';
+import { parseLogs, parseTimestamp, ipContext, databaseAction, INPUT_BOUNDARY, joinLogInputs } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, customRule, DEFAULTS, kmApart } from '../js/rules.js';
 import { compile, splitMatches, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview, clockGroup } from '../js/query.js';
 import { makeRedactor, redactDeep, extractIndicators, pageIndicators, copyRawLine, createEvidenceRequestGate } from '../js/evidence.js';
-import { answerParts, toMarkdown, toJSON, findingEvidenceText, reviewEvidenceFile, numberedLogText, exportCaseName } from '../js/report.js';
+import { answerParts, toMarkdown, toJSON, findingEvidenceText, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
 import { says, attackSteps, stepTime, storyClock, storyFindingOrder } from '../js/narrative.js';
 import { replayFrames, pickLines, holdFor } from '../js/replay.js';
@@ -5313,4 +5313,54 @@ test('reverse-ordered login proof never names a failed account as successful in 
     const c=analyze([...failures,line(time,'Accepted','ana')].join('\n'));
     assert.ok(!c.findings.some(f=>f.rule.id==='success-after-fail'),'failed records at or after the login cannot supply the threshold');
   }
+});
+
+test('separate added log inputs cannot borrow database sessions or earlier guessing proof', () => {
+  const connect=myTry(20,7,'root'), query=myLine(21,7,'Query','SELECT 1');
+  const single=joinLogInputs([connect+'\r\n'+query+'\r\n']);
+  assert.equal(single,connect+'\r\n'+query,'single-file content is unchanged except previous trailing-whitespace trim');
+  const manual=parseLogs(single);
+  assert.deepEqual(manual.events.map(e=>[e.type,e.user,e.fields.dbSession]),[['Successful login','root',1],['Database command','root',1]]);
+  const joined=joinLogInputs([connect,query]);
+  assert.equal(joined,connect+'\n'+INPUT_BOUNDARY+'\n'+query);
+  const separated=parseLogs(joined);
+  assert.deepEqual(separated.lines.map(l=>l.n),[1,3]);
+  assert.deepEqual(separated.unparsed,[]);
+  assert.deepEqual(separated.events.map(e=>[e.type,e.user,e.src,e.fields.dbSession]),[['Database connection opened','root','203.0.113.9',undefined],['Database command',undefined,undefined,undefined]]);
+  const genuine=parseLogs(joinLogInputs([connect+'\n'+query,myTry(30,7,'other')+'\n'+myLine(31,7,'Query','SELECT 1')]));
+  assert.deepEqual(genuine.events.map(e=>[e.n,e.user,e.fields.dbSession]),[[1,'root',1],[2,'root',1],[4,'other',4],[5,'other',4]]);
+  const pg=pgIn(20,7).join('\n'), command=pgRun(30,7,'SELECT 1');
+  const separatedPg=parseLogs(joinLogInputs([pg,command]));
+  assert.equal(separatedPg.events.at(-1).src,undefined);
+  assert.equal(separatedPg.events.at(-1).fields.dbSession,undefined);
+  const guesses=myWrong(6).join('\n'), win=[connect,query].join('\n');
+  assert.ok(myFind([guesses,win],'success-after-fail'));
+  assert.ok(!myFind([joinLogInputs([guesses,win])],'success-after-fail'));
+  const pgGuesses=pgWrong(6).join('\n'), pgWin=pgIn(20,7).join('\n');
+  assert.ok(pgFind([pgGuesses,pgWin],'success-after-fail'));
+  assert.ok(!pgFind([joinLogInputs([pgGuesses,pgWin])],'success-after-fail'));
+  // A new file may independently prove a successful session; previous input does not undermine it.
+  assert.ok(myFind([joinLogInputs(['unread sample',guesses+'\n'+win])],'success-after-fail'));
+  const name='Signal', redactor=makeRedactor([{user:name}],[]);
+  const raw='Signal x\r\n'+INPUT_BOUNDARY+'\r\nSignal y';
+  assert.equal(redactInputLog(raw,redactor),'user-1 x\r\n'+INPUT_BOUNDARY+'\r\nuser-1 y');
+  assert.deepEqual(parseLogs(redactInputLog(joined,redactor)).lines.map(l=>l.n),[1,3]);
+  const w3cHead='#Fields: date time c-ip cs-method cs-uri-stem sc-status cs-username x-example extra';
+  const w3cRow='2026-12-24 21:35:44 203.0.113.88 GET /index.html 200 ana - -';
+  const vpcHead='start srcaddr dstaddr srcport dstport action tcp-flags';
+  const vpcRow='1766455200 10.0.1.15 198.51.100.9 50123 443 ACCEPT 2';
+  for(const [head,row,parser] of [[w3cHead,w3cRow,'w3c'],[vpcHead,vpcRow,'aws']]){
+    const both=parseLogs([head,row,row].join('\n'));
+    assert.deepEqual(both.events.map(e=>e.parser),[parser,parser]);
+    const separate=parseLogs(joinLogInputs([[head,row].join('\n'),row]));
+    assert.deepEqual(separate.events.map(e=>e.n),[2]);
+    assert.deepEqual(separate.unparsed.map(e=>e.n),[4], 'unlabelled custom rows do not inherit another file layout');
+    const ownHeaders=parseLogs(joinLogInputs([[head,row].join('\n'),[head,row].join('\n')]));
+    assert.deepEqual(ownHeaders.events.map(e=>[e.n,e.parser]),[[2,parser],[5,parser]]);
+  }
+  const named=(t,what)=>`2026-12-01T10:00:${t}Z office sshd[1]: ${what} password for ana from 203.0.113.80 port 1 ssh2`;
+  assert.ok(analyze(joinLogInputs([[named('01','Failed'),named('02','Failed'),named('03','Failed')].join('\n'),named('30','Accepted')])).findings.some(f=>f.rule.id==='success-after-fail'), 'named host login records may still correlate across input files');
+  const c={tool:'Signal',log:joined,findings:[]};
+  assert.equal(importedCase(c).raw,joined);
+  assert.deepEqual(parseLogs(importedCase(c).raw).events,separated.events);
 });

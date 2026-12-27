@@ -368,7 +368,7 @@ const group = (arr, key) => arr.reduce((m, e) => { const k = key(e); if (k) (m[k
 const uniq = arr => [...new Set(arr.filter(Boolean))];
 // A source can knock on many doors. A success only proves access to its
 // own home app, not a password accepted by some other service or device.
-const sameLoginScope = (a, b) => onDatabase(a) || onDatabase(b) ? a.parser === b.parser : onWordPress(a) || onWordPress(b) ? onWordPress(a) && onWordPress(b) && wordpressSite(a) === wordpressSite(b) : a.parser !== 'home' && b.parser !== 'home' ||
+const sameLoginScope = (a, b) => onDatabase(a) || onDatabase(b) ? a.parser === b.parser && (a.inputPart ?? 0) === (b.inputPart ?? 0) : onWordPress(a) || onWordPress(b) ? onWordPress(a) && onWordPress(b) && wordpressSite(a) === wordpressSite(b) : a.parser !== 'home' && b.parser !== 'home' ||
   a.parser === 'home' && b.parser === 'home' && Boolean(a.fields?.app) &&
   a.fields.app === b.fields?.app && (!a.host || !b.host || a.host === b.host);
 /** Logins and failed logins for each source, oldest failure first. Several rules ask for them, so they are sorted out once per set of events. */

@@ -1,7 +1,7 @@
-import { parseLogs, PARSERS, ipContext } from './parse.js';
+import { parseLogs, PARSERS, ipContext, INPUT_BOUNDARY, joinLogInputs } from './parse.js';
 import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, buildStorylines, fmtSpan, isPrivate, customRule, minOf, maxOf, buildBaseline, nearMisses, decodePowerShell, lookupText } from './rules.js';
 import { SCENARIOS } from './samples.js';
-import { toMarkdown, toMessage, toJSON, download, toHTML, toCSV, reviewEvidenceFile, numberedLogText, exportCaseName } from './report.js';
+import { toMarkdown, toMessage, toJSON, download, toHTML, toCSV, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from './report.js';
 import { HUNTS, huntLeadMode } from './hunts.js';
 import { labData, labRow, labVerdict, labNeedsReview } from './lab.js';
 import { compile, splitMatches, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
@@ -88,7 +88,7 @@ function rerunIfOpen() { if (!$('workspace').hidden) analyze({ keepView: true })
 // ---------- intake ----------
 const logs = $('logs');
 let naming; // waits for a pause in typing
-const updateCount = () => { const n = logs.value ? logs.value.split(/\r?\n/).filter(l => l.trim()).length : 0; $('count').textContent = `${n.toLocaleString()} line${n === 1 ? '' : 's'}`;
+const updateCount = () => { const n = logs.value ? logs.value.split(/\r?\n/).filter(l => l.trim() && l !== INPUT_BOUNDARY).length : 0; $('count').textContent = `${n.toLocaleString()} line${n === 1 ? '' : 's'}`;
   clearTimeout(naming); naming = setTimeout(() => { $('count').textContent += recognizedWords(recognize(logs.value)); }, 250); };
 logs.addEventListener('input', () => { state.scenario = null; state.own = state.desk = false; invalidateAi('Logs changed. Investigate again first.', true); updateCount(); });
 const updateBaselineCount = () => { const n = $('baselineLogs').value.split(/\r?\n/).filter(l => l.trim()).length; $('baselineCount').textContent = n ? `· ${n.toLocaleString()} lines` : ''; };
@@ -140,7 +140,7 @@ async function addFiles(files) {
       parts.push(text.trimEnd());
     }
   }
-  if (parts.length) { logs.value = [logs.value.trimEnd(), ...parts].filter(Boolean).join('\n'); state.scenario = null; state.own = state.desk = false; invalidateAi('Logs changed. Investigate again first.', true); updateCount(); }
+  if (parts.length) { logs.value = joinLogInputs([logs.value, ...parts]); state.scenario = null; state.own = state.desk = false; invalidateAi('Logs changed. Investigate again first.', true); updateCount(); }
   return parts.length > 0;
 }
 $('file').onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };
@@ -1507,7 +1507,10 @@ $('exportDlg').addEventListener('close', () => {
   c.name = title;
   if (!keepBenign) c.findings = c.findings.filter(f => c.verdicts[f.id] !== 'benign');
   if (fmt === 'md') download(`${filename}.md`, fn(toMarkdown(c)), 'text/markdown');
-  else if (fmt === 'json') download(`${filename}.json`, JSON.stringify(redactDeep(JSON.parse(toJSON(c, { redacted: redact })), fn), null, 2), 'application/json');
+  else if (fmt === 'json') {
+    const { log, ...rest } = JSON.parse(toJSON(c, { redacted: redact }));
+    download(`${filename}.json`, JSON.stringify({ ...redactDeep(rest, fn), log: redactInputLog(log, fn) }, null, 2), 'application/json');
+  }
   else if (fmt === 'png') drawPicture(c, fn).then(png => download(`${filename}.png`, png, 'image/png'), () => alert('Your browser couldn\'t make the picture. Try the report.'));
   else if (fmt === 'print') printHTML(toHTML(c, fn(toMarkdown(c))));
   else if (fmt === 'nav') download(`${filename}-attack-layer.json`, JSON.stringify(toNavigator(c, fn), null, 2), 'application/json');

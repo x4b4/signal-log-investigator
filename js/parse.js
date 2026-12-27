@@ -1521,11 +1521,23 @@ function paloVpnProof(events) {
   }
 }
 
+// App-created metadata between separately imported inputs. It contains no file name and is never log evidence.
+export const INPUT_BOUNDARY = '# Signal: separate log input';
+export const joinLogInputs = parts => parts.map(text => text.trimEnd()).filter(Boolean).join(`\n${INPUT_BOUNDARY}\n`);
+
 /** Parse all text. Returns { events, unparsed, lines } — nothing is dropped silently. Blank lines and column headings aren't log lines. */
 export function parseLogs(text, cfg = {}) {
   const lines = text.split(/\r?\n/).map((raw, i) => ({ n: i + 1, raw })).filter(l => l.raw.trim()), headings = new Set();
   const events = [], unparsed = [], ctx = {};
+  let inputPart = 0;
   for (const l of lines) {
+    if (l.raw === INPUT_BOUNDARY) {
+      headings.add(l); inputPart++;
+      // DB connection/process numbers are local to a server, and positional column layouts belong to their own file.
+      // Keep already confirmed login records and named network/host evidence, but never carry these local contexts forward.
+      delete ctx.postgres; delete ctx.mysql; delete ctx.w3c; delete ctx.flow;
+      continue;
+    }
     if (W3C_HEADING.test(l.raw)) { headings.add(l); if (l.raw.startsWith('#Fields')) ctx.w3c = l.raw.slice(8).trim().toLowerCase().split(/\s+/); continue; }
     if (l.raw.includes('srcaddr') && FLOW_HEADING.test(l.raw)) { headings.add(l); ctx.flow = l.raw.trim().split(' '); continue; }
     const inside = unwrap(l.raw), text = inside ? inside.text : l.raw, ts = parseTimestamp(text, cfg);
@@ -1539,7 +1551,7 @@ export function parseLogs(text, cfg = {}) {
     // The wrapper's time has a zone, so it beats a line that only says "Nov 30 08:12:04".
     const time = ev.time ?? ctx.recordTime;
     const host = inside?.host || (ts?.len ? (text.slice(ts.len).trim().match(/^([A-Za-z][\w.-]*)\s/)?.[1]) : undefined);
-    events.push({ n: l.n, raw: l.raw, parser: parser.id, host, ...ev, time: time ? { time: time.time, clock: time.clock, label: time.label } : null, id: `e${l.n}` });
+    events.push({ n: l.n, raw: l.raw, parser: parser.id, host, ...ev, ...(inputPart ? { inputPart } : {}), time: time ? { time: time.time, clock: time.clock, label: time.label } : null, id: `e${l.n}` });
   }
   if (ctx.loggedIn) for (const e of events) if (e.type === 'Database connection opened' && ctx.loggedIn.has(e.n)) Object.assign(e, { type: 'Successful login', category: 'auth', outcome: 'success', fields: { ...e.fields, dbSession: e.n } });
   // An address can be reused or shared by different VPN servers. Link only one matching lease,
