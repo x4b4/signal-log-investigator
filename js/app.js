@@ -1,7 +1,7 @@
 import { parseLogs, PARSERS, ipContext, INPUT_BOUNDARY, joinLogInputs, countLogLines } from './parse.js';
-import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, buildStorylines, fmtSpan, isPrivate, customRule, minOf, maxOf, buildBaseline, nearMisses, decodePowerShell, lookupText } from './rules.js';
+import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, reviewedStorylines, fmtSpan, isPrivate, customRule, minOf, maxOf, buildBaseline, nearMisses, decodePowerShell, lookupText } from './rules.js';
 import { SCENARIOS } from './samples.js';
-import { toMarkdown, summaryCopies, snapshotCase, toJSON, download, toHTML, toCSV, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from './report.js';
+import { toMarkdown, summaryCopies, snapshotCase, exportFindingScope, toJSON, download, toHTML, toCSV, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from './report.js';
 import { HUNTS, huntLeadMode } from './hunts.js';
 import { labData, labRow, labVerdict, labNeedsReview } from './lab.js';
 import { compile, splitMatches, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
@@ -191,14 +191,20 @@ try { $('soloPick').checked = localStorage.getItem(SOLO_KEY) === 'yes'; } catch 
 $('soloPick').onchange = e => { try { localStorage.setItem(SOLO_KEY, e.target.checked ? 'yes' : 'no'); } catch {} };
 let decided = null; // your decisions so far, put back when Signal's findings return
 function setSolo(on) {
-  closeDrawer(); if (on) { decided = { verdicts: state.verdicts, plan: state.plan }; state.verdicts = {}; state.plan = {}; }
+  closeDrawer(); if (on) { decided = { verdicts: state.verdicts, reviewProofs: reviewProofs(state.findings, state.verdicts, true), plan: state.plan, planProofs: planCompletionProofs(state.storylines, state.plan) }; state.verdicts = {}; state.plan = {}; }
   // Starting a hidden-answer practice session deliberately opens the original logs;
   // a selected finding queue cannot remain active when all findings are hidden.
   if (on && state.evidenceFinding?.kind === 'finding-selection') {
     clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); $('query').value = '';
   }
   state.solo = on; analyze({ keepView: true });
-  if (!on && decided) { Object.assign(state, decided); renderAll(); }
+  if (!on && decided) {
+    const reviews = recheckVerdicts(state.findings, decided.verdicts, decided.reviewProofs, true);
+    state.verdicts = reviews.verdicts; state.reviewNotice = reviews.cleared;
+    state.storylines = reviewedStorylines(state.findings, state.events, state.analysisInput.cfg, state.verdicts);
+    const restored = recheckPlanCompletions(state.storylines, decided.plan, decided.planProofs);
+    state.plan = restored.plan; state.planNotice = restored.cleared; decided = null; renderAll();
+  }
   selectTab(on ? 'events' : 'overview'); window.scrollTo({ top: 0 }); $(on ? 'q0' : 'tab-overview').focus({ preventScroll: true });
 }
 function openExample(id, step = null, solo = step === null && $('soloPick').checked) {
@@ -233,8 +239,8 @@ function analyze({ keepView = false, stay = false, link = false, solo = false } 
     const checked = recheckVerdicts(state.findings, state.verdicts, prior, true);
     state.verdicts = checked.verdicts;
     if (checked.cleared) state.reviewNotice = checked.cleared;
-  } else state.reviewNotice = 0;
-  state.storylines = buildStorylines(state.findings, events, state.cfg);
+  } else { state.reviewNotice = 0; if (!keepView) state.verdicts = {}; }
+  state.storylines = reviewedStorylines(state.findings, events, state.cfg, state.verdicts);
   if (priorPlan) {
     const checked = recheckPlanCompletions(state.storylines, state.plan, priorPlan);
     state.plan = checked.plan;
@@ -765,8 +771,15 @@ function renderTriage() {
 
 function setVerdict(val) {
   if (!state.openFinding) return;
-  if ((state.verdicts[state.openFinding] || '') !== val) invalidateAi('Decisions changed. Ask again for a current opinion.');
+  const previous = state.verdicts[state.openFinding] || '';
+  if (previous !== val) invalidateAi('Decisions changed. Ask again for a current opinion.');
+  const rebuild = (previous === 'benign') !== (val === 'benign'), proofs = rebuild ? planCompletionProofs(state.storylines, state.plan) : null;
   if (val) state.verdicts[state.openFinding] = val; else delete state.verdicts[state.openFinding];
+  if (rebuild) {
+    state.storylines = reviewedStorylines(state.findings, state.events, state.analysisInput.cfg, state.verdicts);
+    const checked = recheckPlanCompletions(state.storylines, state.plan, proofs);
+    state.plan = checked.plan; state.planNotice = checked.cleared;
+  }
   const id = state.openFinding; renderAll(); openFinding(id);
 }
 
@@ -1499,11 +1512,15 @@ const indicators = (includeBenign = false) => extractIndicators(state.findings, 
 const iocText = ioc => Object.entries(ioc).filter(([, v]) => v.length).map(([k, v]) => `# ${k}\n${v.join('\n')}`).join('\n\n') + '\n';
 
 let pendingExport = null;
+const BENIGN_FORMATS = new Set(['print', 'md', 'csv', 'matches', 'nav']);
 const syncExport = () => {
   const picked = $('exportForm').querySelector('[name="fmt"]:checked');
   $('exportGo').textContent = picked.value === 'print' ? 'Print or save PDF' : 'Download';
   const matches = picked.value === 'matches' || picked.value === 'raw-matches';
   if (pendingExport) { const count = matches ? pendingExport.filtered?.events.length ?? 0 : pendingExport.c.lines.length; $('exportScope').textContent = `Snapshot: ${count.toLocaleString()} ${matches ? 'matching ' : ''}line${count === 1 ? '' : 's'}`; }
+  const harmless = pendingExport?.c.findings.filter(f => pendingExport.c.verdicts[f.id] === 'benign').length || 0;
+  $('exportBenign').hidden = !harmless || !BENIGN_FORMATS.has(picked.value);
+  $('exportBenign').querySelector('[name=benign]').disabled = !BENIGN_FORMATS.has(picked.value);
   if ($('exportMore').contains(picked)) $('exportMore').open = true;
 };
 $('exportForm').addEventListener('change', syncExport);
@@ -1530,8 +1547,8 @@ $('exportBtn').onclick = () => {
     analysis: state.analysisInput, triage: state.triage
   };
   const harmless = c.findings.filter(f => c.verdicts[f.id] === 'benign').length;
-  $('exportBenign').hidden = !harmless;
   $('exportBenignText').textContent = `Include the ${harmless} you marked ${simple ? 'harmless' : 'benign'}`;
+  $('exportBenign').querySelector('[name=benign]').checked = false;
   syncExport();
   $('exportDlg').returnValue = '';
   $('exportDlg').showModal();
@@ -1542,7 +1559,7 @@ $('exportDlg').addEventListener('close', () => {
   // Downloading an earlier snapshot does not mark newer findings as saved.
   if (state.triage && state.triage === snapshot.triage && state.analysisInput === snapshot.analysis) state.triage.saved = true;
   queueMicrotask(renderTriage);
-  const fd = new FormData($('exportForm')); const fmt = fd.get('fmt'), redact = fd.has('redact'), keepBenign = fd.has('benign');
+  const fd = new FormData($('exportForm')); const fmt = fd.get('fmt'), redact = fd.has('redact'), keepBenign = fmt === 'json' || BENIGN_FORMATS.has(fmt) && fd.has('benign');
   const { title, filename } = exportCaseName(snapshot.c.name, redact);
   const fn = redact ? makeRedactor(snapshot.events, snapshot.lines) : s => s;
   if (fmt === 'matches' || fmt === 'raw-matches') {
@@ -1556,9 +1573,7 @@ $('exportDlg').addEventListener('close', () => {
     download(`${filename}-matches.csv`, toCSV(c, fn), 'text/csv');
     return;
   }
-  const c = snapshot.c;
-  c.name = title;
-  if (!keepBenign) c.findings = c.findings.filter(f => c.verdicts[f.id] !== 'benign');
+  const c = exportFindingScope({ ...snapshot.c, name: title }, keepBenign);
   if (fmt === 'md') download(`${filename}.md`, fn(toMarkdown(c)), 'text/markdown');
   else if (fmt === 'json') {
     const { log, ...rest } = JSON.parse(toJSON(c, { redacted: redact }));
@@ -1568,7 +1583,7 @@ $('exportDlg').addEventListener('close', () => {
   else if (fmt === 'print') printHTML(toHTML(c, fn(toMarkdown(c))));
   else if (fmt === 'nav') download(`${filename}-attack-layer.json`, JSON.stringify(toNavigator(c, fn), null, 2), 'application/json');
   else if (fmt === 'csv') download(`${filename}-timeline.csv`, toCSV(c, fn), 'text/csv');
-  else download(`${filename}-indicators.txt`, fn(iocText(extractIndicators(c.findings, c.verdicts, keepBenign))), 'text/plain');
+  else download(`${filename}-indicators.txt`, fn(iocText(extractIndicators(c.findings, c.verdicts))), 'text/plain');
 });
 function printHTML(html) {
   const f = document.createElement('iframe'); f.className = 'print-frame'; f.setAttribute('aria-hidden', 'true'); f.srcdoc = html;
@@ -1602,12 +1617,13 @@ function openCase(c) {
   logs.value = c.raw; $('baselineLogs').value = c.baseline || ''; updateBaselineCount(); setBadList(c.badList || ''); updateCount(); state.scenario = SCENARIOS.find(s => s.id === c.scenario) || null; $('caseName').value = c.name || 'Untitled case';
   if (!analyze()) return;
   state.caseId = c.id || null; state.verdicts = c.verdicts || {}; state.notes = c.notes || {}; state.caseNotes = c.caseNotes || '';
-  const plan = recheckPlanCompletions(state.storylines, c.plan, c.planProofs);
-  state.plan = plan.plan; state.planNotice = plan.cleared;
   if (c.reviewProofs && typeof c.reviewProofs === 'object') {
     const checked = recheckVerdicts(state.findings, state.verdicts, c.reviewProofs, c.reviewRaw === true);
     state.verdicts = checked.verdicts; state.reviewNotice = checked.cleared;
   }
+  state.storylines = reviewedStorylines(state.findings, state.events, state.analysisInput.cfg, state.verdicts);
+  const plan = recheckPlanCompletions(state.storylines, c.plan, c.planProofs);
+  state.plan = plan.plan; state.planNotice = plan.cleared;
   if (c.importedNotes?.length) {
     const current = new Set(state.findings.map(f => f.id));
     const missing = c.importedNotes.filter(n => !current.has(n.id));

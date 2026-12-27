@@ -1826,6 +1826,14 @@ export function buildStorylines(findings, events, cfg) {
   }).filter(s => s.stages.length >= 2).sort((a, b) => b.score - a.score);
 }
 
+/** Rebuild the working account of an attack after review. A harmless finding
+ * stays inspectable, but cannot connect sources, supply a stage or justify an action.
+ * Remove inferred linkage before re-deriving it from the remaining proof. */
+export function reviewedStorylines(findings, events, cfg, verdicts = {}) {
+  for (const f of findings) delete f.linkedVia;
+  return buildStorylines(findings.filter(f => verdicts[f.id] !== 'benign'), events, cfg);
+}
+
 export const TACTICS = ['Reconnaissance', 'Discovery', 'Credential Access', 'Initial Access', 'Execution', 'Privilege Escalation', 'Persistence', 'Defense Evasion', 'Lateral Movement', 'Collection', 'Command and Control', 'Exfiltration', 'Impact'];
 
 /** Turn an analyst-written definition into a rule: "count events matching <query>, grouped by <field>, ≥ N within W minutes". */
