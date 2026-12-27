@@ -2,6 +2,7 @@
 // turning what people actually end up with (Event Viewer XML, UTF-16 files,
 // .evtx files, AWS exports) into the one-event-per-line text the parsers read.
 import { isEvtx, readEvtx } from './evtx.js';
+import { joinLogInputs, countLogLines } from './parse.js';
 
 const entity = s => s.replace(/&(lt|gt|quot|apos|amp|#\d+|#x[0-9a-f]+);/gi, (m, e) => {
   const named = { lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' }[e.toLowerCase()]; if (named) return named;
@@ -75,6 +76,19 @@ export function prepare(text) {
   if (converted) { text = text.split(/\r?\n/).filter(l => l.trim()).join('\n'); note = `Turned ${converted.toLocaleString('en-US')} Windows event${converted === 1 ? '' : 's'} into one line each.`; }
   else if (EVENT_VIEWER.test(text)) note = whyUnread([text]);
   return { text, converted, note };
+}
+
+// Commit a replacement only when it contains nonblank log evidence and fits the
+// investigation limit. A failed own-computer import must leave the draft intact.
+export function planImportedLogs(current, parts, replace = false) {
+  const incoming = joinLogInputs(parts);
+  if (!incoming.trim()) return { text: current, accepted: false };
+  if (replace) {
+    const count = countLogLines(incoming, 100000);
+    if (!count) return { text: current, accepted: false, problem: 'No log lines to investigate. Your current logs were kept.' };
+    if (count > 100000) return { text: current, accepted: false, problem: 'Signal handles up to 100,000 lines per case. Your current logs were kept.' };
+  }
+  return { text: replace ? incoming : joinLogInputs([current, incoming]), accepted: true };
 }
 
 /** Read a file's bytes as text. PowerShell often writes UTF-16. Windows .evtx files aren't text, so their events come back `ready`, as lines. */

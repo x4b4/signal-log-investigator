@@ -1,4 +1,4 @@
-import { parseLogs, PARSERS, ipContext, INPUT_BOUNDARY, joinLogInputs, countLogLines } from './parse.js';
+import { parseLogs, PARSERS, ipContext, INPUT_BOUNDARY, countLogLines } from './parse.js';
 import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, reviewedStorylines, fmtSpan, isPrivate, customRule, minOf, maxOf, buildBaseline, nearMisses, decodePowerShell, lookupText } from './rules.js';
 import { SCENARIOS } from './samples.js';
 import { toMarkdown, summaryCopies, snapshotCase, exportFindingScope, toJSON, download, toHTML, toCSV, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from './report.js';
@@ -14,7 +14,7 @@ import { attackPath, attackPace, shortName } from './path.js';
 import { commandOf, explainCommand, explainCommands } from './explain.js';
 import { STAGES, URGENCY, GLOSSARY, QUICK_FILTERS, meaning, describeEvent, shortAnswer, groupFindings, flowGapCount } from './plain.js';
 import { unpack, MAX_BYTES, createImportBudget } from './archive.js';
-import { prepare, decodeFile, SYSTEMS, guessSystem } from './collect.js';
+import { prepare, decodeFile, planImportedLogs, SYSTEMS, guessSystem } from './collect.js';
 import { desktopKey, startDesktop } from './desktop.js';
 import { startRoutes, addressFor } from './route.js';
 import { startPractice, LEVELS, KINDS, ofKind, isRight } from './practice.js';
@@ -115,11 +115,11 @@ $('systems').onclick = e => { const b = e.target.closest('[data-system]'); if (b
 $('own').onclick = () => { renderCollect(); $('collect').showModal(); };
 $('ownFile').onchange = async e => {
   const files = [...e.target.files]; e.target.value = ''; if (!files.length) return;
-  logs.value = ''; $('baselineLogs').value = ''; updateBaselineCount(); $('collect').close();
-  if (await addFiles(files) && logs.value.trim()) { state.own = true; $('caseName').value = 'My computer'; analyze(); }
+  $('collect').close();
+  if (await addFiles(files, true)) { state.own = true; $('caseName').value = 'My computer'; analyze(); }
 };
 
-async function addFiles(files) {
+async function addFiles(files, replace = false) {
   const parts = [], notes = [], budget = createImportBudget();
   // Every skipped file is named, so a problem with one never hides behind the next.
   const say = text => { if (!notes.includes(text)) notes.push(text); intakeNote(notes.join(' ')); };
@@ -141,11 +141,17 @@ async function addFiles(files) {
       if (portable?.data) { openCase(portable.data); return false; }
       if (portable?.notice) { say(portable.notice); continue; }
       const { text, note } = opened.ready ? opened : prepare(opened.text); if (note) say(several ? `${name}: ${note}` : note);
-      parts.push(text.trimEnd());
+      if (text.trim()) parts.push(text.trimEnd());
+      else say(`${name} has no log text, so Signal skipped it.`);
     }
   }
-  if (parts.length) { logs.value = joinLogInputs([logs.value, ...parts]); state.scenario = null; state.own = state.desk = false; invalidateAi('Logs changed. Investigate again first.', true); updateCount(); }
-  return parts.length > 0;
+  const plan = planImportedLogs(logs.value, parts, replace);
+  if (plan.problem) say(plan.problem);
+  if (!plan.accepted) return false;
+  logs.value = plan.text;
+  if (replace) { $('baselineLogs').value = ''; updateBaselineCount(); }
+  state.scenario = null; state.own = state.desk = false; invalidateAi('Logs changed. Investigate again first.', true); updateCount();
+  return true;
 }
 $('file').onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };
 const drop = $('drop');
