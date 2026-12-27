@@ -66,8 +66,9 @@ export function recheckVerdicts(findings, verdicts, proofs, includeRaw = false) 
 }
 
 /** Treat a case file as an earlier record, not as proof its decisions still apply. */
+const isPortableCase = c => Boolean(c && c.tool === 'Signal' && typeof c.log === 'string' && Array.isArray(c.findings));
 export function importedCase(c) {
-  if (!c || c.tool !== 'Signal' || typeof c.log !== 'string' || !Array.isArray(c.findings)) return null;
+  if (!isPortableCase(c)) return null;
   const rows = c.findings.filter(f => f && typeof f.id === 'string');
   const verdicts = Object.fromEntries(rows.filter(f => f.verdict === 'confirmed' || f.verdict === 'benign').map(f => [f.id, f.verdict]));
   const notes = Object.fromEntries(rows.filter(f => typeof f.reasoning === 'string' && f.reasoning.trim()).map(f => [f.id, f.reasoning]));
@@ -91,4 +92,14 @@ export function importedCase(c) {
   return { name: typeof c.case === 'string' ? c.case : '', raw: c.log, ...inputs, inputNotice, verdicts, notes,
     caseNotes: typeof c.notes === 'string' ? c.notes : '', reviewProofs: proofs, reviewRaw: true,
     importedNotes: rows.filter(f => Object.hasOwn(notes, f.id)).map(f => ({ id: f.id, title: typeof f.title === 'string' ? f.title : 'Earlier finding', note: notes[f.id] })) };
+}
+
+// A case is a complete investigation, not an ordinary log in a selection.
+export function portableCaseFile(text, name, standalone) {
+  if (!/\.json$/i.test(name)) return null;
+  try {
+    const value = JSON.parse(text);
+    if (!isPortableCase(value)) return null;
+    return standalone ? { data: importedCase(value) } : { notice: `${name}: Select this case file on its own to reopen it.` };
+  } catch { return null; }
 }

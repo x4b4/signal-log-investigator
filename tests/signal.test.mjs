@@ -2647,7 +2647,30 @@ test('every shared function a module calls is imported there', () => {
   for (const [file, c] of Object.entries(code)) assert.deepEqual([...shared].filter(name => missing(c, name)), [], file);
 });
 
-import { reviewProofs, recheckVerdicts, importedCase } from '../js/cases.js';
+import { reviewProofs, recheckVerdicts, importedCase, portableCaseFile } from '../js/cases.js';
+
+test('portable case files reopen only by themselves and cannot become mixed raw log lines', () => {
+  const log = '2026-12-27T18:00:01Z server sshd[100]: Accepted publickey for demo from 192.0.2.1 port 50200 ssh2';
+  const valid = JSON.stringify({tool:'Signal',case:'Training case',log,findings:[]});
+  const alone = portableCaseFile(valid, 'saved.JSON', true);
+  assert.equal(alone.data.raw, log);
+  assert.equal(alone.data.name, 'Training case');
+  const other = {name:'normal.json',text:JSON.stringify({message:'normal log',eventID:3})};
+  const saved = {name:'saved.json',text:valid};
+  for (const files of [[saved, other],[other,saved]]) {
+    const decisions = files.map(f=>portableCaseFile(f.text,f.name,false));
+    assert.equal(decisions[files.indexOf(other)],null);
+    assert.deepEqual(decisions[files.indexOf(saved)],{notice:'saved.json: Select this case file on its own to reopen it.'});
+  }
+  assert.deepEqual(portableCaseFile(valid,'archive/saved.json',false),{notice:'archive/saved.json: Select this case file on its own to reopen it.'});
+  for(const text of ['{ malformed',JSON.stringify({tool:'Signal',log,findings:null}),other.text]) {
+    assert.equal(portableCaseFile(text,'ordinary.json',true),null);
+    assert.equal(portableCaseFile(text,'ordinary.json',false),null);
+  }
+  // Extension behavior is unchanged for ordinary text files.
+  assert.equal(portableCaseFile(valid,'ordinary.txt',true),null);
+});
+
 test('rechecking retains reviews only when the complete proof and parsed clock match', () => {
   const e = { n: 1, raw: 'first', time: { time: 1, clock: 'local', label: 'no zone' }, type: 'Login' };
   const a = { id: 'a', title: 'Finding', summary: 'Exactly this', severity: 2, confidence: 'medium', evidence: [e] };
