@@ -19,8 +19,8 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90' fill='%23c9ef89'>✳</text></svg>">
 <script>try{const t=localStorage.getItem("signal.theme")||(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");document.documentElement.dataset.theme=t}catch{}</script>
-<link rel="stylesheet" href="css/app.css?v=212">
-<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=212", "./js/archive.js": "./js/archive.js?v=212", "./js/badlist.js": "./js/badlist.js?v=212", "./js/cases.js": "./js/cases.js?v=212", "./js/collect.js": "./js/collect.js?v=212", "./js/commands.js": "./js/commands.js?v=212", "./js/desktop.js": "./js/desktop.js?v=212", "./js/evidence.js": "./js/evidence.js?v=212", "./js/evtx.js": "./js/evtx.js?v=212", "./js/explain.js": "./js/explain.js?v=212", "./js/hunts.js": "./js/hunts.js?v=212", "./js/lab.js": "./js/lab.js?v=212", "./js/logins.js": "./js/logins.js?v=212", "./js/narrative.js": "./js/narrative.js?v=212", "./js/navigator.js": "./js/navigator.js?v=212", "./js/parse.js": "./js/parse.js?v=212", "./js/path.js": "./js/path.js?v=212", "./js/picture.js": "./js/picture.js?v=212", "./js/plain.js": "./js/plain.js?v=212", "./js/practice.js": "./js/practice.js?v=212", "./js/prevent.js": "./js/prevent.js?v=212", "./js/query.js": "./js/query.js?v=212", "./js/recognize.js": "./js/recognize.js?v=212", "./js/replay.js": "./js/replay.js?v=212", "./js/report.js": "./js/report.js?v=212", "./js/route.js": "./js/route.js?v=212", "./js/rules.js": "./js/rules.js?v=212", "./js/samples.js": "./js/samples.js?v=212", "./js/sigma.js": "./js/sigma.js?v=212"}}</script>
+<link rel="stylesheet" href="css/app.css?v=213">
+<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=213", "./js/archive.js": "./js/archive.js?v=213", "./js/badlist.js": "./js/badlist.js?v=213", "./js/cases.js": "./js/cases.js?v=213", "./js/collect.js": "./js/collect.js?v=213", "./js/commands.js": "./js/commands.js?v=213", "./js/desktop.js": "./js/desktop.js?v=213", "./js/evidence.js": "./js/evidence.js?v=213", "./js/evtx.js": "./js/evtx.js?v=213", "./js/explain.js": "./js/explain.js?v=213", "./js/hunts.js": "./js/hunts.js?v=213", "./js/lab.js": "./js/lab.js?v=213", "./js/logins.js": "./js/logins.js?v=213", "./js/narrative.js": "./js/narrative.js?v=213", "./js/navigator.js": "./js/navigator.js?v=213", "./js/parse.js": "./js/parse.js?v=213", "./js/path.js": "./js/path.js?v=213", "./js/picture.js": "./js/picture.js?v=213", "./js/plain.js": "./js/plain.js?v=213", "./js/practice.js": "./js/practice.js?v=213", "./js/prevent.js": "./js/prevent.js?v=213", "./js/query.js": "./js/query.js?v=213", "./js/recognize.js": "./js/recognize.js?v=213", "./js/replay.js": "./js/replay.js?v=213", "./js/report.js": "./js/report.js?v=213", "./js/route.js": "./js/route.js?v=213", "./js/rules.js": "./js/rules.js?v=213", "./js/samples.js": "./js/samples.js?v=213", "./js/sigma.js": "./js/sigma.js?v=213"}}</script>
 </head>
 <body class="simple">
 <a class="skip" href="#main">Skip to content</a>
@@ -279,6 +279,16 @@
     <label class="check" id="exportBenign" hidden><input type="checkbox" name="benign"> <span id="exportBenignText"></span></label>
     <div class="row"><button class="primary" value="go" id="exportGo">Print or save PDF</button><button class="ghost" value="cancel">Cancel</button></div>
   </form>
+</dialog>
+
+<dialog id="summaryDlg" aria-labelledby="summaryTitle">
+  <h2 id="summaryTitle">Copy summary</h2>
+  <label class="check"><input type="checkbox" id="summaryRedact" checked autofocus> <span>Hide private details <small>Recognized names, addresses and labeled credentials become aliases. Case name is hidden too.</small></span></label>
+  <label class="small" for="summaryPreview">Preview</label>
+  <textarea id="summaryPreview" readonly spellcheck="false" aria-describedby="summaryCaution"></textarea>
+  <p id="summaryCaution" class="muted small">Review before sharing. Private details may remain.</p>
+  <div class="row"><button type="button" class="primary" id="summaryCopy">Copy</button><button type="button" class="ghost" id="summaryClose">Close</button></div>
+  <p class="small" id="summaryStatus" role="status" hidden></p>
 </dialog>
 
 <dialog id="findingEvidenceDlg" aria-labelledby="findingEvidenceTitle">

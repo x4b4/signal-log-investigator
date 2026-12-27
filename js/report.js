@@ -67,12 +67,17 @@ export function answerParts(c, fn = s => s) {
   };
 }
 /** The short answer as plain text, to paste into an email, chat or ticket. */
-export function toMessage(c) {
-  const a = answerParts(c);
+export function toMessage(c, fn = s => s) {
+  const a = answerParts(c, fn);
   return [`${a.name ? `${a.name}: ` : ''}${a.title}`, a.text,
     ...(a.steps.length ? ['', a.heading, ...a.steps.map(s => `- ${s}`), ...(a.more ? [`- and ${a.more} more`] : [])] : []),
     ...(a.next.length ? ['', 'Do this first', ...a.next.map((x, i) => `${i + 1}. ${x}`)] : []),
     '', a.footer].join('\n');
+}
+
+/** Snapshot the two deliberate share choices; the private case name is never included in the redacted text. */
+export function summaryCopies(c, redact) {
+  return { original: toMessage(c), redacted: toMessage({ ...c, name: exportCaseName(c.name, true).title }, redact) };
 }
 
 export function toMarkdown(c) {
