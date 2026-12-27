@@ -1938,13 +1938,42 @@ test('save copy keeps old case and gives the current work a separate name and ID
   assert.equal(copySavedCase(edited.cases, { ...newData, name: 'New investigation' }).cases[0].name, 'New investigation');
 });
 
-import { toMessage } from '../js/report.js';
+import { toMessage, summaryCopies } from '../js/report.js';
 test('copied summary: the answer, the steps and what to do, with nothing clickable from the attacker', () => {
   const c = { ...caseOf('breach'), name: 'Linux web server breach' }, text = toMessage(c);
   assert.match(text, /^Linux web server breach: This looks like a break-in\n/);
   assert.match(text, /What happened \(2026-11-30, UTC\)\n- 08:04 203\.0\.113\.42 tried 8 different ports/);
   assert.match(text, /Do this first\n1\. Block 203\.0\.113\.42/); assert.match(text, /can be wrong/);
   assert.match(text, /hxxp:\/\/198\.51\.100\.200/); assert.doesNotMatch(text, /https?:\/\/|`/);
+});
+test('share preview hides the case title and recognized values, preserves original text and snapshots the verdicts', () => {
+  const c={...caseOf('breach'),name:'Private incident title not in any log'};
+  const raw=c.lines.map(l=>l.raw).join('\n'), fn=makeRedactor(c.events,c.lines);
+  const texts=summaryCopies(c,fn);
+  assert.equal(texts.original,toMessage(c));
+  assert.match(texts.original,/^Private incident title not in any log:/);
+  assert.match(texts.original,/203\.0\.113\.42/);
+  assert.match(texts.redacted,/^Redacted case:/);
+  for(const value of ['Private incident title not in any log','203.0.113.42','198.51.100.200']) assert.ok(!texts.redacted.includes(value),value);
+  assert.match(texts.redacted,/ip-\d+/); assert.match(texts.redacted,/What happened/); assert.match(texts.redacted,/can be wrong/);
+  assert.doesNotMatch(texts.redacted,/https?:\/\/|undefined/);
+  const original=texts.original, redacted=texts.redacted;
+  c.name='Changed name'; c.verdicts=Object.fromEntries(c.findings.map(f=>[f.id,'benign']));
+  assert.equal(texts.original,original); assert.equal(texts.redacted,redacted);
+  assert.doesNotMatch(summaryCopies(c,fn).redacted,/What happened/);
+  assert.equal(c.lines.map(l=>l.raw).join('\n'),raw);
+});
+test('summary previews redact credential values that appear in shared narrative text', () => {
+  const c={...caseOf('breach'), name:'Case title password=fictional-title-token', storylines:[]};
+  const raw=[...c.lines,{n:999,raw:'example label api_key=fictional-labeled-token'}];
+  const finding={...c.findings[0],title:'Risky clue with api_key=fictional-labeled-token'};
+  c.findings=[finding]; c.verdicts={};
+  const copies=summaryCopies(c,makeRedactor(c.events,raw));
+  assert.match(copies.original,/fictional-title-token/); assert.match(copies.original,/fictional-labeled-token/);
+  // This unit tests the safe formatter itself for narrative fields too.
+  assert.doesNotMatch(copies.redacted,/fictional-title-token|fictional-labeled-token/);
+  const parts=answerParts(c,makeRedactor(c.events,raw));
+  assert.doesNotMatch([parts.text,...parts.steps,...parts.next].join(' '),/fictional-labeled-token/);
 });
 test('copied summary: every example works, stays short and follows the verdicts', () => {
   for (const s of SCENARIOS) {

@@ -1,7 +1,7 @@
 import { parseLogs, PARSERS, ipContext, INPUT_BOUNDARY, joinLogInputs, countLogLines } from './parse.js';
 import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, buildStorylines, fmtSpan, isPrivate, customRule, minOf, maxOf, buildBaseline, nearMisses, decodePowerShell, lookupText } from './rules.js';
 import { SCENARIOS } from './samples.js';
-import { toMarkdown, toMessage, toJSON, download, toHTML, toCSV, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from './report.js';
+import { toMarkdown, summaryCopies, toJSON, download, toHTML, toCSV, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from './report.js';
 import { HUNTS, huntLeadMode } from './hunts.js';
 import { labData, labRow, labVerdict, labNeedsReview } from './lab.js';
 import { compile, splitMatches, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
@@ -365,7 +365,7 @@ function answerHtml() {
   const a = answer(), gaps = flowGapCount(state.events);
   return `<section class="answer panel lv-${a.level}" aria-label="The short answer"><p class="eyebrow">The short answer</p><h2>${esc(a.title)}</h2><p class="answer-text">${esc(a.text)}</p>
     ${a.next.length ? `<h3>Do this first</h3><ol>${a.next.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}
-    <div class="row">${a.focus ? `<button class="primary" data-finding="${esc(a.focus)}">Show me the proof</button>` : ''}${a.level === 'unread' ? '<button class="primary" data-log-kinds>What logs can I use?</button>' : '<button class="secondary" id="copySummary" title="Copy a short version to send to someone">Copy summary</button>'}${gaps ? '<button class="secondary" data-filter="flowstatus:SKIPDATA">See missing traffic</button>' : ''}</div></section>`;
+    <div class="row">${a.focus ? `<button class="primary" data-finding="${esc(a.focus)}">Show me the proof</button>` : ''}${a.level === 'unread' ? '<button class="primary" data-log-kinds>What logs can I use?</button>' : '<button class="secondary" id="copySummary" aria-haspopup="dialog" title="Copy a short version to send to someone">Copy summary</button>'}${gaps ? '<button class="secondary" data-filter="flowstatus:SKIPDATA">See missing traffic</button>' : ''}</div></section>`;
 }
 const STOP = { user: ['Account', '<circle cx="8" cy="5" r="3"/><path d="M2.5 14c.6-3 2.8-4.5 5.5-4.5s4.9 1.5 5.5 4.5"/>'], host: ['Computer', '<rect x="1.5" y="2.5" width="13" height="8.5" rx="1.5"/><path d="M5 14h6M8 11v3"/>'], web: ['Website', '<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M1.5 6h13"/>'], src: ['Address', '<circle cx="8" cy="8" r="6.5"/><path d="M1.5 8h13M8 1.5c4 4 4 9 0 13M8 1.5c-4 4-4 9 0 13"/>'] };
 const pathStop = (kind, { name, did }) => {
@@ -1349,7 +1349,7 @@ document.addEventListener('click', e => {
   const cc = e.target.closest('[data-copy-command]');
   if (cc) { const pre = cc.previousElementSibling; navigator.clipboard?.writeText(pre.textContent).then(() => flash(cc, 'Copied ✓'), () => getSelection().selectAllChildren(pre)); return; }
   const vb = e.target.closest('[data-view]'); if (vb) { setView(vb.dataset.view); return; }
-  if (e.target.id === 'copySummary') { const button = e.target; (navigator.clipboard?.writeText(toMessage(caseData())) ?? Promise.reject()).then(() => flash(button, 'Copied ✓'), () => alert('Couldn\'t copy. Use Export instead.')); return; }
+  if (e.target.id === 'copySummary') { openSummaryCopy(); return; }
   if (e.target.id === 'copyIoc') { navigator.clipboard?.writeText(iocText(indicators())).then(() => flash(e.target, 'Copied ✓'), () => alert('Clipboard unavailable. Use Export → Indicator list.')); return; }
   const bin = e.target.closest('[data-bin]');
   if (bin || e.target.closest('#untimedEvents')) {
@@ -1393,7 +1393,7 @@ document.addEventListener('click', e => {
 });
 
 document.addEventListener('keydown', e => {
-  if ($('findingEvidenceDlg').open) return; // let the dialog handle Escape, and don't change the case behind it
+  if ($('findingEvidenceDlg').open || $('summaryDlg').open) return; // let the dialog handle Escape, and don't change the case behind it
   const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName);
   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); if (!$('intake').hidden) analyze(); return; }
   if (e.key === 'Escape') { if ($('drawer').getAttribute('aria-hidden') === 'false') { closeDrawer(); e.preventDefault(); } return; }
@@ -1420,6 +1420,51 @@ const caseData = () => ({ name: $('caseName').value || 'Untitled case', cfg: sta
 const slug = () => exportCaseName($('caseName').value).filename;
 
 const redactor = () => makeRedactor([...state.events, ...(state.baselineParsed?.events || [])], [...state.lines, ...(state.baselineParsed?.lines || [])]);
+// A share preview is a snapshot of this investigation, even if the desktop
+// watch refreshes the open case or its verdicts while the dialog is open.
+let pendingSummary = null, summaryAttempt = 0, summaryWriting = false;
+function summaryStatus(text = '') {
+  $('summaryStatus').textContent = text; $('summaryStatus').hidden = !text;
+}
+function renderSummaryPreview() {
+  if (!pendingSummary) return;
+  ++summaryAttempt;
+  $('summaryPreview').value = $('summaryRedact').checked ? pendingSummary.redacted : pendingSummary.original;
+  $('summaryCopy').disabled = summaryWriting; summaryStatus();
+}
+function openSummaryCopy() {
+  $('summaryRedact').checked = true; $('summaryRedact').disabled = false;
+  try { pendingSummary = summaryCopies(caseData(), redactor()); renderSummaryPreview(); }
+  catch {
+    pendingSummary = null; ++summaryAttempt; $('summaryPreview').value = '';
+    $('summaryRedact').disabled = true; $('summaryCopy').disabled = true;
+    summaryStatus('Could not prepare a private summary. Try a smaller case.');
+  }
+  $('summaryDlg').showModal();
+}
+$('summaryRedact').onchange = renderSummaryPreview;
+$('summaryCopy').onclick = async () => {
+  const snapshot = pendingSummary, attempt = ++summaryAttempt;
+  if (!snapshot || summaryWriting) return;
+  const preview = $('summaryPreview'), button = $('summaryCopy'), text = preview.value;
+  summaryWriting = true; button.disabled = true; $('summaryRedact').disabled = true;
+  let clipboard; try { clipboard = navigator.clipboard; } catch {}
+  const copied = await copyRawLine(text, clipboard);
+  summaryWriting = false;
+  if (pendingSummary && $('summaryDlg').open) { button.disabled = false; $('summaryRedact').disabled = false; }
+  if (pendingSummary !== snapshot || summaryAttempt !== attempt || !$('summaryDlg').open) return;
+  if (copied) summaryStatus('Copied ✓');
+  else {
+    preview.focus(); preview.select();
+    summaryStatus('Clipboard unavailable. Copy the selected text manually.');
+  }
+};
+$('summaryClose').onclick = () => $('summaryDlg').close();
+$('summaryDlg').addEventListener('close', () => {
+  pendingSummary = null; ++summaryAttempt; $('summaryPreview').value = ''; summaryStatus();
+  $('copySummary')?.focus({ preventScroll: true });
+});
+
 // Snapshot the exact selected lines and case-wide aliases before showing the chooser.
 let pendingEvidence = null;
 function openEvidenceExport(f) {
