@@ -11,7 +11,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext, databaseAction, INPUT_BOUNDARY, joinLogInputs, countLogLines } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, reviewedStorylines, customRule, DEFAULTS, kmApart, storageDetails, storageReads, storageOpenings } from '../js/rules.js';
-import { compile, splitMatches, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview, clockGroup } from '../js/query.js';
+import { compile, splitMatches, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview, clockGroup } from '../js/query.js';
 import { makeRedactor, redactDeep, extractIndicators, pageIndicators, copyRawLine, createEvidenceRequestGate } from '../js/evidence.js';
 import { answerParts, toMarkdown, exportFindingScope, toJSON, findingEvidenceText, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
@@ -361,6 +361,34 @@ test('activity-type pivots combine exact entity and type rather than unrelated m
   assert.deepEqual(events.filter(compile(entityTypeQuery('user', key, type))), [events[0]]);
   assert.equal(compile(entityTypeQuery('src', '2001:db8::1', type))({ src: '2001:db8::10', type, raw: '' }), false);
   assert.equal(compile(entityTypeQuery('host', 'web: east', type))({ host: 'web: east', type, raw: '' }), true);
+});
+
+test('generated entity pivots preserve the exact recorded spelling and existing scope', () => {
+  const log = [
+    '2026-12-27T18:00:01Z East sshd[100]: Accepted publickey for Casey from 2001:db8:AB::1 port 50200 ssh2',
+    '2026-12-27T18:00:02Z east sshd[101]: Accepted publickey for casey from 2001:db8:ab::1 port 50201 ssh2',
+    '2026-12-27T18:00:03Z East sshd[102]: Failed password for Casey from 2001:db8:AB::1 port 50202 ssh2',
+    '2026-12-27T18:00:04Z East sshd[103]: Accepted publickey for Casey2 from 2001:db8:AB::10 port 50203 ssh2',
+  ].join('\n');
+  const {events} = parseLogs(log), first = events[0];
+  const match = q => events.filter(compile(q)).map(e => e.n);
+  assert.deepEqual(events.map(e=>e.n),[1,2,3,4]);
+  const grouped = entityStats(events, []);
+  for (const field of ['user','host','src']) {
+    const entity = grouped.find(e => e.kind===field && e.key===first[field]);
+    assert.ok(entity);
+    const expected=entity.events.filter(e=>e.type==='Successful login').map(e=>e.n);
+    assert.deepEqual(match(recordedValueQuery(field,first[field])),entity.events.map(e=>e.n),field+' full pivot');
+    assert.deepEqual(match(entityTypeQuery(field,first[field],'Successful login')),expected,field);
+    assert.deepEqual(match(narrowEventQuery('type:="Successful login"', field+':'+first[field])),expected,field+' scoped');
+  }
+  // Manual case-insensitive exact searches still deliberately include both spellings.
+  assert.deepEqual(match('user:="Casey"'),[1,2,3]);
+  assert.deepEqual(match('user:=="Casey"'),[1,3]);
+  assert.deepEqual(match(narrowEventQuery('user:="Casey"', 'user:Casey')),[1,3]);
+  assert.deepEqual(match('host:="East"'),[1,2,3,4]);
+  assert.equal(recordedValueQuery('dnsname','Example.COM'),exactEntityQuery('dnsname','Example.COM'));
+  assert.equal(recordedValueQuery('status',403),exactEntityQuery('status',403));
 });
 
 test('host investigation ranks observed evidence once and keeps unrelated hosts separate', () => {
@@ -2092,8 +2120,9 @@ test('event inspector pivots from exact normalized fields', () => {
   assert.equal(eventFieldFilter({user: ''}, 'account', ''), null);
   const ref = eventFieldFilter(event, 'account', event.user);
   const [field, ...value] = ref.split(':');
-  const query = compile(exactEntityQuery(field, value.join(':')));
+  const query = compile(recordedValueQuery(field, value.join(':')));
   assert.equal(query(event), true);
+  assert.equal(query({ ...event, user: event.user.toLowerCase() }), false);
   assert.equal(query({ ...event, user: event.user + '2' }), false);
 });
 
@@ -2109,9 +2138,9 @@ test('inspector field pivots narrow current text, evidence and clock without wid
   ];
   const original = 'type:=login -failure';
   const narrowed = narrowEventQuery(original, 'user:' + account);
-  assert.equal(narrowed, original + ' ' + exactEntityQuery('user', account));
+  assert.equal(narrowed, original + ' ' + exactEntityQuery('user', account, true));
   assert.equal(narrowEventQuery(narrowed, 'user:' + account), narrowed);
-  assert.equal(narrowEventQuery('', 'user:' + account), exactEntityQuery('user', account));
+  assert.equal(narrowEventQuery('', 'user:' + account), exactEntityQuery('user', account, true));
   const finding={ evidence: events.slice(0, 4) };
   const range={group:'abs',from:0,to:50};
   assert.deepEqual(selectEvents(events, narrowed, range, finding).rows.map(e=>e.n), [1]);

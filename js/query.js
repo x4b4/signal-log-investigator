@@ -104,12 +104,18 @@ export function exactEntityQuery(field, value, caseSensitive = false) {
   return field + (caseSensitive ? ':=="' : ':="') + String(value).replaceAll('\\', '\\\\').replaceAll('"', '\\"') + '"';
 }
 
+// Entity groups use the recorded spelling as their key. Generated pivots keep
+// that same scope; manual := queries and other parsed-value filters still ignore case.
+export function recordedValueQuery(field, value) {
+  return exactEntityQuery(field, value, ['src', 'user', 'host'].includes(field));
+}
+
 // Append an inspector pivot without reinterpreting any existing query terms.
 // An incomplete quote can consume later text; in that case do not narrow.
 export function narrowEventQuery(query, ref) {
   const [field, ...value] = ref.split(':');
   if (!Object.hasOwn(FIELDS, field) || !value.length) return null;
-  const exact = exactEntityQuery(field, value.join(':'));
+  const exact = recordedValueQuery(field, value.join(':'));
   const before = compile(query).terms;
   const term = compile(exact).terms[0];
   const same = (a, b) => a.neg === b.neg && a.field === b.field && a.op === b.op && a.value === b.value;
@@ -122,7 +128,7 @@ export function narrowEventQuery(query, ref) {
 
 // Narrow an entity's events by exact activity type as well as its identity.
 export function entityTypeQuery(kind, key, type) {
-  return `${exactEntityQuery(kind, key)} ${exactEntityQuery('type', type)}`;
+  return `${recordedValueQuery(kind, key)} ${exactEntityQuery('type', type)}`;
 }
 
 // Offer exact pivots only for inspector fields backed by the query language.
