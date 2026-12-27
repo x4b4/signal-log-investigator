@@ -5210,3 +5210,25 @@ test('review downloads hide case filenames and recognized private details by def
     assert.deepEqual(reviewEvidenceFile(proof, false, fn), { filename: name + '.txt', text: numberedLogText(matches) });
   }
 });
+
+test('new login sources require strictly earlier comparable proof and keep one stable finding per account/source', () => {
+  const login = (at, src, user = 'ana') => `${at} host sshd[1]: Accepted publickey for ${user} from ${src} port 1 ssh2`;
+  const abs = (i,src,user) => login(`2026-12-01T10:00:0${i}Z`,src,user);
+  const local = (i,src,user) => login(`2026-12-01T10:00:0${i}`,src,user);
+  const yearless = (i,src,user) => login(`Dec  1 10:00:0${i}`,src,user);
+  const A = '10.0.0.5', B = '203.0.113.80', C = '192.0.2.8';
+  const find = lines => runRules(parseLogs(lines.join('\n')).events, DEFAULTS).filter(f=>f.rule.id==='new-source');
+  for (const [a,b] of [[abs, local], [abs, yearless], [local, yearless], [local,abs], [yearless,abs], [yearless,local]]) assert.deepEqual(find([a(0,A),b(1,B)]), []);
+  for(const clock of [abs,local,yearless]) {
+    assert.deepEqual(find([clock(0,A),clock(0,B),clock(1,B)]), [], 'equal first timestamps are not ordered');
+    assert.deepEqual(find([clock(0,A,'other'),clock(1,B)]), [], 'another account is not prior proof');
+    const real = find([clock(2,B),clock(0,A),clock(1,A)]);
+    assert.deepEqual(real.map(f=>[f.key,f.evidence.map(e=>e.n)]), [['ana@'+B,[1,2]]], 'chronological proof despite reverse file order');
+    const simultaneous = find([clock(0,A),clock(1,B),clock(1,C),clock(1,B)]);
+    assert.deepEqual(simultaneous.map(f=>f.evidence.map(e=>e.n)),[[1,2],[1,3]],'new addresses at the same time only use strictly earlier proof');
+  }
+  const mixed = find([yearless(0,C),yearless(1,B),abs(0,A),abs(1,B)]);
+  assert.deepEqual(mixed.map(f=>[f.id,f.evidence.map(e=>e.n)]), [['new-source:ana@'+B,[3,4]]],'prefer one coherent absolute proof and stable ID');
+  const untimed = parseLogs([abs(0,A),abs(1,B)].join('\n')).events.map((e,i)=>i===0?{...e,time:null}:e);
+  assert.ok(!runRules(untimed,DEFAULTS).some(f=>f.rule.id==='new-source'),'missing timestamp cannot establish earlier proof');
+});
