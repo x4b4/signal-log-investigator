@@ -1,4 +1,4 @@
-import { scanSummary } from '../js/desktop.js';
+import { scanSummary, startDesktop } from '../js/desktop.js';
 // Run with: node --test tests/
 import { readEvtx } from '../js/evtx.js';
 import { evtxFile } from './evtx-file.mjs';
@@ -9,7 +9,7 @@ import { gzipSync, gunzipSync } from 'node:zlib';
 import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseLogs, parseTimestamp, ipContext, databaseAction, INPUT_BOUNDARY, joinLogInputs } from '../js/parse.js';
+import { parseLogs, parseTimestamp, ipContext, databaseAction, INPUT_BOUNDARY, joinLogInputs, countLogLines } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, customRule, DEFAULTS, kmApart } from '../js/rules.js';
 import { compile, splitMatches, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview, clockGroup } from '../js/query.js';
 import { makeRedactor, redactDeep, extractIndicators, pageIndicators, copyRawLine, createEvidenceRequestGate } from '../js/evidence.js';
@@ -994,6 +994,40 @@ test('Mac approvals, unlocks and screen sharing are read', () => {
 test('scan summary says what was and was not read', () => {
   assert.equal(scanSummary([{ name: 'A', lines: 1, status: 'ok' }, { name: 'Firewall', lines: 0, status: 'denied' }]), "Read 1 line from 1 log. It couldn't read firewall.");
   assert.match(scanSummary([{ name: 'A', lines: 0, status: 'empty' }]), /nothing to read/);
+  assert.equal(scanSummary([{ name: 'A', lines: 0, status: 'denied' }]), "No readable lines returned. It couldn't read a.");
+});
+
+test('desktop scan preflight counts exactly the records the parser limits, without parsing large inputs', () => {
+  const input = ['#Software: IIS', '#Fields: date time c-ip cs-method cs-uri-stem sc-status', '', '2026-12-22 09:00:00 192.0.2.1 GET / 200', INPUT_BOUNDARY, 'version account-id srcaddr dstaddr', 'something unread', '   '].join('\r\n');
+  assert.equal(countLogLines(input), parseLogs(input).lines.length);
+  assert.equal(countLogLines(input, 1), 2);
+  assert.equal(countLogLines('synthetic\n'.repeat(100000), 100000), 100000);
+  assert.equal(countLogLines('synthetic\n'.repeat(100001), 100000), 100001);
+});
+test('desktop scan status distinguishes prior evidence from a new read, and leaves other drafts alone', async t => {
+  const originals = new Map(['document','window','localStorage','fetch','setInterval','clearInterval'].map(k => [k, Object.getOwnPropertyDescriptor(globalThis,k)]));
+  t.after(() => { for (const [k,d] of originals) if (d) Object.defineProperty(globalThis,k,d); else delete globalThis[k]; });
+  const el = Object.fromEntries(['scanStatus','deskText','scanGo','scanAgain','scanList','scanResults','deskNew','deskBar','scanWatch','deskWatch','scanStop','scan','own','scanDays'].map(k => [k, { textContent:'', hidden:true, checked:false, disabled:false, value:'1' }]));
+  el.scanList.querySelectorAll = () => [{ value: 'synthetic' }]; el.scanWatch.checked = true;
+  let data = [], fail = false, watchTick, current = false, canStart = true, next = 'shown', loaded = [], calls = 0;
+  Object.assign(globalThis, { document:{title:'Signal'}, window:{scrollTo(){}}, localStorage:{getItem(){return null},setItem(){}},
+    fetch: async (_path,opts) => { if (opts.method === 'GET') return {ok:true,json:async()=>({sources:[{id:'synthetic', name:'Mock log', found:true, suggested:true}],days:[1]})}; calls++; if(fail) throw Error('mock unavailable'); return {ok:true,json:async()=>({results:data})}; },
+    setInterval: fn => { watchTick=fn; return 123; }, clearInterval: () => {} });
+  const items = (text,status='ok') => [{name:'Mock log',text,status,lines:text ? 1 : 0}];
+  await startDesktop({ key:'synthetic', $:id=>el[id], esc:String, findings:()=>[], isCurrent:set=>{if(set!==undefined) current=set;return current}, canStart:()=>canStart,
+    load(text,quiet){ loaded.push([text,quiet]); if(next==='shown') current=true; return next; } });
+  data=items('','empty'); await el.scanGo.onclick();
+  assert.equal(current,false); assert.equal(el.deskBar.hidden,true); assert.doesNotMatch(el.scanStatus.textContent,/Showing previous scan/);
+  data=items('first'); await watchTick(); assert.deepEqual(loaded,[['first',false]]); assert.equal(el.deskBar.hidden,false);
+  data=items('','denied'); await el.scanAgain.onclick(); assert.match(el.deskText.textContent,/couldn.t read.*Showing previous scan/);
+  fail=true; await el.scanAgain.onclick(); assert.match(el.deskText.textContent,/window was closed.*Showing previous scan/); fail=false;
+  next='editing'; data=items('newer'); await watchTick(); assert.match(el.deskText.textContent,/Not updated while you type.*Showing previous scan/);
+  next='too-large'; await el.scanAgain.onclick(); assert.match(el.deskText.textContent,/100,000.*Showing previous scan/);
+  next='same'; await watchTick(); assert.doesNotMatch(el.deskText.textContent,/previous scan/);
+  next='shown'; await watchTick(); assert.doesNotMatch(el.deskText.textContent,/previous scan/);
+  current=false; canStart=false; const n=loaded.length; await watchTick(); assert.equal(loaded.length,n);
+  data=items('','empty'); await el.scanGo.onclick(); assert.equal(current,false); assert.equal(el.deskBar.hidden,true);
+  assert.ok(calls>=8);
 });
 
 import { exampleIn, replayIn, addressFor, startRoutes } from '../js/route.js';

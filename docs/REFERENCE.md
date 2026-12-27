@@ -273,7 +273,7 @@ Events carry a *clock*. Zoned ISO 8601, web logs, epoch times, and anchored sysl
 - **It asks every time you start it.** It reads only what you ticked, after you press Allow. Each log has an "Exactly what it reads" line.
 - **It only reads.** It doesn't change your logs or ask for your password.
 - **Nothing leaves your computer.** The page is blocked from contacting the internet. Logs are kept only if you press Save case.
-- **It can keep checking.** "Check every 10 minutes" tells you when something new shows up, until you press Stop or close it.
+- **It can keep checking.** "Check every 10 minutes" tells you when something new shows up, until you press Stop or close it. If a check cannot replace the open data (for example, while you type or when no records are returned), Signal labels the previous scan rather than treating it as current.
 - **Locked logs.** On Windows, right-click `Start-Signal.bat` and pick **Run as administrator**. On Linux, your account may need to be in the `adm` or `systemd-journal` group. Signal says so when it can't read a log, or can read only part of it.
 - **Days.** The day choice applies to system log tools. Plain log files use the newest saved lines and can contain older entries.
 

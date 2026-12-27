@@ -1,4 +1,4 @@
-import { parseLogs, PARSERS, ipContext, INPUT_BOUNDARY, joinLogInputs } from './parse.js';
+import { parseLogs, PARSERS, ipContext, INPUT_BOUNDARY, joinLogInputs, countLogLines } from './parse.js';
 import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, buildStorylines, fmtSpan, isPrivate, customRule, minOf, maxOf, buildBaseline, nearMisses, decodePowerShell, lookupText } from './rules.js';
 import { SCENARIOS } from './samples.js';
 import { toMarkdown, toMessage, toJSON, download, toHTML, toCSV, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from './report.js';
@@ -1692,12 +1692,19 @@ loadSettings(); renderSettings(); updateCount(); renderSaved();
 const deskKey = desktopKey();
 if (deskKey) startDesktop({
   key: deskKey, $, esc, findings: () => state.findings,
+  canStart: () => !$('intake').hidden && !logs.value.trim(),
   isCurrent: set => { if (set !== undefined) state.desk = set; return Boolean(state.desk); },
   // A quiet recheck keeps their place, and waits if they're in the middle of typing.
   load(text, quiet) {
-    if (quiet && (text === state.deskText || document.activeElement?.matches('textarea, input:not([type=checkbox])'))) return;
+    if (quiet && text === state.deskText) return 'same';
+    if (quiet && document.activeElement?.matches('textarea, input:not([type=checkbox])')) return 'editing';
+    // Check the prepared input before altering the open case or its raw text.
+    const count = countLogLines(prepare(text).text, 100000);
+    if (count > 100000) return 'too-large';
+    if (!count) return 'empty';
     state.deskText = logs.value = text; if (!quiet) { $('baselineLogs').value = ''; updateBaselineCount(); $('caseName').value = 'My computer'; state.caseId = null; }
     updateCount(); state.scenario = null; state.own = state.desk = true; analyze({ keepView: quiet, stay: quiet });
+    return 'shown';
   }
 });
 routes.start();
