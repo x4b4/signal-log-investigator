@@ -7,9 +7,52 @@ import { outsideMail, recordedLogin } from './rules.js';
 const EMAIL_ADDRESS = /(?:(?<=<)[A-Za-z0-9.!#$%&'*+\/=?^_\x60{|}~-]+|(?<![A-Za-z0-9.!#$%&'*+?^{}|~_-])(?:[A-Za-z0-9.!#$%&'*+?^{}|~_-]+|"(?:[^"\\\r\n]|\\.)+"))@(?:\[(?:IPv6:)?[a-fA-F0-9:.]+\]|[A-Za-z0-9_](?:[A-Za-z0-9_-]*[A-Za-z0-9_])?(?:\.[A-Za-z0-9_](?:[A-Za-z0-9_-]*[A-Za-z0-9_])?)*)(?![\w@-]|\.[\w])/g;
 const IPV4 = /(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w]|\.\d)/g;
 
+// Recognized, explicitly labeled credentials: do not match prose about passwords,
+// sudo's PWD (a directory), or MySQL's "using password: YES/NO" status.
+const CREDENTIAL = /(?<![\w-])(?<!using )(?<prefix>["']?(?:password|passwd|(?:api|access|refresh|session|auth)[_-]?(?:key|token)|secret[_-]?access[_-]?key|client[_-]?secret|secret[_-]?key|secret|token|authorization)["']?[ \t]*[:=][ \t]*)(?<value>"(?:\\[^\r\n]|[^"\\\r\n])*"?|'(?:\\[^\r\n]|[^'\\\r\n])*'?|(?:Bearer|Basic)[ \t]+[^\s&,;{}<>()[\]"']+|[^\s&,;{}<>()[\]"']+)/gi;
+
+function credentialMatch(m) {
+  const { prefix, value } = m.groups;
+  const quote = /^["']/.test(value) ? value[0] : '';
+  let escapes = 0;
+  if (quote && value.endsWith(quote)) for (let i = value.length - 2; i >= 0 && value[i] === '\\'; i--) escapes++;
+  const close = quote && value.length > 1 && value.endsWith(quote) && escapes % 2 === 0 ? quote : '';
+  const inner = quote ? value.slice(1, close ? -1 : undefined) : value;
+  const scheme = /^authorization["']?[ \t]*[:=]/i.test(prefix.replace(/^["']/, '')) ? inner.match(/^(?:Bearer|Basic)[ \t]+/i)?.[0] : '';
+  if (/^authorization["']?[ \t]*[:=]/i.test(prefix.replace(/^["']/, '')) && !scheme) return null;
+  const secret = inner.slice(scheme?.length || 0);
+  if (!secret) return null;
+  // Preserve JSON quotation. Decoded strings can also appear in parsed fields.
+  let decoded;
+  if (quote === '"' && close && !scheme) { try { decoded = JSON.parse(value); } catch {} }
+  return { prefix: prefix + quote + (scheme || ''), secret, close, decoded };
+}
+
 export function makeRedactor(events, lines) {
-  const map = new Map(), back = new Map(); const n = { ip: 0, user: 0, host: 0 };
+  const map = new Map(), back = new Map(); const n = { ip: 0, user: 0, host: 0, secret: 0 };
   const add = (v, kind) => { if (v && v.length > 1 && !map.has(v)) map.set(v, `${kind}-${++n[kind]}`); };
+  // First collect explicit secret values from all lines, including unread ones.
+  // A value may also appear later as a parsed field, URL or copied indicator.
+  // Explicit assignments are always hidden. Limit the extra literal index so
+  // attacker-controlled megabytes or thousands of unique values can't enlarge
+  // the combined identifier regex without bound.
+  let secretBudget = 65536;
+  const canIndex = v => v.length >= 2 && v.length <= 2048 && v.length <= secretBudget;
+  const addSecret = v => {
+    if (!v) return 'secret-hidden';
+    if (!map.has(v)) {
+      if (n.secret >= 512 || !canIndex(v)) return 'secret-hidden';
+      secretBudget -= v.length; add(v, 'secret');
+    }
+    return map.get(v).startsWith('secret-') ? map.get(v) : 'secret-hidden';
+  };
+  for (const l of lines) for (const m of l.raw.matchAll(CREDENTIAL)) {
+    const c = credentialMatch(m); if (!c) continue;
+    const alias = addSecret(c.secret);
+    if (alias !== 'secret-hidden' && typeof c.decoded === 'string' && !map.has(c.decoded) && canIndex(c.decoded)) {
+      secretBudget -= c.decoded.length; map.set(c.decoded, alias);
+    }
+  }
   for (const e of events) {
     add(e.src, 'ip'); add(e.user, 'user'); add(e.host, 'host');
     for (const to of e.fields?.forwardTo || []) add(to, 'user');
@@ -33,11 +76,23 @@ export function makeRedactor(events, lines) {
   // and pseudonyms emitted by one alternative are never processed again.
   const known = keys.length ? `|(?<![\\w.-])(?:${keys.join('|')})(?![\\w-]|\\.\\d)` : '';
   const re = new RegExp(`(?:${EMAIL_ADDRESS.source})${known}|(?:${IPV4.source})`, 'g');
-  const fn = str => String(str).replace(re, m => {
+  const identifiers = str => String(str).replace(re, m => {
     if (!map.has(m)) { add(m, m.includes('@') ? 'user' : 'ip'); back.set(map.get(m), m); fn.size = map.size; }
     return map.get(m);
   });
-  for (const [k, v] of map) back.set(v, k);
+  // Explicit labels also protect one-character secrets and notes not in the original logs.
+  const fn = str => {
+    const text = String(str); let out = '', from = 0;
+    for (const m of text.matchAll(CREDENTIAL)) {
+      const c = credentialMatch(m); if (!c) continue;
+      out += identifiers(text.slice(from, m.index)) + c.prefix + addSecret(c.secret) + c.close;
+      from = m.index + m[0].length;
+    }
+    fn.size = map.size;
+    return out + identifiers(text.slice(from));
+  };
+  // Credentials must never be restored from aliases in a model's answer.
+  for (const [k, v] of map) if (!v.startsWith('secret-')) back.set(v, k);
   fn.size = map.size; fn.map = map;
   fn.reverse = str => String(str).replace(/\b(?:ip|user|host)-\d+\b/g, m => back.get(m) ?? m);
   return fn;

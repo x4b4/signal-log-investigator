@@ -19,8 +19,8 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90' fill='%23c9ef89'>✳</text></svg>">
 <script>try{const t=localStorage.getItem("signal.theme")||(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");document.documentElement.dataset.theme=t}catch{}</script>
-<link rel="stylesheet" href="css/app.css?v=208">
-<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=208", "./js/archive.js": "./js/archive.js?v=208", "./js/badlist.js": "./js/badlist.js?v=208", "./js/cases.js": "./js/cases.js?v=208", "./js/collect.js": "./js/collect.js?v=208", "./js/commands.js": "./js/commands.js?v=208", "./js/desktop.js": "./js/desktop.js?v=208", "./js/evidence.js": "./js/evidence.js?v=208", "./js/evtx.js": "./js/evtx.js?v=208", "./js/explain.js": "./js/explain.js?v=208", "./js/hunts.js": "./js/hunts.js?v=208", "./js/lab.js": "./js/lab.js?v=208", "./js/logins.js": "./js/logins.js?v=208", "./js/narrative.js": "./js/narrative.js?v=208", "./js/navigator.js": "./js/navigator.js?v=208", "./js/parse.js": "./js/parse.js?v=208", "./js/path.js": "./js/path.js?v=208", "./js/picture.js": "./js/picture.js?v=208", "./js/plain.js": "./js/plain.js?v=208", "./js/practice.js": "./js/practice.js?v=208", "./js/prevent.js": "./js/prevent.js?v=208", "./js/query.js": "./js/query.js?v=208", "./js/recognize.js": "./js/recognize.js?v=208", "./js/replay.js": "./js/replay.js?v=208", "./js/report.js": "./js/report.js?v=208", "./js/route.js": "./js/route.js?v=208", "./js/rules.js": "./js/rules.js?v=208", "./js/samples.js": "./js/samples.js?v=208", "./js/sigma.js": "./js/sigma.js?v=208"}}</script>
+<link rel="stylesheet" href="css/app.css?v=209">
+<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=209", "./js/archive.js": "./js/archive.js?v=209", "./js/badlist.js": "./js/badlist.js?v=209", "./js/cases.js": "./js/cases.js?v=209", "./js/collect.js": "./js/collect.js?v=209", "./js/commands.js": "./js/commands.js?v=209", "./js/desktop.js": "./js/desktop.js?v=209", "./js/evidence.js": "./js/evidence.js?v=209", "./js/evtx.js": "./js/evtx.js?v=209", "./js/explain.js": "./js/explain.js?v=209", "./js/hunts.js": "./js/hunts.js?v=209", "./js/lab.js": "./js/lab.js?v=209", "./js/logins.js": "./js/logins.js?v=209", "./js/narrative.js": "./js/narrative.js?v=209", "./js/navigator.js": "./js/navigator.js?v=209", "./js/parse.js": "./js/parse.js?v=209", "./js/path.js": "./js/path.js?v=209", "./js/picture.js": "./js/picture.js?v=209", "./js/plain.js": "./js/plain.js?v=209", "./js/practice.js": "./js/practice.js?v=209", "./js/prevent.js": "./js/prevent.js?v=209", "./js/query.js": "./js/query.js?v=209", "./js/recognize.js": "./js/recognize.js?v=209", "./js/replay.js": "./js/replay.js?v=209", "./js/report.js": "./js/report.js?v=209", "./js/route.js": "./js/route.js?v=209", "./js/rules.js": "./js/rules.js?v=209", "./js/samples.js": "./js/samples.js?v=209", "./js/sigma.js": "./js/sigma.js?v=209"}}</script>
 </head>
 <body class="simple">
 <a class="skip" href="#main">Skip to content</a>
@@ -275,7 +275,7 @@
       <label class="check"><input type="radio" name="fmt" value="nav"> <span>ATT&amp;CK map <small>For MITRE's ATT&amp;CK Navigator</small></span></label>
       </details>
     </fieldset>
-    <label class="check"><input type="checkbox" name="redact"> <span>Hide names and addresses <small>Accounts, computers, IPs and email addresses become labels like <code>ip-1</code>. Case name is hidden too. Review before sharing.</small></span></label>
+    <label class="check"><input type="checkbox" name="redact"> <span>Hide private details <small>Recognized names, addresses and labeled credentials become aliases. Case name is hidden too. Review before sharing.</small></span></label>
     <label class="check" id="exportBenign" hidden><input type="checkbox" name="benign"> <span id="exportBenignText"></span></label>
     <div class="row"><button class="primary" value="go" id="exportGo">Print or save PDF</button><button class="ghost" value="cancel">Cancel</button></div>
   </form>
@@ -285,7 +285,7 @@
   <h2 id="findingEvidenceTitle">Save evidence</h2>
   <p id="findingEvidenceCount" class="muted small"></p>
   <form method="dialog" id="findingEvidenceForm">
-    <label class="check"><input type="checkbox" name="redact" checked autofocus> <span>Hide names and addresses <small>Recognized accounts, computers, IPs and email addresses become labels.</small></span></label>
+    <label class="check"><input type="checkbox" name="redact" checked autofocus> <span>Hide private details <small>Recognized names, addresses and labeled credentials become aliases.</small></span></label>
     <p class="muted small">Review before sharing. Private details may remain.</p>
     <div class="row"><button class="primary" value="go">Download .txt</button><button class="ghost" value="cancel">Cancel</button></div>
   </form>
