@@ -32,7 +32,7 @@ function timeWindowText(evidence) {
     ...(untimed ? [`${untimed} line${untimed === 1 ? '' : 's'} without a known time`] : [])].join('; ') || 'No known time';
 }
 function reportAnswer(c) {
-  const a = shortAnswer(c);
+  const a = c.omittedBenign && !c.findings.length ? { level: 'clear', title: 'You explained everything Signal flagged', text: `${c.omittedBenign} harmless finding${c.omittedBenign === 1 ? ' was' : 's were'} omitted from this report. No log lines were omitted by this finding filter.`, next: [], focus: null } : shortAnswer(c);
   if (a.story && !comparableStoryClock(a.story)) {
     const unread = c.unparsed.length ? ` Signal couldn't read ${c.unparsed.length} line(s); check them yourself.` : '';
     return { ...a, text: `Signal flagged ${attackSteps(a.story).length} suspicious things linked to ${a.story.src}. Their times cannot be put in one order. Check the evidence before drawing a sequence.${unread}${flowGapText(flowGapCount(c.events))}` };
@@ -89,6 +89,12 @@ export function snapshotCase(c) {
     ai: c.ai ? { ...c.ai, checks: [...c.ai.checks] } : null };
 }
 
+/** Scope the shared findings list, not the analyzed evidence or working story. */
+export function exportFindingScope(c, keepBenign = false) {
+  const findings = keepBenign ? c.findings : c.findings.filter(f => c.verdicts[f.id] !== 'benign');
+  return { ...c, findings, omittedBenign: c.findings.length - findings.length };
+}
+
 export function toMarkdown(c) {
   const v = c.verdicts, counts = { confirmed: 0, benign: 0, open: 0 };
   for (const f of c.findings) counts[v[f.id] || 'open']++;
@@ -98,7 +104,7 @@ export function toMarkdown(c) {
   out.push('## The short answer', '', `**${a.title}.** ${a.text}`, '', ...(a.next.length ? ['Do this first:', '', ...a.next.map((x, i) => `${i + 1}. ${x}`), ''] : []));
   out.push('## Summary', '', `| | |`, `|---|---|`,
     `| Lines reviewed | ${c.lines.length} |`, `| Events parsed | ${c.events.length} (${Math.round(c.events.length / Math.max(1, c.lines.length) * 100)}%) |`,
-    `| Findings | ${c.findings.length} — ${counts.confirmed} confirmed, ${counts.benign} benign, ${counts.open} undecided |`,
+    `| Findings | ${c.findings.length} — ${counts.confirmed} confirmed, ${counts.benign} benign, ${counts.open} undecided${c.omittedBenign ? `, ${c.omittedBenign} benign omitted` : ''} |`,
     `| Attack storylines | ${c.storylines.length} |`, '');
   if (c.caseNotes.trim()) out.push('## Analyst notes', '', c.caseNotes.trim(), '');
   if (c.storylines.length) {
