@@ -917,23 +917,39 @@ export const RULES = [
   {
     id: 'new-source', name: 'Login from a new source', severity: 2, entity: 'user',
     attack: { id: 'T1078', name: 'Valid Accounts', tactic: 'Initial Access' },
-    logic: () => 'an account that already logged in from somewhere else logs in from a source it has not used before in these logs',
+    logic: () => 'an account logs in from a source it has not used before on the same timestamp clock, after an earlier login from a different source',
     benign: ['A new laptop, phone, or home network', 'A VPN or cloud egress address that changed', 'The logs only cover a short period, so "new" may just mean "first seen here"'],
     next: ['Ask the account owner whether they recognize the source', 'Compare with longer-term login history if you have it'],
     run(evs) {
-      const out = []; const seen = {}, vpnUsers = new Map(evs.filter(e => e.type === 'Successful login' && e.parser === 'openvpn').map(e => [e.n, e.user]));
-      const wins = evs.filter(e => e.type === 'Successful login' && e.user && e.src).sort((a, b) => (a.time && b.time && a.time.clock === b.time.clock) ? a.time.time - b.time.time : a.n - b.n);
-      for (const e of wins) {
+      const out = new Map(), groups = new Map();
+      const vpnUsers = new Map(evs.filter(e => e.type === 'Successful login' && e.parser === 'openvpn').map(e => [e.n, e.user]));
+      for (const e of evs) {
+        const clock = clockGroup(e.time);
+        if (e.type !== 'Successful login' || !e.user || !e.src || !clock) continue;
         if (e.fields?.vpnLease && vpnUsers.get(e.fields.vpnLease) === e.user) continue; // this exact lease belongs to the same account
-        const prior = seen[e.user] ??= new Map();
-        if (prior.size && !prior.has(e.src)) {
-          const shift = ![...prior.keys()].some(k => ipContext(k) === ipContext(e.src));
-          out.push({ key: `${e.user}@${e.src}`, srcs: [e.src], focus: [e], title: `"${e.user}" logged in from new source ${e.src}`, evidence: [...prior.values(), e],
-            summary: `Earlier logins came from ${[...prior.keys()].map(ip => `${ip} (${ipContext(ip)})`).join(', ')}; this one came from a ${ipContext(e.src)} address${shift ? ', a different kind of network' : ''}.`, confidence: shift ? 'medium' : 'low' });
-        }
-        if (!prior.has(e.src)) prior.set(e.src, e);
+        const users = groups.get(clock) || new Map(); groups.set(clock, users);
+        const wins = users.get(e.user) || []; users.set(e.user, wins); wins.push(e);
       }
-      return out;
+      // Prefer absolute proof when the same account/source has independent
+      // evidence on several clocks. Do not rank times across those clocks.
+      for (const clock of ['abs', 'dated-local', 'yearless']) for (const wins of groups.get(clock)?.values() || []) {
+        wins.sort((a, b) => a.time.time - b.time.time || a.n - b.n);
+        const prior = new Map();
+        for (let i = 0; i < wins.length;) {
+          let end = i + 1;
+          while (end < wins.length && wins[end].time.time === wins[i].time.time) end++;
+          // Equal recorded times do not establish which login happened first.
+          for (let j = i; j < end; j++) {
+            const e = wins[j], key = `${e.user}@${e.src}`;
+            if (!prior.size || prior.has(e.src) || out.has(key)) continue;
+            const shift = ![...prior.keys()].some(k => ipContext(k) === ipContext(e.src));
+            out.set(key, { key, srcs: [e.src], focus: [e], title: `"${e.user}" logged in from new source ${e.src}`, evidence: [...prior.values(), e],
+              summary: `Earlier logins on the same clock came from ${[...prior.keys()].map(ip => `${ip} (${ipContext(ip)})`).join(', ')}; this one came from a ${ipContext(e.src)} address${shift ? ', a different kind of network' : ''}.`, confidence: shift ? 'medium' : 'low' });
+          }
+          for (; i < end; i++) if (!prior.has(wins[i].src)) prior.set(wins[i].src, wins[i]);
+        }
+      }
+      return [...out.values()];
     }
   },
   {

@@ -57,6 +57,8 @@ The Simple view shows the first five lines Signal couldn't read, and says what t
 
 ### Context
 
+A new login source needs a strictly earlier login from the same account on the same timestamp clock. Equal-time, missing-time and incomparable clocks cannot establish which source came first.
+
 Private, loopback, CGNAT, and documentation ranges are recognized, and confidence is lowered automatically for internal sources.
 
 ## Finding attacks

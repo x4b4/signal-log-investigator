@@ -47,7 +47,7 @@ export const MEANING = {
   'ssh-key-added': ['A new key was added to this account, and it opens the account without a password.', 'It\'s normal for a new computer. Attackers add their own so they can come back after the password is changed.'],
   'ssh-key-used': ['Someone logged in with a key soon after it was added, from an address that was new to this account.', 'If nobody knows this address, an attacker is using the key to come back.'],
   'cron-job': ['This computer keeps running something suspicious by itself, on a timer.', 'Attackers use timed jobs so their program comes back after someone deletes it.'],
-  'new-source': ['This account logged in from somewhere it hadn\'t used before in these logs.', 'It could be travel or a new network. It could also be someone else with the password.'],
+  'new-source': ['This account logged in from a new address compared with earlier logins on the same clock.', 'It could be travel or a new network. It could also be someone else with the password.'],
   'off-hours': ['Admin work happened outside normal working hours.', 'This alone isn\'t proof of anything, but attackers like working when nobody is watching.'],
   'on-list': ['Something on the list you added appears in these logs.', 'Someone linked it to an attack before. Lists can be old or wrong, so check why it\'s there.'],
   'baseline-login': ['This login doesn\'t match anything in your known-good logs.', 'It\'s new for this account, so it\'s worth asking the owner about.'],
