@@ -5660,3 +5660,73 @@ test('SSH guessing evidence stays with its recorded authentication service and t
   const key = guessed([...a, line('30','sample-a','Accepted','ana','publickey')]);
   assert.match(key.summary,/publickey success/);
 });
+
+test('repeat parsing preserves physical lines, independent fields and per-case clocks', () => {
+  const pure = new Set(['home','ids','json','web','sysmon','defender','windows','cisco','pfsense','dns','firewall','sshd','sudo','mac','routine','accounts','system']);
+  const raw = SCENARIOS.flatMap(s => s.text.split('\n'));
+  const ids = new Set();
+  for (const text of raw) {
+    const single = parseLogs(text, {syslogYear:2026}), a = single.events[0];
+    if (!a || !pure.has(a.parser)) continue;
+    const p = parseLogs(joinLogInputs(Array(35).fill(text)), {syslogYear:2026});
+    assert.equal(p.events.length,35);
+    const strip = e => { const {n,id,inputPart,...record}=e; return record; };
+    p.events.forEach((e,i) => {
+      assert.deepEqual(strip(e),strip(a));
+      assert.deepEqual([e.n,e.id,e.inputPart??0],[i*2+1,'e'+(i*2+1),i]);
+    });
+    assert.notEqual(p.events[0].fields,p.events[1].fields);
+    if (a.time) assert.notEqual(p.events[0].time,p.events[1].time);
+    for (const key of Object.keys(a.fields || {})) if (a.fields[key] && typeof a.fields[key]==='object') {
+      assert.notEqual(p.events[0].fields[key],p.events[1].fields[key]);
+    }
+    ids.add(a.parser);
+  }
+  // The bundled cases cover everything in the cache apart from stateless routine
+  // messages, which are supplied explicitly below.
+  for (const id of [...pure].filter(x=>x!=='routine'&&x!=='mac')) assert.ok(ids.has(id),id);
+  for (const line of [
+    'Nov 30 08:15:03 sample-host sshd[1]: pam_unix(sshd:session): session opened for user ana(uid=1)',
+    'Nov 30 08:15:03 sample-host screensharingd[1]: Authentication: SUCCEEDED :: User Name: ana :: Viewer Address: 203.0.113.9'
+  ]) {
+    const a=parseLogs(Array(35).fill(line).join('\n'),{syslogYear:2026}).events;
+    const b=parseLogs(Array(35).fill(line).join('\n'),{syslogYear:2027}).events;
+    assert.equal(a.length,35);assert.equal(b.length,35);
+    assert.notEqual(a[0].fields,a[1].fields);
+    assert.equal(new Date(a[0].time.time).getUTCFullYear(),2026);
+    assert.equal(new Date(b[0].time.time).getUTCFullYear(),2027);
+  }
+  const coords=JSON.stringify({timestamp:'2026-12-21T02:10:00Z','event.action':'login',outcome:'success',src:'203.0.113.9',user:'ana',source:{geo:{location:{lat:10,lon:20}}}});
+  const p=parseLogs(Array(35).fill(coords).join('\n')).events;
+  assert.ok(Array.isArray(p[0].fields.at));assert.notEqual(p[0].fields.at,p[1].fields.at);
+  p[0].fields.at[0]=99;assert.equal(p[1].fields.at[0],10);
+  const layered=JSON.stringify({event:'other',path:[{labels:['sample']}]});
+  const nested=parseLogs(Array(35).fill(layered).join('\n')).events;
+  nested[0].fields.path[0].labels[0]='modified';
+  assert.equal(nested[1].fields.path[0].labels[0],'sample');
+  const long='2026-12-21T02:10:00Z sample-host sshd[1]: Accepted publickey for ana from 203.0.113.9 port 22 ssh2 '+'x'.repeat(3000);
+  const many=Array.from({length:4100},(_,i)=>'2026-12-21T02:10:00Z sample-host sshd[1]: Failed password for u'+i+' from 203.0.113.9 port 22 ssh2');
+  const rows=parseLogs([long,long,...many,many[0]].join('\n')).events;
+  assert.equal(rows.length,4103);assert.equal(rows[0].raw,long);assert.equal(rows[1].raw,long);
+  assert.equal(rows.at(-1).raw,many[0]);assert.notEqual(rows[2].fields,rows.at(-1).fields);
+  // Force the repeat cache on, then exceed its fixed entry and raw-size caps.
+  const saturated=parseLogs([...Array(35).fill(many[0]),...many,long,long,many[0]].join('\n')).events;
+  assert.equal(saturated.length,4138);assert.equal(saturated.at(-1).raw,many[0]);
+  assert.deepEqual(saturated[0].fields,saturated.at(-1).fields);
+  assert.notEqual(saturated[0].fields,saturated.at(-1).fields);
+});
+
+test('a cached pure parser never hides a higher-priority contextual database record or resets', () => {
+  const ssh='\tsshd[1]: Accepted password for ana from 203.0.113.9 port 22 ssh2';
+  const ordinary='2026-12-21T02:10:00Z sample-host sshd[1]: Failed password for ana from 203.0.113.9 port 22 ssh2';
+  const pg=pgRun(1,777,'SELECT 1','ana');
+  const prefix=Array(35).fill(ordinary);
+  const p=parseLogs([...prefix,ssh,ordinary,pg,ssh,ordinary,ssh].join('\n'));
+  assert.deepEqual(p.events.slice(-6).map(e=>e.parser),['sshd','sshd','postgres','postgres','sshd','sshd']);
+  assert.equal(p.events.at(-3).type,'Other PostgreSQL event');
+  assert.equal(p.events.at(-1).type,'Successful login');
+  assert.equal(p.events.at(-1).time,null);
+  const second=parseLogs(joinLogInputs([[...prefix,ssh,pg].join('\n'),ssh]));
+  assert.deepEqual(second.events.slice(-3).map(e=>e.parser),['sshd','postgres','sshd']);
+  assert.deepEqual(second.events.slice(-3).map(e=>e.n),[36,37,39]);
+});
