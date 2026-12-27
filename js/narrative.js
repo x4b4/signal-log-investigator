@@ -80,7 +80,7 @@ const SENTENCE = {
   'login-after-block': f => { const win = f.evidence.find(e => e.parser === 'sshd' && e.type === 'Successful login'); return `fail2ban had blocked ${f.key}, but ${win.user || 'someone'} logged in from it later${win.host ? ` on ${win.host}` : ''}.`; },
   'mfa-prompts': f => `Someone kept trying to sign in as ${f.key}, sending prompts to their phone. The owner refused ${f.evidence.filter(e => e.type === 'Sign-in prompt refused').length}.`,
   'mfa-worn-down': f => `Then ${f.key} approved one, which let ${f.srcs?.[0] || 'the attacker'} in.`,
-  'impossible-travel': f => { const { from, to, km } = fastTrips(f.evidence)[0]; return `${f.key} signed in from ${placeOf(from)}, then from ${placeOf(to)} ${fmtSpan(to.time.time - from.time.time)} later. They are ${kmWords(km)} apart, too far to travel in that time.`; },
+  'impossible-travel': f => { const trip = fastTrips(f.evidence)[0]; if (!trip) return null; const { from, to, km } = trip; if (from.time.time === to.time.time) return `${f.key} has sign-ins from ${placeOf(from)} and ${placeOf(to)} at the same recorded time, ${kmWords(km)} apart. The order is unknown.`; return `${f.key} signed in from ${placeOf(from)}, then from ${placeOf(to)} ${fmtSpan(to.time.time - from.time.time)} later. They are ${kmWords(km)} apart, too far to travel in that time.`; },
   'port-sweep': f => `${f.key} tried ${uniq(f.evidence.map(e => e.fields?.dport)).length} different ports to see what was open, and the firewall blocked it.`,
   'web-burst': f => `${f.key} sent a burst of requests to the web server.`,
   'priv-denied': f => `${f.key} tried to use admin rights and was refused.`,

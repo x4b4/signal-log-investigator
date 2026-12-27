@@ -90,7 +90,7 @@ Every ATT&CK tactic in the matrix has at least one rule.
 - **Email servers:** one account queueing 200 or more recipient deliveries on one server within an hour (T1496), not unique people or confirmed delivery. The password rules work here too.
 - **Kubernetes:** commands run in pods (T1609), and privileged pods that can reach the host (T1611).
 - **Okta:** sign-in prompt bombing (T1621), and a sign-in approved after refusals.
-- **Two places at once:** one account signs in from places at least 500 km apart, faster than a plane could fly (T1078.004). Needs the map positions that Okta, Microsoft Entra and ECS-style JSON record. An address three or more accounts use counts for less: it may be a VPN.
+- **Two places at once:** one account signs in from places at least 500 km apart, faster than a plane could fly (T1078.004). Needs UTC-comparable times and map positions, which Okta, Microsoft Entra and ECS-style JSON can record. Equal recorded times are a review lead, not an ordered attacker path; unknown-zone times cannot establish travel time. An address three or more accounts use counts for less: it may be a VPN.
 - **Microsoft Entra:** an app given access to email, files or accounts (T1528), and the prompt checks listed under Okta.
 - **Google Workspace:** two-step sign-in turned off (T1556.006), email sent on to an outside address (T1114.003), and an app given access to email, files or accounts (T1528).
 - **GitHub:** five or more private repositories copied quickly (T1213.003), private code made public (T1567.001), protections removed (T1562.001), and keys added to a repository (T1098.004).

@@ -323,8 +323,10 @@ export function kmApart([a, b], [c, d]) {
 const FAR_KM = 500, FASTEST_KMH = 1000; // address locations can be a few hundred km out, and an airliner flies at about 900 km/h
 export function fastTrips(signIns) {
   const out = [];
-  for (const items of Object.values(group(signIns.filter(e => e.type === 'Successful login' && e.src && e.time && e.fields?.at), e => e.time.clock))) {
-    items.sort((a, b) => a.time.time - b.time.time || a.n - b.n);
+  // A location is not a clock zone. Unzoned local times cannot establish
+  // elapsed travel time across places, even when their printed dates match.
+  for (const items of Object.values(group(signIns.filter(e => e.type === 'Successful login' && e.src && clockGroup(e.time) === 'abs' && e.fields?.at), e => clockGroup(e.time)))) {
+    items.sort((a, b) => a.time.time - b.time.time || (a.src < b.src ? -1 : a.src > b.src ? 1 : a.n - b.n));
     items.slice(1).forEach((to, i) => {
       const from = items[i], km = kmApart(from.fields.at, to.fields.at);
       if (from.src !== to.src && km >= FAR_KM && km / FASTEST_KMH > (to.time.time - from.time.time) / 3600000) out.push({ from, to, km });
@@ -576,7 +578,7 @@ export const RULES = [
   {
     id: 'impossible-travel', name: 'Signed in from two far-apart places', severity: 3, entity: 'user',
     attack: { id: 'T1078.004', name: 'Valid Accounts: Cloud Accounts', tactic: 'Initial Access' },
-    logic: () => `one account signs in from places ≥ ${FAR_KM} km apart, faster than a plane could fly (Okta, Microsoft Entra, or JSON logs with map positions)`,
+    logic: () => `one account signs in from places ≥ ${FAR_KM} km apart, faster than a plane could fly (needs UTC-comparable times and map positions)`,
     benign: ['A VPN or phone network that shows up in another city', 'Two people sharing one account'],
     next: ['Ask the owner, by phone, where they were', 'Check whether other people sign in from the same address: that points to a VPN'],
     run(evs) {
@@ -584,12 +586,14 @@ export const RULES = [
       for (const e of wins) (usersOf[e.src] ??= new Set()).add(e.user);
       for (const [user, items] of Object.entries(group(wins, e => e.user))) {
         const trips = fastTrips(items); if (!trips.length) continue;
-        // The odd one out is the address this account uses least, or the later one.
-        const uses = {}; for (const e of items) uses[e.src] = (uses[e.src] || 0) + 1;
-        const odd = uniq(trips.map(({ from, to }) => uses[from.src] < uses[to.src] ? from.src : to.src));
-        const { from, to, km } = trips[0], others = Math.max(...odd.map(src => usersOf[src].size)) - 1;
-        out.push({ key: user, srcs: odd, focus: trips.flatMap(t => [t.from, t.to]).filter(e => odd.includes(e.src)), title: `${user} signed in from ${placeOf(from)} and ${placeOf(to)}`, evidence: trips.flatMap(t => [t.from, t.to]),
-          summary: `${kmWords(km)} apart, ${fmtSpan(to.time.time - from.time.time)} between them.${others > 1 ? ` ${others} other accounts use that address too, so it may be a VPN.` : ''}`, confidence: others > 1 ? 'low' : 'medium' });
+        // Equal recorded times cannot identify the earlier or later source.
+        // Keep the review lead but do not turn a file-order tie into an attacker path.
+        const evidence = trips.flatMap(t => [t.from, t.to]), ambiguous = trips.some(t => t.from.time.time === t.to.time.time);
+        const uses = {}; for (const e of items.filter(e => clockGroup(e.time) === 'abs')) uses[e.src] = (uses[e.src] || 0) + 1;
+        const odd = ambiguous ? [] : uniq(trips.map(({ from, to }) => uses[from.src] < uses[to.src] ? from.src : to.src));
+        const { from, to, km } = trips[0], others = odd.length ? Math.max(...odd.map(src => usersOf[src].size)) - 1 : 0;
+        out.push({ key: user, srcs: odd, focus: ambiguous ? evidence : evidence.filter(e => odd.includes(e.src)), title: `${user} signed in from ${placeOf(from)} and ${placeOf(to)}`, evidence,
+          summary: `${kmWords(km)} apart, ${to.time.time === from.time.time ? 'the same recorded time' : fmtSpan(to.time.time - from.time.time) + ' between them'}.${ambiguous ? ' The records do not identify which address to suspect.' : ''}${others > 1 ? ` ${others} other accounts use that address too, so it may be a VPN.` : ''}`, confidence: ambiguous || others > 1 ? 'low' : 'medium' });
       }
       return out;
     }
