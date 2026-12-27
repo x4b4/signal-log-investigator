@@ -1,4 +1,4 @@
-import { ipContext } from './parse.js';
+import { ipContext, isAddress } from './parse.js';
 import { compile, clockGroup } from './query.js';
 import { compileSigma } from './sigma.js';
 import { onBadList } from './badlist.js';
@@ -299,19 +299,68 @@ export function openedFiles(evs, items) {
   });
 }
 
-// Someone who has the password sends sign-in prompts until the owner gives in. Prompts and refusals are counted per account.
-function promptStorms(evs, c) {
-  const ms = c.windowMin * 2 * 60000, out = [];
-  for (const [user, items] of Object.entries(group(evs.filter(e => /^Sign-in prompt|^Successful login$/.test(e.type) && e.time), e => e.user))) {
-    const refused = slide(items.filter(e => e.type === 'Sign-in prompt refused'), ms, c.failThreshold); if (!refused) continue;
-    const from = refused[0].time.time, last = refused.at(-1).time.time, clock = clockGroup(refused[0].time);
-    const near = items.filter(e => clockGroup(e.time) === clock && Math.abs(e.time.time - from) <= 2 * ms);
-    const sent = near.filter(e => e.type === 'Sign-in prompt sent' && e.time.time >= from - 60000 && e.time.time <= last);
-    const srcs = uniq((sent.some(e => e.src) ? sent : refused).map(e => e.src));
-    const win = near.filter(e => /approved$|^Successful login$/.test(e.type) && e.time.time >= refused[c.failThreshold - 1].time.time && e.time.time - last <= ms && (!e.src || !srcs.length || srcs.includes(e.src))).sort((a, b) => a.time.time - b.time.time)[0];
-    out.push({ user, refused, sent, srcs, win, before: win && refused.filter(e => e.time.time <= win.time.time) });
+// Only provider-specific sign-in records can support this rule. A matching
+// username/address in an SSH, mail or another identity-service log isn't proof.
+const promptProvider = e => e.parser !== 'json' ? null : e.fields?.service === 'okta' ? 'Okta' :
+  e.fields?.service === 'microsoft365' && e.fields?.action === 'Sign-in' ? 'Microsoft Entra' : null;
+const promptSource = e => isAddress(e.src) && !(e.src.includes(':') ?
+  new URL(`http://[${e.src}]/`).hostname==='[::]' : e.src.split('.').every(n=>Number(n)===0)) ? e.src : null;
+const isPrompt = e => ['Sign-in prompt refused', 'Sign-in prompt sent', 'Sign-in prompt approved', 'Successful login'].includes(e.type);
+const promptScope = e => JSON.stringify([e.user, promptProvider(e), e.fields?.app || null, clockGroup(e.time), e.inputPart ?? 0]);
+const promptChoice = e => ['Sign-in prompt approved','Successful login'].includes(e.type) && e.outcome==='success';
+/** A source's earlier refusals, then either a recorded approval or an actual
+ * successful provider login. Sliding indices avoid rescanning large bursts. */
+function promptResult(rows, ms, threshold) {
+  const refs = rows.filter(e => e.type === 'Sign-in prompt refused').sort((a,b) => a.time.time-b.time.time || a.n-b.n);
+  if (refs.length < threshold) return {};
+  const outcomes = rows.filter(promptChoice).sort((a,b) => a.time.time-b.time.time || a.n-b.n);
+  let lo = 0, hi = 0, approved = null, approval = null, success = null;
+  for (const e of outcomes) {
+    const t = e.time.time;
+    while (hi < refs.length && refs[hi].time.time < t) hi++;
+    while (lo < hi && refs[lo].time.time < t - ms) lo++;
+    if (hi - lo < threshold) continue;
+    if (e.type === 'Sign-in prompt approved') {
+      approved = e;
+      if (!approval) approval = { win: e, before: refs.slice(lo,hi) };
+      continue;
+    }
+    // An equal-time approval doesn't establish which came first. A later
+    // refusal also prevents attributing an earlier approval to this login.
+    const priorApproval = approved && approved.time.time > refs[hi-1].time.time && approved.time.time < t ? approved : null;
+    success = { win: e, before: refs.slice(lo,hi), approval: priorApproval };
+    break;
   }
-  return out;
+  return { approval, success };
+}
+function promptStorms(evs, c) {
+  const ms = c.windowMin * 2 * 60000, threshold = c.failThreshold, byUser = new Map();
+  if (!(ms >= 0) || !(threshold >= 1)) return [];
+  // App names must match exactly when present. Separate imported inputs
+  // remain separate: the parser has no verified tenant/session identity.
+  const groups = group(evs.filter(e => e.user && e.time && promptProvider(e) && clockGroup(e.time) && isPrompt(e)), promptScope);
+  const remember = h => {
+    const old = byUser.get(h.user), rank = x => x.success ? 3 : x.approval ? 2 : x.srcs.length ? 1 : 0;
+    // One strongest well-scoped sequence per account. Never combine separate
+    // providers, apps or sources to reach the success threshold.
+    if (!old || rank(h) > rank(old) || rank(h) === rank(old) && h.refused.length > old.refused.length) byUser.set(h.user,h);
+  };
+  for (const items of Object.values(groups)) {
+    const user = items[0].user, provider = promptProvider(items[0]);
+    for (const rows of Object.values(group(items,e=>JSON.stringify(promptSource(e))))) {
+      const src = promptSource(rows[0]), burst = slide(rows.filter(e=>e.type==='Sign-in prompt refused'),ms,threshold);
+      if (!burst) continue;
+      const { approval, success } = src ? promptResult(rows,ms,threshold) : {};
+      const refused = success?.before || approval?.before || burst, from = refused[0].time.time, last = refused.at(-1).time.time;
+      const sent = rows.filter(e=>e.type==='Sign-in prompt sent' && e.time.time >= from-60000 && e.time.time <= last);
+      remember({user,provider,refused,sent,srcs:src?[src]:[],approval,success});
+    }
+    // A person may refuse prompts from multiple sources. Keep the account
+    // review even when none of those sources independently proves a sequence.
+    const mixed = slide(items.filter(e=>e.type==='Sign-in prompt refused'),ms,threshold);
+    if (mixed && uniq(mixed.map(e=>promptSource(e) || '(unknown)')).length>1) remember({user,provider,refused:mixed,sent:[],srcs:[]});
+  }
+  return [...byUser.values()];
 }
 
 /** Kilometres between two [latitude, longitude] points, along the ground. */
@@ -507,7 +556,7 @@ function codeAfterGuess(evs, c) {
   return results;
 }
 /** Exact successful authentication record: evidence is displayed in physical file order, not chronological order. */
-export const recordedLogin = f => f?.evidence.find(e => e.type === 'Successful login' || f.rule.id === 'mfa-worn-down' && e.type === 'Sign-in prompt approved');
+export const recordedLogin = f => f?.evidence.find(e => e.type === 'Successful login');
 
 /** What was done with a guessed login: same address, account and clock, after it worked. */
 function afterGuess(evs, c, wanted) {
@@ -674,25 +723,30 @@ export const RULES = [
     }
   },
   {
-    id: 'mfa-prompts', name: 'Sign-in prompt bombing', severity: 3, entity: 'user',
+    id: 'mfa-prompts', name: 'Repeated sign-in prompts', severity: 3, entity: 'user',
     attack: { id: 'T1621', name: 'Multi-Factor Authentication Request Generation', tactic: 'Credential Access' },
-    logic: c => `one account refuses ≥ ${c.failThreshold} sign-in prompts within ${c.windowMin * 2} min (Okta Verify or Microsoft Authenticator)`,
-    benign: ['A device or app that keeps trying to sign in by itself', 'The owner tapped the wrong button a few times'],
-    next: ['Reset the password: prompts are usually sent only after the right one was typed', 'Ask the owner, by phone, whether they were signing in'],
+    logic: c => `one account refuses ≥ ${c.failThreshold} prompts within ${c.windowMin * 2} min in one Okta or Microsoft Entra app/input/clock scope`,
+    benign: ['A device or app that keeps trying to sign in by itself', 'The account owner retried or tapped the wrong button'],
+    next: ['Ask the account owner whether the prompts were expected', 'Check the provider sign-in records before deciding what to do'],
     run(evs, c) {
-      return promptStorms(evs, c).map(({ user, refused, sent, srcs }) => ({ key: user, srcs, title: `${user} refused ${refused.length} sign-in prompts`, evidence: [...sent, ...refused],
-        summary: `${refused.length} prompts refused in ${fmtSpan(span(refused))}${srcs.length ? `, sent by a sign-in from ${srcs.join(', ')}` : ''}.`, confidence: refused.length > c.failThreshold ? 'high' : 'medium' }));
+      return promptStorms(evs, c).map(({ user, provider, refused, sent, srcs, approval, success }) => ({ key: user, srcs, title: `${user} refused ${refused.length} sign-in prompts`,
+        evidence: [...sent, ...refused, ...(!success && approval ? [approval.win] : [])],
+        summary: `${refused.length} ${provider} prompts refused in ${fmtSpan(span(refused))}${srcs.length ? ` from recorded address ${srcs[0]}` : '; no single source established'}.${!success && approval ? ' A later prompt approval was recorded, but no matching successful login was found in this window.' : ''}`,
+        confidence: refused.length > c.failThreshold && srcs.length ? 'high' : 'medium' }));
     }
   },
   {
-    id: 'mfa-worn-down', name: 'Sign-in approved after refusals', severity: 4, entity: 'user',
-    attack: { id: 'T1078.004', name: 'Valid Accounts: Cloud Accounts', tactic: 'Initial Access' },
-    logic: c => `a sign-in works within ${c.windowMin * 2} min after the account refused ≥ ${c.failThreshold} prompts, from the same source`,
-    benign: ['The owner was signing in and tapped the wrong button first'],
-    next: ['Ask the owner, by phone, whether they approved it', 'End every session on the account, then reset the password', 'Review everything the account did afterward'],
+    id: 'mfa-worn-down', name: 'Successful sign-in after refused prompts', severity: 3, entity: 'user',
+    attack: { id: 'T1078.004', name: 'Valid Accounts: Cloud Accounts (possible)', tactic: 'Initial Access' },
+    logic: c => `a recorded successful provider login within ${c.windowMin * 2} min of ≥ ${c.failThreshold} strictly earlier refusals on the same account, provider, recorded app, input, source and clock`,
+    benign: ['The account owner retried their own sign-in', 'Different people or devices share the recorded address'],
+    next: ['Ask the account owner whether they recognize the recorded sign-in', 'If it was not theirs, end the sessions and secure the account', 'Review the provider log for what the account did afterward'],
     run(evs, c) {
-      return promptStorms(evs, c).filter(s => s.win).map(({ user, before, srcs, win }) => ({ key: user, srcs, focus: [win], title: `${user} approved a sign-in after refusing ${before.length}`, evidence: [...before, win],
-        summary: `The sign-in${win.src ? ` from ${win.src}` : ''} worked ${fmtSpan(win.time.time - before.at(-1).time.time)} after the last refusal.`, confidence: 'high' }));
+      return promptStorms(evs,c).filter(s=>s.success).map(({user,provider,srcs,success:{win,before,approval}})=>({
+        key:user,srcs,focus:[win],title:`${provider} login as ${user} followed ${before.length} refused prompts`,
+        evidence:[...before,...(approval?[approval]:[]),win],confidence:'medium',
+        summary:`A successful sign-in from ${win.src} was recorded ${fmtSpan(win.time.time-before.at(-1).time.time)} after the last refusal.${approval?' A prompt approval was also recorded.':' No specific prompt approval was established.'} The records do not identify the person or prove one session.`
+      }));
     }
   },
   {
@@ -1750,17 +1804,47 @@ function decodeSafe(s) { try { return decodeURIComponent(s); } catch { return s;
  * tactic. A source that progresses through more stages is ranked higher.
  */
 const sshReviewLines = findings => new Set(findings.filter(f => f.rule.id === 'ssh-login-review').flatMap(f => f.triggerLines || []));
-export function buildStorylines(findings, events, cfg, reviewLines = sshReviewLines(findings)) {
+const mfaLoginLines = findings => new Set(findings.filter(f=>f.rule.id==='mfa-worn-down').flatMap(f=>f.triggerLines || f.evidence.filter(e=>e.type==='Successful login').map(e=>e.n)));
+export function buildStorylines(findings, events, cfg, reviewLines = sshReviewLines(findings), mfaLines = mfaLoginLines(findings)) {
   // Review leads are not attack steps. A context finding with an uncertain
   // SSH login trigger must not independently supply an Initial Access stage
   // (for example, a legitimate key login outside working hours). Context
   // remains in Findings, including any additional independent records.
   const context = new Set(['off-hours', 'new-source', 'baseline-login']);
+  // Even a real sign-in after refusals is a review lead, not an attacker
+  // identity. Only independent later suspicious activity on this account,
+  // provider, source, input and clock can put it in an attack storyline.
+  const mfaProof = new Map(), mfaLogins = findings.filter(f=>f.rule.id==='mfa-worn-down');
+  if (mfaLogins.length) {
+    const scope = e => e.user && promptSource(e) && ['okta','microsoft365'].includes(e.fields?.service) && clockGroup(e.time) ?
+      JSON.stringify([e.user,e.src,e.fields.service,e.inputPart??0,clockGroup(e.time)]) : null;
+    const support = new Map();
+    for (const f of findings) if (f.severity>=3 && !['mfa-prompts','mfa-worn-down','on-list'].includes(f.rule.id)) {
+      const triggers=f.triggerLines ? new Set(f.triggerLines) : null;
+      for (const e of f.evidence) if (e.category!=='auth' && (!triggers || triggers.has(e.n))) {
+        const key=scope(e); if (!key) continue;
+        let rows=support.get(key); if (!rows) support.set(key,rows=[]);
+        rows.push(e);
+      }
+    }
+    for (const rows of support.values()) rows.sort((a,b)=>a.time.time-b.time.time);
+    const ms=cfg.chainHours*3600000;
+    for (const f of mfaLogins) {
+      const login=recordedLogin(f), key=login&&scope(login), rows=key&&support.get(key);
+      if (!rows) continue;
+      const at=login.time.time; let i=firstAtOrAfter(rows,at);
+      while(i<rows.length&&rows[i].time.time===at)i++;
+      if(i<rows.length&&rows[i].time.time-at<=ms) mfaProof.set(f.key,new Set(f.evidence.filter(e=>e.type==='Sign-in prompt refused').map(e=>e.n)));
+    }
+  }
+  const corroboratedMfa = mfaLoginLines(mfaLogins.filter(f=>mfaProof.has(f.key)));
   findings = findings.filter(f => {
+    if (f.rule.id === 'mfa-worn-down') return mfaProof.has(f.key);
+    if (f.rule.id === 'mfa-prompts') return f.evidence.some(e=>e.type==='Sign-in prompt refused' && mfaProof.get(f.key)?.has(e.n));
     if (['palo-account-saved', 'palo-logging-saved', 'wp-login-review', 'site-changed', 'ssh-login-review'].includes(f.rule.id)) return false;
     if (!context.has(f.rule.id)) return true;
     const triggers = new Set(f.triggerLines || f.evidence.map(e => e.n));
-    return !f.evidence.some(e => triggers.has(e.n) && (reviewLines.has(e.n) ||
+    return !f.evidence.some(e => triggers.has(e.n) && (reviewLines.has(e.n) || mfaLines.has(e.n) && !corroboratedMfa.has(e.n) ||
       e.parser === 'sshd' && e.type === 'Successful login' && !sshPassword(e)));
   });
   const bySrc = {};
@@ -1921,7 +2005,7 @@ export function buildStorylines(findings, events, cfg, reviewLines = sshReviewLi
  * Remove inferred linkage before re-deriving it from the remaining proof. */
 export function reviewedStorylines(findings, events, cfg, verdicts = {}) {
   for (const f of findings) delete f.linkedVia;
-  return buildStorylines(findings.filter(f => verdicts[f.id] !== 'benign'), events, cfg, sshReviewLines(findings));
+  return buildStorylines(findings.filter(f => verdicts[f.id] !== 'benign'), events, cfg, sshReviewLines(findings), mfaLoginLines(findings));
 }
 
 export const TACTICS = ['Reconnaissance', 'Discovery', 'Credential Access', 'Initial Access', 'Execution', 'Privilege Escalation', 'Persistence', 'Defense Evasion', 'Lateral Movement', 'Collection', 'Command and Control', 'Exfiltration', 'Impact'];

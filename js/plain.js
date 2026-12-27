@@ -23,8 +23,8 @@ export const MEANING = {
   'login-after-block': ['An address that had been blocked for failed tries logged in later.', 'It could be a person who mistyped a password, or a guess that finally worked.'],
   'success-after-fail': ['After a run of wrong passwords, a login worked.', 'This is what it looks like when a guessed password turns out to be right. Find out if it was the real owner.'],
   'ssh-login-review': ['An SSH login worked after several failed sign-ins.', 'The methods recorded do not establish successful password guessing. Ask the account owner whether they recognize this login.'],
-  'mfa-prompts': ['Someone kept asking this person to approve a sign-in, and they kept refusing.', 'Prompts like this usually mean the password is already known. The attacker hopes the owner gives in.'],
-  'mfa-worn-down': ['After refusing several sign-in prompts, this person approved one.', 'People give in to make the prompts stop, or tap the wrong button. That one tap lets the attacker in.'],
+  'mfa-prompts': ['The sign-in service recorded repeated refused prompts.', 'A device may be retrying, or someone may be trying to get a prompt approved. Refusals do not prove anyone got in.'],
+  'mfa-worn-down': ['The same service recorded a successful sign-in after repeated refused prompts.', 'This could be the account owner retrying or unauthorized access. Ask the owner before treating it as a break-in.'],
   'impossible-travel': ['One account signed in from two places too far apart to travel between.', 'A VPN, an inaccurate address location or a shared account can look like this. Ask the owner before assuming a break-in.'],
   'web-scan': ['One address asked the website for lots of pages that don\'t exist.', 'Scanners do this to find forgotten files, admin pages and backups they can use.'],
   'web-exploit': ['Someone sent the website a request built to break it.', 'If the site has the weakness they were aiming for, they could read files or run commands on it.'],
@@ -295,6 +295,7 @@ export function shortAnswer({ findings, storylines, events, lines, unparsed, ver
   if (open.some(f => ['db-program', 'db-deleted', 'db-read'].includes(f.rule.id))) unread += ' Database statements show requests, not confirmed results.';
   const wpReview = open.filter(f => ['wp-login-review', 'site-changed'].includes(f.rule.id));
   if (wpReview.length) unread += ' WordPress access logs do not confirm logins or code changes.';
+  const promptReview = open.filter(f => f.rule.id === 'mfa-prompts'), promptLogins = open.filter(f=>f.rule.id==='mfa-worn-down');
   const sshReview = open.filter(f => f.rule.id === 'ssh-login-review');
   const sshContext = ' An SSH review login does not prove successful password guessing.';
   if (sshReview.length && open.some(f => f.rule.id !== 'ssh-login-review')) unread += sshContext;
@@ -342,6 +343,12 @@ export function shortAnswer({ findings, storylines, events, lines, unparsed, ver
   if (sshReview.length && open.every(f => GUESSING.has(f.rule.id) || ['ssh-login-review', 'off-hours', 'new-source', 'baseline-login'].includes(f.rule.id))) return {
     level: 'medium', title: 'SSH login worth checking', text: sshReview[0].summary + (sshReview.length > 1 ? ` Signal found ${n(sshReview.length - 1, 'other similar sequence')}.` : '') + unread.replace(sshContext, ''),
     next: ['Ask the account owner if they recognize the recorded login.', 'Review the recorded sign-in methods before changing credentials.'], focus: sshReview[0].id };
+  if (promptLogins.length && open.every(f=>['mfa-prompts','mfa-worn-down','off-hours','new-source','baseline-login'].includes(f.rule.id))) return {
+    level:'medium',title:'Sign-in after refused prompts',text:promptLogins[0].summary+unread,
+    next:['Ask the account owner whether they recognize the recorded sign-in.', 'If it was not theirs, have the provider administrator secure the account.'],focus:promptLogins[0].id };
+  if (promptReview.length && open.every(f => ['mfa-prompts','off-hours','new-source','baseline-login'].includes(f.rule.id))) return {
+    level:'medium',title:'Sign-in prompts worth checking',text:promptReview[0].summary+unread,
+    next:['Ask the account owner whether they recognize the prompts.', 'Compare the provider sign-in records before changing credentials.'],focus:promptReview[0].id };
   if (story) return { story, level: 'medium', title: 'Someone tried to get in', text: `${story.src} did ${n(attackSteps(story).length, 'suspicious thing')}, but Signal found no sign that it worked.${unread}`,
     next: [`Block ${story.src} if you don't recognize it.`, 'Open each finding below and decide if it\'s a real problem.'], focus: story.findings.sort((a, b) => b.severity - a.severity)[0].id };
   if (wpReview.length && wpReview.length === open.length) return { level: 'medium', title: 'WordPress requests worth checking', text: 'Repeated login form requests were recorded.' + unread, next: ['Compare them with WordPress authentication and change audit logs.', 'Ask the site owner about the activity.'], focus: wpReview.find(f => f.rule.id === 'site-changed')?.id || wpReview[0].id };

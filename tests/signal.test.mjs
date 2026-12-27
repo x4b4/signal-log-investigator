@@ -5910,3 +5910,124 @@ test('mixed SSH method review indexes large repeated windows instead of scanning
   const q=parseLogs(edge.map((x,i)=>i===0?x.replace('01:50:00','01:50:10'):x).join('\n'));
   assert.deepEqual(guessRule.run(q.events,{...DEFAULTS,windowMin:10})[0].evidence.map(e=>e.n),[1,2,3,4]);
 });
+
+test('MFA refusals and later approvals or logins stay in their recorded provider, app, input, source and clock', () => {
+  const three=[deny('00:00'),deny('01:00'),deny('02:00')], login=(at='03:00',extra={})=>okta(at,'user.session.start',extra);
+  const approved=(at='03:00',extra={})=>okta(at,'user.authentication.auth_via_mfa',{debugContext:{debugData:{factor:'OKTA_VERIFY_PUSH'}},...extra});
+  const sent=(at,extra={})=>okta(at,'system.push.send_factor_verify_push',extra);
+  const inspect=(rows,cfg=DEFAULTS)=>{
+    const raw=Array.isArray(rows)?rows.join('\n'):rows,p=parseLogs(raw),findings=runRules(p.events,cfg);
+    return {...p,log:raw,name:'Synthetic sign-ins',cfg,notes:{},caseNotes:'',plan:{},verdicts:{},findings,storylines:reviewedStorylines(findings,p.events,cfg)};
+  };
+  const find=(c,id)=>c.findings.find(f=>f.rule.id===id), prompt=c=>find(c,'mfa-prompts'), later=c=>find(c,'mfa-worn-down');
+  const checkReview=c=>{
+    assert.ok(prompt(c)); assert.ok(!later(c)); assert.ok(c.storylines.every(s=>s.findings.every(f=>f.rule.id!=='mfa-prompts')));
+    assert.doesNotMatch(toMarkdown(c),/Then .* approved one, which let|Reset the password and sessions for pat@corp\.example/);
+  };
+  const user='pat@corp.example',ip='203.0.113.9';
+  const mswin=J(entraSign(0,{createdDateTime:'2026-12-21T09:03:00Z'}));
+  checkReview(inspect([...three,`2026-12-21T09:03:00Z lab sshd[1]: Accepted publickey for ${user} from ${ip} port 22 ssh2`]));
+  checkReview(inspect([...three,mswin])); // same username and IP in another provider
+  checkReview(inspect([...three,login('02:00')])); // same recorded instant, only two earlier refusals
+  checkReview(inspect([...three,login('01:59')]));
+  checkReview(inspect([...three,login('03:00',{client:{ipAddress:'192.0.2.1'}})]));
+  checkReview(inspect([...three,login('03:00',{client:{ipAddress:null}})]));
+  checkReview(inspect(joinLogInputs([three.join('\n'),login()])));
+  assert.ok(!prompt(inspect(joinLogInputs([three.slice(0,2).join('\n'),three[2]]))));
+  // Named app is exact; an absent app cannot stand in for a recorded different one.
+  const app=n=>({target:[{type:'AppInstance',displayName:n}]});
+  const named=['00:00','01:00','02:00'].map(at=>deny(at,app('Sample Portal')));
+  checkReview(inspect([...named,login('03:00',app('Other Portal'))]));
+  checkReview(inspect([...named,login()]));
+  assert.deepEqual(later(inspect([...named,login('03:00',app('Sample Portal'))])).evidence.map(e=>e.n),[1,2,3,4]);
+  // Source-less and placeholder address records can be reviewed, but not linked to a successful login.
+  for(const source of [null,'-', 'unknown','0.0.0.0','::','999.0.0.1']){
+    const opt={client:{ipAddress:source}}, rows=['00:00','01:00','02:00'].map(at=>deny(at,opt));
+    const c=inspect([...rows,login('03:00',opt)]);
+    checkReview(c);assert.deepEqual(prompt(c).srcs,[]);assert.match(prompt(c).summary,/no single source/);
+  }
+  const varied=['00:00','01:00','02:00'].map((at,i)=>deny(at,{client:{ipAddress:'203.0.113.'+(i+9)}}));
+  const multiple=inspect([...varied,login()]);
+  checkReview(multiple);assert.deepEqual(prompt(multiple).srcs,[]);
+  // Provider thresholds cannot be assembled from different services.
+  const entraDeny=(min,extra={})=>J(entraSign(500121,{createdDateTime:`2026-12-21T09:0${min}:00Z`,status:{errorCode:500121,additionalDetails:'MFA denied; user declined'},...extra}));
+  assert.ok(!prompt(inspect([three[0],three[1],entraDeny(2),entraDeny(1)])));
+  const entra=inspect([entraDeny(0),entraDeny(1),entraDeny(2),mswin]);
+  assert.match(later(entra).title,/Microsoft Entra login/);assert.deepEqual(later(entra).evidence.map(e=>e.n),[1,2,3,4]);
+  assert.deepEqual(entra.storylines,[]);assert.equal(shortAnswer(entra).title,'Sign-in after refused prompts');
+  // A real approval is distinct from an observed completed login. Both remain exact.
+  const approvalOnly=inspect([...three,approved()]);
+  checkReview(approvalOnly);assert.deepEqual(prompt(approvalOnly).evidence.map(e=>e.n),[1,2,3,4]);
+  assert.match(prompt(approvalOnly).summary,/later prompt approval.*no matching successful login/);assert.equal(shortAnswer(approvalOnly).title,'Sign-in prompts worth checking');
+  assert.doesNotMatch(shortAnswer(approvalOnly).next.join(' '),/reset|block|isolate/i);
+  const genuine=inspect([...three,approved(),login('04:00')]), f=later(genuine);
+  assert.deepEqual(f.evidence.map(e=>e.n),[1,2,3,4,5]);assert.deepEqual(f.triggerLines,[5]);
+  assert.equal(f.severity,3);assert.match(f.summary,/successful sign-in.*prompt approval was also recorded.*do not identify the person/);
+  assert.deepEqual(genuine.storylines,[]);assert.equal(shortAnswer(genuine).title,'Sign-in after refused prompts');assert.equal(shortAnswer(genuine).level,'medium');
+  assert.match(says(f),/successful sign-in.*person is not identified/);assert.doesNotMatch(toMarkdown(genuine),/which let.*attacker.*in|Reset the password and sessions/);
+  assert.equal(whoLoggedIn(genuine.events,genuine.findings).find(x=>x.user===user).flaggedCount,1);
+  const noApproval=inspect([...three,login()]);assert.match(later(noApproval).summary,/No specific prompt approval was established/);
+  const tie=inspect([...three,approved(),login()]);assert.deepEqual(later(tie).evidence.map(e=>e.n),[1,2,3,5]);
+  // Later same-scope success is retained even if later refused prompts exist.
+  const laterRef=inspect([...three,login('02:30'),deny('04:00')]);assert.deepEqual(later(laterRef).evidence.map(e=>e.n),[1,2,3,4]);
+  const unrelatedSent=inspect([sent('00:00',{client:{ipAddress:'192.0.2.1'}}),sent('00:00'),...three,login()]);
+  assert.deepEqual(prompt(unrelatedSent).evidence.map(e=>e.n),[2,3,4,5]);
+  // Missing/unknown/blank success fields are not actual provider authentication.
+  for(const outcome of [null,{}, {result:'UNKNOWN'}, {result:''}]) {
+    assert.notEqual(one(login('03:00',{outcome})).type,'Successful login');checkReview(inspect([...three,login('03:00',{outcome})]));
+    assert.notEqual(one(approved('03:00',{outcome})).type,'Sign-in prompt approved');
+  }
+  for(const errorCode of [undefined,null,'',false,'bad']){
+    const unknown=J(entraSign(errorCode,{createdDateTime:'2026-12-21T09:03:00Z'}));
+    assert.notEqual(one(unknown).type,'Successful login');
+    checkReview(inspect([entraDeny(0),entraDeny(1),entraDeny(2),unknown]));
+  }
+  const splitServices=inspect([...three,entraDeny(0),entraDeny(1),entraDeny(2),mswin]);
+  assert.equal(splitServices.findings.filter(x=>x.rule.id==='mfa-prompts').length,1);assert.equal(splitServices.findings.filter(x=>x.rule.id==='mfa-worn-down').length,1);
+  assert.match(later(splitServices).title,/Microsoft Entra/);
+});
+
+test('MFA sign-in review enters an attack storyline only with independent later same-scope evidence', () => {
+  const initial=[deny('00:00'),deny('01:00'),deny('02:00'),okta('03:00','user.session.start')];
+  const register=(at='04:00',extra={})=>okta(at,'user.mfa.factor.activate',extra);
+  const inspect=rows=>{
+    const raw=Array.isArray(rows)?rows.join('\n'):rows,p=parseLogs(raw),findings=runRules(p.events,DEFAULTS);
+    return {...p,log:raw,name:'Synthetic provider evidence',cfg:DEFAULTS,notes:{},caseNotes:'',plan:{},verdicts:{},findings,storylines:reviewedStorylines(findings,p.events,DEFAULTS)};
+  };
+  const inStory=c=>c.storylines.some(s=>s.findings.some(f=>f.rule.id==='mfa-worn-down'));
+  const real=inspect([...initial,register()]);
+  assert.ok(inStory(real));const story=real.storylines.find(s=>s.findings.some(f=>f.rule.id==='mfa-worn-down'));
+  assert.deepEqual(story.findings.find(f=>f.rule.id==='mfa-worn-down').triggerLines,[4]);
+  assert.ok(story.findings.some(f=>f.rule.id==='mfa-registered'&&f.evidence[0].n===5));
+  assert.match(narrate(story).map(p=>p.text).join(' '),/successful sign-in.*person is not identified/);
+  const plan=responsePlan(story), restrict=plan.find(p=>p.text.includes('Okta network zone')), reset=plan.find(p=>p.text.includes('reset the credentials for pat@corp.example'));
+  assert.match(restrict.text,/If the account owner did not recognize/);assert.equal(restrict.commands.length,0);
+  assert.match(reset.text,/If the owner did not recognize/);assert.equal(reset.commands.length,0);
+  for(const rows of [
+    [...initial,register('02:59')],[...initial,register('03:00')],
+    [...initial,register('04:00',{client:{ipAddress:'192.0.2.1'}})],
+    [...initial,register('04:00',{actor:{type:'User',alternateId:'other@corp.example'}})],
+    joinLogInputs([initial.join('\n'),register()]),
+  ]){
+    const c=inspect(rows);assert.ok(c.findings.some(f=>f.rule.id==='mfa-worn-down'));assert.ok(c.findings.some(f=>f.rule.id==='mfa-registered'));assert.ok(!inStory(c));
+  }
+  const support=real.findings.find(f=>f.rule.id==='mfa-registered'),login=real.findings.find(f=>f.rule.id==='mfa-worn-down');
+  assert.ok(!reviewedStorylines(real.findings,real.events,DEFAULTS,{[support.id]:'benign'}).some(s=>s.findings.some(f=>f.rule.id==='mfa-worn-down')));
+  assert.ok(!reviewedStorylines(real.findings,real.events,DEFAULTS,{[login.id]:'benign'}).some(s=>s.findings.some(f=>f.rule.id==='mfa-prompts')));
+  // The independent registration is not dropped from Findings.
+  assert.equal(real.findings.find(f=>f.id===support.id).evidence[0].raw,register());
+});
+
+test('repeated MFA records retain exact prior boundaries without per-login full scans', () => {
+  const N=4096, events=[], refusal=one(deny('02:00')), equal=one(okta('02:00','user.session.start')), later=one(okta('03:00','user.session.start'));
+  let reads=0;
+  const add=e=>{const t=e.time.time;events.push({...e,n:events.length+1,time:{...e.time,get time(){reads++;return t;}}});};
+  for(let i=0;i<N;i++)add(refusal);
+  for(let i=0;i<N;i++)add(equal);
+  add(later);
+  const rule=RULES.find(r=>r.id==='mfa-worn-down'),got=rule.run(events,DEFAULTS);
+  assert.equal(got.length,1);assert.equal(got[0].evidence.length,N+1);assert.deepEqual(got[0].focus.map(e=>e.n),[2*N+1]);
+  assert.deepEqual(got[0].evidence.map(e=>e.n),[...Array.from({length:N},(_,i)=>i+1),2*N+1]);
+  assert.ok(reads<N*150,`timestamp reads grew unexpectedly: ${reads}`);
+  for(const cfg of [{...DEFAULTS,windowMin:'invalid'},{...DEFAULTS,failThreshold:0}])assert.deepEqual(rule.run(events,cfg),[]);
+});

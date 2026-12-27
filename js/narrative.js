@@ -78,8 +78,8 @@ const SENTENCE = {
   'ssh-login-review': f => `${f.title}. Password guessing is unproven.`,
   'blocked-by-fail2ban': f => `${f.title}.`,
   'login-after-block': f => { const win = f.evidence.find(e => e.parser === 'sshd' && e.type === 'Successful login'); return `fail2ban had blocked ${f.key}, but ${win.user || 'someone'} logged in from it later${win.host ? ` on ${win.host}` : ''}.`; },
-  'mfa-prompts': f => `Someone kept trying to sign in as ${f.key}, sending prompts to their phone. The owner refused ${f.evidence.filter(e => e.type === 'Sign-in prompt refused').length}.`,
-  'mfa-worn-down': f => `Then ${f.key} approved one, which let ${f.srcs?.[0] || 'the attacker'} in.`,
+  'mfa-prompts': f => `The sign-in service recorded ${f.evidence.filter(e => e.type === 'Sign-in prompt refused').length} refused prompts for ${f.key}.`,
+  'mfa-worn-down': f => { const win=recordedLogin(f); return win ? `A successful sign-in as ${f.key} from ${win.src} was recorded after the refusals.${f.evidence.some(e=>e.type==='Sign-in prompt approved')?' A prompt approval was also recorded.':''} The person is not identified.` : null; },
   'impossible-travel': f => { const trip = fastTrips(f.evidence)[0]; if (!trip) return null; const { from, to, km } = trip; if (from.time.time === to.time.time) return `${f.key} has sign-ins from ${placeOf(from)} and ${placeOf(to)} at the same recorded time, ${kmWords(km)} apart. The order is unknown.`; return `${f.key} signed in from ${placeOf(from)}, then from ${placeOf(to)} ${fmtSpan(to.time.time - from.time.time)} later. They are ${kmWords(km)} apart, too far to travel in that time.`; },
   'port-sweep': f => `${f.key} tried ${uniq(f.evidence.map(e => e.fields?.dport)).length} different ports to see what was open, and the firewall blocked it.`,
   'web-burst': f => `${f.key} sent a burst of requests to the web server.`,
@@ -154,7 +154,6 @@ const ALONE = {
   'risky-sudo': f => `${f.key} ran ${f.evidence.length === 1 ? 'a high-risk command' : `${f.evidence.length} high-risk commands`} as an administrator.`,
   'success-after-fail': f => { const win = recordedLogin(f), tries = f.evidence.length - 1; if (!win) return null; return `${win.user || 'Someone'} logged in${onDatabase(win) ? ' to the database' : win.parser === 'home' ? ` to ${win.fields.app}` : ''} from ${f.key} after ${tries} failed ${tries === 1 ? 'try' : 'tries'}.`; },
   'account-change': f => SENTENCE['account-change'](f).replace(/, a way back in later\.$/, '.'),
-  'mfa-worn-down': f => `After refusing prompts, ${f.key} approved one, which let ${f.srcs?.[0] || 'someone else'} in.`,
   'files-after-guess': f => `After a guessed password, ${f.key}${SENTENCE['files-after-guess'](f).slice(f.key.length + ' then'.length)}`,
   lateral: f => `${f.key} moved between computers: ${f.summary.replace(/\.$/, '')}.`,
   'baseline-login': f => `${f.key} logged in from ${sources(f)}, which isn't in your logs from a normal day.`,
@@ -208,6 +207,12 @@ export function responsePlan(story) {
   for (const src of [story.src, ...story.also]) {
     const ids = fs.filter(f => f.key === src || f.evidence.some(e => e.src === src)).map(f => f.id);
     if (ids.length && fs.filter(f => ids.includes(f.id)).every(f => onGitHub(f) || onGoogle(f) || ['palo-account-saved', 'palo-logging-saved'].includes(f.rule.id))) continue; // the access is what to stop there, not the address
+    const promptLogin = fs.find(f => f.rule.id === 'mfa-worn-down' && recordedLogin(f)?.src === src);
+    if (promptLogin) {
+      const login = recordedLogin(promptLogin);
+      add('contain', `If the account owner did not recognize the sign-in or later activity, restrict ${src} with ${login.fields?.service === 'okta' ? 'an Okta network zone' : 'Microsoft Entra Conditional Access'}.`, ids);
+      continue;
+    }
     const opened = by('document-script').filter(f => f.srcs.includes(src)).map(f => f.id);
     if (opened.length) { add('contain', `Stop your computers from reaching ${src}.`, opened, ['blockout', src]); continue; }
     const paloTraffic = fs.flatMap(f => f.evidence.filter(e => e.src === src && e.parser === 'paloalto' && e.category === 'network'));
@@ -238,8 +243,13 @@ export function responsePlan(story) {
   for (const u of uniq(fs.filter(onGitHub).map(f => f.evidence.find(e => e.user)?.user))) add('contain', `On GitHub, remove every token, SSH key and session ${u} has, then reset the password.`, fs.filter(f => onGitHub(f) && users(f).includes(u)).map(f => f.id));
   for (const f of by('repo-key')) add('contain', `Delete ${list(uniq(f.evidence.map(e => e.fields.key)).map(k => `the key "${k}"`)) || 'the new key'} from ${list(repos(f))}.`, [f.id]);
   for (const f of by('repo-public')) for (const r of stillPublic(f)) add('contain', `Make ${r} private again.`, [f.id]);
-  const accounts = uniq([...by('success-after-fail').map(f => recordedLogin(f)?.user), ...by('login-after-block').map(f => f.evidence.find(e => e.type === 'Successful login')?.user), ...by('mfa-prompts').map(f => f.key), ...by('impossible-travel').map(f => f.key), ...by('lateral').map(f => f.key), ...by('cloud-enum').map(f => f.key), ...by('k8s-exec').map(f => f.key), ...by('mfa-registered').map(f => f.key), ...by('mfa-off').map(f => f.key), ...by('kerberoast').map(f => f.key), ...by('credential-dump').map(f => f.key), ...by('document-script').map(f => f.key), ...by('mail-blast').map(f => f.key), ...by('mail-forward').map(f => f.key), ...by('mail-hide').map(f => f.key), ...by('app-consent').map(f => f.key), ...story.handoffs?.filter(h => h.kind !== 'key').map(h => h.via) || []]);
-  for (const u of accounts) add('contain', /\.gserviceaccount\.com$/.test(u) ? `Switch off the keys for ${u}, and give the program that uses it a new one.` : `Reset the password and sessions for ${u}, and anywhere else that password is used.`, fs.filter(f => f.key === u || users(f).includes(u)).map(f => f.id), ['reset', u]);
+  const accounts = uniq([...by('success-after-fail').map(f => recordedLogin(f)?.user), ...by('login-after-block').map(f => f.evidence.find(e => e.type === 'Successful login')?.user), ...by('impossible-travel').map(f => f.key), ...by('lateral').map(f => f.key), ...by('cloud-enum').map(f => f.key), ...by('k8s-exec').map(f => f.key), ...by('mfa-registered').map(f => f.key), ...by('mfa-off').map(f => f.key), ...by('kerberoast').map(f => f.key), ...by('credential-dump').map(f => f.key), ...by('document-script').map(f => f.key), ...by('mail-blast').map(f => f.key), ...by('mail-forward').map(f => f.key), ...by('mail-hide').map(f => f.key), ...by('app-consent').map(f => f.key), ...story.handoffs?.filter(h => h.kind !== 'key').map(h => h.via) || []]);
+  const promptAccounts = new Set(by('mfa-worn-down').map(f => f.key));
+  for (const u of uniq([...accounts, ...promptAccounts])) {
+    const ids = fs.filter(f => f.key === u || users(f).includes(u)).map(f => f.id);
+    if (promptAccounts.has(u)) add('contain', `If the owner did not recognize the sign-in or later activity, end the sessions and reset the credentials for ${u}.`, ids);
+    else add('contain', /\.gserviceaccount\.com$/.test(u) ? `Switch off the keys for ${u}, and give the program that uses it a new one.` : `Reset the password and sessions for ${u}, and anywhere else that password is used.`, ids, ['reset', u]);
+  }
   for (const f of by('mail-blast')) add('contain', `Pause the email still waiting to go out, then delete what ${f.key} didn't write.`, [f.id], ['hold', null]);
   for (const f of by('app-consent')) add('contain', `Remove the app ${list(appNames(f)) || `${f.key} connected`} in ${onGoogle(f) ? `the Google Admin console, under Security on ${f.key}` : 'Microsoft Entra, under Enterprise applications'}. A new password doesn't stop it.`, [f.id], ['apps', f.key]);
   for (const f of by('account-change')) add('eradicate', `Disable or remove the account ${f.key} unless it was a planned change.`, [f.id], ['disable', f.key]);
