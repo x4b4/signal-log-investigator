@@ -2503,6 +2503,10 @@ test('cloud grant during an unrelated suspicious activity story has read-only ve
   const steps=responsePlan(c.storylines[0]), check=steps.find(p=>p.commands.some(x=>x.text.includes('aws s3api get-bucket-policy-status --bucket files')));
   assert.ok(check);assert.match(check.text,/If sharing was not intended, verify the correct account/);
   assert.doesNotMatch(steps.flatMap(p=>p.commands.map(x=>x.text)).join('\n'),/put-public-access-block|modify-snapshot-attribute/);
+  assert.ok(steps.some(p=>/If unauthorized access or disclosure is confirmed, assess notification/.test(p.text)));assert.ok(!steps.some(p=>/Work out what data left/.test(p.text)));
+  const practice=caseOf('bucket'), opening=practice.findings.find(f=>f.rule.id==='storage-public');
+  const combined={...c.storylines[0],findings:[...c.storylines[0].findings.filter(f=>f.rule.id!=='storage-public'), opening]};
+  const path=attackPath(combined).flatMap(x=>x.items.map(i=>i.name));assert.ok(path.includes('ivy.t'));assert.ok(!path.includes('marco.d'));assert.ok(!path.includes('anonymous'));
   assert.match(commandsFor('storage-review','snap-1234',[one(aws('PutBucketPolicy',{...bucketPolicy('*'),bucketName:'snap-1234'}))])[0].text,/aws s3api get-public-access-block --bucket snap-1234/);
   for (const bad of ['a;b', '$(id)', '-x', 'a b']) {assert.deepEqual(commandsFor('unshare', bad, [{ parser: 'json', fields: { arn: 'x' } }]), [], bad);assert.deepEqual(commandsFor('storage-review',bad,[one(aws('PutBucketPolicy',bucketPolicy('*')))]),[],bad);}
 });

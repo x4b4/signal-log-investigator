@@ -1,6 +1,6 @@
 // Plain-English account of a storyline, and a response plan built from its evidence.
 // Both are drafts for the analyst: every sentence and step names the findings it rests on.
-import { TACTIC_ORDER, jobEvery, isPrivate, fmtSpan, decodePowerShell, outsideMail, dumpsDomain, newService, openedPorts, portWords, erases, guardOf, appPowers, routerWeakened, letsAnyoneIn, fastTrips, placeOf, kmWords, lookupDomains, malware, alertNames, homes, targets, runsCommands, onDatabase, tablesOf, webResponseOK, recordedLogin, sshOtherMethods, storageDetails, storageLabel, storageReads } from './rules.js';
+import { TACTIC_ORDER, jobEvery, isPrivate, fmtSpan, decodePowerShell, outsideMail, dumpsDomain, newService, openedPorts, portWords, erases, guardOf, appPowers, routerWeakened, letsAnyoneIn, fastTrips, placeOf, kmWords, lookupDomains, malware, alertNames, homes, targets, runsCommands, onDatabase, tablesOf, webResponseOK, recordedLogin, sshOtherMethods, storageDetails, storageLabel, storageReads, storageOpenings } from './rules.js';
 import { commandsFor } from './commands.js';
 import { ipContext } from './parse.js';
 import { readBadList } from './badlist.js';
@@ -201,8 +201,8 @@ export function responsePlan(story) {
   add('preserve', 'Export this case (JSON) and keep copies of the original logs before changing any system.', []);
   for (const f of [...by('recovery-off'), ...by('document-script').filter(d => d.srcs?.length)]) add('contain', `Disconnect ${hosts(f).length ? list(hosts(f)) : 'the computer'} from the network now, but leave it on.`, [f.id]);
   for (const src of [story.src, ...story.also]) {
-    const ids = fs.filter(f => f.key === src || f.evidence.some(e => e.src === src)).map(f => f.id);
-    if (ids.length && fs.filter(f => ids.includes(f.id)).every(f => onGitHub(f) || onGoogle(f) || ['palo-account-saved', 'palo-logging-saved'].includes(f.rule.id))) continue; // the access is what to stop there, not the address
+    const ids = fs.filter(f => f.key === src || (f.rule.id==='storage-public'?storageOpenings(f):f.evidence).some(e => e.src === src)).map(f => f.id);
+    if (ids.length && fs.filter(f => ids.includes(f.id)).every(f => onGitHub(f) || onGoogle(f) || ['palo-account-saved', 'palo-logging-saved', 'storage-public'].includes(f.rule.id))) continue; // the access is what to stop there, not the address
     const promptLogin = fs.find(f => f.rule.id === 'mfa-worn-down' && recordedLogin(f)?.src === src);
     if (promptLogin) {
       const login = recordedLogin(promptLogin);
@@ -286,7 +286,9 @@ export function responsePlan(story) {
   for (const f of by('repo-guard-off')) add('recover', `Turn ${list(uniq(f.evidence.map(e => `${e.fields.guard} on ${e.fields.target}`)))} back on, and review every change made since.`, [f.id]);
   const code = [...by('repo-copied'), ...by('repo-public')];
   if (code.length) add('recover', `Replace every password and key kept in ${list(clip(uniq(code.flatMap(repos)), 6))}, including in old versions.`, code.map(f => f.id));
-  const exfil = fs.filter(f => f.rule.attack.tactic === 'Exfiltration' || ['files-after-guess', 'db-read', 'sensitive-data', 'archive-staging', 'mail-forward', 'app-consent', 'repo-copied'].includes(f.rule.id));
+  const cloudGrants=by('storage-public');
+  if(cloudGrants.length) add('recover','Review recorded object reads. If unauthorized access or disclosure is confirmed, assess notification requirements.',cloudGrants.map(f=>f.id));
+  const exfil = fs.filter(f => f.rule.id!=='storage-public' && (f.rule.attack.tactic === 'Exfiltration' || ['files-after-guess', 'db-read', 'sensitive-data', 'archive-staging', 'mail-forward', 'app-consent', 'repo-copied'].includes(f.rule.id)));
   if (exfil.length) add('recover', exfil.every(f => f.rule.id === 'db-read') ?
     'Check whether any rows were returned or copied, and who they belong to. If data left, assess notification requirements.' :
     'Work out what data left and who it belongs to; data protection laws may require you to notify people within a deadline.', exfil.map(f => f.id));
