@@ -10,7 +10,7 @@ import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext, databaseAction, INPUT_BOUNDARY, joinLogInputs, countLogLines } from '../js/parse.js';
-import { RULES, runRules, buildStorylines, reviewedStorylines, customRule, DEFAULTS, kmApart } from '../js/rules.js';
+import { RULES, runRules, buildStorylines, reviewedStorylines, customRule, DEFAULTS, kmApart, storageDetails, storageReads, storageOpenings } from '../js/rules.js';
 import { compile, splitMatches, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview, clockGroup } from '../js/query.js';
 import { makeRedactor, redactDeep, extractIndicators, pageIndicators, copyRawLine, createEvidenceRequestGate } from '../js/evidence.js';
 import { answerParts, toMarkdown, exportFindingScope, toJSON, findingEvidenceText, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from '../js/report.js';
@@ -2490,17 +2490,25 @@ test('cloud firewall: ports opened to any address are flagged, websites and know
 test('open files case: a mistake, not a break-in, with who downloaded what and when it closed', () => {
   const c = caseOf('bucket'), f = c.findings.find(x => x.rule.id === 'storage-public'), a = shortAnswer(c);
   assert.equal(c.unparsed.length, 0); assert.equal(f.key, 'ivy.t'); assert.equal(f.severity, 4);
-  assert.match(f.summary, /client-orders was open for 4\.7 h\. 6 file download\(s\) without signing in, from 192\.0\.2\.88, 203\.0\.113\.77, 198\.51\.100\.140/);
-  assert.equal(a.title, 'Your files were open to everyone'); assert.match(a.text, /3 addresses downloaded/);
+  assert.match(f.summary, /Full public-access block recorded 4\.7 h.*6 successful anonymous object-read record\(s\) from 192\.0\.2\.88, 203\.0\.113\.77, 198\.51\.100\.140/);
+  assert.equal(a.title, 'Public-access block recorded'); assert.match(a.text, /6 successful anonymous object read records from 3 addresses/);assert.match(a.text,/Current access is not established/);
+  assert.deepEqual(storageDetails(f)[0].reads.map(e=>e.n),[10,13,14,15,16,18]);assert.equal(storageDetails(f)[0].block.n,20);
   const cut = analyze(example('bucket').split('\n').filter(l => !/PutBucketPublicAccessBlock|ANONYMOUS/.test(l)).join('\n')), b = shortAnswer(cut);
-  assert.equal(b.title, 'Your files are open to everyone'); assert.match(b.text, /no downloads by strangers/); assert.match(b.next[0], /Make client-orders private/);
+  assert.equal(b.title, 'Broad cloud access grant recorded'); assert.match(b.text, /No matching successful anonymous object reads/); assert.match(b.next[0], /Verify current permissions.*client-orders before changing access/);
 });
-test('files opened during an attack are part of the break-in, with a command to close them', () => {
+test('cloud grant during an unrelated suspicious activity story has read-only verification, not a blind change', () => {
   const denied = ['ListUsers', 'ListRoles', 'ListKeys', 'GetSecretValue', 'ListTrails'].map(n => aws(n, {}, { errorCode: 'AccessDenied' }));
   const c = analyze([...denied, aws('PutBucketPolicy', bucketPolicy('*'))].join('\n'));
   assert.equal(shortAnswer(c).title, 'This looks like a break-in');
-  assert.ok(responsePlan(c.storylines[0]).some(p => p.commands.some(x => x.text.startsWith('aws s3api put-public-access-block --bucket files '))));
-  for (const bad of ['a;b', '$(id)', '-x', 'a b']) assert.deepEqual(commandsFor('unshare', bad, [{ parser: 'json', fields: { arn: 'x' } }]), [], bad);
+  const steps=responsePlan(c.storylines[0]), check=steps.find(p=>p.commands.some(x=>x.text.includes('aws s3api get-bucket-policy-status --bucket files')));
+  assert.ok(check);assert.match(check.text,/If sharing was not intended, verify the correct account/);
+  assert.doesNotMatch(steps.flatMap(p=>p.commands.map(x=>x.text)).join('\n'),/put-public-access-block|modify-snapshot-attribute/);
+  assert.ok(steps.some(p=>/If unauthorized access or disclosure is confirmed, assess notification/.test(p.text)));assert.ok(!steps.some(p=>/Work out what data left/.test(p.text)));
+  const practice=caseOf('bucket'), opening=practice.findings.find(f=>f.rule.id==='storage-public');
+  const combined={...c.storylines[0],findings:[...c.storylines[0].findings.filter(f=>f.rule.id!=='storage-public'), opening]};
+  const path=attackPath(combined).flatMap(x=>x.items.map(i=>i.name));assert.ok(path.includes('ivy.t'));assert.ok(!path.includes('marco.d'));assert.ok(!path.includes('anonymous'));
+  assert.match(commandsFor('storage-review','snap-1234',[one(aws('PutBucketPolicy',{...bucketPolicy('*'),bucketName:'snap-1234'}))])[0].text,/aws s3api get-public-access-block --bucket snap-1234/);
+  for (const bad of ['a;b', '$(id)', '-x', 'a b']) {assert.deepEqual(commandsFor('unshare', bad, [{ parser: 'json', fields: { arn: 'x' } }]), [], bad);assert.deepEqual(commandsFor('storage-review',bad,[one(aws('PutBucketPolicy',bucketPolicy('*')))]),[],bad);}
 });
 
 const gcloud = (service, methodName, resourceName, payload = {}) => JSON.stringify({ timestamp: '2026-12-21T10:00:00Z', logName: 'projects/p/logs/cloudaudit.googleapis.com%2Factivity', protoPayload: { serviceName: `${service}.googleapis.com`, methodName, resourceName, authenticationInfo: { principalEmail: 'ivy@shop.example' }, requestMetadata: { callerIp: '192.0.2.31' }, ...payload } });
@@ -2508,11 +2516,11 @@ const grants = (...bindingDeltas) => ({ serviceData: { policyDelta: { bindingDel
 test('Google Cloud: files opened to everyone are flagged, narrower sharing is not', () => {
   const share = (d, more, service = 'storage') => analyze(gcloud(service, 'storage.setIamPermissions', 'projects/_/buckets/files', { ...grants({ action: 'ADD', role: 'roles/storage.objectViewer', ...d }), ...more }));
   const open = share({ member: 'allUsers' }), a = shortAnswer(open);
-  assert.ok(ids(open).includes('storage-public')); assert.match(a.text, /ivy@shop\.example opened files .*Google Cloud doesn't record them/);
-  assert.ok(ids(share({ member: 'allAuthenticatedUsers' })).includes('storage-public'));
+  assert.ok(ids(open).includes('storage-public')); assert.match(a.text, /ivy@shop\.example recorded a broad access grant on Google Cloud bucket files/);assert.match(a.text,/these logs may omit reads/);
+  const authOnly=share({member:'allAuthenticatedUsers'});assert.ok(ids(authOnly).includes('storage-public'));assert.equal(shortAnswer(authOnly).title,'Broad signed-in access grant recorded');
   for (const r of [share({ member: 'user:bo@shop.example' }), share({ member: 'allUsers', action: 'REMOVE' }), share({ member: 'allUsers', condition: { title: 'x' } }), share({ member: 'allUsers' }, { status: { code: 7 } })]) assert.ok(!ids(r).includes('storage-public'));
   const shut = analyze([gcloud('storage', 'storage.setIamPermissions', 'projects/_/buckets/files', grants({ action: 'ADD', member: 'allUsers' })), gcloud('storage', 'storage.setIamPermissions', 'projects/_/buckets/files', grants({ action: 'REMOVE', member: 'allUsers' })).replace('T10:', 'T12:')].join('\n'));
-  assert.match(shut.findings[0].summary, /files was open for 2\.0 h/); assert.equal(shortAnswer(shut).title, 'Your files were open to everyone');
+  assert.match(shut.findings[0].summary, /Grant removal recorded; full privacy is not established/);assert.equal(storageDetails(shut.findings[0])[0].block,null);assert.equal(storageDetails(shut.findings[0])[0].removals[0].n,2);assert.equal(shortAnswer(shut).title,'Broad cloud access grant recorded');
 });
 test('Google Cloud: firewall, logging and account changes', () => {
   const wall = (request, method = 'v1.compute.firewalls.insert') => ids(analyze(gcloud('compute', method, 'projects/p/global/firewalls/a', { request: { name: 'a', sourceRanges: ['0.0.0.0/0'], alloweds: [{ IPProtocol: 'tcp', ports: ['22'] }], ...request } }))).includes('cloud-firewall');
@@ -6030,4 +6038,107 @@ test('repeated MFA records retain exact prior boundaries without per-login full 
   assert.deepEqual(got[0].evidence.map(e=>e.n),[...Array.from({length:N},(_,i)=>i+1),2*N+1]);
   assert.ok(reads<N*150,`timestamp reads grew unexpectedly: ${reads}`);
   for(const cfg of [{...DEFAULTS,windowMin:'invalid'},{...DEFAULTS,failThreshold:0}])assert.deepEqual(rule.run(events,cfg),[]);
+});
+
+test('cloud storage exposure keeps provider, resource, context, clock and successful object reads exact', () => {
+  const at=(time,action,params,extra={})=>aws(action,params,{eventTime:`2026-12-21T10:${time}Z`,...extra});
+  const grant=(time='00:00',extra={})=>at(time,'PutBucketPolicy',bucketPolicy('*'),extra);
+  const anon={type:'AWSAccount',accountId:'ANONYMOUS_PRINCIPAL'};
+  const read=(time='01:00',extra={},params={bucketName:'files',key:'synthetic.txt'})=>at(time,'GetObject',params,{userIdentity:anon,sourceIPAddress:'203.0.113.9',...extra});
+  const flags={BlockPublicAcls:true,IgnorePublicAcls:true,BlockPublicPolicy:true,RestrictPublicBuckets:true};
+  const block=(time='02:00',extra={},config=flags)=>at(time,'PutBucketPublicAccessBlock',{bucketName:'files',PublicAccessBlockConfiguration:config},extra);
+  const ggrant=(time='00:00',audience='allUsers',project='demo-project')=>gcloud('storage','storage.setIamPermissions','projects/_/buckets/files',grants({action:'ADD',member:audience,role:'roles/storage.objectViewer'})).replace('T10:00:00Z',`T10:${time}Z`).replace('projects/p/logs/',`projects/${project}/logs/`);
+  const gremove=(time='02:00',project='demo-project')=>gcloud('storage','storage.setIamPermissions','projects/_/buckets/files',grants({action:'REMOVE',member:'allUsers',role:'roles/storage.objectViewer'})).replace('T10:00:00Z',`T10:${time}Z`).replace('projects/p/logs/',`projects/${project}/logs/`);
+  const gread=(time='01:00',project='demo-project',extra={})=>gcloud('storage','storage.objects.get','projects/_/buckets/files/objects/synthetic.txt',{authenticationInfo:{principalEmail:'anonymous'},requestMetadata:{callerIp:'203.0.113.9'},...extra}).replace('T10:00:00Z',`T10:${time}Z`).replace('projects/p/logs/',`projects/${project}/logs/`);
+  const inspect=rows=>{
+    const raw=Array.isArray(rows)?rows.join('\n'):rows,p=parseLogs(raw),findings=runRules(p.events,DEFAULTS);
+    return {...p,log:raw,name:'Synthetic storage',cfg:DEFAULTS,notes:{},caseNotes:'',plan:{},verdicts:{},findings,storylines:reviewedStorylines(findings,p.events,DEFAULTS)};
+  };
+  const find=(c,user='ivy.t')=>c.findings.find(f=>f.rule.id==='storage-public'&&f.key===user);
+  const detail=(c,user)=>storageDetails(find(c,user))[0];
+  const checkUnlinked=c=>{
+    const f=find(c),d=detail(c);assert.deepEqual(f.evidence.map(e=>e.n),[1]);assert.equal(d.block,null);assert.deepEqual(storageReads([d]),[]);assert.equal(f.severity,3);
+    assert.match(shortAnswer(c).text,/Current access is not established/);assert.doesNotMatch(shortAnswer(c).text,/successful anonymous object read record.*followed/);
+  };
+  const wrong=[grant(),read('01:00',{errorCode:'NoSuchKey'}),gremove()];
+  const bad=inspect(wrong);checkUnlinked(bad);
+  assert.deepEqual([bad.events[1].type,bad.events[1].outcome],['File access failed','failure']);
+  assert.match(describeEvent(bad.events[1]),/failed.*No successful read/);
+  assert.equal(bad.events[2].type,'Public access grant removed');
+  checkUnlinked(inspect([grant(),read('01:00',{errorMessage:'Object unavailable'})]));
+  checkUnlinked(inspect([grant(),read('01:00',{errorCode:'AccessDenied'})]));
+  checkUnlinked(inspect([grant(),gread(),gremove()]));
+  checkUnlinked(inspect([grant(),read('01:00',{}, {key:'files/synthetic.txt'})])); // missing bucket
+  checkUnlinked(inspect([grant(),read('01:00',{}, {bucketName:'files'})])); // missing object
+  checkUnlinked(inspect([grant(),read('01:00',{userIdentity:{type:'IAMUser',userName:'anonymous'}})])); // named account, not anonymous
+  const simultaneous=inspect([grant(),read('00:00'),block('00:00')]);
+  assert.deepEqual(find(simultaneous).evidence.map(e=>e.n),[1,3]);assert.equal(detail(simultaneous).block,null);assert.deepEqual(storageReads([detail(simultaneous)]),[]);assert.equal(find(simultaneous).severity,3);
+  checkUnlinked(inspect([grant(),read('01:00',{awsRegion:'us-west-1'}),block('02:00',{awsRegion:'us-west-1'})]));
+  const account={recipientAccountId:'111111111111'},other={recipientAccountId:'222222222222'};
+  checkUnlinked(inspect([grant('00:00',account),read('01:00',other),block('02:00',other)]));
+  checkUnlinked(inspect([grant('00:00',account),read(),block()]));
+  checkUnlinked(inspect(joinLogInputs([grant(),[read(),block()].join('\n')])));
+  const named=inspect(joinLogInputs([grant('00:00',account),[read('01:00',account),block('02:00',account)].join('\n')]));
+  assert.deepEqual(detail(named).reads.map(e=>e.n),[3]);assert.equal(detail(named).block.n,4);
+  // Two local-clock kinds cannot be substituted for one another.
+  const p=parseLogs([grant(),read(),block()].join('\n'));
+  p.events[0].time=parseTimestamp('Nov 30 10:00:00');
+  p.events[1].time=parseTimestamp('2000-11-30T10:01:00');
+  p.events[2].time=parseTimestamp('2000-11-30T10:02:00');
+  const mixed=runRules(p.events,DEFAULTS).find(x=>x.rule.id==='storage-public');assert.deepEqual(mixed.evidence.map(e=>e.n),[1]);
+  const genuine=inspect([grant('00:00',account),read('01:00',account),block('02:00',account)]);
+  const f=find(genuine);assert.deepEqual(f.evidence.map(e=>e.n),[1,2,3]);assert.deepEqual(f.triggerLines,[1]);assert.equal(f.severity,4);
+  assert.equal(detail(genuine).block.n,3);assert.deepEqual(detail(genuine).reads.map(e=>e.n),[2]);assert.match(f.summary,/Full public-access block recorded 2 min.*1 successful anonymous object-read/);
+  assert.equal(shortAnswer(genuine).title,'Public-access block recorded');assert.match(shortAnswer(genuine).text,/Current access is not established/);
+  const redacted=makeRedactor(genuine.events,genuine.lines);assert.doesNotMatch(genuine.lines.map(l=>redacted(l.raw)).join('\n'),/111111111111/);
+  const later=inspect([grant(),block(),read('03:00')]), laterDetail=detail(later);
+  assert.equal(laterDetail.block.n,2);assert.equal(laterDetail.blockChanged,true);assert.deepEqual(laterDetail.otherReads.map(e=>e.n),[3]);assert.deepEqual(laterDetail.reads,[]);
+  assert.match(find(later).summary,/Later changes or reads.*around or after a later policy change/);assert.notEqual(shortAnswer(later).title,'Public-access block recorded');
+  const weakening=inspect([grant(),block(),block('03:00',{}, {BlockPublicAcls:false})]);assert.equal(detail(weakening).blockChanged,true);
+  const incomplete=inspect([grant(),block('02:00',{}, {BlockPublicAcls:true})]);checkUnlinked(incomplete);
+  // Same resource name across storage kinds cannot borrow object reads or closure.
+  const rds=at('00:00','ModifyDBSnapshotAttribute',{dBSnapshotIdentifier:'files',valuesToAdd:['all']},{eventSource:'rds.amazonaws.com'});
+  const snapshots=inspect([rds,read(),block()]);assert.equal(detail(snapshots).kind,'rds-snapshot');assert.deepEqual(storageReads([detail(snapshots)]),[]);assert.equal(detail(snapshots).block,null);
+  const both=inspect([grant(),rds,read(),block()]), scopes=storageDetails(find(both));
+  assert.equal(scopes.length,2);assert.equal(scopes.find(o=>o.kind==='s3-bucket').block.n,4);assert.equal(scopes.find(o=>o.kind==='rds-snapshot').block,null);
+  // Google IAM removal may affect a single binding; authenticated-only
+  // grants do not prove anonymous access, and project scope stays exact.
+  const google=inspect([ggrant(),gread(),gremove()]);
+  assert.deepEqual(find(google,'ivy@shop.example').evidence.map(e=>e.n),[1,2,3]);
+  assert.equal(detail(google,'ivy@shop.example').block,null);assert.equal(detail(google,'ivy@shop.example').removals[0].n,3);
+  assert.match(find(google,'ivy@shop.example').summary,/Grant removal recorded; full privacy is not established/);
+  const authOnly=inspect([ggrant('00:00','allAuthenticatedUsers'),gread()]);
+  assert.deepEqual(storageReads([detail(authOnly,'ivy@shop.example')]),[]);assert.equal(shortAnswer(authOnly).title,'Broad signed-in access grant recorded');
+  assert.doesNotMatch(shortAnswer(authOnly).text,/without signing in|anyone can download/);
+  const missingObject=inspect([ggrant(),gread().replace('/objects/synthetic.txt','')]);assert.deepEqual(find(missingObject,'ivy@shop.example').evidence.map(e=>e.n),[1]);
+  const otherProject=inspect([ggrant(),gread('01:00','other-project'),gremove('02:00','other-project')]);
+  assert.deepEqual(find(otherProject,'ivy@shop.example').evidence.map(e=>e.n),[1]);
+  assert.doesNotMatch(makeRedactor(google.events,google.lines)(google.lines[0].raw),/demo-project/);
+  const failedG=inspect([ggrant(),gread('01:00','demo-project',{status:{code:5}}),gread('02:00','demo-project',{status:{code:'unknown'}})]);
+  assert.deepEqual(find(failedG,'ivy@shop.example').evidence.map(e=>e.n),[1]);assert.ok(!failedG.events.slice(1).some(e=>e.type==='File accessed'&&e.outcome==='success'));
+});
+
+test('cloud storage read proof is not multiplied across actors or grant boundaries', () => {
+  const principal=name=>({type:'IAMUser',userName:name,arn:`arn:aws:iam::1:user/${name}`});
+  const grant=(at,user)=>aws('PutBucketPolicy',bucketPolicy('*'),{eventTime:`2026-12-21T10:${at}Z`,userIdentity:principal(user)});
+  const read=at=>aws('GetObject',{bucketName:'files',key:'sample.txt'},{eventTime:`2026-12-21T10:${at}Z`,userIdentity:{type:'AWSAccount',accountId:'ANONYMOUS_PRINCIPAL'}});
+  const c=analyze([grant('00:00','first'),read('00:10'),grant('00:20','second'),read('00:30')].join('\n'));
+  const a=c.findings.find(f=>f.key==='first'&&f.rule.id==='storage-public'),b=c.findings.find(f=>f.key==='second'&&f.rule.id==='storage-public');
+  assert.deepEqual(a.triggerLines,[1]);assert.deepEqual(b.triggerLines,[3]);
+  assert.deepEqual(storageOpenings(a).map(e=>e.n),[1]);assert.deepEqual(storageReads(storageDetails(a)).map(e=>e.n),[2]);assert.deepEqual(storageReads(storageDetails(b)).map(e=>e.n),[4]);
+  assert.deepEqual(a.evidence.map(e=>e.n),[1,2,3]);assert.deepEqual(b.evidence.map(e=>e.n),[3,4]);
+  const tie=analyze([grant('00:00','first'),grant('00:00','second'),read('00:10')].join('\n'));
+  for(const f of tie.findings.filter(f=>f.rule.id==='storage-public')) {
+    assert.equal(f.severity,3);assert.deepEqual(storageReads(storageDetails(f)),[]);assert.deepEqual(f.evidence.map(e=>e.n),[1,2]);
+  }
+  // Bound actual timestamp reads and proof size without relying on cloud wall time.
+  const N=2048, events=[], opening=one(grant('00:00','first')), access=one(read('00:10'));
+  let touches=0;
+  const add=(e,user,t)=>events.push({...e,user,n:events.length+1,time:{...e.time,get time(){touches++;return t;}}});
+  for(let i=0;i<N;i++){const t=opening.time.time+i*2000;add(opening,'owner-'+i,t);add(access,'anonymous',t+1000);}
+  const result=RULES.find(r=>r.id==='storage-public').run(events,DEFAULTS);
+  assert.equal(result.length,N);
+  assert.ok(result.every(h=>h.evidence.length<=3&&h.focus.length===1));
+  assert.equal(result.reduce((n,h)=>n+h.evidence.filter(e=>e.type==='File accessed').length,0),N);
+  assert.ok(touches<N*150,`timestamp reads grew unexpectedly: ${touches}`);
 });

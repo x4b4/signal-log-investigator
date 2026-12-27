@@ -3,7 +3,8 @@
 import { attackSteps, storyClock, responsePlan } from './narrative.js';
 import { whyUnread } from './collect.js';
 import { findingSafeguard } from './prevent.js';
-import { alertNames, appPowers, decodeLookup, homes, isPrivate, lookupDomains, malware, onDatabase, openedPorts, portWords, skipped, sshOtherMethods } from './rules.js';
+import { isAddress } from './parse.js';
+import { alertNames, appPowers, decodeLookup, homes, isPrivate, lookupDomains, malware, onDatabase, openedPorts, portWords, skipped, sshOtherMethods, storageDetails, storageLabel, storageReads } from './rules.js';
 
 /** Everyday names for the ATT&CK tactics, used by the Simple view. */
 export const STAGES = {
@@ -82,7 +83,7 @@ export const MEANING = {
   'startup-entry': ['A program was set to open each time someone signs in to Windows.', 'Plenty of normal programs do this. Attackers use it so theirs comes back too.'],
   'credential-dump': ['Someone got at the passwords Windows keeps stored.', 'With that copy, an attacker can sign in as other people. If it came from a domain controller, that means everyone.'],
   kerberoast: ['One account asked for sign-in tickets to several service accounts, the accounts programs use to sign in.', 'Attackers take the tickets away and guess the passwords from them, where nobody sees the failures.'],
-  'storage-public': ['Files kept in the cloud were opened to everyone on the internet.', 'Anyone who finds the address can download them, with no password. It\'s often a mistake.'],
+  'storage-public': ['A cloud log recorded a broad access grant.', 'Other settings may limit that grant. Check current permissions and recorded successful reads before deciding what happened.'],
   'repo-public': ['Private code was opened to everyone on the internet.', 'Programs watch for new public code and copy it within minutes, along with any passwords in it.'],
   'repo-copied': ['One account copied a lot of private code in a few minutes.', 'People usually copy one project at a time. With a stolen login, attackers take everything they can reach.'],
   'repo-guard-off': ['Someone turned off a safety check on GitHub.', 'Without it, code can be changed without a review, or passwords can slip in.'],
@@ -179,11 +180,13 @@ export function describeEvent(e) {
     case 'Google Workspace activity': return `Google recorded "${f.action}" for ${who}${f.target && f.target !== e.user ? `, about "${f.target}"` : ''}${from}.${f.accountMissing ? ' The affected account is not clear from this record.' : ''}`;
     case 'Okta activity': return f.app ? `${who} opened ${f.app}${from}.` : `Okta recorded "${f.message || f.action}" for ${who}${from}.`;
     case 'MFA device registered': return `A new sign-in approval device was added for ${who}${from}.`;
-    case 'File accessed': return `${e.user === 'anonymous' ? 'Someone who wasn\'t signed in' : who} opened or downloaded ${f.path || 'a file'}${from}.`;
+    case 'File accessed': return f.storageAnonymous === true ? `A successful anonymous object-read record for ${f.path || 'a cloud object'}${from}.` : `${who} opened or downloaded ${f.path || 'a file'}${from}.`;
+    case 'File access failed': return `A request to access ${f.path || 'a file'} by ${who}${from} failed. No successful read was recorded.`;
     case 'Cloud logging disabled': return `${who} turned off cloud activity logging${from}.`;
-    case 'Cloud files made public': return `${who} opened ${f.target || 'cloud files'} to everyone on the internet${from}.`;
-    case 'Public access block removed': return `${who} removed the protection that keeps ${f.target || 'cloud files'} private${from}.`;
-    case 'Public access blocked': return `${who} blocked public access to ${f.target || 'cloud files'}${from}.`;
+    case 'Cloud files made public': return `${who} recorded ${f.storageAudience==='authenticated'?'a broad signed-in':'a public'} access grant on ${f.target || 'cloud files'}${from}.`;
+    case 'Public access block removed': return `${who} removed or weakened a public-access block on ${f.target || 'cloud files'}${from}.`;
+    case 'Public access blocked': return `${who} recorded all four S3 public-access block settings for ${f.target || 'cloud files'}${from}.`;
+    case 'Public access grant removed': return `${who} recorded removal of a broad access grant on ${f.target || 'cloud files'}${from}. This alone does not establish private access.`;
     case 'Cloud firewall opened': return `${who} opened ${portWords(f.ports)} on ${f.target || 'a cloud firewall'} to everyone${from}.`;
     case 'Cloud user created': return `${who} created ${f.service === 'google' && f.target ? `the account "${f.target}"` : 'a new cloud user'}${from}.`;
     case 'Policy attached': return f.service === 'google' ? `${who} assigned a role to "${f.target}"${from}${f.group ? `: ${f.group}` : ' (role not recorded)'}.` : `${who} gave an account more cloud permissions${from}.`;
@@ -326,10 +329,11 @@ export function shortAnswer({ findings, storylines, events, lines, unparsed, ver
     next: ['Open the proof to see which computer or account is involved.', `Check why ${known[0].key} is on the list. It may be old.`, 'If you can\'t explain it, disconnect that computer from the network, but leave it on.'], focus: known[0].id };
   const files = open.find(f => f.rule.id === 'storage-public');
   if (files && !inside.length) {
-    const is = type => files.evidence.filter(e => e.type === type), names = [...new Set(is('Cloud files made public').map(e => e.fields.target || 'Cloud storage'))], what = names.length > 1 ? `${names[0]} and ${names.length - 1} more` : names[0];
-    const by = new Set(files.evidence.filter(e => e.user === 'anonymous').map(e => e.src)).size, shut = names.every(x => is('Public access blocked').some(e => e.fields.target === x));
-    return { level: by ? 'high' : 'medium', title: shut ? 'Your files were open to everyone' : 'Your files are open to everyone', text: `${files.key} opened ${what} to the whole internet. ${by ? `${n(by, 'address', 'addresses')} downloaded files without signing in.` : `These logs show no downloads by strangers, but ${is('Cloud files made public').some(e => e.fields.cloud) ? 'Google Cloud doesn\'t' : 'AWS often doesn\'t'} record them.`}${unread}`,
-      next: [...(shut ? [] : [`Make ${what} private again, unless everyone is meant to see it.`]), `Ask ${files.key} if it was a mistake.`, by ? 'Check which files were taken and who they are about.' : 'Check what was in it.'], focus: files.id };
+    const details=storageDetails(files), reads=storageReads(details), from=new Set(reads.map(e=>e.src).filter(isAddress)), what=details.length?storageLabel(details[0])+(details.length>1?` and ${details.length-1} more`:''):'cloud files';
+    const block=details.length&&details.every(o=>o.block&&!o.blockChanged), signed=details.length&&details.every(o=>!o.anonymous&&o.authenticated);
+    const text=`${files.key} recorded ${signed?'a broad signed-in access grant':'a broad access grant'} on ${what}. ${reads.length?`${n(reads.length,'successful anonymous object read record')}${from.size?` from ${n(from.size,'address','addresses')}`:''} followed matching grants.`:'No matching successful anonymous object reads were recorded; these logs may omit reads.'} ${block?'Full public-access block settings were later recorded. ':''}Current access is not established.`;
+    return {level:reads.length?'high':'medium',title:block?'Public-access block recorded':signed?'Broad signed-in access grant recorded':'Broad cloud access grant recorded',text:text+unread,
+      next:[`Verify current permissions and the correct account or project for ${what} before changing access.`,`Ask ${files.key} whether the sharing was intended.`,reads.length?'Review the recorded object reads and affected files.':'Check what the resource contains.'],focus:files.id};
   }
   if (inside.length && story.findings.every(f => f.evidence.every(e => e.category === 'web'))) return { story, level: 'high', title: 'Suspicious website requests', text: 'The requests look like exploit or command attempts. Access logs do not confirm that the commands ran or anyone got in.' + unread, next: ['Preserve the access logs and check application and server audit logs.', 'Verify the requested files with the site owner.'], focus: inside[0].id };
   // Guessing from inside the network is often a program with an old saved password, so say so before "break-in".

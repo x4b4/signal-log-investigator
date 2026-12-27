@@ -55,6 +55,7 @@ export function makeRedactor(events, lines) {
   }
   for (const e of events) {
     add(e.src, 'ip'); add(e.user, 'user'); add(e.host, 'host');
+    add(e.fields?.storageAccount, 'host'); add(e.fields?.storageProject, 'host');
     for (const to of e.fields?.forwardTo || []) add(to, 'user');
     for (const who of e.fields?.people || []) add(who, 'user');
     if (e.parser === 'mail') add(e.fields?.to, 'user');

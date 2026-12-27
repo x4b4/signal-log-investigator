@@ -1,7 +1,7 @@
 // The attack path: which addresses, accounts and computers the attacker used, in order, and what they did at each.
 // Built from evidence lines behind the findings. Failed attempts reached nothing; recorded database requests are labeled as requests.
 import { attackSteps, storyClock } from './narrative.js';
-import { fmtSpan, maxOf, minOf, onWordPress, recordedLogin } from './rules.js';
+import { fmtSpan, maxOf, minOf, onWordPress, recordedLogin, storageOpenings } from './rules.js';
 
 /** What a step did, in two or three words. A rule without words here still adds its places to the path. */
 const DID = {
@@ -12,7 +12,7 @@ const DID = {
   'cloud-logging-off': 'Logging switched off', cryptominer: 'Miner started', 'archive-staging': 'Files packed', 'exfil-tool': 'Files sent out',
   'exfil-web': 'Large download', 'data-out': 'Data sent out', 'files-after-guess': 'Files opened', 'db-read': 'Data requested', 'db-deleted': 'Deletion requested', 'db-program': 'Program requested', 'sensitive-data': 'Sensitive data opened', 'mail-blast': 'Bulk email sent', 'mail-forward': 'Email sent on', 'app-consent': 'App given access', 'mail-hide': 'Email hidden',
   'repo-copied': 'Code copied', 'repo-public': 'Code made public', 'repo-guard-off': 'Protection removed', 'repo-key': 'Key added',
-  'storage-public': 'Files made public', 'cloud-firewall': 'Firewall opened', 'remote-opened': 'Remote access opened',
+  'storage-public': 'Broad grant recorded', 'cloud-firewall': 'Firewall opened', 'remote-opened': 'Remote access opened',
   'k8s-exec': 'Commands run', 'k8s-priv-pod': 'Risky pod started', 'c2-port': 'Called out', 'dns-tunnel': 'Data hidden in lookups', 'ids-attack': 'Attacked', 'ids-infected': 'Malware called out'
 };
 /** What happened to the account itself, even when the log names a computer. */
@@ -31,7 +31,7 @@ export function attackPath(story) {
   const seen = [];
   for (const f of attackSteps(story)) {
     if (TRIES.has(f.rule.id)) continue;
-    const lines = LOGIN.has(f.rule.id) ? [recordedLogin(f)].filter(Boolean) : f.evidence;
+    const lines = LOGIN.has(f.rule.id) ? [recordedLogin(f)].filter(Boolean) : f.rule.id==='storage-public' ? storageOpenings(f) : f.evidence;
     for (const e of lines) if (e.time && e.outcome !== 'failure' && e.type !== 'Repository made private') seen.push({ e, f });
   }
   seen.sort((a, b) => a.e.time.time - b.e.time.time);
@@ -66,7 +66,7 @@ const span = ms => ms < 48 * 3600000 ? fmtSpan(ms) : `${Math.round(ms / 86400000
  * was seen, something had already happened inside before it, or the times can't be compared.
  */
 export function attackPace(story) {
-  const steps = attackSteps(story), timed = steps.flatMap(f => f.evidence.map(e => ({ f, e, at: e.time?.time })));
+  const steps = attackSteps(story), timed = steps.flatMap(f => (f.rule.id==='storage-public'?storageOpenings(f):f.evidence).map(e => ({ f, e, at: e.time?.time })));
   if (!storyClock(story)) return [];
   const login = Math.min(...steps.filter(f => LOGIN.has(f.rule.id)).map(f => recordedLogin(f)?.time?.time ?? Infinity));
   if (login === Infinity || timed.some(x => x.at < login && x.e.outcome !== 'failure' && !TRIES.has(x.f.rule.id) && !LOGIN.has(x.f.rule.id) && !['web-exploit', 'ids-attack'].includes(x.f.rule.id))) return [];

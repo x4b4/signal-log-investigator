@@ -1,6 +1,6 @@
 // Plain-English account of a storyline, and a response plan built from its evidence.
 // Both are drafts for the analyst: every sentence and step names the findings it rests on.
-import { TACTIC_ORDER, jobEvery, isPrivate, fmtSpan, decodePowerShell, outsideMail, dumpsDomain, newService, openedPorts, portWords, erases, guardOf, appPowers, routerWeakened, letsAnyoneIn, fastTrips, placeOf, kmWords, lookupDomains, malware, alertNames, homes, targets, runsCommands, onDatabase, tablesOf, webResponseOK, recordedLogin, sshOtherMethods } from './rules.js';
+import { TACTIC_ORDER, jobEvery, isPrivate, fmtSpan, decodePowerShell, outsideMail, dumpsDomain, newService, openedPorts, portWords, erases, guardOf, appPowers, routerWeakened, letsAnyoneIn, fastTrips, placeOf, kmWords, lookupDomains, malware, alertNames, homes, targets, runsCommands, onDatabase, tablesOf, webResponseOK, recordedLogin, sshOtherMethods, storageDetails, storageLabel, storageReads, storageOpenings } from './rules.js';
 import { commandsFor } from './commands.js';
 import { ipContext } from './parse.js';
 import { readBadList } from './badlist.js';
@@ -39,10 +39,6 @@ const startupNames = f => uniq(f.evidence.map(e => e.type === 'Registry changed'
 const installed = f => uniq(f.evidence.map(e => newService(e)?.name));
 
 const appNames = f => uniq(f.evidence.map(e => e.fields?.app)).map(a => `"${a}"`);
-
-const publicStores = f => uniq(f.evidence.filter(e => e.type === 'Cloud files made public').map(e => e.fields.target));
-/** Stores nobody closed again in these logs. */
-const stillOpen = f => publicStores(f).filter(s => !f.evidence.some(e => e.type === 'Public access blocked' && e.fields.target === s));
 
 /** The scripts that ran commands, not the page they were uploaded through. */
 const shellPages = f => uniq(f.evidence.filter(runsCommands).map(e => String(e.fields.path).split('?')[0]));
@@ -138,7 +134,7 @@ const SENTENCE = {
   'mail-hide': f => { const w = uniq(f.evidence.map(e => e.fields?.words)); return `A rule on ${f.key} started hiding email${w.length ? ` that mentions ${w.join(', ')}` : ''}, so the owner wouldn't see it.`; },
   'k8s-exec': f => `${f.key} ran commands inside running containers.`,
   'k8s-priv-pod': f => `${f.key} started a privileged pod that can reach the host machine.`,
-  'storage-public': f => { const by = uniq(f.evidence.filter(e => e.user === 'anonymous').map(e => e.src)).length; return `${f.key} opened ${list(clip(publicStores(f), 2)) || 'cloud files'} to everyone on the internet${by ? `, and ${by === 1 ? 'one address' : `${by} addresses`} downloaded files without signing in` : ''}.`; },
+  'storage-public': f => { const details=storageDetails(f),reads=storageReads(details);return `${f.key} recorded broad access grants on ${list(clip(details.map(storageLabel),2))||'cloud files'}.${reads.length?` ${reads.length} successful anonymous object-read records followed matching grants.`:''} Current access is not established.`; },
   'repo-copied': f => `${f.key} copied ${repos(f).length} private repositories: ${list(clip(repos(f)))}.`,
   'repo-public': f => `${f.key} made ${list(clip(repos(f)))} public, so anyone could copy the code.`,
   'repo-guard-off': f => `${f.key} turned off ${list(clip(uniq(f.evidence.map(e => `${e.fields.guard} on ${e.fields.target}`))))}.`,
@@ -196,17 +192,17 @@ export function untold(findings, stories) {
 export function responsePlan(story) {
   const steps = [], fs = story.findings;
   /** `run` is [action, target]: what a command for this step would do, and to which address or account. */
-  const add = (phase, text, ids, run) => {
+  const add = (phase, text, ids, run, exactEvents = null) => {
     if (steps.some(s => s.text === text)) return;
-    const commands = run ? commandsFor(...run, fs.filter(f => ids.includes(f.id)).flatMap(f => f.evidence)) : [];
+    const commands = run ? commandsFor(...run, exactEvents || fs.filter(f => ids.includes(f.id)).flatMap(f => f.evidence)) : [];
     steps.push({ phase, text, ids: uniq(ids), commands });
   };
   const by = id => fs.filter(f => f.rule.id === id);
   add('preserve', 'Export this case (JSON) and keep copies of the original logs before changing any system.', []);
   for (const f of [...by('recovery-off'), ...by('document-script').filter(d => d.srcs?.length)]) add('contain', `Disconnect ${hosts(f).length ? list(hosts(f)) : 'the computer'} from the network now, but leave it on.`, [f.id]);
   for (const src of [story.src, ...story.also]) {
-    const ids = fs.filter(f => f.key === src || f.evidence.some(e => e.src === src)).map(f => f.id);
-    if (ids.length && fs.filter(f => ids.includes(f.id)).every(f => onGitHub(f) || onGoogle(f) || ['palo-account-saved', 'palo-logging-saved'].includes(f.rule.id))) continue; // the access is what to stop there, not the address
+    const ids = fs.filter(f => f.key === src || (f.rule.id==='storage-public'?storageOpenings(f):f.evidence).some(e => e.src === src)).map(f => f.id);
+    if (ids.length && fs.filter(f => ids.includes(f.id)).every(f => onGitHub(f) || onGoogle(f) || ['palo-account-saved', 'palo-logging-saved', 'storage-public'].includes(f.rule.id))) continue; // the access is what to stop there, not the address
     const promptLogin = fs.find(f => f.rule.id === 'mfa-worn-down' && recordedLogin(f)?.src === src);
     if (promptLogin) {
       const login = recordedLogin(promptLogin);
@@ -237,7 +233,16 @@ export function responsePlan(story) {
   for (const f of by('ssh-key-added')) add(by('ssh-key-used').some(u => u.key === f.key) ? 'contain' : 'eradicate', `Remove the SSH key added to ${f.key}. Changing the password doesn't stop it.`, [f.id], ['keys', f.key]);
   for (const f of by('credential-dump')) add('contain', f.evidence.some(dumpsDomain) ? 'Treat every company password as stolen. Plan to reset them all, and the krbtgt account twice.' : `Reset the password of everyone who has signed in to ${hosts(f).length ? list(hosts(f)) : 'this computer'}.`, [f.id]);
   for (const f of by('kerberoast')) add('contain', `Give ${list(clip(services(f), 6))} long, random new passwords.`, [f.id]);
-  for (const f of by('storage-public')) for (const s of stillOpen(f)) add('contain', `Make ${s} private again.`, [f.id], ['unshare', s]);
+  for (const f of by('storage-public')) {
+    const details=storageDetails(f), labels=new Map();
+    for(const o of details){const label=storageLabel(o);labels.set(label,(labels.get(label)||0)+1);}
+    for(const o of details) {
+      const label=storageLabel(o), unique=labels.get(label)===1;
+      const canCommand=unique&&o.name&&Number.isFinite(o.from)&&['s3-bucket','gcs-bucket'].includes(o.kind), check=canCommand?['storage-review',o.name]:null;
+      if(o.block&&!o.blockChanged) add('preserve', `Verify current permissions on ${label}; a full public-access block was recorded.`,[f.id],check,[o.opening]);
+      else add('contain',`If sharing was not intended, verify the correct account or project and restrict broad access on ${label}.`,[f.id],check,[o.opening]);
+    }
+  }
   for (const f of by('remote-opened')) add('contain', `Close ${portWords(uniq(f.evidence.map(e => letsAnyoneIn(e).port)))}${hosts(f).length ? ` on ${list(hosts(f))}` : ''} to everyone who doesn't need it.`, [f.id], ['acl', null]);
   for (const f of by('cloud-firewall')) for (const g of uniq(f.evidence.map(e => e.fields.target))) add('contain', `Close ${portWords(uniq(f.evidence.filter(e => e.fields.target === g).flatMap(openedPorts)))} on ${g} to everyone who doesn't need it.`, [f.id], ['firewall', g]);
   for (const u of uniq(fs.filter(onGitHub).map(f => f.evidence.find(e => e.user)?.user))) add('contain', `On GitHub, remove every token, SSH key and session ${u} has, then reset the password.`, fs.filter(f => onGitHub(f) && users(f).includes(u)).map(f => f.id));
@@ -281,7 +286,9 @@ export function responsePlan(story) {
   for (const f of by('repo-guard-off')) add('recover', `Turn ${list(uniq(f.evidence.map(e => `${e.fields.guard} on ${e.fields.target}`)))} back on, and review every change made since.`, [f.id]);
   const code = [...by('repo-copied'), ...by('repo-public')];
   if (code.length) add('recover', `Replace every password and key kept in ${list(clip(uniq(code.flatMap(repos)), 6))}, including in old versions.`, code.map(f => f.id));
-  const exfil = fs.filter(f => f.rule.attack.tactic === 'Exfiltration' || ['files-after-guess', 'db-read', 'sensitive-data', 'archive-staging', 'mail-forward', 'app-consent', 'repo-copied'].includes(f.rule.id));
+  const cloudGrants=by('storage-public');
+  if(cloudGrants.length) add('recover','Review recorded object reads. If unauthorized access or disclosure is confirmed, assess notification requirements.',cloudGrants.map(f=>f.id));
+  const exfil = fs.filter(f => f.rule.id!=='storage-public' && (f.rule.attack.tactic === 'Exfiltration' || ['files-after-guess', 'db-read', 'sensitive-data', 'archive-staging', 'mail-forward', 'app-consent', 'repo-copied'].includes(f.rule.id)));
   if (exfil.length) add('recover', exfil.every(f => f.rule.id === 'db-read') ?
     'Check whether any rows were returned or copied, and who they belong to. If data left, assess notification requirements.' :
     'Work out what data left and who it belongs to; data protection laws may require you to notify people within a deadline.', exfil.map(f => f.id));
