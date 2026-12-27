@@ -1841,6 +1841,8 @@ export function runRules(events, cfg, enabled = null, custom = []) {
         confidence = { high: 'medium', medium: 'low', low: 'low' }[confidence]; context = `Source is a ${ipContext(hit.key)} address: often an internal system, so confidence was lowered.`;
       }
       findings.push({ id: `${rule.id}:${hit.key}`, rule: hit.attack ? { ...rule, attack: hit.attack } : rule, key: hit.key, srcs: hit.srcs, title: hit.title, summary: hit.summary, evidence: ev, confidence, context,
+        // Explicit triggers are a subset of proof; other lines can explain why a rule fired without being suspicious themselves.
+        ...(hit.focus ? { triggerLines: [...new Set(hit.focus.map(e => e.n))] } : {}),
         severity: sev, score: [1, 4, 10, 25, 50][sev] * ({ low: .6, medium: 1, high: 1.3 }[confidence] || 1), first: minOf(times), last: maxOf(times) });
     }
   }
