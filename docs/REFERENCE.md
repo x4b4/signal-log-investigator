@@ -120,6 +120,8 @@ When a document starts a script that contacts an outside address, both join one 
 
 When the network monitor saw an attack on a computer that wasn't blocked, and the same computer then calls out, both join the storyline of the last address that attacked it.
 
+A login after guessing uses strictly earlier failed attempts and the actual successful login record. File order cannot change the account, response advice or timing.
+
 ### Account pivot
 
 When an account whose password was guessed from outside is then used from an internal address, both sources become one storyline. Findings on the hosts it hopped to join as well.

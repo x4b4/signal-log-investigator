@@ -1,6 +1,6 @@
 // Plain-English account of a storyline, and a response plan built from its evidence.
 // Both are drafts for the analyst: every sentence and step names the findings it rests on.
-import { TACTIC_ORDER, jobEvery, isPrivate, fmtSpan, decodePowerShell, outsideMail, dumpsDomain, newService, openedPorts, portWords, erases, guardOf, appPowers, routerWeakened, letsAnyoneIn, fastTrips, placeOf, kmWords, lookupDomains, malware, alertNames, homes, targets, runsCommands, onWordPress, onDatabase, pluginNames, tablesOf, webResponseOK } from './rules.js';
+import { TACTIC_ORDER, jobEvery, isPrivate, fmtSpan, decodePowerShell, outsideMail, dumpsDomain, newService, openedPorts, portWords, erases, guardOf, appPowers, routerWeakened, letsAnyoneIn, fastTrips, placeOf, kmWords, lookupDomains, malware, alertNames, homes, targets, runsCommands, onWordPress, onDatabase, pluginNames, tablesOf, webResponseOK, recordedLogin } from './rules.js';
 import { commandsFor } from './commands.js';
 import { ipContext } from './parse.js';
 import { readBadList } from './badlist.js';
@@ -69,7 +69,7 @@ const SENTENCE = {
   spray: f => `${f.key} tried a few passwords against many accounts (${list(clip(users(f)))}), a password spray.`,
   distributed: f => `Several addresses took turns guessing the password${users(f).length === 1 ? '' : 's'} for ${list(clip(users(f))) || f.key}.`,
   'success-after-fail': f => {
-    const win = f.evidence.at(-1);
+    const win = recordedLogin(f); if (!win) return null;
     const who = win.user || 'Someone', where = win.host ? ` on ${win.host}` : '';
     if (onWordPress(win)) return `The guessing worked: ${win.user || 'someone'} logged in to WordPress from ${f.key}${where}.`;
     if (onDatabase(win)) return `The guessing worked: ${who} logged in to the database from ${f.key}.`;
@@ -151,7 +151,7 @@ const SENTENCE = {
 const sources = f => list(clip(uniq(f.srcs || []), 3));
 const ALONE = {
   'risky-sudo': f => `${f.key} ran ${f.evidence.length === 1 ? 'a high-risk command' : `${f.evidence.length} high-risk commands`} as an administrator.`,
-  'success-after-fail': f => { const win = f.evidence.at(-1), tries = f.evidence.length - 1; return `${win.user || 'Someone'} logged in${onWordPress(win) ? ' to WordPress' : onDatabase(win) ? ' to the database' : win.parser === 'home' ? ` to ${win.fields.app}` : ''} from ${f.key} after ${tries} failed ${tries === 1 ? 'try' : 'tries'}.`; },
+  'success-after-fail': f => { const win = recordedLogin(f), tries = f.evidence.length - 1; if (!win) return null; return `${win.user || 'Someone'} logged in${onWordPress(win) ? ' to WordPress' : onDatabase(win) ? ' to the database' : win.parser === 'home' ? ` to ${win.fields.app}` : ''} from ${f.key} after ${tries} failed ${tries === 1 ? 'try' : 'tries'}.`; },
   'account-change': f => SENTENCE['account-change'](f).replace(/, a way back in later\.$/, '.'),
   'mfa-worn-down': f => `After refusing prompts, ${f.key} approved one, which let ${f.srcs?.[0] || 'someone else'} in.`,
   'site-changed': f => `After a guessed password, ${f.key}${SENTENCE['site-changed'](f).slice(f.key.length + ' then'.length)}`,
@@ -238,9 +238,9 @@ export function responsePlan(story) {
   for (const u of uniq(fs.filter(onGitHub).map(f => f.evidence.find(e => e.user)?.user))) add('contain', `On GitHub, remove every token, SSH key and session ${u} has, then reset the password.`, fs.filter(f => onGitHub(f) && users(f).includes(u)).map(f => f.id));
   for (const f of by('repo-key')) add('contain', `Delete ${list(uniq(f.evidence.map(e => e.fields.key)).map(k => `the key "${k}"`)) || 'the new key'} from ${list(repos(f))}.`, [f.id]);
   for (const f of by('repo-public')) for (const r of stillPublic(f)) add('contain', `Make ${r} private again.`, [f.id]);
-  const accounts = uniq([...by('success-after-fail').map(f => f.evidence.at(-1).user), ...by('login-after-block').map(f => f.evidence.find(e => e.type === 'Successful login')?.user), ...by('mfa-prompts').map(f => f.key), ...by('impossible-travel').map(f => f.key), ...by('lateral').map(f => f.key), ...by('cloud-enum').map(f => f.key), ...by('k8s-exec').map(f => f.key), ...by('mfa-registered').map(f => f.key), ...by('mfa-off').map(f => f.key), ...by('kerberoast').map(f => f.key), ...by('credential-dump').map(f => f.key), ...by('document-script').map(f => f.key), ...by('mail-blast').map(f => f.key), ...by('mail-forward').map(f => f.key), ...by('mail-hide').map(f => f.key), ...by('app-consent').map(f => f.key), ...story.handoffs?.filter(h => h.kind !== 'key').map(h => h.via) || []]);
+  const accounts = uniq([...by('success-after-fail').map(f => recordedLogin(f)?.user), ...by('login-after-block').map(f => f.evidence.find(e => e.type === 'Successful login')?.user), ...by('mfa-prompts').map(f => f.key), ...by('impossible-travel').map(f => f.key), ...by('lateral').map(f => f.key), ...by('cloud-enum').map(f => f.key), ...by('k8s-exec').map(f => f.key), ...by('mfa-registered').map(f => f.key), ...by('mfa-off').map(f => f.key), ...by('kerberoast').map(f => f.key), ...by('credential-dump').map(f => f.key), ...by('document-script').map(f => f.key), ...by('mail-blast').map(f => f.key), ...by('mail-forward').map(f => f.key), ...by('mail-hide').map(f => f.key), ...by('app-consent').map(f => f.key), ...story.handoffs?.filter(h => h.kind !== 'key').map(h => h.via) || []]);
   for (const u of accounts) add('contain', /\.gserviceaccount\.com$/.test(u) ? `Switch off the keys for ${u}, and give the program that uses it a new one.` : `Reset the password and sessions for ${u}, and anywhere else that password is used.`, fs.filter(f => f.key === u || users(f).includes(u)).map(f => f.id), ['reset', u]);
-  const site = by('success-after-fail').filter(f => onWordPress(f.evidence.at(-1)));
+  const site = by('success-after-fail').filter(f => { const win = recordedLogin(f); return win && onWordPress(win); });
   if (site.length) add('contain', 'Change every WordPress administrator\'s password, and remove any administrator you don\'t know.', site.map(f => f.id));
   for (const f of by('mail-blast')) add('contain', `Pause the email still waiting to go out, then delete what ${f.key} didn't write.`, [f.id], ['hold', null]);
   for (const f of by('app-consent')) add('contain', `Remove the app ${list(appNames(f)) || `${f.key} connected`} in ${onGoogle(f) ? `the Google Admin console, under Security on ${f.key}` : 'Microsoft Entra, under Enterprise applications'}. A new password doesn't stop it.`, [f.id], ['apps', f.key]);

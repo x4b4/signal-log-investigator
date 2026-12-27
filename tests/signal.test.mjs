@@ -2080,7 +2080,7 @@ test('every step on the path links to a finding whose lines name that place', ()
   }
 });
 test('the path says how long the login took, and how long the attack went on after it', () => {
-  const at = (id, ...times) => ({ id, rule: { id }, evidence: times.map(([min, outcome, label = '', clock = 'abs']) => ({ outcome, time: { time: min * 60000, clock, label } })) });
+  const at = (id, ...times) => ({ id, rule: { id }, evidence: times.map(([min, outcome, label = '', clock = 'abs']) => ({ outcome, ...(id === 'success-after-fail' && outcome === 'success' ? { type: 'Successful login' } : {}), time: { time: min * 60000, clock, label } })) });
   const pace = (...findings) => attackPace({ findings }).map(p => `${p.time} ${p.text}`);
   const guessed = at('success-after-fail', [2, 'failure'], [10, 'success']);
   assert.deepEqual(pace(at('port-sweep', [1, 'failure']), guessed, at('risky-sudo', [12, 'success'], [40, 'success'])), ['9 min from first try to login', '30 min from login to last activity seen']);
@@ -2543,7 +2543,7 @@ test('inferred follow-on findings only join a source when their whole evidence s
   for (const [id, entity, key, tactic, user, fields] of configurations) {
     function run(clockA, clockB, extra = null) {
       const a = { id: 'a', rule: { id, entity, attack: { tactic } }, key, srcs: [src], first: ms, last: ms, score: 10,
-        evidence: [{ n: 1, time: t(clockA), user, host: 'host', src, raw: 'example', fields }] };
+        evidence: [{ n: 1, ...(id === 'success-after-fail' ? { type: 'Successful login' } : {}), time: t(clockA), user, host: 'host', src, raw: 'example', fields }] };
       const b = { id: 'b', rule: { id: 'risky-sudo', entity: 'user', attack: { tactic: 'Privilege Escalation' } }, key: user,
         first: ms + 5000, last: ms + 5000, score: 10, evidence: [{ n: 2, time: t(clockB, 5000), user, host: 'host', raw: 'example', fields: {} }] };
       if (extra) b.evidence.push({ ...b.evidence[0], n: 3, time: t(extra, 6000) });
@@ -2565,7 +2565,7 @@ test('source handoffs do not connect accounts or keys across unrelated clocks', 
     function run(clockA, clockB, earlier = false) {
       const sourceFinding = (id, rule, entity, tactic, src, key, user, offset, clock, fields = {}) => ({
         id, rule: { id: rule, entity, attack: { tactic } }, key, srcs: [src], first: ms + offset, last: ms + offset, score: 10,
-        evidence: [{ n: id === 'a' ? 1 : 2, src, host: 'host', user, time: t(clock, offset), fields, raw: 'example' }]
+        evidence: [{ n: id === 'a' ? 1 : 2, ...(rule === 'success-after-fail' ? { type: 'Successful login' } : {}), src, host: 'host', user, time: t(clock, offset), fields, raw: 'example' }]
       });
       const a = kind === 'pivot' ? sourceFinding('a','success-after-fail','src','Initial Access',A,A,'alice',0,clockA)
         : sourceFinding('a',kind === 'account' ? 'account-change' : 'ssh-key-added','user','Persistence',A,'alice','admin',0,clockA,{target:'alice'});
@@ -5287,4 +5287,30 @@ test('login review separates explicit trigger records from earlier supporting ev
   assert.equal(ownerQuestionDetails('ana',events,[newSource],{[newSource.id]:'benign'}),null);
   assert.equal(whoLoggedIn(events,[newSource,other])[0].flaggedCount,2,'unique line count');
   assert.equal(whoLoggedIn(events,[newSource,newSource])[0].flaggedCount,1,'duplicate finding does not double count');
+});
+
+test('reverse-ordered login proof never names a failed account as successful in the path, timing, indicators or response', () => {
+  const line=(t,result,user)=>`2026-12-01T10:00:${t}Z office sshd[1]: ${result} password for ${user} from 203.0.113.80 port 1 ssh2`;
+  const failures=[line('01','Failed','one'),line('02','Failed','two'),line('03','Failed','three')], win=line('30','Accepted','ana');
+  const orders=[[...failures,win],[win,...failures],[failures[2],win,failures[0],failures[1]]];
+  for(const lines of orders){
+    const c=analyze(lines.join('\n')), f=c.findings.find(f=>f.rule.id==='success-after-fail'), story=c.storylines[0];
+    assert.match(f.title,/Login as "ana"/);
+    assert.equal(says(f),'ana logged in from 203.0.113.80 after 3 failed tries.');
+    assert.match(narrate(story).map(p=>p.text).join(' '),/The guessing worked: ana logged in/);
+    assert.doesNotMatch(narrate(story).map(p=>p.text).join(' '),/The guessing worked: (?:one|two|three) logged in/);
+    assert.deepEqual(extractIndicators(c.findings,{}).accounts,['ana']);
+    const response=responsePlan(story).map(p=>p.text).join(' ');
+    assert.match(response,/Reset the password and sessions for ana/);
+    assert.doesNotMatch(response,/Reset the password and sessions for (?:one|two|three)/);
+    const path=attackPath(story);
+    assert.equal(path.find(p=>p.kind==='user').items[0].name,'ana');
+    assert.ok(!JSON.stringify(path).includes('"three"'));
+    assert.deepEqual(attackPace(story),[{time:'29s',text:'from first try to login'}]);
+    assert.deepEqual(f.evidence.map(e=>e.n),[1,2,3,4], 'physical evidence addresses remain unchanged');
+  }
+  for(const time of ['00','01','02','03']){
+    const c=analyze([...failures,line(time,'Accepted','ana')].join('\n'));
+    assert.ok(!c.findings.some(f=>f.rule.id==='success-after-fail'),'failed records at or after the login cannot supply the threshold');
+  }
 });
