@@ -6,7 +6,7 @@ import { HUNTS, huntLeadMode } from './hunts.js';
 import { labData, labRow, labVerdict, labNeedsReview } from './lab.js';
 import { compile, splitMatches, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
 import { prevention, findingSafeguard } from './prevent.js';
-import { narrate, untold, responsePlan, watchList, planProofFindings, PHASES, attackSteps, storyClock, storyFindingOrder, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
+import { says, narrate, untold, responsePlan, watchList, planProofFindings, PHASES, attackSteps, storyClock, storyFindingOrder, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
 import { whoLoggedIn, loginRowQuery, ownerQuestionDetails } from './logins.js';
 import { drawPicture } from './picture.js';
 import { compileSigma, toSigma } from './sigma.js';
@@ -228,6 +228,7 @@ function analyze({ keepView = false, stay = false, link = false, solo = false } 
   state.baseline = state.baselineParsed ? buildBaseline(state.baselineParsed.events) : null;
   const badList = readBadList($('badList').value); state.badListEntered = badList; state.badList = badList.size && enabledNow()['on-list'] !== false && !state.solo ? badList : null;
   state.findings = state.solo ? [] : runRules(events, { ...state.cfg, baseline: state.baseline, badList: state.badList }, enabledNow(), state.custom.filter(r => state.enabled['custom-' + r.id] !== false));
+  for (const f of state.findings) f.says = says(f);
   if (prior) {
     const checked = recheckVerdicts(state.findings, state.verdicts, prior, true);
     state.verdicts = checked.verdicts;
@@ -350,12 +351,14 @@ const preventHtml = (s, heading, proof, cls = '') => { const items = prevention(
 const planProofHtml = (step, findings) => {
   const cited = planProofFindings(step, findings);
   if (!cited.length) return '';
-  const link = (f, label) => `<button type="button" class="link small plan-proof-link" data-plan-proof data-finding="${esc(f.id)}" aria-label="Open proof: ${esc(f.title)}" title="${esc(f.title)}">${esc(label)}</button>`;
+  const link = (f, label) => `<button type="button" class="link small plan-proof-link" data-plan-proof data-finding="${esc(f.id)}" aria-label="Open proof: ${esc(plainName(f))}" title="${esc(plainName(f))}">${esc(label)}</button>`;
   if (cited.length === 1) return link(cited[0], 'Proof');
-  return `<details class="plan-proof"><summary>Proof (${cited.length})</summary><div class="plan-proof-links">${cited.map(f => link(f, f.title)).join('')}</div></details>`;
+  return `<details class="plan-proof"><summary>Proof (${cited.length})</summary><div class="plan-proof-links">${cited.map(f => link(f, plainName(f))).join('')}</div></details>`;
 };
 const commandHtml = (p, caption = 'Show command') => p.commands.length ? `<details class="plan-command"><summary>${esc(caption)}</summary>${p.commands.map(c => `<p class="muted small">${esc(c.system)}</p><div><pre tabindex="0" aria-label="${esc(c.system)} command">${esc(c.text)}</pre><button class="secondary small" data-copy-command aria-label="Copy the ${esc(c.system)} command">Copy</button></div>`).join('')}</details>` : '';
 const watchHtml = (p, si) => p.watch?.length ? `<button type="button" class="secondary small plan-watch" data-watch="${si}">Check newer logs</button>` : '';
+/** What the Simple view calls a finding: the sentence the Answer page uses. */
+const plainName = f => ((simple && f.says) || f.title).replaceAll('`', '');
 const code = t => esc(t).replace(/`([^`]+)`/g, '<code>$1</code>');
 const answer = () => shortAnswer({ ...state, listed: state.badList?.size });
 function answerHtml() {
@@ -483,7 +486,7 @@ function renderOverview() {
 
 function findingRow(f) {
   const v = state.verdicts[f.id];
-  return `<button class="finding-row ${v ? 'v-' + v : ''}" data-finding="${esc(f.id)}">${sevBadge(f.severity)}<span class="fr-title">${esc(f.title)}</span><span class="fr-meta">${simple ? '' : esc(f.rule.attack.id) + ' · '}${f.evidence.length} line${f.evidence.length === 1 ? '' : 's'}${v ? ' · ' + (simple ? { confirmed: 'real problem', benign: 'harmless' }[v] : v) : ''}</span></button>`;
+  return `<button class="finding-row ${v ? 'v-' + v : ''}" data-finding="${esc(f.id)}">${sevBadge(f.severity)}<span class="fr-title${simple ? ' says' : ''}">${simple && f.says ? code(f.says) : esc(f.title)}</span><span class="fr-meta">${simple ? '' : esc(f.rule.attack.id) + ' · '}${f.evidence.length} line${f.evidence.length === 1 ? '' : 's'}${v ? ' · ' + (simple ? { confirmed: 'real problem', benign: 'harmless' }[v] : v) : ''}</span></button>`;
 }
 
 /** Many findings from one rule, as one row that opens the full list. */
@@ -623,7 +626,7 @@ function renderFindings() {
   const nearOpen = document.querySelector('details.near')?.open;
   const filters = [['all', 'All'], ['pending', 'Unreviewed'], ['priority', 'Priority review'], ['confirmed', simple ? 'Real problem' : 'Confirmed'], ['benign', simple ? 'Harmless' : 'Benign']];
   const controls = state.findings.length ? `<div class="chips finding-filters" role="group" aria-label="Filter findings by review status">${filters.map(([id, label]) => `<button class="chip quick" data-find-filter="${id}"${id === 'priority' ? ` title="Unreviewed ${simple ? 'important and urgent' : 'high and critical'} findings"` : ''}>${label} <b></b></button>`).join('')}</div>
-    <div class="query-row finding-search"><label class="sr-only" for="findingSearch">Search findings</label><input id="findingSearch" type="search" placeholder="Search titles, entities or techniques" value="${esc(state.findingSearch)}"><span id="findingSearchCount" class="muted small" role="status"></span><button class="secondary small" id="clearFindingFilters" type="button" hidden>Clear filters</button><button class="secondary small" id="viewMatchingEvidence" type="button" hidden>View evidence</button></div>` : '';
+    <div class="query-row finding-search"><label class="sr-only" for="findingSearch">Search findings</label><input id="findingSearch" type="search" placeholder="${simple ? 'Search, such as password' : 'Search titles, entities or techniques'}" value="${esc(state.findingSearch)}"><span id="findingSearchCount" class="muted small" role="status"></span><button class="secondary small" id="clearFindingFilters" type="button" hidden>Clear filters</button><button class="secondary small" id="viewMatchingEvidence" type="button" hidden>View evidence</button></div>` : '';
   $('view-findings').innerHTML = controls + '<div id="findingResults"></div>';
   $('view-findings').querySelectorAll('[data-find-filter]').forEach(b => { b.onclick = () => {
     state.findingFilter = b.dataset.findFilter; renderFindingResults();
@@ -687,7 +690,7 @@ function openFinding(id, focusDirection = null) {
   const others = state.findings.filter(x => x !== f && x.evidence.some(e => f.evidence.some(g => g.n === e.n)));
   $('drawerBody').innerHTML = `
     <p class="eyebrow">${sevBadge(f.severity)} <span>confidence: ${f.confidence}</span></p>
-    <h2>${esc(f.title)}</h2>
+    <h2>${simple && f.says ? code(f.says) : esc(f.title)}</h2>
     ${nav.previous || nav.next ? `<div class="row finding-nav" role="group" aria-label="Browse findings">
       <button type="button" class="secondary small" id="prevFinding" aria-label="Previous finding">← Previous</button>
       <span class="muted small">${nav.position ? `${nav.position} of ${nav.count}` : `${nav.count} matching`}</span>
@@ -818,8 +821,8 @@ function renderEvents() {
   const source = selection ? null : eventSourceFinding(state.findings, state.evidenceFinding, tr);
   $('queryHint').innerHTML = (q.unknownFields.length ? `Unknown field${q.unknownFields.length > 1 ? 's' : ''}: ${esc(q.unknownFields.join(', '))} (matched as text). ` : '')
     + (tr ? `<span class="chip">${CLOCK_NAMES[tr.group] || "Time"}${tr.group === 'untimed' ? '' : ' · ' + chartRangeLabel(tr)} <button class="link" id="clearTime" aria-label="Clear time filter">✕</button></span>` : '')
-    + (finding ? `<span class="chip" title="${esc(finding.title)}">${allEvidence ? 'All finding evidence' : selection ? 'Selected evidence' : 'Finding evidence'} · ${scoped.length.toLocaleString()} lines <button class="link" id="clearFindingEvidence" aria-label="Clear finding evidence filter">✕</button></span>` : '')
-    + (source ? `<button type="button" class="secondary small" id="returnToFinding" title="${esc(source.title)}" aria-label="Back to finding: ${esc(source.title)}">← Back to finding</button>` : '')
+    + (finding ? `<span class="chip" title="${esc(plainName(finding))}">${allEvidence ? 'All finding evidence' : selection ? 'Selected evidence' : 'Finding evidence'} · ${scoped.length.toLocaleString()} lines <button class="link" id="clearFindingEvidence" aria-label="Clear finding evidence filter">✕</button></span>` : '')
+    + (source ? `<button type="button" class="secondary small" id="returnToFinding" title="${esc(plainName(source))}" aria-label="Back to finding: ${esc(plainName(source))}">← Back to finding</button>` : '')
     + (selection ? '<button type="button" class="secondary small" id="returnToFindingSelection">← Back to findings</button>' : '');
   if (source) $('returnToFinding').onclick = () => openFinding(source.id);
   if (selection) $('returnToFindingSelection').onclick = () => {
@@ -861,7 +864,7 @@ function renderEvents() {
   $('query').placeholder = QUERY_HINTS[Number(simple)];
   const marked = text => simple ? markQueryText(text, q.terms) : esc(text);
   $('eventRows').innerHTML = !rows.length ? '<tr role="row"><td role="cell" colspan="6" class="no-lines">No matching lines.</td></tr>' : page.rows.map(e => { const f = flagged.get(e.n); return `<tr role="row" id="row-${e.n}" class="${f ? 'flag sev-row-' + f.severity : ''}">
-    <td role="cell"><button class="link" data-inspect="${e.n}" data-match-inspect title="How Signal read this line">${e.n}</button></td><td role="cell" class="mono">${fmtTime(e)}</td><td role="cell">${f ? `<button class="link" data-finding="${esc(f.id)}" title="${esc(f.title)}">●</button> ` : ''}<span class="ev-type">${marked(e.type)}</span></td>
+    <td role="cell"><button class="link" data-inspect="${e.n}" data-match-inspect title="How Signal read this line">${e.n}</button></td><td role="cell" class="mono">${fmtTime(e)}</td><td role="cell">${f ? `<button class="link" data-finding="${esc(f.id)}" title="${esc(plainName(f))}">●</button> ` : ''}<span class="ev-type">${marked(e.type)}</span></td>
     <td role="cell">${e.src ? `<button class="link" data-entity="src:${esc(e.src)}">${marked(e.src)}</button>` : ''}</td><td role="cell">${e.user ? `<button class="link" data-entity="user:${esc(e.user)}">${marked(e.user)}</button>` : ''}</td><td role="cell" class="${simple ? 'says' : 'mono detail'}">${marked(simple ? describeEvent(e) : detail(e))}</td></tr>`; }).join('');
 }
 function resetTableScroll() { $('eventRows').closest('.table-wrap').scrollTop = 0; }

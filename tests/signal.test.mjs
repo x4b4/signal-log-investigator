@@ -15,7 +15,7 @@ import { compile, splitMatches, orderEventRows, pageEvents, pageForLine, resolve
 import { makeRedactor, redactDeep, extractIndicators, pageIndicators, copyRawLine, createEvidenceRequestGate } from '../js/evidence.js';
 import { answerParts, toMarkdown, toJSON, findingEvidenceText, reviewEvidenceFile, numberedLogText, exportCaseName } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
-import { attackSteps, stepTime, storyClock, storyFindingOrder } from '../js/narrative.js';
+import { says, attackSteps, stepTime, storyClock, storyFindingOrder } from '../js/narrative.js';
 import { replayFrames, pickLines, holdFor } from '../js/replay.js';
 import { prevention, findingSafeguard } from '../js/prevent.js';
 import { attackPath, attackPace, shortName } from '../js/path.js';
@@ -5231,4 +5231,39 @@ test('new login sources require strictly earlier comparable proof and keep one s
   assert.deepEqual(mixed.map(f=>[f.id,f.evidence.map(e=>e.n)]), [['new-source:ana@'+B,[3,4]]],'prefer one coherent absolute proof and stable ID');
   const untimed = parseLogs([abs(0,A),abs(1,B)].join('\n')).events.map((e,i)=>i===0?{...e,time:null}:e);
   assert.ok(!runRules(untimed,DEFAULTS).some(f=>f.rule.id==='new-source'),'missing timestamp cannot establish earlier proof');
+});
+
+// Findings in plain sentences, for the Simple view.
+test('every built-in finding in every scenario has its own plain sentence', () => {
+  for (const s of SCENARIOS) for (const f of caseOf(s.id).findings) {
+    const text = says(f);
+    if (!text) { assert.equal(storyClock({ findings: [f] }), null, `${s.id}: ${f.rule.id} has no sentence`); continue; }
+    assert.match(text, /^\S.*[^.]\.$/s, `${s.id}: ${text}`);
+    assert.doesNotMatch(text.replace(/`[^`]*`/g, ''), /undefined|null|NaN|\bbaseline\b|\(\)|^Then /, `${s.id}: ${text}`);
+  }
+});
+
+test('a finding on its own is not told as part of an attack', () => {
+  const by = (id, rule) => says(caseOf(id).findings.find(f => f.rule.id === rule));
+  assert.equal(by('breach', 'success-after-fail'), 'deploy logged in from 203.0.113.42 after 9 failed tries.');
+  assert.equal(by('breach', 'account-change'), 'The account sysupdate was created or given more rights.');
+  assert.equal(by('breach', 'baseline-login'), "deploy logged in from 203.0.113.42, which isn't in your logs from a normal day.");
+});
+
+test('a shared guessing attack names the accounts, not the addresses', () => {
+  const all = SCENARIOS.flatMap(s => caseOf(s.id).findings).filter(f => f.rule.id === 'distributed');
+  assert.ok(all.length);
+  for (const f of all) { const text = says(f); assert.match(text, /guessing the passwords? for /); for (const src of new Set(f.evidence.map(e => e.src))) assert.ok(!text.includes(src), text); }
+});
+
+test('findings are found by the words the Simple view shows', () => {
+  const f = caseOf('breach').findings.find(x => x.rule.id === 'web-scan'), shown = { ...f, says: says(f) };
+  assert.equal(filterFindings([f], {}, 'all', 'weak spots').length, 0);
+  assert.equal(filterFindings([shown], {}, 'all', 'weak spots').length, 1);
+});
+
+test('a finding whose times cannot be compared keeps its title', () => {
+  const f = caseOf('breach').findings[0];
+  assert.equal(says({ ...f, evidence: [f.evidence[0], { ...f.evidence[1], time: null }] }), null);
+  assert.equal(says({ ...f, rule: { ...f.rule, id: 'custom-1' } }), null);
 });
