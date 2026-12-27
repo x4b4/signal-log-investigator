@@ -5870,3 +5870,39 @@ test('SSH review preserves exact method evidence without claiming a guessed pass
   c=inspect(Array.from({length:4},(_,i)=>keys.map(r=>r.replace('203.0.113.9','203.0.113.'+(i+10)))).flat());
   assert.deepEqual(groupFindings(c.findings).map(g=>g.title),['Account "sam" targeted from 4 sources','Repeated SSH sign-in failures: 4 addresses']);
 });
+
+
+test('mixed SSH method review indexes large repeated windows instead of scanning failures for each login', () => {
+  const row=(at,result,method,host='sample-a')=>`2026-12-01T02:00:${at}Z ${host} sshd[1]: ${result} ${method} for sam from 203.0.113.9 port 22 ssh2`;
+  const failed=one(row('01','Failed','password')), other=one(row('02','Failed','publickey')), win=one(row('10','Accepted','password'));
+  const N=4096, events=[]; let reads=0;
+  const add=e=>{
+    const t=e.time.time;
+    events.push({...e,n:events.length+1,time:{...e.time,get time(){reads++;return t;}}});
+  };
+  for(let i=0;i<N;i++)add(failed);
+  add(other);
+  for(let i=0;i<N;i++)add(win);
+  // A different named host still has a genuine mixed-method review; all
+  // repeated accepted passwords above must be skipped quickly and exactly.
+  for(const n of ['01','02','03'])add(one(row(n,'Failed','publickey','sample-b')));
+  add(one(row('10','Accepted','password','sample-b')));
+  // Count indexed timestamp access instead of a wall-clock threshold.
+  const reviewRule=RULES.find(r=>r.id==='ssh-login-review'), guessRule=RULES.find(r=>r.id==='success-after-fail');
+  const result=reviewRule.run(events,DEFAULTS);
+  assert.equal(result.length,1);
+  assert.deepEqual(result[0].evidence.map(e=>e.n),[2*N+2,2*N+3,2*N+4,2*N+5]);
+  assert.deepEqual(result[0].focus.map(e=>e.n),[2*N+5]);
+  assert.ok(reads < N*150,`timestamp reads grew unexpectedly: ${reads}`);
+  const guess=guessRule.run(events,DEFAULTS);
+  assert.equal(guess.length,1); assert.deepEqual(guess[0].evidence.map(e=>e.n),[...Array.from({length:N},(_,i)=>i+1),N+2]);
+  assert.equal(events.length,2*N+5);
+  // Check both strict upper boundary and inclusive exact lower boundary on
+  // an independent fresh source/input; neither needs a cross-clock guess.
+  const edge=['2026-12-01T01:50:00Z sample-a sshd[1]: Failed password for sam from 203.0.113.9 port 22 ssh2',
+    row('01','Failed','password'),row('02','Failed','password'),row('10','Accepted','password')];
+  const p=parseLogs(edge.join('\n'));
+  assert.equal(guessRule.run(p.events,{...DEFAULTS,windowMin:10}).length,0,'over exact lower boundary');
+  const q=parseLogs(edge.map((x,i)=>i===0?x.replace('01:50:00','01:50:10'):x).join('\n'));
+  assert.deepEqual(guessRule.run(q.events,{...DEFAULTS,windowMin:10})[0].evidence.map(e=>e.n),[1,2,3,4]);
+});

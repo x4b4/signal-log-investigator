@@ -396,6 +396,46 @@ function authBySource(evs) {
 const sshPassword = e => e.parser === 'sshd' && e.fields?.method === 'password';
 export const sshOtherMethods = rows => rows.length > 0 && rows.every(e => e.parser === 'sshd') && rows.some(e => !sshPassword(e));
 const sshMethod = e => e.fields?.method === 'publickey' ? 'key' : e.fields?.method === 'password' ? 'password' : 'keyboard-interactive';
+// The failures are already sorted by authBySource. Reuse scoped time
+// indexes so many successful logins cannot cause repeated full-file scans.
+// Named hosts match across inputs; anonymous ones match only within a part.
+const sshFailureIndexes = new WeakMap();
+const sshScope = (e, clock) => JSON.stringify([clock, e.host || null, e.host ? null : (e.inputPart ?? 0)]);
+function sshFailureIndex(fails) {
+  let index = sshFailureIndexes.get(fails);
+  if (index) return index;
+  index = new Map();
+  for (const f of fails) {
+    if (f.parser !== 'sshd') continue;
+    const clock = clockGroup(f.time);
+    if (!clock) continue;
+    const scope = sshScope(f, clock);
+    let rows = index.get(scope);
+    if (!rows) index.set(scope, rows = { all: [], passwords: [] });
+    rows.all.push(f);
+    if (sshPassword(f)) rows.passwords.push(f);
+  }
+  sshFailureIndexes.set(fails, index);
+  return index;
+}
+function firstAtOrAfter(rows, at) {
+  let lo = 0, hi = rows.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (rows[mid].time.time < at) lo = mid + 1; else hi = mid;
+  }
+  return lo;
+}
+function sshPrior(fails, win, clock, ms, threshold, review) {
+  const scope = sshFailureIndex(fails).get(sshScope(win, clock));
+  if (!scope) return null;
+  const t = win.time.time, start = t - ms, rows = review ? scope.all : scope.passwords;
+  const lo = firstAtOrAfter(rows, start), hi = firstAtOrAfter(rows, t);
+  if (hi - lo < threshold) return null;
+  if (review && sshPassword(win) &&
+      firstAtOrAfter(scope.passwords, t) - firstAtOrAfter(scope.passwords, start) >= threshold) return null;
+  return rows.slice(lo, hi);
+}
 /** Logins that worked soon after enough wrong passwords from the same address, with the failures before each.
  *  For SSH, a separate review pass retains other-method sequences, without promoting them to an access step.
  *  Only the first for each `keyOf(login)` counts. A login with no key is skipped. */
@@ -412,10 +452,10 @@ function guessedLogins(evs, c, keyOf, reviewSSH = false) {
       if (reviewSSH ? !ssh || sshPassword(win) && !otherSSH : ssh && !sshPassword(win)) continue;
       const clock = clockGroup(win.time), key = keyOf(win);
       if (!clock || !key || done.has(key)) continue;
-      const prior = fails.filter(f => clockGroup(f.time) === clock && f.time.time < win.time.time &&
-        win.time.time - f.time.time <= ms && sameGuessScope(f, win) && (reviewSSH || !ssh || sshPassword(f)));
-      if (prior.length < c.failThreshold) continue;
-      if (reviewSSH && sshPassword(win) && prior.filter(sshPassword).length >= c.failThreshold) continue;
+      const prior = ssh ? sshPrior(fails, win, clock, ms, c.failThreshold, reviewSSH) :
+        fails.filter(f => clockGroup(f.time) === clock && f.time.time < win.time.time &&
+          win.time.time - f.time.time <= ms && sameGuessScope(f, win));
+      if (!prior || prior.length < c.failThreshold) continue;
       done.add(key); out.push({ src, win, prior });
     }
   }
