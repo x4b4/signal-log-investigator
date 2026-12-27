@@ -124,7 +124,7 @@ export function toMarkdown(c) {
   }
   if (c.ai) {
     const mark = { supported: '✓', partial: '◐', 'unknown-lines': '✕', uncited: '○', heading: '' };
-    out.push('## AI second opinion', '', `_Sent ${c.ai.sent} lines${c.ai.redacted ? ', redacted' : ''}${c.ai.model ? ` to ${c.ai.model}` : ''}. Each paragraph was checked against the lines it cites: ✓ supported, ◐ names something not in the cited lines, ✕ cites unknown lines, ○ uncited. A check is not proof the reasoning is right._`, '');
+    out.push('## AI second opinion', '', `_Sent ${c.ai.sent} lines${c.ai.shortened?', '+c.ai.shortened+' shortened':''}${c.ai.redacted ? ', redacted' : ''}${c.ai.model ? ` to ${c.ai.model}` : ''}. Each paragraph was checked against the lines it cites: ✓ references and recognized identifiers checked, ◐ names something not in the cited lines, ✕ invalid or unsent citation, ○ uncited. A check is not proof the reasoning is right._`, '');
     for (const x of c.ai.checks) out.push(`${mark[x.status] ? mark[x.status] + ' ' : ''}${x.para}`, '');
   }
   out.push('## Findings', '');

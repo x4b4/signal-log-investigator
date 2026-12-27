@@ -20,7 +20,7 @@ import { startRoutes, addressFor } from './route.js';
 import { startPractice, LEVELS, KINDS, ofKind, isRight } from './practice.js';
 import { startReplay } from './replay.js';
 import { toNavigator, NAVIGATOR_URL } from './navigator.js';
-import { makeRedactor, redactDeep, extractIndicators, pageIndicators, checkCitations, copyRawLine, createEvidenceRequestGate } from './evidence.js';
+import { makeRedactor, redactDeep, extractIndicators, pageIndicators, checkCitations, copyRawLine, createEvidenceRequestGate, clipAiText } from './evidence.js';
 import { readBadList, badListCoverage } from './badlist.js';
 import { recognize, recognizedWords } from './recognize.js';
 import { upsertSavedCase, copySavedCase, filterSavedCases, reviewProofs, recheckVerdicts, importedCase } from './cases.js';
@@ -559,13 +559,14 @@ $('view-overview').addEventListener('change', e => {
 
 // ---------- AI second opinion ----------
 const AI_URL = 'http://127.0.0.1:8766/analyze';
-const STATUS = { supported: ['✓', 'Citations check out'], partial: ['◐', 'Names something not in the cited lines'], 'unknown-lines': ['✕', 'Cites lines that were never sent'], uncited: ['○', 'No citation'], heading: ['', ''] };
+const STATUS = { supported: ['✓', 'References and recognized identifiers checked', 'references checked'], partial: ['◐', 'Names something not in the cited lines', 'identifier mismatch'], 'unknown-lines': ['✕', 'Invalid or unsent citation', 'unverified citation'], uncited: ['○', 'No citation', 'uncited'], heading: ['', '', ''] };
 function aiHtml(ai) {
   const counts = ai.checks.reduce((m, c) => (m[c.status] = (m[c.status] || 0) + 1, m), {});
+  const badge=c=>[STATUS[c.status][1],c.missing.length?'Not in cited lines: '+c.missing.join(', '):'',c.unknown.length?'Not sent: L'+c.unknown.join(', L')+(c.moreUnknown?'…':''):'',c.invalid?.length?'Invalid range or line: '+c.invalid.join(', ')+(c.moreInvalid?'…':''):''].filter(Boolean).join('. ');
   const linkify = c => esc(c.para).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/\bL(\d+)\b/g, (m, n) => c.refs.includes(Number(n)) && !c.unknown.includes(Number(n)) ? `<button class="link ln" data-line="${n}">L${n}</button>` : m);
-  return `<p class="small ai-sum">${['supported', 'partial', 'unknown-lines', 'uncited'].filter(k => counts[k]).map(k => `<span class="ai-${k}">${STATUS[k][0]} ${counts[k]} ${k.replace('-', ' ')}</span>`).join(' · ')} <span class="muted">· ${ai.redacted ? 'sent redacted' : 'sent unredacted'}, ${ai.sent} lines · ${new Date(ai.at).toLocaleTimeString()}</span></p>
-    ${ai.checks.map(c => `<div class="ai-para ai-${c.status}">${c.status !== 'heading' ? `<span class="ai-badge" title="${STATUS[c.status][1]}${c.missing.length ? ': ' + esc(c.missing.join(', ')) : ''}${c.unknown.length ? ': L' + c.unknown.join(', L') : ''}">${STATUS[c.status][0]}</span>` : ''}<p>${linkify(c)}</p></div>`).join('')}
-    <p class="muted small">✓ means every cited line exists and contains the identifiers the paragraph names. It does not mean the reasoning is right.</p>`;
+  return `<p class="small ai-sum">${['supported', 'partial', 'unknown-lines', 'uncited'].filter(k => counts[k]).map(k => `<span class="ai-${k}">${STATUS[k][0]} ${counts[k]} ${STATUS[k][2]}</span>`).join(' · ')} <span class="muted">· ${ai.redacted ? 'sent redacted' : 'sent unredacted'}, ${ai.sent} lines${ai.shortened?' · '+ai.shortened+' shortened':''} · ${new Date(ai.at).toLocaleTimeString()}</span></p>
+    ${ai.checks.map(c => `<div class="ai-para ai-${c.status}">${c.status !== 'heading' ? `<span class="ai-badge" title="${esc(badge(c))}" aria-label="${esc(badge(c))}">${STATUS[c.status][0]}</span>` : ''}<p>${linkify(c)}</p></div>`).join('')}
+    <p class="muted small">✓ checks cited lines and recognizable identifiers, not the reasoning.</p>`;
 }
 function aiPanelHtml() {
   if (aiGate.pending()) return '<p class="muted">Waiting for the local helper…</p>';
@@ -597,14 +598,15 @@ async function askAI() {
   const ticket = aiGate.begin();
   syncAiPanel();
   try {
-    const sent = chosen.map(l => ({ line: l.n, text: fn(l.raw) }));
-    const payload = JSON.stringify({ lines: sent, context: fn(context) });
-    const ids = redact ? [...fn.map.values()] : [...new Set(state.events.flatMap(e => [e.src, e.user]).filter(x => x && x.length > 2))];
+    let shortened=0;
+    const sent=chosen.map(l=>{const cut=clipAiText(fn(l.raw),2000);if(cut.clipped)shortened++;return {line:l.n,text:cut.text,clipped:cut.clipped};});
+    const payload=JSON.stringify({lines:sent.map(({line,text})=>({line,text})),context:clipAiText(fn(context),8000).text});
+    const ids=redact?[...fn.map.values()]:[...new Set(state.events.flatMap(e=>[e.src,e.user,e.host]).filter(x=>x&&x.length>2))];
     const res = await fetch(AI_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload });
     const data = await res.json(); if (!aiGate.current(ticket)) return;
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-    const checks = checkCitations(data.summary, sent.map(l => ({ n: l.line, text: l.text })), ids, redact ? /\b(?:ip|user|host|secret)-\d+\b/g : null).map(c => ({ ...c, para: redact ? fn.reverse(c.para) : c.para }));
-    state.ai = { checks, redacted: redact, sent: sent.length, at: Date.now(), model: data.model, text: redact ? fn.reverse(data.summary) : data.summary };
+    const checks = checkCitations(data.summary, sent.map(l => ({ n: l.line, text: l.text, clipped:l.clipped })), ids, redact ? /\b(?:ip|user|host|secret)-\d+\b/g : null).map(c => ({ ...c, para: redact ? fn.reverse(c.para) : c.para }));
+    state.ai = { checks, redacted: redact, sent: sent.length, shortened, at: Date.now(), model: data.model, text: redact ? fn.reverse(data.summary) : data.summary };
   } catch (e) {
     if (aiGate.current(ticket)) state.aiError = e.message;
   } finally {
