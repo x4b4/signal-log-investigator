@@ -1525,6 +1525,14 @@ function paloVpnProof(events) {
 export const INPUT_BOUNDARY = '# Signal: separate log input';
 export const joinLogInputs = parts => parts.map(text => text.trimEnd()).filter(Boolean).join(`\n${INPUT_BOUNDARY}\n`);
 
+// Same nonblank, non-heading line limit as parseLogs, without parsing a large scan.
+const flowHeading = raw => raw.includes('srcaddr') && FLOW_HEADING.test(raw);
+export function countLogLines(text, limit = Infinity) {
+  let n = 0;
+  for (const raw of text.split(/\r?\n/)) if (raw.trim() && raw !== INPUT_BOUNDARY && !W3C_HEADING.test(raw) && !flowHeading(raw) && ++n > limit) break;
+  return n;
+}
+
 /** Parse all text. Returns { events, unparsed, lines } — nothing is dropped silently. Blank lines and column headings aren't log lines. */
 export function parseLogs(text, cfg = {}) {
   const lines = text.split(/\r?\n/).map((raw, i) => ({ n: i + 1, raw })).filter(l => l.raw.trim()), headings = new Set();
@@ -1539,7 +1547,7 @@ export function parseLogs(text, cfg = {}) {
       continue;
     }
     if (W3C_HEADING.test(l.raw)) { headings.add(l); if (l.raw.startsWith('#Fields')) ctx.w3c = l.raw.slice(8).trim().toLowerCase().split(/\s+/); continue; }
-    if (l.raw.includes('srcaddr') && FLOW_HEADING.test(l.raw)) { headings.add(l); ctx.flow = l.raw.trim().split(' '); continue; }
+    if (flowHeading(l.raw)) { headings.add(l); ctx.flow = l.raw.trim().split(' '); continue; }
     const inside = unwrap(l.raw), text = inside ? inside.text : l.raw, ts = parseTimestamp(text, cfg);
     // The wrapper's time has a zone, so it beats a local timestamp inside it.
     ctx.recordLine = l.n;
