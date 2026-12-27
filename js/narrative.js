@@ -67,7 +67,7 @@ function when(ms, multiDay) {
 const SENTENCE = {
   'brute-force': f => `${f.key} started guessing passwords: ${f.evidence.length} failed logins${users(f).length ? ` against ${list(clip(users(f)))}` : ''}.`,
   spray: f => `${f.key} tried a few passwords against many accounts (${list(clip(users(f)))}), a password spray.`,
-  distributed: f => `Several sources took turns guessing the password for ${f.key}.`,
+  distributed: f => `Several addresses took turns guessing the password${users(f).length === 1 ? '' : 's'} for ${list(clip(users(f))) || f.key}.`,
   'success-after-fail': f => {
     const win = f.evidence.at(-1);
     const who = win.user || 'Someone', where = win.host ? ` on ${win.host}` : '';
@@ -146,6 +146,23 @@ const SENTENCE = {
   'cloud-firewall': f => `${f.key} opened ${portWords(uniq(f.evidence.flatMap(openedPorts)))} to the whole internet.`,
   'cloud-enum': f => `${f.key} probed which cloud or cluster permissions it had.`,
 };
+
+/** The same steps when they stand alone, not as part of a story, and findings that are never steps. */
+const sources = f => list(clip(uniq(f.srcs || []), 3));
+const ALONE = {
+  'risky-sudo': f => `${f.key} ran ${f.evidence.length === 1 ? 'a high-risk command' : `${f.evidence.length} high-risk commands`} as an administrator.`,
+  'success-after-fail': f => { const win = f.evidence.at(-1), tries = f.evidence.length - 1; return `${win.user || 'Someone'} logged in${onWordPress(win) ? ' to WordPress' : onDatabase(win) ? ' to the database' : win.parser === 'home' ? ` to ${win.fields.app}` : ''} from ${f.key} after ${tries} failed ${tries === 1 ? 'try' : 'tries'}.`; },
+  'account-change': f => SENTENCE['account-change'](f).replace(/, a way back in later\.$/, '.'),
+  'mfa-worn-down': f => `After refusing prompts, ${f.key} approved one, which let ${f.srcs?.[0] || 'someone else'} in.`,
+  'site-changed': f => `After a guessed password, ${f.key}${SENTENCE['site-changed'](f).slice(f.key.length + ' then'.length)}`,
+  'files-after-guess': f => `After a guessed password, ${f.key}${SENTENCE['files-after-guess'](f).slice(f.key.length + ' then'.length)}`,
+  lateral: f => `${f.key} moved between computers: ${f.summary.replace(/\.$/, '')}.`,
+  'baseline-login': f => `${f.key} logged in from ${sources(f)}, which isn't in your logs from a normal day.`,
+  'new-source': f => `${f.evidence.find(e => e.src === f.srcs[0]).user} logged in from ${f.srcs[0]}, a new address for that account in these logs.`,
+  'off-hours': f => `${f.key} logged in or used admin rights outside working hours.`,
+};
+/** One finding in a plain sentence, for a list. Null if there is none, or its lines' times can't be compared. */
+export const says = f => (storyClock({ findings: [f] }) && (ALONE[f.rule.id] || SENTENCE[f.rule.id])?.(f)) || null;
 
 /** Stages these logs show. ATT&CK files forwarded email under Collection and a connected app under Credential Access, but one has left the company and the other is a way back in. */
 const ALSO = { 'mail-forward': 'Exfiltration', 'app-consent': 'Persistence' };

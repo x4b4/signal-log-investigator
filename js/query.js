@@ -443,7 +443,7 @@ export function filterFindings(findings, verdicts, filter = 'all', search = '') 
   // different fields. Never include raw log text or analyst notes.
   const terms = term.split(/\s+/).filter(Boolean);
   return !terms.length ? reviewed : reviewed.filter(f => {
-    const fields = [f.title, f.summary, f.key, f.rule?.name, f.rule?.attack?.id, f.rule?.attack?.name].map(value => String(value ?? '').toLowerCase());
+    const fields = [f.title, f.says, f.summary, f.key, f.rule?.name, f.rule?.attack?.id, f.rule?.attack?.name].map(value => String(value ?? '').toLowerCase());
     return terms.every(word => fields.some(value => value.includes(word)) ||
       f.evidence?.some(e => [e.src, e.user, e.host].some(value => String(value ?? '').toLowerCase().includes(word))));
   });
