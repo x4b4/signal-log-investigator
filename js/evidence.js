@@ -1,6 +1,6 @@
 // Evidence helpers: identifier redaction and indicator extraction. Pure functions, unit-tested.
 import { ipContext, isAddress } from './parse.js';
-import { outsideMail } from './rules.js';
+import { outsideMail, recordedLogin } from './rules.js';
 
 // Email addresses often occur only in a sender/recipient field or a raw line.
 // Preserve assignment delimiters and punctuation around ordinary mailboxes.
@@ -57,7 +57,7 @@ export function extractIndicators(findings, verdicts, includeBenign = false) {
     for (const m of (e.fields?.command || '').matchAll(/(?:^|\s|=)(\/(?:tmp|dev\/shm|var\/tmp|var\/log|etc|root|home|usr\/local)\/[^\s;|&'"]+)/g)) out.files.add(m[1]);
     if (e.fields?.agent && e.category === 'web') out.agents.add(e.fields.agent);
   }
-  for (const f of fs) { if (f.rule.id === 'mail-forward') for (const e of f.evidence) for (const to of outsideMail(e)) out.accounts.add(to); if (f.rule.id === 'account-change') out.accounts.add(f.key); if (f.rule.id === 'success-after-fail') out.accounts.add(f.evidence[f.evidence.length - 1].user); if (f.rule.id === 'login-after-block') { const user = f.evidence.find(e => e.type === 'Successful login')?.user; if (user) out.accounts.add(user); } }
+  for (const f of fs) { if (f.rule.id === 'mail-forward') for (const e of f.evidence) for (const to of outsideMail(e)) out.accounts.add(to); if (f.rule.id === 'account-change') out.accounts.add(f.key); if (['success-after-fail', 'login-after-block'].includes(f.rule.id)) { const user = recordedLogin(f)?.user; if (user) out.accounts.add(user); } }
   return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, [...v].sort()]));
 }
 

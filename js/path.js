@@ -1,7 +1,7 @@
 // The attack path: which addresses, accounts and computers the attacker used, in order, and what they did at each.
 // Built from evidence lines behind the findings. Failed attempts reached nothing; recorded database requests are labeled as requests.
 import { attackSteps, storyClock } from './narrative.js';
-import { fmtSpan, maxOf, minOf, onWordPress } from './rules.js';
+import { fmtSpan, maxOf, minOf, onWordPress, recordedLogin } from './rules.js';
 
 /** What a step did, in two or three words. A rule without words here still adds its places to the path. */
 const DID = {
@@ -31,7 +31,7 @@ export function attackPath(story) {
   const seen = [];
   for (const f of attackSteps(story)) {
     if (TRIES.has(f.rule.id)) continue;
-    const lines = f.rule.id === 'login-after-block' ? f.evidence.filter(e => e.type === 'Successful login') : f.rule.id === 'success-after-fail' ? f.evidence.slice(-1) : f.evidence;
+    const lines = LOGIN.has(f.rule.id) ? [recordedLogin(f)].filter(Boolean) : f.evidence;
     for (const e of lines) if (e.time && e.outcome !== 'failure' && e.type !== 'Repository made private') seen.push({ e, f });
   }
   seen.sort((a, b) => a.e.time.time - b.e.time.time);
@@ -68,7 +68,7 @@ const span = ms => ms < 48 * 3600000 ? fmtSpan(ms) : `${Math.round(ms / 86400000
 export function attackPace(story) {
   const steps = attackSteps(story), timed = steps.flatMap(f => f.evidence.map(e => ({ f, e, at: e.time?.time })));
   if (!storyClock(story)) return [];
-  const login = Math.min(...steps.filter(f => LOGIN.has(f.rule.id)).map(f => f.evidence.at(-1)?.time?.time ?? Infinity));
+  const login = Math.min(...steps.filter(f => LOGIN.has(f.rule.id)).map(f => recordedLogin(f)?.time?.time ?? Infinity));
   if (login === Infinity || timed.some(x => x.at < login && x.e.outcome !== 'failure' && !TRIES.has(x.f.rule.id) && !LOGIN.has(x.f.rule.id) && !['web-exploit', 'ids-attack'].includes(x.f.rule.id))) return [];
   const first = minOf(timed.map(x => x.at)), last = maxOf(timed.map(x => x.at));
   return [{ ms: login - first, text: 'from first try to login' }, { ms: last - login, text: 'from login to last activity seen' }]

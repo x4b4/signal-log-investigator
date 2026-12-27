@@ -391,7 +391,7 @@ function guessedLogins(evs, c, keyOf) {
     for (const win of wins) {
       const clock = clockGroup(win.time), key = keyOf(win);
       if (!clock || !key || done.has(key)) continue;
-      const prior = fails.filter(f => clockGroup(f.time) === clock && f.time.time <= win.time.time &&
+      const prior = fails.filter(f => clockGroup(f.time) === clock && f.time.time < win.time.time &&
         win.time.time - f.time.time <= ms && sameLoginScope(f, win));
       if (prior.length >= c.failThreshold) { done.add(key); out.push({ src, win, prior }); }
     }
@@ -406,6 +406,9 @@ function codeAfterGuess(evs, c) {
   return changes.filter(e => wins[e.src]?.some(w => clockGroup(w.time) === clockGroup(e.time) && wordpressSite(w) === wordpressSite(e) &&
     (e.time.time > w.time.time || e.time.time === w.time.time && e.n > w.n)));
 }
+/** Exact successful authentication record: evidence is displayed in physical file order, not chronological order. */
+export const recordedLogin = f => f?.evidence.find(e => e.type === 'Successful login' || f.rule.id === 'mfa-worn-down' && e.type === 'Sign-in prompt approved');
+
 /** What was done with a guessed login: same address, account and clock, after it worked. */
 function afterGuess(evs, c, wanted) {
   const files = evs.filter(e => wanted(e) && e.time && e.user && e.src);
@@ -1635,7 +1638,7 @@ export function buildStorylines(findings, events, cfg) {
   // After a likely compromise (success-after-fail), user-level findings on the same host within
   // chainHours that are not tied to any other source join that source's storyline.
   for (const comp of findings.filter(f => f.rule.id === 'success-after-fail')) {
-    const win = comp.evidence[comp.evidence.length - 1]; if (!win.time) continue;
+    const win = recordedLogin(comp); if (!win?.time || !win.user) continue;
     for (const f of findings) {
       if (f.rule.entity !== 'user' || bySrc[comp.key]?.includes(f) || !sameClock(comp, f)) continue;
       const foreign = f.evidence.some(e => e.src && e.src !== comp.key);
@@ -1708,7 +1711,7 @@ export function buildStorylines(findings, events, cfg) {
   // Through the VPN: a guessed VPN login is given an address inside the network. What that account did from it joins the storyline.
   const viaVpn = {};
   for (const comp of findings.filter(f => f.rule.id === 'success-after-fail')) {
-    const win = comp.evidence.at(-1), to = win.fields?.address; if (win.parser !== 'openvpn' || !to || !win.time || !win.user) continue;
+    const win = recordedLogin(comp), to = win?.fields?.address; if (win?.parser !== 'openvpn' || !to || !win.time || !win.user) continue;
     const after = e => e.time && clockGroup(e.time) === findingClock(comp) && e.time.time >= win.time.time && e.time.time < (win.vpnEnd ?? Infinity) && e.time.time - win.time.time <= cfg.chainHours * 3600000;
     const viaLease = e => e.src === to && e.fields?.vpnLease === win.n;
     const used = events.filter(e => viaLease(e) && e.type === 'Successful login' && after(e)); if (!used.length) continue;
@@ -1731,7 +1734,7 @@ export function buildStorylines(findings, events, cfg) {
       if (a === b || !a.fs.length || !b.fs.length) continue;
       if (!a.clock || a.clock !== b.clock) continue;
       // Compromised account moved inward: guessed from outside (a), then used from an internal address (b).
-      const win = a.fs.find(f => f.rule.id === 'success-after-fail' && f.key === a.src)?.evidence.at(-1);
+      const win = recordedLogin(a.fs.find(f => f.rule.id === 'success-after-fail' && f.key === a.src));
       if (win?.user && win.time && win.parser !== 'openvpn' && isPrivate(b.src) && !isPrivate(a.src)) {
         const u = win.user.toLowerCase(), startB = minOf(b.fs.filter(f => !a.fs.includes(f)).map(f => f.first));
         const paloVpn = win.parser === 'paloalto' && win.fields?.method === 'VPN';
