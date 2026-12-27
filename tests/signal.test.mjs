@@ -3,7 +3,7 @@ import { scanSummary, startDesktop } from '../js/desktop.js';
 import { readEvtx } from '../js/evtx.js';
 import { evtxFile } from './evtx-file.mjs';
 import { unpack, createImportBudget } from '../js/archive.js';
-import { prepare, decodeFile, SYSTEMS, guessSystem, whyUnread } from '../js/collect.js';
+import { prepare, decodeFile, planImportedLogs, SYSTEMS, guessSystem, whyUnread } from '../js/collect.js';
 import { recognize, recognizedWords } from '../js/recognize.js';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { execFileSync } from 'node:child_process';
@@ -2648,6 +2648,24 @@ test('every shared function a module calls is imported there', () => {
 });
 
 import { reviewProofs, recheckVerdicts, importedCase, portableCaseFile } from '../js/cases.js';
+
+test('own-computer replacement preserves drafts on empty, heading-only or oversized selections', () => {
+  const draft = 'earlier draft with exact spaces  '; const a = 'new log A', b = 'new log B';
+  for (const parts of [[],[''],['  \n','\t']]) {
+    assert.deepEqual(planImportedLogs(draft,parts,true),{text:draft,accepted:false});
+    assert.deepEqual(planImportedLogs(draft,parts),{text:draft,accepted:false});
+  }
+  const heading=planImportedLogs(draft,[INPUT_BOUNDARY],true);
+  assert.equal(heading.text,draft);assert.equal(heading.accepted,false);assert.match(heading.problem,/kept/);
+  const huge=planImportedLogs(draft,['one line\n'.repeat(100001)],true);
+  assert.equal(huge.text,draft);assert.equal(huge.accepted,false);assert.match(huge.problem,/100,000/);
+  const atLimit = 'log line\n'.repeat(100000);
+  assert.deepEqual(planImportedLogs(draft,[atLimit],true),{text:atLimit.trimEnd(),accepted:true});
+  assert.deepEqual(planImportedLogs(draft,[a,b],true),{text:joinLogInputs([a,b]),accepted:true});
+  assert.deepEqual(planImportedLogs(draft,[a,b]),{text:joinLogInputs([draft,a,b]),accepted:true});
+  // Unrecognized but nonblank log text still goes to coverage rather than being discarded.
+  assert.deepEqual(planImportedLogs(draft,['unrecognized log'],true),{text:'unrecognized log',accepted:true});
+});
 
 test('portable case files reopen only by themselves and cannot become mixed raw log lines', () => {
   const log = '2026-12-27T18:00:01Z server sshd[100]: Accepted publickey for demo from 192.0.2.1 port 50200 ssh2';
