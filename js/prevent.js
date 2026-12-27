@@ -2,7 +2,7 @@
 // Each one names the finding it answers. Pure functions, no DOM.
 import { commandsFor, isSshAuth, isS3Opening } from './commands.js';
 import { stepTime } from './narrative.js';
-import { byFirewall, dumpsDomain, onDatabase, sshOtherMethods } from './rules.js';
+import { byFirewall, dumpsDomain, onDatabase, sshOtherMethods, storageOpenings } from './rules.js';
 
 const LIMIT = 3;
 const uniq = a => [...new Set(a.filter(Boolean))];
@@ -15,11 +15,11 @@ const isSsh = f => f.evidence.length > 0 && f.evidence.every(isSshAuth);
 const isMail = f => f.evidence.every(e => e.parser === 'mail');
 const isDatabase = f => f.evidence.every(onDatabase);
 const isCisco = f => f.evidence.every(e => e.parser === 'cisco');
-const publicEvents = f => f.evidence.filter(e => e.type === 'Cloud files made public');
+const publicEvents = storageOpenings;
 const allPublic = (f, matches) => publicEvents(f).length > 0 && publicEvents(f).every(matches);
 const s3Only = f => allPublic(f, isS3Opening);
 const snapshotOnly = f => allPublic(f, e => e.parser === 'json' && ['ModifySnapshotAttribute','ModifyDBSnapshotAttribute'].includes(e.fields?.action));
-const googleOnly = f => allPublic(f, e => e.parser === 'json' && e.fields?.cloud === 'Google Cloud');
+const googleOnly = f => allPublic(f, e => e.parser === 'json' && e.fields?.cloud === 'Google Cloud' && e.fields?.service === 'storage');
 
 /** Rules one safeguard answers, what it says for the worst of them, and the command that does it if there is one. */
 const SAFEGUARDS = [

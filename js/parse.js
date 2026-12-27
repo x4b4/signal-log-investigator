@@ -222,8 +222,9 @@ function cloudExposure(name, req) {
   if (name === 'ModifyDBSnapshotAttribute') return asList(req.valuesToAdd).includes('all') ? { type: 'Cloud files made public', target } : null;
   if (name === 'DeleteBucketPublicAccessBlock') return { type: 'Public access block removed', target };
   if (name === 'PutBucketPublicAccessBlock') {
-    const c = req.PublicAccessBlockConfiguration || {}, on = ['BlockPublicAcls', 'IgnorePublicAcls', 'BlockPublicPolicy', 'RestrictPublicBuckets'].filter(k => String(c[k]) === 'true').length;
-    return { type: on === 4 ? 'Public access blocked' : 'Public access block removed', target };
+    const c = req.PublicAccessBlockConfiguration || {}, flags = ['BlockPublicAcls', 'IgnorePublicAcls', 'BlockPublicPolicy', 'RestrictPublicBuckets'].map(k => String(c[k]));
+    return flags.every(v => v === 'true') ? { type: 'Public access blocked', target } :
+      flags.some(v => v === 'false') ? { type: 'Public access block removed', target } : null;
   }
   if (name === 'AuthorizeSecurityGroupIngress') {
     const ports = asList(req.ipPermissions?.items).filter(r => /^(tcp|udp|6|17|-1)$/.test(String(r?.ipProtocol)) && (asList(r.ipRanges?.items).some(x => x?.cidrIp === '0.0.0.0/0') || asList(r.ipv6Ranges?.items).some(x => x?.cidrIpv6 === '::/0')))
@@ -234,7 +235,7 @@ function cloudExposure(name, req) {
 }
 /** AWS CloudTrail record (one JSON object per line, e.g. from `jq -c '.Records[]'`). */
 function cloudTrail(o, f, time) {
-  const name = String(f.eventname), err = f.errorcode ? String(f.errorcode) : '';
+  const name = String(f.eventname), err = f.errorcode ? String(f.errorcode) : f.errormessage ? String(f.errormessage) : '';
   const actor = f['useridentity.type'] === 'Root' ? 'root' : /^anonymous/i.test(String(f['useridentity.accountid'] || '')) ? 'anonymous' : String(f['useridentity.username'] || f['useridentity.sessioncontext.sessionissuer.username'] || String(f['useridentity.arn'] || '').split(/[/:]/).pop() || 'unknown');
   const fields = { action: name, service: String(f.eventsource).replace('.amazonaws.com', ''), region: f.awsregion, error: err || undefined, agent: f.useragent, arn: f['useridentity.arn'], keyId: f['useridentity.accesskeyid'] };
   const base = { time, src: f.sourceipaddress && String(f.sourceipaddress), user: actor, fields };
@@ -243,11 +244,17 @@ function cloudTrail(o, f, time) {
   if (err && /AccessDenied|Unauthorized|Forbidden/i.test(err)) return { ...base, category: 'cloud', outcome: 'failure', type: 'Cloud API denied' };
   if (CT_LOGGING.test(name)) return { ...base, category: 'defense', outcome: 'success', type: 'Cloud logging disabled', fields: { ...fields, target: f['requestparameters.name'] } };
   const opened = err ? null : cloudExposure(name, o.requestParameters || {});
-  if (opened) return { ...base, category: 'cloud', outcome: 'success', type: opened.type, fields: { ...fields, target: opened.target || undefined, ports: opened.ports } };
+  const storageAccount = /^\d{12}$/.test(String(f.recipientaccountid || '')) ? String(f.recipientaccountid) : undefined;
+  if (opened) {
+    const storage = ['Cloud files made public','Public access blocked','Public access block removed'].includes(opened.type);
+    return { ...base, category: 'cloud', outcome: 'success', type: opened.type, fields: { ...fields, target: opened.target || undefined, ports: opened.ports,
+      ...(storage ? { storageAccount, ...(opened.type === 'Cloud files made public' ? { storageAudience: 'anonymous' } : {}) } : {}) } };
+  }
   if (CT_IAM[name]) return { ...base, category: 'account', outcome: err ? 'failure' : 'success', type: CT_IAM[name],
     fields: { ...fields, target: String(f['requestparameters.username'] || f['requestparameters.rolename'] || actor), group: f['requestparameters.policyarn'] ? String(f['requestparameters.policyarn']).split('/').pop() : f['requestparameters.groupname'] } };
-  if (/^(GetObject|GetSecretValue|GetParameter|CopyObject|CreateSnapshot|ModifySnapshotAttribute)$/.test(name)) return { ...base, category: 'data', outcome: 'success', type: 'File accessed',
-    fields: { ...fields, path: [f['requestparameters.bucketname'], f['requestparameters.key'] || f['requestparameters.secretid'] || f['requestparameters.name']].filter(Boolean).join('/') } };
+  if (/^(GetObject|GetSecretValue|GetParameter|CopyObject|CreateSnapshot|ModifySnapshotAttribute)$/.test(name)) return { ...base, category: 'data', outcome: err ? 'failure' : 'success', type: err ? 'File access failed' : 'File accessed',
+    fields: { ...fields, path: [f['requestparameters.bucketname'], f['requestparameters.key'] || f['requestparameters.secretid'] || f['requestparameters.name']].filter(Boolean).join('/'),
+      ...(name === 'GetObject' && fields.service === 's3' ? { storageAccount, storageTarget: typeof f['requestparameters.bucketname'] === 'string' && typeof f['requestparameters.key'] === 'string' && f['requestparameters.key'] ? f['requestparameters.bucketname'] : undefined, storageAnonymous: f['useridentity.accountid'] === 'ANONYMOUS_PRINCIPAL' && f['useridentity.type'] === 'AWSAccount' } : {}) } };
   return { ...base, category: 'cloud', outcome: err ? 'failure' : 'success', type: 'Cloud API call' };
 }
 
@@ -257,26 +264,35 @@ function cloudTrail(o, f, time) {
  */
 const GC_FILES = /^(storage|compute|bigquery)$/, GC_ANYONE = /^all(Authenticated)?Users$/;
 function googleCloud(o, time) {
-  const p = o.protoPayload, req = p.request || {}, who = p.authenticationInfo || {}, code = Number(p.status?.code) || 0;
+  const p = o.protoPayload, req = p.request || {}, who = p.authenticationInfo || {}, rawCode = p.status?.code;
+  // Cloud AuditLog omits the status code for success. A malformed explicit
+  // code must not become success through Number(...) || 0.
+  const code = rawCode === undefined ? 0 : (typeof rawCode === 'number' || typeof rawCode === 'string' && /^\d+$/.test(rawCode.trim())) ? Number(rawCode) : NaN;
+  const knownStatus=Number.isSafeInteger(code)&&code>=0;
   const service = String(p.serviceName).replace('.googleapis.com', ''), method = String(p.methodName), call = method.split('.').pop();
   const action = /^google\./.test(method) ? call : method.replace(/^(v\d\w*|alpha|beta)\./, ''), resource = String(p.resourceName || '');
   const [, bucket, object] = resource.match(/^projects\/_\/buckets\/([^/]+)(?:\/objects\/(.+))?$/) || [], store = bucket || resource || undefined;
+  const storageProject = typeof o.resource?.labels?.project_id === 'string' && o.resource.labels.project_id || String(o.logName || '').match(/^projects\/([^/]+)\/logs\//)?.[1];
   const ip = String(p.requestMetadata?.callerIp || '');
   const fields = { action, service, cloud: 'Google Cloud', project: o.resource?.labels?.project_id, target: store, error: code ? p.status.message || String(code) : undefined, agent: p.requestMetadata?.callerSuppliedUserAgent, keyId: who.serviceAccountKeyName ? String(who.serviceAccountKeyName).split('/').pop() : undefined,
     // Every account named in the record, so exports can hide them all.
     people: [...new Set([...(JSON.stringify(p).match(EMAIL) || []), req.account_id].filter(Boolean).map(String))] };
-  const base = { time, src: new RegExp(`^(?:${IPV4}|[0-9a-fA-F]*:[0-9a-fA-F:.]+)$`).test(ip) ? ip : undefined, user: String(who.principalEmail || who.principalSubject || 'unknown'), outcome: code ? 'failure' : 'success', fields };
+  const base = { time, src: new RegExp(`^(?:${IPV4}|[0-9a-fA-F]*:[0-9a-fA-F:.]+)$`).test(ip) ? ip : undefined, user: String(who.principalEmail || who.principalSubject || 'unknown'), outcome: !knownStatus ? null : code ? 'failure' : 'success', fields };
   const event = (category, type, more) => ({ ...base, category, type, fields: { ...fields, ...more } });
+  if (!knownStatus) return event('cloud','Cloud API call');
   if (service === 'login' && /^login(Success|Failure)$/.test(call)) return { ...event('auth', call === 'loginSuccess' ? 'Successful login' : 'Failed login'), outcome: call === 'loginSuccess' ? 'success' : 'failure' };
   if (code) return event('cloud', code === 7 || code === 16 ? 'Cloud API denied' : 'Cloud API call');
   const delta = p.serviceData?.policyDelta || {}, changes = asList(delta.bindingDeltas).filter(d => d?.member);
   if ((service === 'logging' && (/^(DeleteSink|CreateExclusion|DeleteBucket)$/.test(call) || (call === 'UpdateSink' && req.sink?.disabled === true))) || asList(delta.auditConfigDeltas).some(d => d?.action === 'REMOVE'))
     return event('defense', 'Cloud logging disabled', { target: resource.split('/').pop() || undefined });
   if (changes.length) {
-    // A condition can limit who "everyone" is, so only grants without one count.
-    const anyone = act => changes.some(d => d.action === act && GC_ANYONE.test(d.member) && !d.condition);
-    if (GC_FILES.test(service) && anyone('ADD')) return event('cloud', 'Cloud files made public');
-    if (GC_FILES.test(service) && anyone('REMOVE')) return event('cloud', 'Public access blocked');
+    // Only explicit unconditional broad grants count. An authenticated
+    // audience is not anonymous access, and one removed binding cannot
+    // establish that all public access (including inherited) was stopped.
+    const audience = act => { const members = changes.filter(d => d.action === act && GC_ANYONE.test(d.member) && !d.condition).map(d => d.member);
+      return members.includes('allUsers') ? (members.includes('allAuthenticatedUsers') ? 'both' : 'anonymous') : members.includes('allAuthenticatedUsers') ? 'authenticated' : null; };
+    if (GC_FILES.test(service) && audience('ADD')) return event('cloud', 'Cloud files made public', { storageAudience: audience('ADD'), storageProject });
+    if (GC_FILES.test(service) && audience('REMOVE')) return event('cloud', 'Public access grant removed', { storageAudience: audience('REMOVE'), storageProject });
     const given = changes.filter(d => d.action === 'ADD' && !GC_ANYONE.test(d.member));
     if (given.length) return event('account', 'Policy attached', { target: String(given[0].member).replace(/^\w+:/, ''), group: [...new Set(given.map(d => d.role))].join(', ') });
   }
@@ -288,7 +304,7 @@ function googleCloud(o, time) {
     const ports = asList(req.alloweds || req.allowed).filter(a => /^(tcp|udp|all|6|17)$/i.test(String(a?.IPProtocol))).flatMap(a => a.ports?.length ? asList(a.ports).map(String) : ['0-65535']);
     if (ports.length) return event('cloud', 'Cloud firewall opened', { target: req.name || resource.split('/').pop(), ports });
   }
-  if (method === 'storage.objects.get' || (service === 'secretmanager' && call === 'AccessSecretVersion')) return event('data', 'File accessed', { path: object ? `${bucket}/${object}` : store });
+  if (method === 'storage.objects.get' || (service === 'secretmanager' && call === 'AccessSecretVersion')) return event('data', 'File accessed', { path: object ? `${bucket}/${object}` : store, ...(method === 'storage.objects.get' ? { storageProject, storageTarget: object ? bucket : undefined, storageAnonymous: who.principalEmail === 'anonymous' || who.principalSubject === 'anonymous' } : {}) });
   return event('cloud', 'Cloud API call');
 }
 

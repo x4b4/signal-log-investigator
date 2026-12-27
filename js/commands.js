@@ -87,6 +87,8 @@ const COMMANDS = {
       return K8S_NAME.test(ns || '') && K8S_NAME.test(name || '') ? `kubectl delete serviceaccount ${name} -n ${ns}` : null;
     }
   },
+  'storage-review': { AWS: name => BUCKET.test(name) ? `aws sts get-caller-identity\naws s3api get-public-access-block --bucket ${name}\naws s3api get-bucket-policy-status --bucket ${name}` : null,
+    'Google Cloud': name => BUCKET.test(name) ? `gcloud storage buckets describe gs://${name}` : null },
   unshare: { AWS: name => /^snap-[0-9a-f]+$/.test(name) ? `aws ec2 modify-snapshot-attribute --snapshot-id ${name} --attribute createVolumePermission --operation-type remove --group-names all`
     : BUCKET.test(name) ? `aws s3api put-public-access-block --bucket ${name} --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true` : null,
     'Google Cloud': name => BUCKET.test(name) ? `gcloud storage buckets update gs://${name} --public-access-prevention` : null },
@@ -128,7 +130,7 @@ export function commandsFor(action, target, events) {
   if (Object.hasOwn(PREVENT_CHECKS, action) && (!events.length || !events.every(PREVENT_CHECKS[action]))) return [];
   return [...systemsOf(events)].flatMap(system => {
     const make = COMMANDS[action][system]; if (!make) return [];
-    const safe = NO_TARGET.has(action) || (typeof target === 'string' && (action === 'block' || action === 'blockout' ? IPV4.test(target) || IPV6.test(target) : system === 'Kubernetes' || action === 'unshare' || action === 'firewall' || (/^(Microsoft 365|Google Cloud)$/.test(system) ? EMAIL : NAME).test(target)));
+    const safe = NO_TARGET.has(action) || (typeof target === 'string' && (action === 'block' || action === 'blockout' ? IPV4.test(target) || IPV6.test(target) : system === 'Kubernetes' || action === 'unshare' || action === 'storage-review' || action === 'firewall' || (/^(Microsoft 365|Google Cloud)$/.test(system) ? EMAIL : NAME).test(target)));
     const text = safe && make(target, events);
     return text ? [{ system: LABEL[system]?.[action] || system, text }] : [];
   }).filter((c, i, all) => all.findIndex(x => x.system === c.system && x.text === c.text) === i);

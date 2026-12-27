@@ -287,17 +287,124 @@ const portRange = p => p.split('-').map(Number);
 export const openedPorts = e => e.type === 'Cloud firewall opened' ? e.fields.ports.filter(p => !['80', '443'].includes(p)) : [];
 const riskyPort = p => { const [a, b = a] = portRange(p); return REMOTE_PORTS.some(x => x >= a && x <= b); };
 export const portWords = ports => ports.includes('0-65535') ? 'every port' : `port${ports.length > 1 || /-/.test(ports[0]) ? 's' : ''} ${ports.join(', ')}`;
-/** For each store: when it opened, who read files from it without signing in, and when it was closed. */
-export function openedFiles(evs, items) {
-  return uniq(items.map(e => e.fields.target || '-')).map(name => {
-    const mine = items.filter(e => (e.fields.target || '-') === name), timed = mine.filter(e => e.time), from = minOf(timed.map(e => e.time.time));
-    const same = name === '-' || !timed.length ? [] : evs.filter(e => e.time && e.time.clock === timed[0].time.clock && /^(s3|storage)$/.test(e.fields?.service));
-    const closed = same.filter(e => e.type === 'Public access blocked' && e.fields.target === name && e.time.time >= maxOf(timed.map(x => x.time.time))).sort((a, b) => a.time.time - b.time.time)[0];
-    return { name: name === '-' ? '' : name, from, closed,
-      before: same.filter(e => e.type === 'Public access block removed' && e.fields.target === name && e.time.time <= from && from - e.time.time <= 86400000),
-      reads: same.filter(e => e.user === 'anonymous' && e.type === 'File accessed' && e.fields.path.split('/')[0] === name && e.time.time >= from && (!closed || e.time.time <= closed.time.time)) };
+// A bucket name is not a cloud identity. Keep provider, resource kind,
+// recorded account/project and region, and comparable clocks separate.
+// Where account/project context is absent, don't join separate imported files.
+const storageKind = e => {
+  const f=e.fields||{};
+  if (e.parser!=='json') return null;
+  if (f.cloud==='Google Cloud') return f.service==='storage'?'gcs-bucket':['compute','bigquery'].includes(f.service)?`gcp-${f.service}`:null;
+  if (f.action==='ModifySnapshotAttribute') return 'ec2-snapshot';
+  if (f.action==='ModifyDBSnapshotAttribute') return 'rds-snapshot';
+  return f.service==='s3' && ['PutBucketPolicy','PutBucketAcl','PutBucketPublicAccessBlock','DeleteBucketPublicAccessBlock','GetObject'].includes(f.action) ? 's3-bucket':null;
+};
+const storageName = e => e.type==='File accessed' && ['s3-bucket','gcs-bucket'].includes(storageKind(e)) ? e.fields.storageTarget : e.fields?.target;
+const storageScope = e => {
+  const kind=storageKind(e), name=storageName(e), clock=clockGroup(e.time);
+  if (!kind || !name || !clock) return null;
+  const tenant=e.fields?.storageAccount || e.fields?.storageProject || null;
+  return JSON.stringify([kind,name,e.fields?.region||null,tenant,tenant?null:(e.inputPart??0),clock]);
+};
+const isStorageGrant = e => e.type==='Cloud files made public' && e.outcome==='success';
+const storageRestriction = e => ['Public access blocked','Public access block removed','Public access grant removed'].includes(e.type) && e.outcome==='success';
+const anonymousStorageRead = e => e.type==='File accessed' && e.outcome==='success' && !e.fields?.error && e.fields?.storageAnonymous === true && e.user==='anonymous' &&
+  (storageKind(e)==='s3-bucket'&&e.fields.action==='GetObject' || storageKind(e)==='gcs-bucket'&&e.fields.action==='storage.objects.get');
+const anonymousGrant = e => ['anonymous','both'].includes(e.fields?.storageAudience);
+const newStorageDetail = opening => ({
+  name:storageName(opening)||'',kind:storageKind(opening),opening,from:opening.time?.time,lastGrant:opening.time?.time,
+  block:null,blockChanged:false,reads:[],otherReads:[],before:[],proof:[],removals:[],anonymous:false,authenticated:false
+});
+// Analyse each exact resource timeline once. Each read can belong to at
+// most one recorded grant sequence; later grants by someone else end that
+// association, rather than multiplying every read across every account.
+function storageTimeline(rows) {
+  const owners=new Map(); let owner=null, active=false, lastAnonymous=false, priorWeakening=null;
+  for(let i=0;i<rows.length;){
+    const t=rows[i].time.time;let j=i+1;while(j<rows.length&&rows[j].time.time===t)j++;
+    const batch=rows.slice(i,j);i=j;
+    const grants=batch.filter(isStorageGrant), restrictions=batch.filter(storageRestriction), observed=batch.filter(anonymousStorageRead);
+    // Only strict prior grants can support later object records. Equal-time
+    // reads and policy changes are contextual, not ordered exposure proof.
+    if(owner&&lastAnonymous&&t>owner.lastGrant) {
+      if(active&&!grants.length&&!restrictions.length)owner.reads.push(...observed);
+      else owner.otherReads.push(...observed);
+      if(owner.block&&observed.length&&t>=owner.block.time.time)owner.blockChanged=true;
+    }
+    if(grants.length){
+      const byUser=group(grants,e=>e.user), users=Object.keys(byUser), ambiguous=users.length>1;
+      const first=grants[0], other=ambiguous?grants.find(e=>e.user!==first.user):null;
+      if(owner&&(!byUser[owner.opening.user]||ambiguous)){
+        // One exact new boundary is enough to show the earlier grant's
+        // current state is no longer established; don't copy the rest of
+        // the resource's history into every account finding.
+        owner.proof.push(grants[0]);if(owner.block)owner.blockChanged=true;
+      }
+      for(const [user,items] of Object.entries(byUser)){
+        let out=owners.get(user);if(!out)owners.set(user,out=newStorageDetail(items[0]));
+        if(priorWeakening&&t-priorWeakening.time.time<=86400000)out.before.push(priorWeakening);
+        out.lastGrant=t;out.block=null;out.blockChanged=false;
+        out.anonymous ||= items.some(anonymousGrant);
+        out.authenticated ||= items.some(e=>['authenticated','both'].includes(e.fields?.storageAudience));
+        // A simultaneous grant/block records neither order nor closure.
+        if(restrictions.length)out.proof.push(...restrictions);
+        // Keep a second actor's simultaneous grant as exact ambiguity
+        // context, so re-rendered reports cannot reconstruct one owner.
+        if(ambiguous)out.proof.push(user===first.user?other:first);
+      }
+      owner=users.length===1?owners.get(users[0]):null;
+      lastAnonymous=Boolean(owner&&grants.some(anonymousGrant));
+      active=lastAnonymous&&!restrictions.length;
+    } else if(restrictions.length&&owner&&t>owner.lastGrant){
+      owner.proof.push(...restrictions);owner.removals.push(...restrictions.filter(e=>e.type==='Public access grant removed'));
+      const full=restrictions.find(e=>e.type==='Public access blocked');
+      if(full){owner.block=full;owner.blockChanged=restrictions.some(e=>e.type!=='Public access blocked')||observed.length>0;}
+      else if(owner.block)owner.blockChanged=true;
+      active=false;
+    }
+    const weakening=restrictions.find(e=>e.type==='Public access block removed');
+    if(weakening)priorWeakening=weakening;
+  }
+  return owners;
+}
+const storageIndexes=new WeakMap();
+function storageIndex(evs) {
+  let index=storageIndexes.get(evs);if(index)return index;
+  const groups=new Map();
+  for(const e of evs)if(isStorageGrant(e)||storageRestriction(e)||anonymousStorageRead(e)){
+    const key=storageScope(e);if(!key)continue;
+    let rows=groups.get(key);if(!rows)groups.set(key,rows=[]);
+    rows.push(e);
+  }
+  index=new Map();
+  for(const [key,rows] of groups){
+    rows.sort((a,b)=>a.time.time-b.time.time||a.n-b.n);
+    index.set(key,storageTimeline(rows));
+  }
+  storageIndexes.set(evs,index);return index;
+}
+/** Exact recorded grants, successful object reads, and later restriction
+ * records. Policy changes do not establish effective/current access. */
+export function openedFiles(evs,items) {
+  const index=storageIndex(evs);
+  return Object.entries(group(items,e=>storageScope(e)||`unknown:${e.n}`)).map(([key,mine])=>{
+    const opening=mine[0], detail=index.get(key)?.get(opening.user);
+    if(detail)return detail;
+    // Preserve an unscoped opening as a review lead, never infer another
+    // resource's read, grant removal or full block from it.
+    const out=newStorageDetail(opening);
+    out.anonymous=mine.some(anonymousGrant);
+    out.authenticated=mine.some(e=>['authenticated','both'].includes(e.fields?.storageAudience));
+    return out;
   });
 }
+
+export function storageOpenings(f) {
+  const triggers=f.triggerLines?new Set(f.triggerLines):null;
+  return f.evidence.filter(e=>isStorageGrant(e)&&(!triggers||triggers.has(e.n)));
+}
+export const storageDetails = f => openedFiles(f.evidence,storageOpenings(f));
+export const storageLabel = o => `${({'s3-bucket':'S3 bucket','gcs-bucket':'Google Cloud bucket','ec2-snapshot':'AWS disk snapshot','rds-snapshot':'AWS database snapshot','gcp-compute':'Google Cloud compute resource','gcp-bigquery':'Google Cloud BigQuery resource'})[o.kind]||'Cloud resource'}${o.name?' '+o.name:''}`;
+export const storageReads = details => [...new Map(details.flatMap(o=>[...o.reads,...o.otherReads]).map(e=>[e.n,e])).values()];
 
 // Only provider-specific sign-in records can support this rule. A matching
 // username/address in an SSH, mail or another identity-service log isn't proof.
@@ -1235,16 +1342,20 @@ export const RULES = [
       summary: `${uniq(items.map(e => e.fields.action)).join(', ')}${items[0].fields.target ? ` on ${uniq(items.map(e => e.fields.target)).join(', ')}` : ''}.`, confidence: 'high' })); }
   },
   {
-    id: 'storage-public', name: 'Cloud files opened to everyone', severity: 3, entity: 'user',
-    attack: { id: 'T1537', name: 'Transfer Data to Cloud Account', tactic: 'Exfiltration' },
-    logic: () => 'an S3 or Google Cloud bucket, or a disk or database snapshot, was opened to everyone. Policies with a condition are not judged',
+    id: 'storage-public', name: 'Broad cloud access grant', severity: 3, entity: 'user',
+    attack: { id: 'T1537', name: 'Transfer Data to Cloud Account (possible)', tactic: 'Exfiltration' },
+    logic: () => 'a recorded broad cloud policy, ACL or snapshot-sharing grant; a grant is not proof of current/effective access',
     benign: ['Files meant for everyone, such as website images', 'A mistake while sharing files with one person'],
-    next: ['Ask if it was meant to be public. If not, turn on Block Public Access (AWS) or public access prevention (Google Cloud)', 'Check who opened files. AWS only records that if S3 data events are on. Google Cloud needs storage usage logs'],
+    next: ['Verify current resource permissions and ask whether sharing was intended before changing anything', 'Review successful object reads for the exact resource; these logs may omit reads'],
     run(evs) {
-      return Object.entries(group(evs.filter(e => e.type === 'Cloud files made public'), e => e.user)).map(([user, items]) => {
-        const all = openedFiles(evs, items), names = uniq(items.map(e => e.fields.target)), readers = uniq(all.flatMap(o => o.reads).map(e => e.src)), reads = all.flatMap(o => o.reads).length;
-        return { key: user, title: `${user} opened ${names.length > 1 ? `${names.length} cloud stores` : names[0] || 'cloud files'} to everyone`, evidence: [...items, ...all.flatMap(o => [...o.before, ...o.reads, ...(o.closed ? [o.closed] : [])])], srcs: uniq(items.map(e => e.src)), focus: items,
-          summary: `${all.map(o => `${o.name || 'It'} ${o.closed ? `was open for ${fmtSpan(o.closed.time.time - o.from)}` : 'was not closed in these logs'}`).join('; ')}. ${reads ? `${reads} file download(s) without signing in, from ${readers.join(', ')}.` : 'No downloads without signing in were recorded.'}`, confidence: 'high', severityBoost: reads ? 1 : 0 };
+      return Object.entries(group(evs.filter(isStorageGrant),e=>e.user)).map(([user,items])=>{
+        const all=openedFiles(evs,items), reads=storageReads(all), readers=uniq(reads.map(e=>e.src).filter(isAddress));
+        const describe=o=>`${storageLabel(o)}: ${o.anonymous?'public grant recorded':o.authenticated?'broad signed-in grant recorded':'broad grant recorded'}.${o.block?` Full public-access block recorded ${fmtSpan(o.block.time.time-o.lastGrant)} after the latest grant.${o.blockChanged?' Later changes or reads were also recorded.':''}`:o.removals.length?' Grant removal recorded; full privacy is not established.':' No later full block linked to this grant sequence.'}`;
+        const descriptions=all.slice(0,3).map(describe).join(' '), more=all.length>3?` Plus ${all.length-3} other recorded resource scopes.`:'', uncertain=all.reduce((n,o)=>n+o.otherReads.length,0);
+        return {key:user,title:`${user} recorded broad access on ${all.length===1?storageLabel(all[0]):all.length+' cloud resource scopes'}`,
+          evidence:[...items,...all.flatMap(o=>[...o.before,...o.proof,...o.reads,...o.otherReads])],srcs:uniq(items.map(e=>e.src)),focus:items,
+          summary:`${descriptions}${more} ${reads.length?`${reads.length} successful anonymous object-read record(s)${readers.length?` from ${readers.join(', ')}`:''} after matching grants.${uncertain?` ${uncertain} around or after a later policy change.`:''}`:'No matching successful anonymous object reads were recorded.'} Current access is not established.`,
+          confidence:'high',severityBoost:reads.length?1:0};
       });
     }
   },

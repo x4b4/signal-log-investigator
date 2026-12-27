@@ -12,7 +12,7 @@ const DID = {
   'cloud-logging-off': 'Logging switched off', cryptominer: 'Miner started', 'archive-staging': 'Files packed', 'exfil-tool': 'Files sent out',
   'exfil-web': 'Large download', 'data-out': 'Data sent out', 'files-after-guess': 'Files opened', 'db-read': 'Data requested', 'db-deleted': 'Deletion requested', 'db-program': 'Program requested', 'sensitive-data': 'Sensitive data opened', 'mail-blast': 'Bulk email sent', 'mail-forward': 'Email sent on', 'app-consent': 'App given access', 'mail-hide': 'Email hidden',
   'repo-copied': 'Code copied', 'repo-public': 'Code made public', 'repo-guard-off': 'Protection removed', 'repo-key': 'Key added',
-  'storage-public': 'Files made public', 'cloud-firewall': 'Firewall opened', 'remote-opened': 'Remote access opened',
+  'storage-public': 'Broad grant recorded', 'cloud-firewall': 'Firewall opened', 'remote-opened': 'Remote access opened',
   'k8s-exec': 'Commands run', 'k8s-priv-pod': 'Risky pod started', 'c2-port': 'Called out', 'dns-tunnel': 'Data hidden in lookups', 'ids-attack': 'Attacked', 'ids-infected': 'Malware called out'
 };
 /** What happened to the account itself, even when the log names a computer. */
