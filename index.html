@@ -19,8 +19,8 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90' fill='%23c9ef89'>✳</text></svg>">
 <script>try{const t=localStorage.getItem("signal.theme")||(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");document.documentElement.dataset.theme=t}catch{}</script>
-<link rel="stylesheet" href="css/app.css?v=213">
-<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=213", "./js/archive.js": "./js/archive.js?v=213", "./js/badlist.js": "./js/badlist.js?v=213", "./js/cases.js": "./js/cases.js?v=213", "./js/collect.js": "./js/collect.js?v=213", "./js/commands.js": "./js/commands.js?v=213", "./js/desktop.js": "./js/desktop.js?v=213", "./js/evidence.js": "./js/evidence.js?v=213", "./js/evtx.js": "./js/evtx.js?v=213", "./js/explain.js": "./js/explain.js?v=213", "./js/hunts.js": "./js/hunts.js?v=213", "./js/lab.js": "./js/lab.js?v=213", "./js/logins.js": "./js/logins.js?v=213", "./js/narrative.js": "./js/narrative.js?v=213", "./js/navigator.js": "./js/navigator.js?v=213", "./js/parse.js": "./js/parse.js?v=213", "./js/path.js": "./js/path.js?v=213", "./js/picture.js": "./js/picture.js?v=213", "./js/plain.js": "./js/plain.js?v=213", "./js/practice.js": "./js/practice.js?v=213", "./js/prevent.js": "./js/prevent.js?v=213", "./js/query.js": "./js/query.js?v=213", "./js/recognize.js": "./js/recognize.js?v=213", "./js/replay.js": "./js/replay.js?v=213", "./js/report.js": "./js/report.js?v=213", "./js/route.js": "./js/route.js?v=213", "./js/rules.js": "./js/rules.js?v=213", "./js/samples.js": "./js/samples.js?v=213", "./js/sigma.js": "./js/sigma.js?v=213"}}</script>
+<link rel="stylesheet" href="css/app.css?v=214">
+<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=214", "./js/archive.js": "./js/archive.js?v=214", "./js/badlist.js": "./js/badlist.js?v=214", "./js/cases.js": "./js/cases.js?v=214", "./js/collect.js": "./js/collect.js?v=214", "./js/commands.js": "./js/commands.js?v=214", "./js/desktop.js": "./js/desktop.js?v=214", "./js/evidence.js": "./js/evidence.js?v=214", "./js/evtx.js": "./js/evtx.js?v=214", "./js/explain.js": "./js/explain.js?v=214", "./js/hunts.js": "./js/hunts.js?v=214", "./js/lab.js": "./js/lab.js?v=214", "./js/logins.js": "./js/logins.js?v=214", "./js/narrative.js": "./js/narrative.js?v=214", "./js/navigator.js": "./js/navigator.js?v=214", "./js/parse.js": "./js/parse.js?v=214", "./js/path.js": "./js/path.js?v=214", "./js/picture.js": "./js/picture.js?v=214", "./js/plain.js": "./js/plain.js?v=214", "./js/practice.js": "./js/practice.js?v=214", "./js/prevent.js": "./js/prevent.js?v=214", "./js/query.js": "./js/query.js?v=214", "./js/recognize.js": "./js/recognize.js?v=214", "./js/replay.js": "./js/replay.js?v=214", "./js/report.js": "./js/report.js?v=214", "./js/route.js": "./js/route.js?v=214", "./js/rules.js": "./js/rules.js?v=214", "./js/samples.js": "./js/samples.js?v=214", "./js/sigma.js": "./js/sigma.js?v=214"}}</script>
 </head>
 <body class="simple">
 <a class="skip" href="#main">Skip to content</a>
@@ -261,6 +261,7 @@
 </dialog>
 <dialog id="exportDlg" aria-labelledby="exportTitle">
   <h2 id="exportTitle">Export case</h2>
+  <p class="muted small" id="exportScope" role="status"></p>
   <form method="dialog" id="exportForm">
     <fieldset><legend>Format</legend>
       <label class="check"><input type="radio" name="fmt" value="print" checked> <span>Report <small>Print it or save a PDF</small></span></label>

@@ -1,7 +1,7 @@
 import { parseLogs, PARSERS, ipContext, INPUT_BOUNDARY, joinLogInputs, countLogLines } from './parse.js';
 import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, buildStorylines, fmtSpan, isPrivate, customRule, minOf, maxOf, buildBaseline, nearMisses, decodePowerShell, lookupText } from './rules.js';
 import { SCENARIOS } from './samples.js';
-import { toMarkdown, summaryCopies, toJSON, download, toHTML, toCSV, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from './report.js';
+import { toMarkdown, summaryCopies, snapshotCase, toJSON, download, toHTML, toCSV, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from './report.js';
 import { HUNTS, huntLeadMode } from './hunts.js';
 import { labData, labRow, labVerdict, labNeedsReview } from './lab.js';
 import { compile, splitMatches, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
@@ -241,6 +241,10 @@ function analyze({ keepView = false, stay = false, link = false, solo = false } 
     if (checked.cleared) state.planNotice = checked.cleared;
   } else state.planNotice = 0;
   state.near = state.solo ? [] : nearMisses(events, { ...state.cfg, baseline: null }, enabledNow(), state.findings);
+  // The intake remains editable when returning via browser Back. The open
+  // analysis must keep its own exact inputs and settings rather than that draft.
+  state.analysisInput = { raw: logs.value, baseline: $('baselineLogs').value, badList: $('badList').value,
+    cfg: { ...state.cfg }, scenario: state.scenario?.id || null, own: Boolean(state.own) };
   state.ms = performance.now() - t0;
   if (!keepView) { state.caseId = null; state.triage = { seen: {}, saved: false, near: false }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); state.chartClock = null; state.lastFirst = false; state.blindPage = 0; state.blindQuery = ''; Object.assign(state, emptyFindingFilters()); state.entitySearch = ''; state.entityPages = {}; state.indicatorPages = {}; state.badListPage = 0; state.badListOpen = false; state.huntLeadsOnly = false; $('query').value = ''; }
   if (!keepView || !$('intake').hidden) {
@@ -1393,7 +1397,7 @@ document.addEventListener('click', e => {
 });
 
 document.addEventListener('keydown', e => {
-  if ($('findingEvidenceDlg').open || $('summaryDlg').open) return; // let the dialog handle Escape, and don't change the case behind it
+  if ($('findingEvidenceDlg').open || $('summaryDlg').open || $('exportDlg').open) return; // let the dialog handle Escape, and don't change the case behind it
   const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName);
   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); if (!$('intake').hidden) analyze(); return; }
   if (e.key === 'Escape') { if ($('drawer').getAttribute('aria-hidden') === 'false') { closeDrawer(); e.preventDefault(); } return; }
@@ -1416,7 +1420,7 @@ syncTheme();
 applyView();
 
 // ---------- export, redaction, indicators ----------
-const caseData = () => ({ name: $('caseName').value || 'Untitled case', cfg: state.cfg, events: state.events, unparsed: state.unparsed, lines: state.lines, findings: state.findings, storylines: state.storylines, plan: state.plan, verdicts: state.verdicts, notes: state.notes, caseNotes: state.caseNotes, listed: state.badList?.size || 0, log: logs.value, ai: state.ai });
+const caseData = () => ({ name: $('caseName').value || 'Untitled case', cfg: state.analysisInput.cfg, events: state.events, unparsed: state.unparsed, lines: state.lines, findings: state.findings, storylines: state.storylines, plan: state.plan, verdicts: state.verdicts, notes: state.notes, caseNotes: state.caseNotes, listed: state.badList?.size || 0, log: state.analysisInput.raw, ai: state.ai });
 const slug = () => exportCaseName($('caseName').value).filename;
 
 const redactor = () => makeRedactor([...state.events, ...(state.baselineParsed?.events || [])], [...state.lines, ...(state.baselineParsed?.lines || [])]);
@@ -1494,10 +1498,12 @@ $('findingEvidenceDlg').addEventListener('close', () => {
 const indicators = (includeBenign = false) => extractIndicators(state.findings, state.verdicts, includeBenign);
 const iocText = ioc => Object.entries(ioc).filter(([, v]) => v.length).map(([k, v]) => `# ${k}\n${v.join('\n')}`).join('\n\n') + '\n';
 
-let filteredExport = null;
+let pendingExport = null;
 const syncExport = () => {
   const picked = $('exportForm').querySelector('[name="fmt"]:checked');
   $('exportGo').textContent = picked.value === 'print' ? 'Print or save PDF' : 'Download';
+  const matches = picked.value === 'matches' || picked.value === 'raw-matches';
+  if (pendingExport) { const count = matches ? pendingExport.filtered?.events.length ?? 0 : pendingExport.c.lines.length; $('exportScope').textContent = `Snapshot: ${count.toLocaleString()} ${matches ? 'matching ' : ''}line${count === 1 ? '' : 's'}`; }
   if ($('exportMore').contains(picked)) $('exportMore').open = true;
 };
 $('exportForm').addEventListener('change', syncExport);
@@ -1514,14 +1520,16 @@ $('exportBtn').onclick = () => {
   $('exportRawMatchesOption').hidden = !available; $('exportRawMatches').disabled = !available;
   $('exportMatchesCount').textContent = rows.length.toLocaleString();
   if (!available && ($('exportMatches').checked || $('exportRawMatches').checked)) $('exportForm').querySelector('[value="print"]').checked = true;
-  // Snapshot the selected rows and their findings at dialog open; a desktop rescan
-  // must not silently change the set of lines being exported.
-  filteredExport = available ? {
-    c: { events: rows, findings: state.findings, verdicts: { ...state.verdicts } }, name: $('caseName').value,
-    events: [...state.events, ...(state.baselineParsed?.events || [])],
-    lines: [...state.lines, ...(state.baselineParsed?.lines || [])]
-  } : null;
-  const harmless = state.findings.filter(f => state.verdicts[f.id] === 'benign').length;
+  // Capture the whole investigation and any filtered rows at the same instant.
+  // A desktop recheck cannot swap evidence, names or reviews behind the chooser.
+  const c = snapshotCase(caseData());
+  pendingExport = {
+    c, filtered: available ? { events: [...rows], findings: c.findings, verdicts: c.verdicts } : null,
+    events: [...c.events, ...(state.baselineParsed?.events || [])],
+    lines: [...c.lines, ...(state.baselineParsed?.lines || [])],
+    analysis: state.analysisInput, triage: state.triage
+  };
+  const harmless = c.findings.filter(f => c.verdicts[f.id] === 'benign').length;
   $('exportBenign').hidden = !harmless;
   $('exportBenignText').textContent = `Include the ${harmless} you marked ${simple ? 'harmless' : 'benign'}`;
   syncExport();
@@ -1529,15 +1537,17 @@ $('exportBtn').onclick = () => {
   $('exportDlg').showModal();
 };
 $('exportDlg').addEventListener('close', () => {
-  const filtered = filteredExport; filteredExport = null;
-  if ($('exportDlg').returnValue !== 'go') return;
-  if (state.triage) state.triage.saved = true; queueMicrotask(renderTriage);
+  const snapshot = pendingExport; pendingExport = null; $('exportScope').textContent = '';
+  if (!snapshot || $('exportDlg').returnValue !== 'go') return;
+  // Downloading an earlier snapshot does not mark newer findings as saved.
+  if (state.triage && state.triage === snapshot.triage && state.analysisInput === snapshot.analysis) state.triage.saved = true;
+  queueMicrotask(renderTriage);
   const fd = new FormData($('exportForm')); const fmt = fd.get('fmt'), redact = fd.has('redact'), keepBenign = fd.has('benign');
+  const { title, filename } = exportCaseName(snapshot.c.name, redact);
+  const fn = redact ? makeRedactor(snapshot.events, snapshot.lines) : s => s;
   if (fmt === 'matches' || fmt === 'raw-matches') {
-    if (!filtered) return; // Never substitute the complete case for an unavailable selection.
-    const { c, name, events, lines } = filtered;
-    const { filename } = exportCaseName(name, redact);
-    const fn = redact ? makeRedactor(events, lines) : s => s;
+    const c = snapshot.filtered;
+    if (!c) return; // Never substitute the complete case for an unavailable selection.
     if (fmt === 'raw-matches') {
       download(`${filename}-matches.txt`, numberedLogText(c.events, fn), 'text/plain;charset=utf-8');
       return;
@@ -1546,9 +1556,7 @@ $('exportDlg').addEventListener('close', () => {
     download(`${filename}-matches.csv`, toCSV(c, fn), 'text/csv');
     return;
   }
-  const fn = redact ? redactor() : s => s;
-  const c = caseData();
-  const { title, filename } = exportCaseName($('caseName').value, redact);
+  const c = snapshot.c;
   c.name = title;
   if (!keepBenign) c.findings = c.findings.filter(f => c.verdicts[f.id] !== 'benign');
   if (fmt === 'md') download(`${filename}.md`, fn(toMarkdown(c)), 'text/markdown');
@@ -1560,7 +1568,7 @@ $('exportDlg').addEventListener('close', () => {
   else if (fmt === 'print') printHTML(toHTML(c, fn(toMarkdown(c))));
   else if (fmt === 'nav') download(`${filename}-attack-layer.json`, JSON.stringify(toNavigator(c, fn), null, 2), 'application/json');
   else if (fmt === 'csv') download(`${filename}-timeline.csv`, toCSV(c, fn), 'text/csv');
-  else download(`${filename}-indicators.txt`, fn(iocText(indicators(keepBenign))), 'text/plain');
+  else download(`${filename}-indicators.txt`, fn(iocText(extractIndicators(c.findings, c.verdicts, keepBenign))), 'text/plain');
 });
 function printHTML(html) {
   const f = document.createElement('iframe'); f.className = 'print-frame'; f.setAttribute('aria-hidden', 'true'); f.srcdoc = html;
@@ -1572,7 +1580,8 @@ function printHTML(html) {
 const CASES_KEY = 'signal.cases.v1';
 const loadCases = () => { try { return JSON.parse(localStorage.getItem(CASES_KEY) || '[]'); } catch { return []; } };
 function saveCase(copy = false) {
-  const data = { name: $('caseName').value || 'Untitled case', raw: logs.value, baseline: $('baselineLogs').value, badList: $('badList').value, verdicts: state.verdicts, notes: state.notes, plan: state.plan, planProofs: planCompletionProofs(state.storylines, state.plan), caseNotes: state.caseNotes, reviewProofs: reviewProofs(state.findings, state.verdicts, false, logs.value), scenario: state.scenario?.id || null, own: Boolean(state.own), lines: state.lines.length, findings: state.findings.length };
+  const { raw, baseline, badList, scenario, own } = state.analysisInput;
+  const data = { name: $('caseName').value || 'Untitled case', raw, baseline, badList, verdicts: state.verdicts, notes: state.notes, plan: state.plan, planProofs: planCompletionProofs(state.storylines, state.plan), caseNotes: state.caseNotes, reviewProofs: reviewProofs(state.findings, state.verdicts, false, raw), scenario, own, lines: state.lines.length, findings: state.findings.length };
   const existing = loadCases();
   const { id, cases } = copy ? copySavedCase(existing, data) : upsertSavedCase(existing, state.caseId, data);
   try {
