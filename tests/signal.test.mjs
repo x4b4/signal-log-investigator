@@ -4226,8 +4226,8 @@ test('who logged in lists each account once, flagged ones first, and leaves out 
   const c = analyze([...usual, ssh(4, 'Accepted', 'deploy', '192.0.2.5'), ssh(5, 'Accepted', 'deploy', '192.0.2.5'), ...[10, 11, 12, 13, 14, 15].map(m => ssh(m, 'Failed', 'deploy', '203.0.113.9')), ssh(16, 'Accepted', 'deploy', '203.0.113.9'), ssh(17, 'Failed', 'nobody', '203.0.113.9')].join('\n'));
   const guessed = c.findings.filter(f => f.rule.id === 'success-after-fail');
   assert.deepEqual(whoLoggedIn(c.events, guessed), [
-    { user: 'deploy', count: 3, sources: ['203.0.113.9', '192.0.2.5'], flagged: true },
-    { user: 'maria', count: 3, sources: ['192.0.2.5', '192.0.2.9'], flagged: false }]);
+    { user: 'deploy', count: 3, sources: ['203.0.113.9', '192.0.2.5'], flagged: true, flaggedCount: 1 },
+    { user: 'maria', count: 3, sources: ['192.0.2.5', '192.0.2.9'], flagged: false, flaggedCount: 0 }]);
   assert.ok(whoLoggedIn(c.events, guessed, { [guessed[0].id]: 'benign' }).every(a => !a.flagged), 'a harmless finding flags nobody');
   assert.deepEqual(whoLoggedIn([]), []);
 });
@@ -5266,4 +5266,25 @@ test('a finding whose times cannot be compared keeps its title', () => {
   const f = caseOf('breach').findings[0];
   assert.equal(says({ ...f, evidence: [f.evidence[0], { ...f.evidence[1], time: null }] }), null);
   assert.equal(says({ ...f, rule: { ...f.rule, id: 'custom-1' } }), null);
+});
+
+test('login review separates explicit trigger records from earlier supporting evidence', () => {
+  const ssh = (m, what, user, src) => `2026-12-01T10:${String(m).padStart(2, '0')}:00Z office sshd[1]: ${what} publickey for ${user} from ${src} port 1 ssh2`;
+  const text = [ssh(0,'Accepted','ana','10.0.0.5'), ssh(1,'Accepted','ana','10.0.0.5'),
+    ssh(5,'Accepted','ana','203.0.113.80'), ssh(6,'Accepted','ana','203.0.113.80')].join('\n');
+  const events = parseLogs(text).events, findings = runRules(events, DEFAULTS), newSource = findings.find(f=>f.rule.id==='new-source');
+  assert.deepEqual(newSource.evidence.map(e=>e.n), [1,3], 'comparison proof remains intact');
+  assert.deepEqual(newSource.triggerLines,[3], 'only the new-source login is the trigger');
+  const all = whoLoggedIn(events,findings);
+  assert.deepEqual(all,[{user:'ana',count:4,sources:['203.0.113.80','10.0.0.5'],flagged:true,flaggedCount:1}]);
+  const q = ownerQuestionDetails('ana', events, findings);
+  assert.deepEqual(q.lines,[3]);assert.equal(q.total,1);
+  assert.match(q.text,/10:05:00 UTC/);assert.doesNotMatch(q.text,/10:00:00|10:01:00|10:06:00/);
+  const other = { id:'independent', severity:3, evidence:[events[0]] };
+  const both=ownerQuestionDetails('ana',events,[newSource,other]);
+  assert.deepEqual(both.lines,[1,3],'an independent finding can still flag the comparison line');
+  assert.deepEqual(ownerQuestionDetails('ana',events,[newSource,other],{[newSource.id]:'benign'}).lines,[1]);
+  assert.equal(ownerQuestionDetails('ana',events,[newSource],{[newSource.id]:'benign'}),null);
+  assert.equal(whoLoggedIn(events,[newSource,other])[0].flaggedCount,2,'unique line count');
+  assert.equal(whoLoggedIn(events,[newSource,newSource])[0].flaggedCount,1,'duplicate finding does not double count');
 });
