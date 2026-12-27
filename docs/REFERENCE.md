@@ -51,6 +51,10 @@ Paste logs from a period you trust. Three rules then flag logins (account + sour
 
 Paste addresses, network ranges (IPv4), websites or file hashes from a security warning or blocklist. Signal compares them with every line it could read and nothing leaves the browser. Broken-up addresses such as `hxxp://bad[.]example` work, and so do tables. A website also covers the names under it, and a web address counts for its whole site. An address that was blocked, or that came in and never logged in, counts for less. Lines Signal couldn't read aren't compared. A match is a reason to look, not a step in a storyline. Coverage → List check shows each recognized entry (matched first), with direct links to the matching finding and exact evidence. No match means only that the entry was not found in readable lines; an inactive check says Not checked.
 
+### Separate log inputs
+
+Signal inserts a heading between separately added files, without naming them. It keeps each file's database connection numbers and column headings separate. Other recorded host/address evidence can still be investigated together. If you know rotated database logs came from the same server, combine them yourself before importing. The heading is kept in saved logs and JSON, but isn't counted as a log line or shown as evidence. Line numbers still refer to the combined text.
+
 ### Blind spots
 
 The Simple view shows the first five lines Signal couldn't read, and says what to add instead when it recognizes the file. Search all unread lines by literal text or exact physical line number (`line:123`), page through them, and click any line to confirm why it was not evaluated. Save matches includes all matching unread lines, with known names and addresses hidden by default. Original text is still available; review either copy before sharing. No unread lines are treated as findings automatically.

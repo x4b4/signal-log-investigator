@@ -1,3 +1,4 @@
+import { INPUT_BOUNDARY } from './parse.js';
 import { SEVERITY } from './rules.js';
 import { narrate, responsePlan, attackSteps, stepTime, storyClock as comparableStoryClock, PHASES } from './narrative.js';
 import { prevention } from './prevent.js';
@@ -139,6 +140,18 @@ export function toJSON(c, { redacted = false } = {}) {
       return { line: n, type, category, outcome, src, user, host, parser, time: group ? clockTime(time.time, group) : null, clock: time?.clock, clockGroup: group, fields };
     })
   }, null, 2);
+}
+
+/** Preserve app-created input separators in exported logs even if a known name matches their words. */
+export function redactInputLog(log, redact = s => s) {
+  // Split only around the exact separator's physical line. Give each remaining chunk to the usual redactor whole.
+  const marker = new RegExp(`(^|\\r?\\n)(${INPUT_BOUNDARY})(?=\\r?\\n|$)`, 'gm');
+  const text = String(log); let from = 0, out = '';
+  for (const m of text.matchAll(marker)) {
+    const at = m.index + m[1].length;
+    out += redact(text.slice(from, at)) + INPUT_BOUNDARY; from = at + INPUT_BOUNDARY.length;
+  }
+  return out + redact(text.slice(from));
 }
 
 /** Number selected log lines without truncating or changing text unless redaction is requested. */
