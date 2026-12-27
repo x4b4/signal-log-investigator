@@ -23,7 +23,7 @@ import { toNavigator, NAVIGATOR_URL } from './navigator.js';
 import { makeRedactor, redactDeep, extractIndicators, pageIndicators, checkCitations, copyRawLine, createEvidenceRequestGate, clipAiText } from './evidence.js';
 import { readBadList, badListCoverage } from './badlist.js';
 import { recognize, recognizedWords } from './recognize.js';
-import { upsertSavedCase, copySavedCase, filterSavedCases, reviewProofs, recheckVerdicts, importedCase } from './cases.js';
+import { upsertSavedCase, copySavedCase, filterSavedCases, reviewProofs, recheckVerdicts, portableCaseFile } from './cases.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -135,9 +135,11 @@ async function addFiles(files) {
     for (const { name, buffer } of inside) {
       const opened = decodeFile(buffer);
       if (opened.problem) { say(several ? `${name}: ${opened.problem}` : opened.problem); continue; }
-      // Read portable case JSON as a file before log normalization: its
-      // embedded baseline may be XML or another raw export format.
-      if (!unpacked.files && /\.json$/i.test(name)) { try { const c = importedCase(JSON.parse(opened.text)); if (c) { openCase(c); return false; } } catch {} }
+      // A portable case has its own logs and review. Reopen only a sole, direct
+      // case file; otherwise keep all ordinary files and explain the skipped case.
+      const portable = portableCaseFile(opened.text, name, files.length === 1 && !unpacked.files);
+      if (portable?.data) { openCase(portable.data); return false; }
+      if (portable?.notice) { say(portable.notice); continue; }
       const { text, note } = opened.ready ? opened : prepare(opened.text); if (note) say(several ? `${name}: ${note}` : note);
       parts.push(text.trimEnd());
     }
