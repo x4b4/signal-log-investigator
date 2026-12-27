@@ -135,8 +135,10 @@ async function addFiles(files) {
     for (const { name, buffer } of inside) {
       const opened = decodeFile(buffer);
       if (opened.problem) { say(several ? `${name}: ${opened.problem}` : opened.problem); continue; }
+      // Read portable case JSON as a file before log normalization: its
+      // embedded baseline may be XML or another raw export format.
+      if (!unpacked.files && /\.json$/i.test(name)) { try { const c = importedCase(JSON.parse(opened.text)); if (c) { openCase(c); return false; } } catch {} }
       const { text, note } = opened.ready ? opened : prepare(opened.text); if (note) say(several ? `${name}: ${note}` : note);
-      if (!unpacked.files && /\.json$/i.test(name)) { try { const c = importedCase(JSON.parse(text)); if (c) { openCase(c); return false; } } catch {} }
       parts.push(text.trimEnd());
     }
   }
@@ -224,7 +226,7 @@ function analyze({ keepView = false, stay = false, link = false, solo = false } 
   const priorPlan = keepView ? planCompletionProofs(state.storylines, state.plan) : null;
   const { events, unparsed, lines } = parseLogs(logs.value, { syslogYear: state.anchorYear ?? undefined });
   if (lines.length > 100000) { alert('Signal handles up to 100,000 lines per case in the browser.'); return false; }
-  if (!keepView) { state.solo = solo; decided = null; }
+  if (!keepView) { state.solo = solo; state.inputNotice = ''; decided = null; }
   state.aiDirty = false;
   invalidateAi(keepView ? 'Logs or checks changed. Ask again for a current opinion.' : '');
   Object.assign(state, { events, unparsed, lines });
@@ -321,6 +323,7 @@ function renderAll() {
   const reviewed = findings.filter(f => state.verdicts[f.id]).length;
   $('saveCaseCopy').hidden = state.caseId === null;
   const notices = [];
+  if (state.inputNotice) notices.push(state.inputNotice);
   if (state.reviewNotice) notices.push(`${state.reviewNotice} earlier decision${state.reviewNotice === 1 ? '' : 's'} cleared because the current proof could not be verified. Your notes are kept.`);
   if (state.planNotice) notices.push(`${state.planNotice} response-plan checkmark${state.planNotice === 1 ? '' : 's'} cleared. Review the updated plan.`);
   $('reviewNotice').hidden = !notices.length; $('reviewNotice').textContent = notices.join(' ');
@@ -1433,7 +1436,7 @@ syncTheme();
 applyView();
 
 // ---------- export, redaction, indicators ----------
-const caseData = () => ({ name: $('caseName').value || 'Untitled case', cfg: state.analysisInput.cfg, events: state.events, unparsed: state.unparsed, lines: state.lines, findings: state.findings, storylines: state.storylines, plan: state.plan, verdicts: state.verdicts, notes: state.notes, caseNotes: state.caseNotes, listed: state.badList?.size || 0, log: state.analysisInput.raw, ai: state.ai });
+const caseData = () => ({ name: $('caseName').value || 'Untitled case', cfg: state.analysisInput.cfg, events: state.events, unparsed: state.unparsed, lines: state.lines, findings: state.findings, storylines: state.storylines, plan: state.plan, verdicts: state.verdicts, notes: state.notes, caseNotes: state.caseNotes, listed: state.badList?.size || 0, log: state.analysisInput.raw, baseline: state.analysisInput.baseline, badList: state.analysisInput.badList, ai: state.ai });
 const slug = () => exportCaseName($('caseName').value).filename;
 
 const redactor = () => makeRedactor([...state.events, ...(state.baselineParsed?.events || [])], [...state.lines, ...(state.baselineParsed?.lines || [])]);
@@ -1517,7 +1520,16 @@ const syncExport = () => {
   const picked = $('exportForm').querySelector('[name="fmt"]:checked');
   $('exportGo').textContent = picked.value === 'print' ? 'Print or save PDF' : 'Download';
   const matches = picked.value === 'matches' || picked.value === 'raw-matches';
-  if (pendingExport) { const count = matches ? pendingExport.filtered?.events.length ?? 0 : pendingExport.c.lines.length; $('exportScope').textContent = `Snapshot: ${count.toLocaleString()} ${matches ? 'matching ' : ''}line${count === 1 ? '' : 's'}`; }
+  const extras=pendingExport?[['baseline','baseline'],['badList','known-bad list']].filter(([k])=>pendingExport.c[k]?.trim()).map(([,label])=>label):[];
+  const redact=$('exportForm').querySelector('[name=redact]').checked, include=$('exportInputs').querySelector('[name=inputs]');
+  const canInclude=picked.value==='json'&&extras.length>0&&!redact;
+  $('exportInputs').hidden=!canInclude;include.disabled=!canInclude;
+  if(!canInclude)include.checked=false;
+  $('exportInputsText').textContent=`Include original ${extras.join(' and ')}`;
+  if (pendingExport) {
+    const count=matches?pendingExport.filtered?.events.length??0:pendingExport.c.lines.length;
+    $('exportScope').textContent=`Snapshot: ${count.toLocaleString()} ${matches?'matching ':''}line${count===1?'':'s'}${picked.value==='json'&&extras.length&&redact?` · ${extras.join(' and ')} omitted in redacted copy`:''}`;
+  }
   const harmless = pendingExport?.c.findings.filter(f => pendingExport.c.verdicts[f.id] === 'benign').length || 0;
   $('exportBenign').hidden = !harmless || !BENIGN_FORMATS.has(picked.value);
   $('exportBenign').querySelector('[name=benign]').disabled = !BENIGN_FORMATS.has(picked.value);
@@ -1549,6 +1561,7 @@ $('exportBtn').onclick = () => {
   const harmless = c.findings.filter(f => c.verdicts[f.id] === 'benign').length;
   $('exportBenignText').textContent = `Include the ${harmless} you marked ${simple ? 'harmless' : 'benign'}`;
   $('exportBenign').querySelector('[name=benign]').checked = false;
+  $('exportInputs').querySelector('[name=inputs]').checked=false;
   syncExport();
   $('exportDlg').returnValue = '';
   $('exportDlg').showModal();
@@ -1576,7 +1589,7 @@ $('exportDlg').addEventListener('close', () => {
   const c = exportFindingScope({ ...snapshot.c, name: title }, keepBenign);
   if (fmt === 'md') download(`${filename}.md`, fn(toMarkdown(c)), 'text/markdown');
   else if (fmt === 'json') {
-    const { log, ...rest } = JSON.parse(toJSON(c, { redacted: redact }));
+    const { log, ...rest } = JSON.parse(toJSON(c, { redacted: redact, includeInputs: fd.has('inputs') }));
     download(`${filename}.json`, JSON.stringify({ ...redactDeep(rest, fn), log: redactInputLog(log, fn) }, null, 2), 'application/json');
   }
   else if (fmt === 'png') drawPicture(c, fn).then(png => download(`${filename}.png`, png, 'image/png'), () => alert('Your browser couldn\'t make the picture. Try the report.'));
@@ -1616,6 +1629,7 @@ function openCase(c) {
   state.desk = false; state.own = c.own === true;
   logs.value = c.raw; $('baselineLogs').value = c.baseline || ''; updateBaselineCount(); setBadList(c.badList || ''); updateCount(); state.scenario = SCENARIOS.find(s => s.id === c.scenario) || null; $('caseName').value = c.name || 'Untitled case';
   if (!analyze()) return;
+  state.inputNotice = c.inputNotice || '';
   state.caseId = c.id || null; state.verdicts = c.verdicts || {}; state.notes = c.notes || {}; state.caseNotes = c.caseNotes || '';
   if (c.reviewProofs && typeof c.reviewProofs === 'object') {
     const checked = recheckVerdicts(state.findings, state.verdicts, c.reviewProofs, c.reviewRaw === true);

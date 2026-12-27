@@ -1,3 +1,6 @@
+import { countLogLines } from './parse.js';
+import { prepare } from './collect.js';
+
 // Each investigation gets its own saved case. Only reopening that case can update it.
 export function upsertSavedCase(cases, id, data, now = Date.now()) {
   if (id == null) {
@@ -70,7 +73,22 @@ export function importedCase(c) {
   const notes = Object.fromEntries(rows.filter(f => typeof f.reasoning === 'string' && f.reasoning.trim()).map(f => [f.id, f.reasoning]));
   // Earlier exports and redacted copies have no verifiable original proof.
   const proofs = !c.redacted && c.reviewProofs && typeof c.reviewProofs === 'object' ? c.reviewProofs : {};
-  return { name: typeof c.case === 'string' ? c.case : '', raw: c.log, verdicts, notes,
+  // Only explicitly included original text is restored. Do not apply file
+  // settings, custom rules, flags or unrelated properties to this browser.
+  const source=!c.redacted&&Object.hasOwn(c,'analysisInputs')&&c.analysisInputs&&typeof c.analysisInputs==='object'&&!Array.isArray(c.analysisInputs)?c.analysisInputs:null;
+  const inputs={baseline:'',badList:''},missing=new Set();
+  const labels={baseline:'baseline',badList:'known-bad list'};
+  for(const k of Object.keys(inputs))if(source&&Object.hasOwn(source,k)){
+    const value=source[k];
+    try {
+      if(typeof value!=='string'||countLogLines(k==='baseline'?prepare(value).text:value,100000)>100000)missing.add(labels[k]);
+      else inputs[k]=value;
+    } catch { missing.add(labels[k]); }
+  }
+  if(!inputs.baseline.trim()&&rows.some(f=>typeof f.rule==='string'&&f.rule.startsWith('baseline-')))missing.add(labels.baseline);
+  if(!inputs.badList.trim()&&rows.some(f=>f.rule==='on-list'))missing.add(labels.badList);
+  const inputNotice=missing.size?`Earlier ${[...missing].join(' and ')} not restored. Add the original inputs to recheck.`:'';
+  return { name: typeof c.case === 'string' ? c.case : '', raw: c.log, ...inputs, inputNotice, verdicts, notes,
     caseNotes: typeof c.notes === 'string' ? c.notes : '', reviewProofs: proofs, reviewRaw: true,
     importedNotes: rows.filter(f => Object.hasOwn(notes, f.id)).map(f => ({ id: f.id, title: typeof f.title === 'string' ? f.title : 'Earlier finding', note: notes[f.id] })) };
 }

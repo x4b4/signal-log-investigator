@@ -142,9 +142,13 @@ export function toMarkdown(c) {
   return out.join('\n');
 }
 
-export function toJSON(c, { redacted = false } = {}) {
+export function toJSON(c, { redacted = false, includeInputs = false } = {}) {
+  // Baselines and pasted lists may contain sensitive data not in the log.
+  // They are an explicit opt-in to original case files only, never redacted.
+  const inputs = !redacted && includeInputs===true ? Object.fromEntries(
+    ['baseline','badList'].filter(k=>typeof c[k]==='string'&&c[k].trim()).map(k=>[k,c[k]])) : {};
   return JSON.stringify({
-    tool: 'Signal', schema: 1, log: c.log, generated: new Date().toISOString(), case: c.name, settings: c.cfg, notes: c.caseNotes,
+    tool: 'Signal', schema: 1, log: c.log, ...(Object.keys(inputs).length?{analysisInputs:inputs}:{}), generated: new Date().toISOString(), case: c.name, settings: c.cfg, notes: c.caseNotes,
     ...(redacted ? { redacted: true } : { reviewProofs: reviewProofs(c.findings, c.verdicts, true, c.log) }),
     stats: { lines: c.lines.length, events: c.events.length, unparsed: c.unparsed.length, ...(flowGapCount(c.events) ? { flowGaps: flowGapCount(c.events) } : {}) },
     findings: c.findings.map(f => {

@@ -6212,3 +6212,49 @@ test('IPv6 list findings keep exact original proof and protect normalized ranges
   assert.match(fn('on-list:2001:db8:abcd::/48; timestamp 2026-12-27T09:10:11Z'),/^on-list:ip-\d+\/48; timestamp 2026-12-27T09:10:11Z$/);
   assert.match(toJSON(c),/2001:0DB8:ABCD:0:0:0:0:9/,'original export retains recorded proof');
 });
+
+test('original portable case can explicitly include analyzed baseline/list; default and redacted never do',()=>{
+  const s=SCENARIOS.find(x=>x.id==='breach'), log=s.text;
+  const baseline=s.baseline+`\n<Event><System><EventID>4624</EventID><TimeCreated SystemTime='2026-12-18T08:00:00Z'/><Computer>baseline-only-marker</Computer></System><EventData><Data Name='TargetUserName'>fictional-admin</Data><Data Name='IpAddress'>192.0.2.80</Data></EventData></Event>\n `;
+  const badList='203.0.113.42\r\n# private-list-marker\r\n';
+  const check=(raw,base,list)=>{
+    const p=parseLogs(raw), cfg={...DEFAULTS,baseline:base?.trim()?buildBaseline(parseLogs(prepare(base).text.trim()).events):null,badList:readBadList(list||'')};
+    const findings=runRules(p.events,cfg);
+    return {...p,findings,storylines:reviewedStorylines(findings,p.events,DEFAULTS)};
+  };
+  const p=check(log,baseline,badList), relevant=p.findings.filter(f=>f.rule.needsBaseline||f.rule.needsList);
+  assert.deepEqual(relevant.map(f=>f.id).sort(),['baseline-command:deploy','baseline-login:deploy','on-list:203.0.113.42']);
+  const verdicts=Object.fromEntries(relevant.map((f,i)=>[f.id,i===0?'benign':'confirmed'])), notes=Object.fromEntries(relevant.map(f=>[f.id,'Synthetic verification']));
+  const c={...p,log,baseline,badList,name:'Synthetic case',cfg:DEFAULTS,verdicts,notes,plan:{},caseNotes:'Earlier notes'};
+  const original=JSON.parse(toJSON(c)), openedDefault=importedCase(original);
+  assert.equal(Object.hasOwn(original,'analysisInputs'),false);assert.equal(openedDefault.baseline,'');assert.equal(openedDefault.badList,'');
+  assert.match(openedDefault.inputNotice,/Earlier baseline and known-bad list not restored/);
+  assert.deepEqual(recheckVerdicts(check(openedDefault.raw,openedDefault.baseline,openedDefault.badList).findings,openedDefault.verdicts,openedDefault.reviewProofs,true),{verdicts:{},cleared:3});
+  for(const text of [toJSON(c), toJSON(c,{includeInputs:'yes'}), toJSON(c,{redacted:true,includeInputs:true}), toMarkdown(c)]){
+    assert.doesNotMatch(text,/baseline-only-marker|private-list-marker/);
+  }
+  const snapshot=snapshotCase(c);
+  // The draft can change after the chooser snapshot; never export those new
+  // inputs in place of the earlier analyzed evidence.
+  c.baseline='uninvestigated baseline draft';c.badList='draft-list.example';
+  const optInText=toJSON(snapshot,{includeInputs:true}), opted=JSON.parse(optInText);
+  assert.equal(opted.schema,1);assert.deepEqual(opted.analysisInputs,{baseline,badList});
+  assert.ok(prepare(optInText).converted>0,'normalizing a case file before JSON parsing would alter embedded XML');
+  assert.doesNotMatch(optInText,/uninvestigated baseline draft|draft-list.example/);
+  const reopened=importedCase(opted);
+  assert.equal(reopened.raw,log);assert.equal(reopened.baseline,baseline);assert.equal(reopened.badList,badList);assert.equal(reopened.inputNotice,'');
+  assert.deepEqual(reopened.notes,notes);
+  assert.deepEqual(recheckVerdicts(check(reopened.raw,reopened.baseline,reopened.badList).findings,reopened.verdicts,reopened.reviewProofs,true),{verdicts,cleared:0});
+  // A changed baseline/list cannot keep stale decisions merely because the
+  // file carried the previous verdicts and proof.
+  const changed=importedCase({...opted,analysisInputs:{baseline:log,badList:'other.example'}});
+  assert.deepEqual(recheckVerdicts(check(changed.raw,changed.baseline,changed.badList).findings,changed.verdicts,changed.reviewProofs,true),{verdicts:{},cleared:3});
+  const red=JSON.parse(toJSON(snapshot,{redacted:true,includeInputs:true}));
+  assert.equal(Object.hasOwn(red,'analysisInputs'),false);assert.equal(Object.hasOwn(red,'reviewProofs'),false);
+  const redInjected=importedCase({...red,analysisInputs:opted.analysisInputs,reviewProofs:opted.reviewProofs});
+  assert.equal(redInjected.baseline,'');assert.equal(redInjected.badList,'');assert.deepEqual(redInjected.reviewProofs,{});
+  assert.match(redInjected.inputNotice,/not restored/);
+  const invalid=importedCase({...opted,settings:{failThreshold:99},custom:[{id:'injected'}],enabled:{'on-list':false},analysisInputs:{baseline:['not text'],badList:'a\n'.repeat(100001),custom:['injected']}});
+  assert.equal(invalid.baseline,'');assert.equal(invalid.badList,'');assert.match(invalid.inputNotice,/not restored/);
+  for(const k of ['settings','enabled','custom','analysisInputs'])assert.equal(Object.hasOwn(invalid,k),false);
+});
