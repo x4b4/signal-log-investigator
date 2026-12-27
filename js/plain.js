@@ -27,7 +27,7 @@ export const MEANING = {
   'impossible-travel': ['One account signed in from two places too far apart to travel between.', 'A VPN, an inaccurate address location or a shared account can look like this. Ask the owner before assuming a break-in.'],
   'web-scan': ['One address asked the website for lots of pages that don\'t exist.', 'Scanners do this to find forgotten files, admin pages and backups they can use.'],
   'web-exploit': ['Someone sent the website a request built to break it.', 'If the site has the weakness they were aiming for, they could read files or run commands on it.'],
-  'web-shell': ['A page on the website is being used to run commands on the server.', 'A web shell gives an attacker a remote control for the server through a normal web browser.'],
+  'web-shell': ['Requests to a web script look like attempts to run commands.', 'A web shell can give an attacker control, but access logs alone cannot prove the commands ran.'],
   'c2-port': ['A computer connected out to the internet on a port that hacking tools often use.', 'Infected computers often call back to the attacker to ask for instructions.'],
   'dns-tunnel': ['A computer kept asking for long, strange names under one domain.', 'Data can be hidden in the names themselves. Whoever owns the domain receives it, and most firewalls let it through.'],
   'ids-attack': ['The network monitor recognized an attack on one of your computers.', 'An alert shows someone tried. What that computer did next shows if it worked.'],
@@ -36,7 +36,8 @@ export const MEANING = {
   'db-program': ['The database was told to run a program on its own server.', 'A logged request does not prove the program ran. If it did, the host itself may be at risk.'],
   'db-deleted': ['The database received a deletion request after the guessed login.', 'The request can fail or be rolled back. Verify whether anything is missing.'],
   'db-read': ['The database received a request for data after the guessed login.', 'A query log does not prove that rows were returned or copied.'],
-  'site-changed': ['A plugin or theme was added or changed right after someone guessed their way in.', 'Plugins and themes run code on the website, so a bad one gives the attacker control of it.'],
+  'wp-login-review': ['One address repeatedly submitted the WordPress login form.', 'A status code is not a login result. Check the site’s authentication log.'],
+  'site-changed': ['Plugin or theme change requests followed WordPress login form requests.', 'A redirect or non-error response does not prove login or installation. Check the site’s audit log.'],
   'files-after-guess': ['Files were opened right after someone guessed their way in.', 'Whoever guessed the password can keep a copy of everything they opened.'],
   'sensitive-data': ['This account opened files or records that look sensitive.', 'It may be part of someone\'s job. It matters more if the login before it looked suspicious.'],
   'web-burst': ['One address sent a lot of web requests in a short time.', 'It could be a busy visitor or a search engine, or it could be a scanner.'],
@@ -138,7 +139,7 @@ export function describeEvent(e) {
     case 'VPN logout recorded': return `The firewall recorded a logout for ${who}${from}${f.paloVpnResult ? ` (${f.paloVpnResult})` : ' (no result recorded)'}. It does not confirm the session closed.`;
     case 'VPN address given': return `${who}, connected by VPN${from}, uses the address ${f.address} inside the network.`;
     case 'Session closed': return `${who} logged out${on}.`;
-    case 'Web request': return `${e.src || 'Someone'} asked the website for ${f.path || 'a page'}${f.status ? `, and ${WEB(Number(f.status))}` : ''}.`;
+    case 'Web request': if (f.wpLogin) return `${e.src || 'Someone'} submitted the WordPress login form (HTTP ${f.status}). Login result unknown.`; return `${e.src || 'Someone'} asked the website for ${f.path || 'a page'}${f.status ? `, and ${WEB(Number(f.status))}` : ''}.`;
     case 'Failed try noticed': return `fail2ban noticed a failed try${from}${on} (${f.jail}).`;
     case 'Address blocked': return `fail2ban blocked ${e.src}${on}${f.again ? ' again after it restarted' : ''} (${f.jail}).`;
     case 'Address unblocked': return `fail2ban stopped blocking ${e.src}${on} (${f.jail}).`;
@@ -228,7 +229,7 @@ export function describeEvent(e) {
 }
 
 // Findings that mean someone was already inside, not only trying.
-const INSIDE = new Set(['success-after-fail', 'login-after-block', 'mfa-worn-down', 'web-shell', 'site-changed', 'c2-port', 'dns-tunnel', 'ids-infected', 'mfa-registered', 'mfa-off', 'risky-sudo', 'account-change', 'cron-job', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'router-guard-off', 'remote-opened', 'lateral', 'exfil-web', 'data-out', 'exfil-tool', 'archive-staging', 'log-cleared', 'traces-erased', 'recovery-off', 'defender-off', 'guard-off', 'malware-found', 'hidden-powershell', 'document-script', 'win-service', 'credential-dump', 'kerberoast', 'app-consent', 'mail-blast', 'mail-forward', 'mail-hide', 'repo-copied']);
+const INSIDE = new Set(['success-after-fail', 'login-after-block', 'mfa-worn-down', 'web-shell', 'c2-port', 'dns-tunnel', 'ids-infected', 'mfa-registered', 'mfa-off', 'risky-sudo', 'account-change', 'cron-job', 'cloud-logging-off', 'k8s-exec', 'k8s-priv-pod', 'cryptominer', 'audit-disabled', 'router-guard-off', 'remote-opened', 'lateral', 'exfil-web', 'data-out', 'exfil-tool', 'archive-staging', 'log-cleared', 'traces-erased', 'recovery-off', 'defender-off', 'guard-off', 'malware-found', 'hidden-powershell', 'document-script', 'win-service', 'credential-dump', 'kerberoast', 'app-consent', 'mail-blast', 'mail-forward', 'mail-hide', 'repo-copied']);
 // Opening something to everyone is usually a mistake, unless other steps around it look like an attack.
 const OPENED = new Set(['storage-public', 'cloud-firewall', 'repo-public', 'repo-guard-off', 'repo-key']);
 const attacked = story => attackSteps(story).some(f => !OPENED.has(f.rule.id) && !['files-after-guess', 'db-read', 'db-program', 'db-deleted', 'sensitive-data'].includes(f.rule.id));
@@ -289,6 +290,8 @@ export function shortAnswer({ findings, storylines, events, lines, unparsed, ver
   const hits = findings.filter(f => f.rule.id === 'on-list').length;
   if (listed) unread = ` ${listed === 1 ? `The entry on your list ${hits ? 'is' : 'isn\'t'}` : `${hits ? hits.toLocaleString('en-US') : 'None'} of the ${listed.toLocaleString('en-US')} entries on your list ${hits === 1 ? 'is' : 'are'}`} in the lines Signal read.${unread}`;
   if (open.some(f => ['db-program', 'db-deleted', 'db-read'].includes(f.rule.id))) unread += ' Database statements show requests, not confirmed results.';
+  const wpReview = open.filter(f => ['wp-login-review', 'site-changed'].includes(f.rule.id));
+  if (wpReview.length) unread += ' WordPress access logs do not confirm logins or code changes.';
   const savedConfig = open.filter(f => ['palo-account-saved', 'palo-logging-saved'].includes(f.rule.id));
   if (savedConfig.length) unread += ' Saved firewall edits are not proof of active settings.';
   const ordered = story && storyClock(story);
@@ -321,6 +324,7 @@ export function shortAnswer({ findings, storylines, events, lines, unparsed, ver
     return { level: by ? 'high' : 'medium', title: shut ? 'Your files were open to everyone' : 'Your files are open to everyone', text: `${files.key} opened ${what} to the whole internet. ${by ? `${n(by, 'address', 'addresses')} downloaded files without signing in.` : `These logs show no downloads by strangers, but ${is('Cloud files made public').some(e => e.fields.cloud) ? 'Google Cloud doesn\'t' : 'AWS often doesn\'t'} record them.`}${unread}`,
       next: [...(shut ? [] : [`Make ${what} private again, unless everyone is meant to see it.`]), `Ask ${files.key} if it was a mistake.`, by ? 'Check which files were taken and who they are about.' : 'Check what was in it.'], focus: files.id };
   }
+  if (inside.length && story.findings.every(f => f.evidence.every(e => e.category === 'web'))) return { story, level: 'high', title: 'Suspicious website requests', text: 'The requests look like exploit or command attempts. Access logs do not confirm that the commands ran or anyone got in.' + unread, next: ['Preserve the access logs and check application and server audit logs.', 'Verify the requested files with the site owner.'], focus: inside[0].id };
   // Guessing from inside the network is often a program with an old saved password, so say so before "break-in".
   if (inside.length && isPrivate(story.src) && !story.also?.length) return { story, level: 'medium', title: 'This could be a break-in, or a simple mistake', text: `The activity came from ${story.src}, a computer inside your own network. A program with an old password saved can look just like this.${unread}`,
     next: [`Find out what ${story.src} is and who looks after it.`, 'Ask if a password was changed recently.', 'If nobody can explain it, treat it as a real break-in.'], focus: inside.sort((a, b) => b.severity - a.severity || a.first - b.first)[0].id };
@@ -331,6 +335,7 @@ export function shortAnswer({ findings, storylines, events, lines, unparsed, ver
     next: ['Check the recorded logins and whether the requested actions succeeded.', 'Preserve the evidence and review the findings.'], focus: story.findings.sort((a, b) => b.severity - a.severity)[0].id };
   if (story) return { story, level: 'medium', title: 'Someone tried to get in', text: `${story.src} did ${n(attackSteps(story).length, 'suspicious thing')}, but Signal found no sign that it worked.${unread}`,
     next: [`Block ${story.src} if you don't recognize it.`, 'Open each finding below and decide if it\'s a real problem.'], focus: story.findings.sort((a, b) => b.severity - a.severity)[0].id };
+  if (wpReview.length && wpReview.length === open.length) return { level: 'medium', title: 'WordPress requests worth checking', text: 'Repeated login form requests were recorded.' + unread, next: ['Compare them with WordPress authentication and change audit logs.', 'Ask the site owner about the activity.'], focus: wpReview.find(f => f.rule.id === 'site-changed')?.id || wpReview[0].id };
   if (savedConfig.length && savedConfig.length === open.length) return { level: 'low', title: 'Firewall edits worth checking', text: `Signal found ${n(new Set(savedConfig.flatMap(f => f.evidence.map(e => e.n))).size, 'saved configuration change')}.${unread}`,
     next: ['Compare candidate and running settings.', 'Check the commit history before making changes.'], focus: savedConfig[0].id };
   const guessing = onlyGuessing(open, events, unread) ?? onlyBlocked(open, events, unread);

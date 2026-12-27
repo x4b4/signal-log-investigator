@@ -3473,7 +3473,7 @@ test('the poster that ran commands: the attacker is found, the customer is not',
   assert.ok(c.findings.every(f => f.key === '203.0.113.88'));
   assert.match(c.findings.find(f => f.rule.id === 'web-shell').summary, /ipconfig/);
   // The shop still needs its upload page.
-  const remove = responsePlan(c.storylines[0]).flatMap(p => p.steps || p).map(x => x.text).find(t => /Delete the web shell/.test(t));
+  const remove = responsePlan(c.storylines[0]).flatMap(p => p.steps || p).map(x => x.text).find(t => /If an unauthorized web shell is confirmed/.test(t));
   assert.match(remove, /poster\.aspx/); assert.doesNotMatch(remove, /\/upload\.aspx/);
   assert.deepEqual(commandsFor('block', '203.0.113.88', c.findings[0].evidence).map(x => x.system), ['Windows PowerShell']);
 });
@@ -3974,64 +3974,91 @@ test('MFA window evidence does not attach sent prompts or an approval from anoth
 const wp = (request, status, s = 0, { ip = '203.0.113.9', site = '', user = '-' } = {}) => `${site}${ip} - ${user} [21/Dec/2026:02:${String(10 + Math.floor(s / 60))}:${String(s % 60).padStart(2, '0')} +0000] "${request} HTTP/1.1" ${status} 100 "-" "Mozilla/5.0"`;
 const LOGIN = 'POST /wp-login.php', UPLOAD = 'POST /wp-admin/update.php?action=upload-plugin', wrong = (n, more) => Array.from({ length: n }, (_, i) => wp(LOGIN, 200, i, more));
 
-test('WordPress logins are read from website logs', () => {
-  const read = (request, status) => { const e = one(wp(request, status)); return [e.type, e.category, e.outcome]; };
-  for (const status of [200, 403, 429]) assert.deepEqual(read(LOGIN, status), ['Failed login', 'auth', 'failure'], status);
-  assert.deepEqual(read(LOGIN, 302), ['Successful login', 'auth', 'success']);
-  assert.deepEqual(read('POST /blog/wp-login.php?action=login', 302), ['Successful login', 'auth', 'success']);
-  for (const [request, status] of [['GET /wp-login.php', 200], ['GET /wp-login.php?action=logout', 302], ['POST /wp-login.php?action=lostpassword', 302], ['POST /wp-login.php?action=postpass', 302], [LOGIN, 404], [LOGIN, 301], [LOGIN, 500], ['POST /search?next=/wp-login.php', 302], ['POST /wp-login.php.bak', 200]])
-    assert.equal(read(request, status)[0], 'Web request', `${request} ${status}`);
-  const e = one(wp(LOGIN, 302));
-  assert.deepEqual([e.fields.app, e.fields.method, e.fields.status, e.fields.path, e.user], ['WordPress', 'POST', 302, '/wp-login.php', undefined]);
-  assert.match(describeEvent(e), /logged in to WordPress from 203\.0\.113\.9/);
+test('WordPress access log responses are requests, never authentication outcomes', () => {
+  for (const status of [200, 302, 401, 403, 429]) {
+    const e = one(wp(LOGIN, status));
+    assert.deepEqual([e.type, e.category, e.fields.app, e.fields.wpLogin, e.fields.status, e.user], ['Web request', 'web', 'WordPress', true, status, undefined]);
+    assert.match(describeEvent(e), /Login result unknown/);
+    assert.doesNotMatch(describeEvent(e), /logged in|wrong password|and failed/);
+  }
+  assert.equal(one(wp('POST /blog/wp-login.php?action=login', 302)).fields.wpLogin, true);
+  for (const [request, status] of [['GET /wp-login.php', 200], ['GET /wp-login.php?action=logout', 302], ['POST /wp-login.php?action=lostpassword', 302], ['POST /wp-login.php?action=postpass', 302], [LOGIN, 404], [LOGIN, 301], [LOGIN, 500], ['POST /search?next=/wp-login.php', 302], ['POST /wp-login.php.bak', 200]]) {
+    const e = one(wp(request, status)); assert.equal(e.type, 'Web request'); assert.equal(e.fields.wpLogin, undefined, `${request} ${status}`);
+  }
   const iis = parseLogs('#Fields: date time cs-method cs-uri-stem cs-uri-query c-ip sc-status\n2026-12-21 02:10:00 POST /wp-login.php - 203.0.113.9 302').events[0];
-  assert.deepEqual([iis.type, iis.fields.app], ['Successful login', 'WordPress']);
+  assert.deepEqual([iis.type, iis.fields.app, iis.fields.wpLogin], ['Web request', 'WordPress', true]);
 });
 
-test('a guessed WordPress password needs the same website', () => {
-  const guessed = (lines, id = 'success-after-fail') => analyze(lines.join('\n')).findings.find(f => f.rule.id === id);
-  const f = guessed([...wrong(6), wp(LOGIN, 302, 20)]);
-  assert.equal(f.title, 'Login to WordPress succeeded after 6 failures from 203.0.113.9'); assert.equal(f.evidence.length, 7);
-  assert.ok(!guessed([...wrong(2), wp(LOGIN, 302, 20)]), 'an owner who mistyped twice');
-  assert.ok(!guessed([...wrong(6), wp(LOGIN, 302, 20, { ip: '198.51.100.7' })]), 'someone else');
-  assert.ok(!guessed([...wrong(6, { site: 'a.example ' }), wp(LOGIN, 302, 20, { site: 'b.example ' })]), 'another site on the same server');
-  assert.ok(!guessed([...wrong(6), wp('POST /blog/wp-login.php', 302, 20)]), 'another WordPress in a folder');
-  const ssh = [1, 2, 3, 4, 5, 6].map(s => `2026-12-21T02:10:0${s}Z web sshd[8]: Failed password for root from 203.0.113.9 port 5 ssh2`);
-  assert.ok(!guessed([...ssh, wp(LOGIN, 302, 20)]), 'SSH guesses say nothing about WordPress');
-  assert.match(shortAnswer({ ...analyze([...wrong(6), wp(LOGIN, 302, 30, { ip: '198.51.100.7' })].join('\n')) }).text, /don't show it getting in/);
+test('WordPress review leads preserve login request scope without password or account claims', () => {
+  const scan = raw => analyze(typeof raw === 'string' ? raw : raw.join('\n'));
+  const found = raw => scan(raw).findings.find(f => f.rule.id === 'wp-login-review');
+  const lines = [...wrong(6), wp(LOGIN, 302, 20)], c = scan(lines), f = found(lines);
+  assert.deepEqual(f.evidence.map(e => e.n), [1,2,3,4,5,6,7]);
+  assert.equal(f.severity, 2); assert.match(f.summary, /1 redirect.*does not show whether anyone logged in/);
+  assert.ok(!ids(c).some(id => ['success-after-fail','brute-force','spray','distributed'].includes(id)));
+  assert.equal(c.events.filter(e => e.category === 'auth').length, 0);
+  assert.equal(c.storylines.length, 0);
+  const answer = shortAnswer(c); assert.equal(answer.title, 'WordPress requests worth checking'); assert.match(answer.text, /do not confirm logins/);
+  assert.doesNotMatch(answer.next.join(' '), /reset|delete|block|remove/i);
+  assert.ok(!found([wp(LOGIN, 302, 20), wp(LOGIN, 200, 30)]), 'a user retrying');
+  assert.ok(!found([wp(LOGIN, 200, 0),wp(LOGIN, 429, 1, {ip:'198.51.100.7'}),wp(LOGIN, 302, 2)]));
+  assert.ok(!found([wp(LOGIN, 200, 0, {site:'a.example '}),wp(LOGIN, 403, 1, {site:'b.example '}),wp(LOGIN, 302, 2, {site:'a.example '})]));
+  assert.ok(!found([wp(LOGIN, 200, 0),wp('POST /blog/wp-login.php', 403, 1),wp(LOGIN, 302, 2)]));
+  assert.ok(!found(joinLogInputs([wrong(2).join('\n'),wp(LOGIN,302,20)])), 'separate unnamed sites cannot meet threshold');
+  assert.ok(found(joinLogInputs([wrong(2,{site:'a.example '}).join('\n'),wp(LOGIN,302,20,{site:'a.example '})])));
+  const ssh = [1,2,3,4,5,6].map(s => `2026-12-21T02:10:0${s}Z web sshd[8]: Failed password for root from 203.0.113.9 port 5 ssh2`);
+  assert.ok(!scan([...ssh, wp(LOGIN,302,20)]).findings.some(f => f.rule.id === 'success-after-fail'), 'HTTP redirect is not SSH success');
 });
 
 test('opening a WordPress login page is not a scan on its own', () => {
   const scan = lines => ids(analyze(lines.join('\n'))).includes('web-scan');
-  assert.ok(!scan([wp('GET /wp-login.php', 200), wp(LOGIN, 302, 5)]), 'the owner');
+  for (const status of [200,302,401,403,429]) assert.ok(!scan([wp('GET /wp-login.php',200), wp(LOGIN,status,5)]), 'ordinary form response');
   assert.ok(scan([wp('GET /wp-login.php', 404)]), 'looking for WordPress where there is none');
   assert.ok(scan([wp('GET /wp-login.php', 200), wp('GET /.env', 404, 5)]), 'looking for more than the login page');
 });
 
-test('code added to a website after a guessed login is flagged, and normal upkeep is not', () => {
-  const found = lines => analyze(lines.join('\n')).findings.find(f => f.rule.id === 'site-changed');
+test('WordPress code request review requires exact earlier repeated requests and a redirect', () => {
+  const scan = raw => analyze(typeof raw === 'string' ? raw : raw.join('\n'));
+  const found = raw => scan(raw).findings.find(f => f.rule.id === 'site-changed');
   const win = wp(LOGIN, 302, 20), start = [...wrong(6), win], on = 'GET /wp-admin/plugins.php?action=activate&plugin=seo-helper%2Fseo-helper.php&_wpnonce=1';
-  const f = found([...start, wp(UPLOAD, 200, 30), wp(on, 302, 40)]);
-  assert.equal(f.evidence.length, 2); assert.match(f.summary, /: seo-helper\.$/);
-  for (const request of ['POST /wp-admin/theme-editor.php', 'POST /wp-admin/update.php?action=upload-theme', 'GET /wp-admin/update.php?action=install-plugin&plugin=x']) assert.ok(found([...start, wp(request, 200, 30)]), request);
-  assert.ok(!found([win, wp(UPLOAD, 200, 30)]), 'a normal login');
-  assert.ok(!found([...wrong(6), wp(UPLOAD, 200, 10), win]), 'before the login worked');
-  assert.ok(!found([...start, wp(UPLOAD, 403, 30)]), 'refused');
-  assert.ok(!found([...start, wp(UPLOAD, 200, 30, { ip: '198.51.100.7' })]), 'the owner, from another address');
-  assert.ok(!found([...start, wp('POST /blog/wp-admin/update.php?action=upload-plugin', 200, 30)]), 'another site');
-  for (const request of ['GET /wp-admin/theme-editor.php', 'GET /wp-admin/plugins.php', 'POST /wp-admin/post.php', 'GET /wp-admin/update.php?action=upgrade-plugin&plugin=x']) assert.ok(!found([...start, wp(request, 200, 30)]), request);
+  const full = [...start, wp(UPLOAD, 200, 30), wp(on,302,40)], f = found(full);
+  assert.deepEqual(f.evidence.map(e => e.n), [4,5,6,7,8,9]);
+  assert.deepEqual(f.triggerLines, [8,9]); assert.equal(f.severity,2);
+  assert.match(f.summary,/seo-helper.*Login or installation is not confirmed/);
+  assert.ok(f.evidence.every(e => e.category === 'web'));
+  assert.equal(scan(full).storylines.length,0);
+  assert.ok(!scan(full).findings.some(f => f.rule.id === 'success-after-fail'));
+  assert.doesNotMatch(f.rule.next.join(' '), /delete|remove|reset/i);
+  for (const request of ['POST /wp-admin/theme-editor.php','POST /wp-admin/update.php?action=upload-theme','GET /wp-admin/update.php?action=install-plugin&plugin=x']) assert.ok(found([...start,wp(request,200,30)]));
+  assert.ok(!found([win,wp(UPLOAD,200,30)]));
+  assert.ok(!found([...wrong(6),wp(UPLOAD,200,10),win]));
+  assert.ok(!found([...start,wp(UPLOAD,200,20)]), 'equal time does not prove order');
+  assert.ok(!found([wp(LOGIN,200,20),wp(LOGIN,403,20),wp(LOGIN,429,20),win,wp(UPLOAD,200,30)]), 'equal-time earlier records cannot supply threshold');
+  assert.ok(!found([...start,wp(UPLOAD,403,30)]));
+  assert.ok(!found([...start,wp(UPLOAD,200,30,{ip:'198.51.100.7'})]));
+  assert.ok(!found([...start,wp('POST /blog/wp-admin/update.php?action=upload-plugin',200,30)]));
+  assert.ok(!found(joinLogInputs([start.join('\n'),wp(UPLOAD,200,30)])), 'unnamed website in another input');
+  const a = {site:'a.example '}, b = {site:'b.example '};
+  assert.ok(!found([...wrong(6,a),wp(LOGIN,302,20,b),wp(UPLOAD,200,30,a)]));
+  assert.ok(found(joinLogInputs([[...wrong(6,a),wp(LOGIN,302,20,a)].join('\n'),wp(UPLOAD,200,30,a)])));
+  for (const request of ['GET /wp-admin/theme-editor.php','GET /wp-admin/plugins.php','POST /wp-admin/post.php','GET /wp-admin/update.php?action=upgrade-plugin&plugin=x']) assert.ok(!found([...start,wp(request,200,30)]));
 });
 
-test('the bakery case finds who got in, what they added and what to do', () => {
+test('bakery access logs distinguish suspicious requests from confirmed account access or installation', () => {
   const c = caseOf('wordpress'), s = c.storylines[0];
-  assert.deepEqual(c.findings.map(f => f.id).sort(), ['brute-force:192.0.2.77', 'brute-force:203.0.113.58', 'site-changed:203.0.113.58', 'success-after-fail:203.0.113.58', 'web-exploit:203.0.113.58', 'web-shell:203.0.113.58']);
-  assert.deepEqual(c.storylines.map(x => x.src), ['203.0.113.58']); assert.equal(c.unparsed.length, 0);
+  assert.deepEqual(c.findings.map(f => f.id).sort(), ['site-changed:203.0.113.58','web-exploit:203.0.113.58','web-shell:203.0.113.58','wp-login-review:192.0.2.77','wp-login-review:203.0.113.58']);
+  assert.deepEqual(c.storylines.map(x => x.src), ['203.0.113.58']); assert.equal(c.unparsed.length,0);
+  assert.ok(!s.findings.some(f => ['wp-login-review','site-changed','success-after-fail'].includes(f.rule.id)));
   const told = narrate(s).map(l => l.text).join(' ');
-  assert.match(told, /The guessing worked: someone logged in to WordPress from 203\.0\.113\.58\..*added code to the website, in the plugin seo-helper\./);
+  assert.match(told,/execution is not confirmed/);
+  assert.doesNotMatch(told,/guessing worked|logged in|added code/);
   const plan = responsePlan(s).map(p => p.text).join(' ');
-  assert.match(plan, /Change every WordPress administrator's password/); assert.match(plan, /Delete the plugin seo-helper/);
-  assert.deepEqual(attackPath(s).map(stop => stop.items.map(i => [i.name, i.did.map(d => d.text).sort()])), [[['203.0.113.58', []]], [['Website', ['Code added', 'Exploit got through', 'Login worked', 'Web shell used']]]]);
-  assert.equal(shortAnswer(c).title, 'This looks like a break-in');
+  assert.doesNotMatch(plan,/Change every WordPress administrator|Delete the plugin|Delete the web shell/);
+  assert.match(plan,/If an unauthorized web shell is confirmed, preserve a copy/);
+  assert.deepEqual(attackPath(s).map(stop => stop.items.map(i => [i.name,i.did.map(d => d.text).sort()])), [[['203.0.113.58',[]]],[['Website',['Exploit request','Shell request']]]]);
+  const answer = shortAnswer(c); assert.equal(answer.title,'Suspicious website requests'); assert.match(answer.text,/do not confirm/);
+  const practice = SCENARIOS.find(x=>x.id==='wordpress');
+  assert.equal(practice.questions[1].a,'no'); assert.match(practice.questions[1].why,/do not record/);
 });
 
 const transferLine = (time, bytes, path = '/training/report', status = 200, src = '203.0.113.9') => JSON.stringify({

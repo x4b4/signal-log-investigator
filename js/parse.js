@@ -1471,15 +1471,11 @@ const parsers = [
 
 export const PARSERS = parsers.map(({ id, name }) => ({ id, name }));
 
-/**
- * WordPress shows its login page again (200) after a wrong password, and sends you on (302) after the right one.
- * The log never says which account. Lost passwords and the like use the same page, with another action.
- */
+/** Access-log status records a response, not an authentication result. */
 function wordpressLogin(ev) {
   const { method, path, status } = ev.fields || {};
   if (ev.type !== 'Web request' || method !== 'POST' || !/^[^?]*\/wp-login\.php(?:\?|$)/i.test(path) || /[?&]action=(?!login(?:&|$))/i.test(path)) return ev;
-  const outcome = status === 302 ? 'success' : [200, 401, 403, 429].includes(status) ? 'failure' : null;
-  return outcome ? { ...ev, type: outcome === 'success' ? 'Successful login' : 'Failed login', category: 'auth', outcome, fields: { ...ev.fields, app: 'WordPress' } } : ev;
+  return [200, 302, 401, 403, 429].includes(status) ? { ...ev, fields: { ...ev.fields, app: 'WordPress', wpLogin: true } } : ev;
 }
 
 /** Assign traffic only to one earlier, still-unambiguous GlobalProtect record. */
