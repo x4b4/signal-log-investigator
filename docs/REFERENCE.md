@@ -266,7 +266,7 @@ Dark and light, following your system setting by default.
 
 ## Timestamps, honestly
 
-Events carry a *clock*. Zoned ISO 8601, web logs, epoch times, and anchored syslog are absolute. Yearless syslog and dated but unzoned ISO have separate clocks. Shared threshold windows (password guessing, port sweeps, timed custom rules) keep them separate, as does sign-in prompt evidence. Untimed events cannot establish these windows.
+Events carry a *clock*. Zoned ISO 8601, web logs, epoch times, and anchored syslog are absolute. Yearless syslog and dated but unzoned ISO have separate clocks. Shared threshold windows (password guessing, port sweeps, timed custom rules) keep them separate, as does sign-in prompt evidence. Untimed events cannot establish these windows. Common ISO and web-access dates that are impossible, or incomplete ISO time-zone suffixes, are left untimed or unread, rather than shifted to a different date.
 
 ## Desktop version
 

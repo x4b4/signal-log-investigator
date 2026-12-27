@@ -203,6 +203,52 @@ test('sshd, sudo, account, firewall and Windows parsers extract fields', () => {
   assert.deepEqual([e.type, e.user, e.src, e.host], ['Failed login', 'j.smith', '198.51.100.31', 'DC01']);
 });
 
+test('impossible or truncated ISO timestamps never become a different valid date or clock', () => {
+  for (const time of [
+    '2026-02-29T09:00:00Z', '1900-02-29T09:00:00Z', '2026-02-30T09:00:00+0200',
+    '2026-04-31 09:00:00', '2026-01-00T09:00:00Z', '2026-00-22T09:00:00Z',
+    '2026-12-22T24:00:00Z', '2026-12-22T09:60:00Z', '2026-12-22T09:00:60Z',
+    '2026-12-22T09:00:00+99', '2026-12-22T09:00:00+05:0', '2026-12-22T09:00:00+0599',
+    '2026-12-22T09:00:00-2400', '2026-12-22T09:00:00-', '2026-12-22T09:00:00.',
+    '2026-12-22T09:00:00Zx', '2026-12-22T09:00:00,123', '2026-12-22T09:00:000Z'
+  ]) {
+    assert.equal(parseTimestamp(time), null, time);
+    assert.equal(parseTimestamp(time + ' host'), null, time);
+  }
+  const valid = [
+    ['2000-02-29T08:00:00Z', Date.UTC(2000,1,29,8), 'abs'],
+    ['2024-02-29T23:30:00.123456-0230', Date.UTC(2024,2,1,2,0,0,123), 'abs'],
+    ['2026-12-22T00:00:00+05:30', Date.UTC(2026,11,21,18,30), 'abs'],
+    ['2026-12-22 09:00:00.1', Date.UTC(2026,11,22,9,0,0,100), 'local']
+  ];
+  for (const [timestamp,time,clock] of valid) {
+    const got = parseTimestamp(timestamp+' host');
+    assert.deepEqual([got.time,got.clock,got.len], [time,clock,timestamp.length]);
+  }
+});
+test('an invalid date retains raw log proof without inventing a guessed-login timeline', () => {
+  const row = (time,outcome) => J({'@timestamp':time, event:{action:'login',outcome}, user:{name:'synthetic'}, source:{ip:'203.0.113.10'}});
+  const fails = Array.from({length:6},(_,i)=>row('2026-02-30T09:00:0'+i+'Z','failure')), win = row('2026-03-02T09:00:10Z','success');
+  const input = [...fails,win].join('\n'), c = analyze(input);
+  assert.equal(c.events.length,7); assert.ok(c.events.slice(0,6).every(e=>e.type==='Failed login' && e.time===null));
+  assert.deepEqual(c.events.map(e=>e.raw),[...fails,win]); assert.ok(!ids(c).includes('success-after-fail')); assert.ok(!ids(c).includes('brute-force'));
+  const csv = toCSV({events:c.events,findings:c.findings,verdicts:{}}).trim().split('\r\n').slice(1).map(line=>line.split(',').slice(0,4));
+  assert.deepEqual(csv[0],['7','2026-03-02T09:00:10.000Z','utc','']); assert.ok(csv.slice(1).every(r=>r[1]===''&&r[2]==='unknown'));
+  const genuine = analyze(input.replaceAll('2026-02-30','2026-03-02'));
+  const hit = genuine.findings.find(f=>f.rule.id==='success-after-fail'); assert.deepEqual(hit.evidence.map(e=>e.n),[1,2,3,4,5,6,7]); assert.ok(ids(genuine).includes('brute-force'));
+});
+test('common access and W3C timestamps do not normalize bad wall dates', () => {
+  const web = ts => `192.0.2.5 - - [${ts}] "GET / HTTP/1.1" 200 10`;
+  for (const ts of ['30/Feb/2026:09:00:00 +0000','22/Dec/2026:24:00:00 +0000','22/Dec/2026:09:00:00 +0599','22/Dec/2026:09:00:00 -2400']) {
+    const e=one(web(ts)); assert.equal(e.type,'Web request'); assert.equal(e.time,null); assert.equal(e.raw,web(ts));
+  }
+  assert.equal(one(web('29/Feb/2024:23:30:00 -0230')).time.time,Date.UTC(2024,2,1,2));
+  const header='#Fields: date time c-ip cs-method cs-uri-stem sc-status';
+  const invalid='2026-02-30 09:00:00 192.0.2.5 GET / 200', valid='2024-02-29 09:00:00 192.0.2.5 GET / 200';
+  const w3c=parseLogs([header,invalid,valid].join('\n'));
+  assert.deepEqual(w3c.unparsed.map(l=>[l.n,l.raw]),[[2,invalid]]); assert.equal(w3c.events.length,1); assert.equal(w3c.events[0].time.time,Date.UTC(2024,1,29,9));
+});
+
 test('JSON lines map common field names', () => {
   const e = one('{"@timestamp":"2026-11-30T08:00:00Z","event":{"action":"user-login","outcome":"failure"},"source":{"ip":"203.0.113.7"},"user":{"name":"bob"}}');
   assert.deepEqual([e.type, e.src, e.user, e.time.clock], ['Failed login', '203.0.113.7', 'bob', 'abs']);
@@ -4749,7 +4795,11 @@ test('fail2ban: reads its file and syslog, and never calls a noticed try a faile
   // Someone else's text can't pass as fail2ban's own line.
   assert.notEqual(parseLogs('Nov 30 08:12:05 web-01 sshd[9]: Invalid user fail2ban.actions[1]: NOTICE [sshd] Ban 198.51.100.7 from 203.0.113.9 port 5').events[0]?.parser, 'fail2ban');
   const e = parseLogs(fbFound('08:12:04', '203.0.113.9')).events[0];
-  assert.notEqual(e.category, 'auth'); assert.equal(clockGroup(e.time), 'dated-local'); assert.match(describeEvent(e), /noticed a failed try from 203\.0\.113\.9/);
+  assert.notEqual(e.category, 'auth'); assert.equal(clockGroup(e.time), 'dated-local'); assert.equal(e.time.time % 1000, 123, 'preserve file-format comma milliseconds');
+  const wrapped = one(J({log:fbFound('08:12:04','203.0.113.9'),stream:'stdout',time:'2026-11-30T13:12:04.456Z'}));
+  assert.equal(wrapped.time.time,Date.UTC(2026,10,30,13,12,4,456), 'keep exact wrapper UTC rather than inner unknown zone');
+  const badDate = fbFound('08:12:04', '203.0.113.9').replace('2026-11-30', '2026-02-30');
+  assert.equal(parseLogs(badDate).events.length, 0); assert.equal(parseLogs(badDate).unparsed[0].raw, badDate); assert.match(describeEvent(e), /noticed a failed try from 203\.0\.113\.9/);
   const t = performance.now(); parseLogs(fbLine('08:12:05', '[sshd] Ban ' + '1.'.repeat(20000))); assert.ok(performance.now() - t < 250);
 });
 

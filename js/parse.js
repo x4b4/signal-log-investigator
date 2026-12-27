@@ -18,8 +18,17 @@ export const IP_RE = new RegExp(`\\b(?:${IPV4})\\b|(?:${IPV6})`);
 export function parseTimestamp(text, cfg = {}) {
   let m = text.match(/^\s*(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(Z|[+-]\d{2}:?\d{2})?)/);
   if (m) {
-    const zoned = Boolean(m[2]);
-    const t = Date.parse(m[1].replace(' ', 'T').replace(/(\.\d{3})\d+/, '$1').replace(/([+-]\d{2})(\d{2})$/, '$1:$2') + (zoned ? '' : 'Z'));
+    const stamp = m[1], zone = m[2], zoned = Boolean(zone);
+    const tail = text.slice(m[0].length, m[0].length + 2);
+    // Never read a broken offset, seconds or fractional suffix as a shorter valid timestamp.
+    if (/^[\w+.:\-]|^,\d/.test(tail)) return null;
+    // Date.parse rolls some impossible dates and 24:00 into the following day.
+    // Validate the recorded wall date before conversion, not the shifted UTC date.
+    const y = +stamp.slice(0, 4), mo = +stamp.slice(5, 7), d = +stamp.slice(8, 10);
+    const days = mo === 2 ? (y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0) ? 29 : 28) : [4, 6, 9, 11].includes(mo) ? 30 : 31;
+    if (mo < 1 || mo > 12 || d < 1 || d > days || +stamp.slice(11, 13) > 23 || +stamp.slice(14, 16) > 59 || +stamp.slice(17, 19) > 59) return null;
+    if (zone && zone !== 'Z' && (+zone.slice(1, 3) > 23 || +zone.slice(-2) > 59)) return null;
+    const t = Date.parse(stamp.replace(' ', 'T').replace(/(\.\d{3})\d+/, '$1').replace(/([+-]\d{2})(\d{2})$/, '$1:$2') + (zoned ? '' : 'Z'));
     if (Number.isFinite(t)) return { time: t, clock: zoned ? 'abs' : 'local', len: m[0].length, label: zoned ? 'ISO 8601' : 'ISO 8601 (no zone)' };
   }
   m = text.match(/^\s*(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})\b/);
@@ -40,8 +49,8 @@ function webTime(s) {
   const m = s.match(/^(\d{2})\/(\w{3})\/(\d{4}):(\d{2}):(\d{2}):(\d{2}) ([+-])(\d{2})(\d{2})$/);
   if (!m) return null;
   const mon = MONTHS.indexOf(m[2]); if (mon < 0) return null;
-  const off = (m[7] === '-' ? -1 : 1) * (Number(m[8]) * 60 + Number(m[9]));
-  return { time: Date.UTC(+m[3], mon, +m[1], +m[4], +m[5], +m[6]) - off * 60000, clock: 'abs', label: 'web access (zoned)' };
+  const t = parseTimestamp(`${m[3]}-${String(mon + 1).padStart(2, '0')}-${m[1]}T${m[4]}:${m[5]}:${m[6]}${m[7]}${m[8]}${m[9]}`);
+  return t && { time: t.time, clock: 'abs', label: 'web access (zoned)' };
 }
 
 function kv(text) {
@@ -70,8 +79,9 @@ function w3c(line, ctx) {
   for (const names of [...(ctx.w3c ? [ctx.w3c] : []), ...W3C_USUAL]) {
     if (names.length !== cells.length) continue;
     const f = Object.fromEntries(names.map((name, i) => [name, cells[i] === '-' ? undefined : cells[i]]));
-    const time = Date.parse(`${f.date}T${f.time}Z`), ip = k => f[k] && W3C_IP.test(f[k]) ? f[k].replace(/%.*/, '') : undefined;
-    if (!Number.isFinite(time)) continue;
+    const parsedTime = parseTimestamp(`${f.date}T${f.time}Z`), ip = k => f[k] && W3C_IP.test(f[k]) ? f[k].replace(/%.*/, '') : undefined;
+    if (!parsedTime) continue;
+    const time = parsedTime.time;
     if (/^[A-Z]{3,20}$/.test(f['cs-method'] || '') && ip('c-ip') && /^\d{3}$/.test(f['sc-status'] || '')) {
       const cdn = ['x-edge-location', 'x-edge-result-type', 'x-edge-response-result-type', 'x-edge-detailed-result-type'].some(k => Object.hasOwn(f, k));
       const status = Number(f['sc-status']), agent = f['cs(user-agent)'], query = f['cs-uri-query'];
@@ -1005,13 +1015,20 @@ function selfHosted(raw, ts, cfg) {
  * so it isn't counted as a failed login too. It never records logins that worked.
  */
 const FAIL2BAN = /^(?:[,.]\d{1,6})?\s+(?:([A-Za-z][\w.-]*)\s+)?fail2ban\.(\w+)\s*\[\d+\]:\s+[A-Z]+\s+(?:\[([\w.@-]{1,80})\]\s+)?(.*)$/;
-function fail2ban(raw, ts) {
-  const m = ts?.len && raw.includes('fail2ban.') && raw.slice(ts.len).match(FAIL2BAN); if (!m) return null;
-  const [, host, part, jail, text] = m, says = text.trimEnd();
+function fail2ban(raw, ts, cfg, ctx) {
+  if (!raw.includes('fail2ban.')) return null;
+  // Its file format uses a comma before the milliseconds. Interpret it only
+  // for this known parser, not an arbitrary CSV-looking timestamp prefix.
+  if (!ts) {
+    const comma = raw.match(/^\s*\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d,\d{1,6}(?=\s)/)?.[0];
+    if (comma) ts = parseTimestamp(comma.replace(',', '.'), cfg);
+  }
+  const m = ts?.len && raw.slice(ts.len).match(FAIL2BAN); if (!m) return null;
+  const [, host, part, jail, text] = m, says = text.trimEnd(), time = ctx.recordTime ?? ts;
   const hit = jail && says.match(part === 'filter' ? /^(Found) (\S+)(?: - .*)?$/ : part === 'actions' ? /^((?:Restore )?Ban|Unban) (\S+)$/ : /$^/), src = hit?.[2];
-  if (!hit || IP_RE.exec(src)?.[0] !== src && !/^(?=(?:[^:]*:){2})[\da-f:]{3,39}$/i.test(src)) return { type: 'Other fail2ban message', category: 'system', outcome: null, host, fields: { jail, message: says.slice(0, 500) } };
+  if (!hit || IP_RE.exec(src)?.[0] !== src && !/^(?=(?:[^:]*:){2})[\da-f:]{3,39}$/i.test(src)) return { type: 'Other fail2ban message', category: 'system', outcome: null, time, host, fields: { jail, message: says.slice(0, 500) } };
   const type = hit[1] === 'Found' ? 'Failed try noticed' : hit[1] === 'Unban' ? 'Address unblocked' : 'Address blocked';
-  return { type, category: 'network', outcome: type === 'Address unblocked' ? null : 'failure', src, host, fields: { jail, ...(hit[1] === 'Restore Ban' && { again: true }) } };
+  return { type, category: 'network', outcome: type === 'Address unblocked' ? null : 'failure', time, src, host, fields: { jail, ...(hit[1] === 'Restore Ban' && { again: true }) } };
 }
 
 /**
