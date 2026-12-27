@@ -5364,3 +5364,67 @@ test('separate added log inputs cannot borrow database sessions or earlier guess
   assert.equal(importedCase(c).raw,joined);
   assert.deepEqual(parseLogs(importedCase(c).raw).events,separated.events);
 });
+
+test('redaction hides recognized labeled credentials, preserves ordinary status lines and never reverses secret aliases', () => {
+  const raw = [
+    'password="quoted example \"secret\"" api_key=credential-example-1&next=ok',
+    '{"client_secret":"example\\u0020secret","access_token":"example-token-2"}',
+    'Authorization: Bearer example.bearer.value Authorization: Basic ZHVtbXk6ZHVtbXk=',
+    "passwd='escaped\\' value' refresh_token=example-refresh",
+    'sudo: user : PWD=/home/user ; USER=root ; COMMAND=/usr/bin/id',
+    "Access denied for user 'sample'@'203.0.113.9' (using password: YES)",
+    'Failed password for demo from 203.0.113.9',
+    'password=x',
+  ];
+  const fn=makeRedactor([],raw.map(raw=>({raw})));
+  const output=fn(raw.join('\n'));
+  for(const secret of ['quoted example','credential-example-1','example-token-2','example.bearer.value','ZHVtbXk6ZHVtbXk=','escaped','example-refresh','example\\u0020secret','password=x']) assert.ok(!output.includes(secret),secret);
+  assert.match(output,/password="secret-\d+"/);
+  assert.match(output,/api_key=secret-\d+&next=ok/);
+  assert.match(output,/Authorization: Bearer secret-\d+ Authorization: Basic secret-\d+/);
+  assert.match(output,/password=secret-hidden/);
+  assert.match(output,/PWD=\/home\/user/);
+  assert.match(output,/using password: YES/);
+  assert.match(output,/Failed password for demo/);
+  assert.deepEqual(JSON.parse(fn(raw[1])),{client_secret:fn('example secret'),access_token:fn('example-token-2')});
+  assert.match(fn('credential-example-1 repeated in a field'),/^secret-\d+ repeated/);
+  assert.match(fn('note token=additional-secret'),/note token=secret-\d+/);
+  assert.match(fn('password="not closed secret'),/^password="secret-\d+$/);
+  assert.equal(fn.reverse('secret-1 secret-2 secret-hidden'),'secret-1 secret-2 secret-hidden');
+  assert.doesNotMatch(fn.reverse(output),/credential-example-1|example-token-2|example.bearer.value/);
+});
+
+test('labeled credentials are absent from every redacted evidence/report representation, while original proof stays intact', () => {
+  const log=[
+    ...[1,2,3].map(i=>`2026-12-01T10:00:0${i}Z sample-host sshd[1]: Failed password for sample-user from 203.0.113.80 port 1 ssh2 password="example-credential"`),
+    '2026-12-01T10:00:30Z sample-host sshd[1]: Accepted password for sample-user from 203.0.113.80 port 1 ssh2',
+    '203.0.113.80 - - [01/Dec/2026:10:00:40 +0000] "GET /sample?api_key=example-query-key HTTP/1.1" 200 100 "-" "sample browser"',
+    'unread input Authorization: Bearer example-header-token',
+    'unread {"client_secret":"example-json-secret"}'
+  ].join('\n');
+  const r=analyze(log),fn=makeRedactor(r.events,r.lines);
+  const c={...r,log,name:'Redacted case',verdicts:{},notes:{},caseNotes:'password=example-note-secret',cfg:DEFAULTS};
+  const md=fn(toMarkdown(c)),json=JSON.stringify(redactDeep(JSON.parse(toJSON(c,{redacted:true})),fn));
+  const parts=answerParts(c,fn),pictureText=[parts.name,parts.title,parts.text,parts.heading,...parts.steps,...parts.next].join(' ');
+  const evidence=r.findings.find(f=>f.rule.id==='success-after-fail');
+  assert.ok(evidence.evidence.some(e=>e.raw.includes('example-credential')));
+  for(const output of [md,json,toCSV(c,fn),toHTML(c,md),numberedLogText(r.lines,fn),findingEvidenceText(evidence,fn),JSON.stringify(toNavigator(c,fn)),pictureText,fn(toMessage(c))]){
+    for(const secret of ['example-credential','example-query-key','example-header-token','example-json-secret','example-note-secret']) assert.ok(!output.includes(secret),secret);
+  }
+  assert.equal(JSON.parse(toJSON(c)).log,log);
+  assert.match(findingEvidenceText(evidence),/example-credential/);
+  assert.match(numberedLogText(r.lines),/example-header-token/);
+  assert.match(fn(log),/Authorization: Bearer secret-\d+/);
+  assert.match(fn(log),/api_key=secret-\d+/);
+});
+
+test('oversized and numerous labeled secrets are masked without creating an unbounded literal index', () => {
+  const huge='x'.repeat(30000), many=Array.from({length:550},(_,i)=>`token=example-credential-${i}`);
+  const raw=[`password="${huge}"`,...many],fn=makeRedactor([],raw.map(raw=>({raw})));
+  assert.ok(fn.map.size<=512);
+  const hidden=fn(raw.join('\n'));
+  assert.doesNotMatch(hidden,/example-credential-|xxxxxx/);
+  assert.match(hidden,/password="secret-hidden"/);
+  assert.match(hidden,/token=secret-hidden$/);
+  assert.equal(hidden.split('\n').length,raw.length);
+});

@@ -470,7 +470,7 @@ function renderOverview() {
         <div class="panel ai">
           <p class="muted small">Sends evidence to the local helper (<code>tools/ai_helper.py</code>), which forwards it to Claude (Anthropic's API). Requests are billed to your Anthropic account. Signal checks every paragraph's citations against the lines it sent.</p>
           <div class="ai-opts">
-            <label class="check"><input type="checkbox" id="aiRedact" checked> Redact identifiers before sending</label>
+            <label class="check"><input type="checkbox" id="aiRedact" checked> Hide recognized private details before sending</label>
             <label class="check"><input type="radio" name="aiScope" value="flagged" checked> Flagged evidence only (${new Set(state.findings.flatMap(f => f.evidence.map(e => e.n))).size} lines)</label>
             <label class="check"><input type="radio" name="aiScope" value="all"> All lines (${state.lines.length})</label>
           </div>
@@ -590,7 +590,7 @@ async function askAI() {
     const res = await fetch(AI_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload });
     const data = await res.json(); if (!aiGate.current(ticket)) return;
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-    const checks = checkCitations(data.summary, sent.map(l => ({ n: l.line, text: l.text })), ids, redact ? /\b(?:ip|user|host)-\d+\b/g : null).map(c => ({ ...c, para: redact ? fn.reverse(c.para) : c.para }));
+    const checks = checkCitations(data.summary, sent.map(l => ({ n: l.line, text: l.text })), ids, redact ? /\b(?:ip|user|host|secret)-\d+\b/g : null).map(c => ({ ...c, para: redact ? fn.reverse(c.para) : c.para }));
     state.ai = { checks, redacted: redact, sent: sent.length, at: Date.now(), model: data.model, text: redact ? fn.reverse(data.summary) : data.summary };
   } catch (e) {
     if (aiGate.current(ticket)) state.aiError = e.message;
