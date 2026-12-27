@@ -5601,3 +5601,35 @@ test('oversized and numerous labeled secrets are masked without creating an unbo
   assert.match(hidden,/token=secret-hidden$/);
   assert.equal(hidden.split('\n').length,raw.length);
 });
+
+
+test('SSH guessing evidence stays with its recorded authentication service and target', () => {
+  const line = (at, host, action, user = 'ana', method = 'password') =>
+    `2026-12-01T10:00:${at}Z ${host ? host + ' ' : ''}sshd[1]: ${action} ${method} for ${user} from 203.0.113.9 port 22 ssh2`;
+  const fails = (host, user = 'ana') => ['01', '02', '03'].map(at => line(at, host, 'Failed', user));
+  const inspect = (raw) => analyze(typeof raw === 'string' ? raw : raw.join('\n'));
+  const guessed = raw => inspect(raw).findings.find(f => f.rule.id === 'success-after-fail');
+  const a = fails('sample-a'), b = fails('sample-b'), unknown = fails('');
+  const win = line('30', 'sample-a', 'Accepted'), other = line('30', 'sample-b', 'Accepted'), unnamed = line('30', '', 'Accepted');
+  // The unrelated successful login still appears in raw evidence and the
+  // ordinary password-guessing finding remains. No critical access proof.
+  const cross = inspect([...a, other]);
+  assert.deepEqual(cross.events.map(e => e.host), ['sample-a', 'sample-a', 'sample-a', 'sample-b']);
+  assert.deepEqual(cross.findings.find(f => f.rule.id === 'brute-force').evidence.map(e => e.n), [1,2,3]);
+  assert.ok(!guessed([...a, other]));
+  assert.ok(!guessed([a[0], a[1], b[2], win]), 'other named target cannot supply threshold');
+  assert.ok(!guessed([...unknown, win]) && !guessed([...a, unnamed]), 'unknown is not a named host');
+  assert.ok(!guessed(joinLogInputs([unknown.join('\n'), unnamed])), 'anonymous separate files cannot prove same machine');
+  assert.deepEqual(guessed([...unknown, unnamed]).evidence.map(e => e.n), [1,2,3,4]);
+  assert.deepEqual(guessed(joinLogInputs([a.join('\n'), win])).evidence.map(e => e.n), [1,2,3,5]);
+  assert.deepEqual(guessed([...a, ...b, win]).evidence.map(e => e.n), [1,2,3,7]);
+  const screen = (at, result) => `2026-12-01T10:00:${at}Z sample-a screensharingd[1]: Authentication: ${result} :: User Name: ana :: Viewer Address: 203.0.113.9`;
+  assert.ok(!guessed([...a, screen('30','SUCCEEDED')]));
+  assert.ok(!guessed([...['01','02','03'].map(at => screen(at,'FAILED')), win]));
+  // Spraying other accounts on one SSH target remains an investigation
+  // lead, and a genuine key success stays explicitly labelled as such.
+  const spray = guessed([...fails('sample-a','other'), line('30','sample-a','Accepted')]);
+  assert.match(spray.summary,/different account/);
+  const key = guessed([...a, line('30','sample-a','Accepted','ana','publickey')]);
+  assert.match(key.summary,/publickey success/);
+});

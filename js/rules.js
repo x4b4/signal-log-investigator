@@ -373,6 +373,13 @@ const uniq = arr => [...new Set(arr.filter(Boolean))];
 const sameLoginScope = (a, b) => onDatabase(a) || onDatabase(b) ? a.parser === b.parser && (a.inputPart ?? 0) === (b.inputPart ?? 0) : onWordPress(a) || onWordPress(b) ? onWordPress(a) && onWordPress(b) && wordpressSite(a) === wordpressSite(b) : a.parser !== 'home' && b.parser !== 'home' ||
   a.parser === 'home' && b.parser === 'home' && Boolean(a.fields?.app) &&
   a.fields.app === b.fields?.app && (!a.host || !b.host || a.host === b.host);
+// An SSH login must not inherit failures from a different authentication
+// service or named machine. Two unnamed records are comparable only within
+// the same imported input; a missing host cannot stand in for a named one.
+const sameGuessScope = (failure, win) => failure.parser === 'sshd' || win.parser === 'sshd' ?
+  failure.parser === 'sshd' && win.parser === 'sshd' &&
+  (failure.host || win.host ? Boolean(failure.host) && failure.host === win.host : (failure.inputPart ?? 0) === (win.inputPart ?? 0)) :
+  sameLoginScope(failure, win);
 /** Logins and failed logins for each source, oldest failure first. Several rules ask for them, so they are sorted out once per set of events. */
 const authCache = new WeakMap();
 function authBySource(evs) {
@@ -394,7 +401,7 @@ function guessedLogins(evs, c, keyOf) {
       const clock = clockGroup(win.time), key = keyOf(win);
       if (!clock || !key || done.has(key)) continue;
       const prior = fails.filter(f => clockGroup(f.time) === clock && f.time.time < win.time.time &&
-        win.time.time - f.time.time <= ms && sameLoginScope(f, win));
+        win.time.time - f.time.time <= ms && sameGuessScope(f, win));
       if (prior.length >= c.failThreshold) { done.add(key); out.push({ src, win, prior }); }
     }
   }
@@ -494,7 +501,7 @@ export const RULES = [
   {
     id: 'success-after-fail', name: 'Login succeeded after guessing', severity: 4, entity: 'src',
     attack: { id: 'T1078', name: 'Valid Accounts', tactic: 'Initial Access' },
-    logic: c => `a successful login from a source within ${c.windowMin} min after it reached ${c.failThreshold} failures on the same clock (for home servers, WordPress and databases, in the same app)`,
+    logic: c => `a successful login from a source within ${c.windowMin} min after it reached ${c.failThreshold} failures on the same clock (SSH on the same host or unnamed input; home servers, WordPress and databases in the same app)`,
     benign: ['The real user finally typed the right password', 'A script retried with corrected credentials'],
     next: ['Treat the account as possibly compromised until verified with its owner', 'Review everything this account and source did afterward', 'Rotate the credential and check for added keys in ~/.ssh/authorized_keys'],
     run(evs, c) {
