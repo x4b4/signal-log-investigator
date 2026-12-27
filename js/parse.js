@@ -372,9 +372,11 @@ function entra(o, cfg) {
   const p = o.properties && /^(\w*SignInLogs|AuditLogs)$/i.test(String(o.category)) ? o.properties : o;
   const text = v => v == null || typeof v === 'object' ? undefined : String(v);
   if (p.createdDateTime && p.userPrincipalName && p.status && typeof p.status === 'object') {
-    const code = Number(p.status.errorCode), why = text(p.status.failureReason);
+    const rawCode = p.status.errorCode, code = typeof rawCode === 'number' || typeof rawCode === 'string' && /^\d+$/.test(rawCode.trim()) ? Number(rawCode) : NaN;
+    const why = text(p.status.failureReason);
     const base = { time: parseTimestamp(String(p.createdDateTime), cfg), src: text(p.ipAddress), user: String(p.userPrincipalName), category: 'auth', outcome: null,
       fields: { action: 'Sign-in', service: 'microsoft365', app: text(p.appDisplayName), agent: text(p.userAgent), ...whereabouts(p.location?.city, p.location?.countryOrRegion, p.location?.geoCoordinates?.latitude, p.location?.geoCoordinates?.longitude), people: [text(p.userDisplayName)].filter(Boolean), error: code ? why : undefined } };
+    if (!Number.isSafeInteger(code) || code < 0) return { ...base, type: 'Authentication' };
     if (code === 0) return { ...base, outcome: 'success', type: 'Successful login' };
     if (code === 500121) return { ...base, type: /declined|denied/i.test(text(p.status.additionalDetails) || '') ? 'Sign-in prompt refused' : 'Authentication' };
     if (ENTRA_ASKED.has(code)) return { ...base, type: 'Authentication' };
@@ -413,16 +415,16 @@ const OKTA = {
 function okta(o, f, time) {
   const action = String(o.eventType), person = x => x && /^user$/i.test(String(x.type)) && x.alternateId && x.alternateId !== 'unknown' ? String(x.alternateId) : undefined;
   const targets = Array.isArray(o.target) ? o.target.filter(t => t && typeof t === 'object') : [], targetUser = targets.map(person).find(Boolean);
-  const failed = /^(failure|deny)$/i.test(String(f['outcome.result'] ?? '')), src = f['client.ipaddress'] && String(f['client.ipaddress']);
+  const result = String(f['outcome.result'] ?? ''), failed = /^(failure|deny)$/i.test(result), succeeded = /^success$/i.test(result), src = f['client.ipaddress'] && String(f['client.ipaddress']);
   // Okta itself is the actor in some records. The person is then the target.
   const user = person(o.actor) || targetUser || (f['actor.alternateid'] && String(f['actor.alternateid']));
   const fields = { action, service: 'okta', message: o.displayMessage ? String(o.displayMessage) : undefined, reason: f['outcome.reason'] ? String(f['outcome.reason']) : undefined, factor: f['debugcontext.debugdata.factor'], agent: f['client.useragent.rawuseragent'],
     ...whereabouts(f['client.geographicalcontext.city'], f['client.geographicalcontext.country'], f['client.geographicalcontext.geolocation.lat'], f['client.geographicalcontext.geolocation.lon']),
     app: targets.find(t => t.type === 'AppInstance')?.displayName, people: [o.actor, ...targets].filter(person).flatMap(x => [x.alternateId, x.displayName]).filter(Boolean).map(String) };
   const base = { time, src, user, outcome: failed ? 'failure' : 'success', fields };
-  if (action === 'user.session.start') return { ...base, category: 'auth', type: failed ? 'Failed login' : 'Successful login' };
+  if (action === 'user.session.start') return { ...base, category: 'auth', type: failed ? 'Failed login' : succeeded ? 'Successful login' : 'Authentication', outcome: failed ? 'failure' : succeeded ? 'success' : null };
   if (action === 'user.account.lock') return { ...base, category: 'auth', outcome: 'failure', type: 'Account locked out' };
-  if (action === 'user.authentication.auth_via_mfa' && !failed && /push/i.test(fields.factor || '')) return { ...base, category: 'auth', type: 'Sign-in prompt approved' };
+  if (action === 'user.authentication.auth_via_mfa' && succeeded && /push/i.test(fields.factor || '')) return { ...base, category: 'auth', type: 'Sign-in prompt approved' };
   const [category, type] = (!failed || action.endsWith('deny_push')) && OKTA[action] || [];
   if (category === 'auth') return { ...base, category, type, outcome: null }; // a refused prompt isn't a wrong password
   if (type === 'MFA device registered') return { ...base, category, type, user: targetUser || user };
