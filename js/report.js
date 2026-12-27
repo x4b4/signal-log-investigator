@@ -32,7 +32,7 @@ function timeWindowText(evidence) {
     ...(untimed ? [`${untimed} line${untimed === 1 ? '' : 's'} without a known time`] : [])].join('; ') || 'No known time';
 }
 function reportAnswer(c) {
-  const a = c.omittedBenign && !c.findings.length ? { level: 'clear', title: 'You explained everything Signal flagged', text: `${c.omittedBenign} harmless finding${c.omittedBenign === 1 ? ' was' : 's were'} omitted from this report. No log lines were omitted by this finding filter.`, next: [], focus: null } : shortAnswer(c);
+  const a = c.omittedBenign && !c.findings.length ? { level: 'clear', title: 'You explained everything Signal flagged', text: `${c.omittedBenign} harmless finding${c.omittedBenign === 1 ? ' was' : 's were'} omitted from this report.`, next: [], focus: null } : shortAnswer(c);
   if (a.story && !comparableStoryClock(a.story)) {
     const unread = c.unparsed.length ? ` Signal couldn't read ${c.unparsed.length} line(s); check them yourself.` : '';
     return { ...a, text: `Signal flagged ${attackSteps(a.story).length} suspicious things linked to ${a.story.src}. Their times cannot be put in one order. Check the evidence before drawing a sequence.${unread}${flowGapText(flowGapCount(c.events))}` };
