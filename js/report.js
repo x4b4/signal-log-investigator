@@ -80,6 +80,15 @@ export function summaryCopies(c, redact) {
   return { original: toMessage(c), redacted: toMessage({ ...c, name: exportCaseName(c.name, true).title }, redact) };
 }
 
+/** Capture an export from the open analysis. Event/finding records are replaced on a
+ * recheck; the editable review maps and the arrays themselves need their own copy. */
+export function snapshotCase(c) {
+  return { ...c, cfg: { ...c.cfg }, plan: { ...c.plan }, verdicts: { ...c.verdicts }, notes: { ...c.notes },
+    events: [...c.events], lines: [...c.lines], unparsed: [...c.unparsed], findings: [...c.findings],
+    storylines: c.storylines.map(s => ({ ...s, findings: [...s.findings] })),
+    ai: c.ai ? { ...c.ai, checks: [...c.ai.checks] } : null };
+}
+
 export function toMarkdown(c) {
   const v = c.verdicts, counts = { confirmed: 0, benign: 0, open: 0 };
   for (const f of c.findings) counts[v[f.id] || 'open']++;
