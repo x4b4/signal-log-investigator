@@ -1723,6 +1723,40 @@ test('two far-apart sign-ins fire only when nobody could travel that fast', () =
   assert.equal(travel(signAt('09:00', DENVER), signAt('09:05', OSLO, 'pat', { status: { errorCode: 50126 } })).length, 0, 'a wrong password is not a sign-in');
   for (const [lat, lon] of [[0, 0], [null, null], ['', ''], [undefined, 5], [999, 5], [{}, []]]) assert.equal(travel(signAt('09:00', DENVER), signAt('09:05', [OSLO[0], 'Oslo', 'NO', lat, lon])).length, 0, 'no usable position');
 });
+test('far sign-ins need UTC-comparable times rather than matching printed local dates', () => {
+  const geo = (clock, [ip, city_name, country_iso_code, lat, lon]) => J({ '@timestamp': clock, event: { action: 'login', outcome: 'success' }, user: { name: 'pat' }, source: { ip, geo: { city_name, country_iso_code, location: { lat, lon } } } });
+  for (const clocks of [
+    ['Dec 22 09:00:00', '2000-12-22T09:05:00'],
+    ['2026-12-22T09:00:00', '2026-12-22T09:05:00'],
+    ['Dec 22 09:00:00', 'Dec 22 09:05:00'],
+    ['2026-12-22T09:00:00Z', '2026-12-22T09:05:00'],
+    ['unknown', '2026-12-22T09:05:00Z']
+  ]) {
+    const c = analyze([geo(clocks[0], DENVER), geo(clocks[1], OSLO)].join('\n'));
+    assert.equal(c.events.length, 2); assert.ok(c.events.every(e => e.type === 'Successful login'));
+    assert.equal(c.findings.filter(f => f.rule.id === 'impossible-travel').length, 0, clocks.join(' / '));
+  }
+  const rows = [geo('2026-12-22T02:00:00-07:00', DENVER), geo('2026-12-22T10:45:00+01:00', OSLO)];
+  const hit = travel(...rows)[0]; assert.deepEqual(hit.evidence.map(e => e.n), [1, 2]); assert.match(hit.summary, /45 min between them/);
+  const anchored = parseLogs([geo('Dec 22 09:00:00', DENVER), geo('2026-12-22T09:45:00Z', OSLO)].join('\n'), { syslogYear: 2026 });
+  assert.ok(anchored.events.every(e => clockGroup(e.time) === 'abs'));
+  assert.match(runRules(anchored.events, DEFAULTS).find(f => f.rule.id === 'impossible-travel').summary, /45 min/);
+});
+test('equal UTC sign-ins retain both review records without an arbitrary later attacker', () => {
+  const rows = [signAt('09:00', DENVER), signAt('09:00', OSLO)];
+  const get = rows => analyze(rows.join('\n'));
+  for (const c of [get(rows), get([...rows].reverse())]) {
+    const hit = c.findings.find(f => f.rule.id === 'impossible-travel');
+    assert.deepEqual(hit.evidence.map(e => e.n), [1, 2]); assert.deepEqual(hit.triggerLines.slice().sort((a,b) => a-b), [1, 2]);
+    assert.deepEqual(hit.srcs, []); assert.equal(hit.confidence, 'low');
+    assert.match(hit.summary, /same recorded time.*do not identify which address/);
+    assert.equal(c.storylines.length, 0); assert.match(shortAnswer(c).title, /closer look/);
+    assert.match(says(hit), /same recorded time.*order is unknown/); assert.doesNotMatch(says(hit), /later/);
+  }
+  assert.equal(get(rows).findings[0].title, get([...rows].reverse()).findings[0].title);
+  const mixed = get([...rows, signAt('09:30', CHICAGO)]);
+  assert.deepEqual(mixed.findings.find(f => f.rule.id === 'impossible-travel').srcs, [], 'an ambiguous tie cannot become a path simply because another sign-in is later');
+});
 test('an address several people sign in from may be a VPN, so it counts for less', () => {
   const [hit] = travel(signAt('09:00', DENVER), signAt('09:30', OSLO), signAt('09:31', OSLO, 'kim'), signAt('09:32', OSLO, 'lee'));
   assert.equal(hit.confidence, 'low'); assert.match(hit.summary, /2 other accounts use that address too, so it may be a VPN/);

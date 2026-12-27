@@ -24,7 +24,7 @@ export const MEANING = {
   'success-after-fail': ['After a run of wrong passwords, a login worked.', 'This is what it looks like when a guessed password turns out to be right. Find out if it was the real owner.'],
   'mfa-prompts': ['Someone kept asking this person to approve a sign-in, and they kept refusing.', 'Prompts like this usually mean the password is already known. The attacker hopes the owner gives in.'],
   'mfa-worn-down': ['After refusing several sign-in prompts, this person approved one.', 'People give in to make the prompts stop, or tap the wrong button. That one tap lets the attacker in.'],
-  'impossible-travel': ['One account signed in from two places too far apart to travel between.', 'The owner can only be in one of them. Unless it\'s a VPN, someone else has the password.'],
+  'impossible-travel': ['One account signed in from two places too far apart to travel between.', 'A VPN, an inaccurate address location or a shared account can look like this. Ask the owner before assuming a break-in.'],
   'web-scan': ['One address asked the website for lots of pages that don\'t exist.', 'Scanners do this to find forgotten files, admin pages and backups they can use.'],
   'web-exploit': ['Someone sent the website a request built to break it.', 'If the site has the weakness they were aiming for, they could read files or run commands on it.'],
   'web-shell': ['A page on the website is being used to run commands on the server.', 'A web shell gives an attacker a remote control for the server through a normal web browser.'],
