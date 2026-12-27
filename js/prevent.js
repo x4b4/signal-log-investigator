@@ -2,7 +2,7 @@
 // Each one names the finding it answers. Pure functions, no DOM.
 import { commandsFor, isSshAuth, isS3Opening } from './commands.js';
 import { stepTime } from './narrative.js';
-import { byFirewall, dumpsDomain, onDatabase } from './rules.js';
+import { byFirewall, dumpsDomain, onDatabase, sshOtherMethods } from './rules.js';
 
 const LIMIT = 3;
 const uniq = a => [...new Set(a.filter(Boolean))];
@@ -24,8 +24,8 @@ const googleOnly = f => allPublic(f, e => e.parser === 'json' && e.fields?.cloud
 /** Rules one safeguard answers, what it says for the worst of them, and the command that does it if there is one. */
 const SAFEGUARDS = [
   { rules: ['mfa-prompts', 'mfa-worn-down', 'impossible-travel'], say: () => 'Use passkeys or security keys instead of push approvals.' },
-  { rules: ['success-after-fail', 'login-after-block', 'brute-force', 'spray', 'distributed'], unless: ['mfa-prompts', 'mfa-worn-down'], say: f => isMail(f) ? 'Block an address after a few wrong passwords. The free tool fail2ban does this.' : isDatabase(f) ? 'Let only the computers that need the database reach it, never the whole internet.' : isCisco(f) ? 'Allow router logins only from the computers your admins use.' : isSsh(f) ? `Turn off SSH password logins${at(f)} only after testing key access.` : 'Ask for a second step at sign-in, so a guessed password isn\'t enough.',
-    run: f => !isMail(f) && !isDatabase(f) && !isCisco(f) && isSsh(f) && 'keysonly' },
+  { rules: ['success-after-fail', 'login-after-block', 'brute-force', 'spray', 'distributed'], unless: ['mfa-prompts', 'mfa-worn-down'], say: f => isMail(f) ? 'Block an address after a few wrong passwords. The free tool fail2ban does this.' : isDatabase(f) ? 'Let only the computers that need the database reach it, never the whole internet.' : isCisco(f) ? 'Allow router logins only from the computers your admins use.' : isSsh(f) ? (sshOtherMethods(f.evidence) ? `Review allowed SSH keys and sign-in methods${at(f)} with the owner.` : `Turn off SSH password logins${at(f)} only after testing key access.`) : 'Ask for a second step at sign-in, so a guessed password isn\'t enough.',
+    run: f => !isMail(f) && !isDatabase(f) && !isCisco(f) && isSsh(f) && !sshOtherMethods(f.evidence) && 'keysonly' },
   { rules: ['web-shell', 'web-exploit'], say: f => f.rule.id === 'web-shell' ? 'Stop the website from running files that people upload.' : 'Keep the website\'s software up to date, and filter attacks with a web application firewall.' },
   { rules: ['site-changed'], say: () => 'Keep one administrator on the website. Editors can write posts, but can\'t add plugins.' },
   { rules: ['db-program'], say: () => 'Give apps only the database rights they need. Do not grant server program execution.' },

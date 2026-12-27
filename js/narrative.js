@@ -1,6 +1,6 @@
 // Plain-English account of a storyline, and a response plan built from its evidence.
 // Both are drafts for the analyst: every sentence and step names the findings it rests on.
-import { TACTIC_ORDER, jobEvery, isPrivate, fmtSpan, decodePowerShell, outsideMail, dumpsDomain, newService, openedPorts, portWords, erases, guardOf, appPowers, routerWeakened, letsAnyoneIn, fastTrips, placeOf, kmWords, lookupDomains, malware, alertNames, homes, targets, runsCommands, onDatabase, tablesOf, webResponseOK, recordedLogin } from './rules.js';
+import { TACTIC_ORDER, jobEvery, isPrivate, fmtSpan, decodePowerShell, outsideMail, dumpsDomain, newService, openedPorts, portWords, erases, guardOf, appPowers, routerWeakened, letsAnyoneIn, fastTrips, placeOf, kmWords, lookupDomains, malware, alertNames, homes, targets, runsCommands, onDatabase, tablesOf, webResponseOK, recordedLogin, sshOtherMethods } from './rules.js';
 import { commandsFor } from './commands.js';
 import { ipContext } from './parse.js';
 import { readBadList } from './badlist.js';
@@ -65,9 +65,9 @@ function when(ms, multiDay) {
 }
 
 const SENTENCE = {
-  'brute-force': f => `${f.key} started guessing passwords: ${f.evidence.length} failed logins${users(f).length ? ` against ${list(clip(users(f)))}` : ''}.`,
-  spray: f => `${f.key} tried a few passwords against many accounts (${list(clip(users(f)))}), a password spray.`,
-  distributed: f => `Several addresses took turns guessing the password${users(f).length === 1 ? '' : 's'} for ${list(clip(users(f))) || f.key}.`,
+  'brute-force': f => `${f.key} ${sshOtherMethods(f.evidence) ? 'had repeated SSH sign-in failures' : 'started guessing passwords'}: ${f.evidence.length} failed logins${users(f).length ? ` against ${list(clip(users(f)))}` : ''}.`,
+  spray: f => sshOtherMethods(f.evidence) ? `${f.key} had SSH sign-in failures across accounts (${list(clip(users(f)))}).` : `${f.key} tried a few passwords against many accounts (${list(clip(users(f)))}), a password spray.`,
+  distributed: f => sshOtherMethods(f.evidence) ? `Several addresses had SSH sign-in failures for ${list(clip(users(f))) || f.key}.` : `Several addresses took turns guessing the password${users(f).length === 1 ? '' : 's'} for ${list(clip(users(f))) || f.key}.`,
   'success-after-fail': f => {
     const win = recordedLogin(f); if (!win) return null;
     const who = win.user || 'Someone', where = win.host ? ` on ${win.host}` : '';
@@ -75,6 +75,7 @@ const SENTENCE = {
     return win.parser === 'home' ? `After failed logins to ${win.fields.app}, ${who} logged in from ${f.key}${where}.` :
       `The guessing worked: ${who} logged in from ${f.key}${where}.`;
   },
+  'ssh-login-review': f => `${f.title}. Password guessing is unproven.`,
   'blocked-by-fail2ban': f => `${f.title}.`,
   'login-after-block': f => { const win = f.evidence.find(e => e.parser === 'sshd' && e.type === 'Successful login'); return `fail2ban had blocked ${f.key}, but ${win.user || 'someone'} logged in from it later${win.host ? ` on ${win.host}` : ''}.`; },
   'mfa-prompts': f => `Someone kept trying to sign in as ${f.key}, sending prompts to their phone. The owner refused ${f.evidence.filter(e => e.type === 'Sign-in prompt refused').length}.`,

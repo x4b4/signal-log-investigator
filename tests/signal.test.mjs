@@ -282,8 +282,9 @@ test('windows scenario: coordinated attack is merged into one finding', () => {
 
 test('internal sources get lower confidence and an explanation', () => {
   const r = analyze(SCENARIOS.find(s => s.id === 'benign').text);
-  const f = r.findings.find(f => f.rule.id === 'success-after-fail');
+  const f = r.findings.find(f => f.rule.id === 'ssh-login-review');
   assert.equal(f.confidence, 'medium'); assert.match(f.context, /private/);
+  assert.match(f.summary,/key login/); assert.ok(!ids(r).includes('success-after-fail'), 'a key login does not prove password guessing succeeded');
   assert.ok(!r.storylines.some(s => s.stages.includes('Persistence')), 'unrelated account creation is not chained');
 });
 
@@ -4234,14 +4235,14 @@ test('newer logs are checked for the attacker, never for the owner or your own n
   assert.deepEqual(watch('attachment'), ['203.0.113.77', 'parcel-note.example'], 'a website');
   assert.deepEqual(watch('lateral'), ['203.0.113.88', 'transfer.example.net'], 'not the inside address it moved to');
   assert.deepEqual(watch('places'), ['203.0.113.88'], 'not the address the owner signed in from');
-  assert.deepEqual(watch('benign'), [], 'an inside address only');
+  assert.deepEqual(caseOf('benign').storylines, [], 'mixed-method key review does not create an attacker to watch');
   const story = (fields, src = '203.0.113.9') => ({ src, also: [], findings: [{ rule: { id: 'x' }, evidence: [{ fields }] }] });
   assert.deepEqual(watchList(story({ path: 'http://shop.example/login' })), ['203.0.113.9'], 'your own site');
   assert.deepEqual(watchList(story({ path: '/fetch?u=http://169.254.169.254/latest' })), ['203.0.113.9'], 'a link-local address');
   assert.deepEqual(watchList(story({ command: 'curl http://localhost:8080/x http://[2001:db8::9]/y http://%zz/' })), ['203.0.113.9', '2001:db8::9']);
   const last = id => responsePlan(caseOf(id).storylines[0]).at(-1);
   assert.match(last('breach').text, /^Check newer logs/); assert.deepEqual(last('breach').watch, watch('breach'));
-  assert.match(last('benign').text, /^Watch for/); assert.deepEqual(last('benign').watch, []);
+  assert.ok(caseOf('benign').findings.some(f => f.rule.id === 'ssh-login-review'), 'the actual key login stays in the findings, without an attack response or watch list');
 });
 
 test('PostgreSQL statement findings distinguish requested actions from confirmed results', () => {
@@ -5657,8 +5658,11 @@ test('SSH guessing evidence stays with its recorded authentication service and t
   // lead, and a genuine key success stays explicitly labelled as such.
   const spray = guessed([...fails('sample-a','other'), line('30','sample-a','Accepted')]);
   assert.match(spray.summary,/different account/);
-  const key = guessed([...a, line('30','sample-a','Accepted','ana','publickey')]);
-  assert.match(key.summary,/publickey success/);
+  const key = inspect([...a, line('30','sample-a','Accepted','ana','publickey')]);
+  assert.ok(!ids(key).includes('success-after-fail'));
+  const review = key.findings.find(f => f.rule.id === 'ssh-login-review');
+  assert.deepEqual(review.evidence.map(e => e.n),[1,2,3,4]);
+  assert.match(review.summary,/key login/); assert.match(review.summary,/does not establish/);
 });
 
 
@@ -5794,4 +5798,75 @@ test('a cached pure parser never hides a higher-priority contextual database rec
   const second=parseLogs(joinLogInputs([[...prefix,ssh,pg].join('\n'),ssh]));
   assert.deepEqual(second.events.slice(-3).map(e=>e.parser),['sshd','postgres','sshd']);
   assert.deepEqual(second.events.slice(-3).map(e=>e.n),[36,37,39]);
+});
+
+
+test('SSH review preserves exact method evidence without claiming a guessed password worked', () => {
+  const row=(at, result, method, user='sam', host='sample-a', date='2026-12-01', end='Z') =>
+    `${date}T02:00:${at}${end} ${host ? host+' ' : ''}sshd[1]: ${result} ${method} for ${user} from 203.0.113.9 port 22 ssh2`;
+  const tries=(methods, host='sample-a') => methods.map((m,i)=>row('0'+(i+1),'Failed',m,'sam',host));
+  const pwd=tries(['password','password','password']), keys=tries(['publickey','publickey','publickey']);
+  const inspect=(rows,cfg=DEFAULTS)=>{
+    const raw=Array.isArray(rows)?rows.join('\n'):rows,p=parseLogs(raw), findings=runRules(p.events,cfg);
+    return {...p,log:raw,name:'Synthetic SSH',cfg,notes:{},caseNotes:'',plan:{},verdicts:{},findings,storylines:reviewedStorylines(findings,p.events,cfg)};
+  };
+  const review=c=>c.findings.find(f=>f.rule.id==='ssh-login-review');
+  const guessed=c=>c.findings.find(f=>f.rule.id==='success-after-fail');
+  for (const [failed,method,words,n] of [
+    [pwd,'publickey',/key login/,3], [keys,'password',/Too few recorded password failures/,0],
+    [keys,'publickey',/key login/,0], [tries(['password','publickey','password']),'password',/Too few recorded password failures/,2],
+    [pwd,'keyboard-interactive/pam',/keyboard-interactive login/,3],
+    [tries(['keyboard-interactive/pam','keyboard-interactive/pam','keyboard-interactive/pam']),'keyboard-interactive/pam',/keyboard-interactive login/,0],
+  ]) {
+    const rows=[...failed,row('10','Accepted',method)], c=inspect(rows), f=review(c);
+    assert.ok(!guessed(c)); assert.equal(f.severity,2); assert.deepEqual(f.evidence.map(e=>e.n),[1,2,3,4]); assert.deepEqual(f.triggerLines,[4]);
+    assert.deepEqual(f.evidence.map(e=>e.raw),rows); assert.match(f.summary,words); assert.match(f.summary,new RegExp(n+' recorded password failures'));
+    assert.ok(!c.storylines.length,'off-hours context for this very login cannot create a false Initial Access stage');
+    const a=shortAnswer(c); assert.equal(a.title,'SSH login worth checking'); assert.equal(a.focus,f.id); assert.match(a.text,words);
+    assert.doesNotMatch(a.next.join(' '),/reset|block|isolate/i); assert.equal(findingSafeguard(f),null);
+    assert.match(meaning(f).join(' '),/do not establish successful password guessing/);
+    assert.match(says(f),/Password guessing is unproven/); assert.deepEqual(whoLoggedIn(c.events,c.findings).find(r=>r.user==='sam').flaggedCount,1);
+    const md=toMarkdown(c), saved=JSON.parse(toJSON(c));
+    assert.match(md,/SSH .* login as "sam"/); assert.doesNotMatch(md,/The guessing worked:|Reset the password and sessions for sam|Block 203\.0\.113\.9 at the firewall/);
+    assert.equal(saved.findings.find(g=>g.id===f.id).rule,'ssh-login-review');
+    assert.deepEqual(reviewedStorylines(c.findings,c.events,c.cfg,{[f.id]:'benign'}),[],'clearing review must not revive its contextual attack stage');
+    if (n<3) {
+      const b=c.findings.find(g=>g.rule.id==='brute-force');
+      assert.match(b.title,/Repeated SSH sign-in failures/); assert.equal(b.rule.attack.id,'T1110');
+      assert.match(meaning(b).join(' '),/Not every failure identifies a password attempt/);
+      assert.match(findingSafeguard(b),/Review allowed SSH keys/); assert.equal(prevention({findings:[b]})[0].commands.length,0);
+    }
+  }
+  // Genuine password proof remains, and mixed noise is not counted as password proof.
+  let c=inspect([...pwd,row('04','Failed','publickey'),row('10','Accepted','password')]);
+  assert.ok(!review(c)); assert.deepEqual(guessed(c).evidence.map(e=>e.n),[1,2,3,5]); assert.ok(c.storylines.some(s=>s.findings.includes(guessed(c))));
+  c=inspect([...pwd,row('10','Accepted','publickey'),row('11','Accepted','password')]);
+  assert.deepEqual(review(c).triggerLines,[4]); assert.deepEqual(guessed(c).evidence.map(e=>e.n),[1,2,3,5]);
+  assert.ok(c.storylines.some(s=>s.findings.includes(guessed(c)))); assert.ok(c.storylines.every(s=>!s.findings.includes(review(c))));
+  // Keep a distinct prior login as context without treating the reviewed login as an attack step.
+  c=inspect([row('00','Accepted','password').replace('203.0.113.9','192.0.2.10'),...pwd,row('10','Accepted','publickey')]);
+  assert.ok(c.findings.some(f=>f.rule.id==='new-source'));
+  assert.deepEqual(c.storylines,[], 'new-source and off-hours context must not turn the key login into a break-in');
+  c=inspect([...pwd,row('10','Accepted','publickey'),row('11','Accepted','publickey','other')]);
+  assert.ok(review(c)); assert.deepEqual(c.storylines,[], 'another key login cannot independently create a false access step');
+  assert.ok(c.findings.some(f=>f.rule.id==='off-hours'&&f.key==='other'), 'keep the separate login context in Findings');
+  // Time, known target and anonymous input boundaries remain required.
+  for(const bad of [
+    [...pwd,row('10','Accepted','publickey','sam','other-host')],
+    [...pwd,row('10','Accepted','publickey','sam','')],
+    [...pwd,row('03','Accepted','publickey')], // equal timestamp cannot prove order
+    [...pwd,row('10','Accepted','publickey','sam','sample-a','2026-12-01','')], // different clocks
+    joinLogInputs([tries(['password','password','password'],'').join('\n'),row('10','Accepted','publickey','sam','')]),
+  ]) assert.ok(!review(inspect(bad)));
+  assert.ok(review(inspect(joinLogInputs([pwd.join('\n'),row('10','Accepted','publickey')]))),'same named host across imported files');
+  assert.ok(review(inspect([...tries(['password','password','password'],''),row('10','Accepted','publickey','sam','')])),'same unnamed input');
+  assert.ok(!review(inspect([row('10','Accepted','publickey')])),'ordinary key success alone stays unflagged by this rule');
+  c=inspect(keys);
+  assert.match(shortAnswer(c).title,/Repeated sign-in failures, but no sign of access/);
+  assert.doesNotMatch(says(c.findings.find(f=>f.rule.id==='brute-force')),/guessing passwords/);
+  c=inspect(Array.from({length:6},(_,i)=>row('0'+i,'Failed','publickey','account-'+i)));
+  const spray=c.findings.find(f=>f.rule.id==='spray');
+  assert.match(spray.title,/SSH failures across accounts/); assert.equal(spray.rule.attack.id,'T1110'); assert.doesNotMatch(says(spray),/password spray/);
+  c=inspect(Array.from({length:4},(_,i)=>keys.map(r=>r.replace('203.0.113.9','203.0.113.'+(i+10)))).flat());
+  assert.deepEqual(groupFindings(c.findings).map(g=>g.title),['Account "sam" targeted from 4 sources','Repeated SSH sign-in failures: 4 addresses']);
 });
