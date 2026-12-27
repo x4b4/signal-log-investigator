@@ -3,7 +3,7 @@
 import { attackSteps, storyClock, responsePlan } from './narrative.js';
 import { whyUnread } from './collect.js';
 import { findingSafeguard } from './prevent.js';
-import { alertNames, appPowers, decodeLookup, homes, isPrivate, lookupDomains, malware, onDatabase, openedPorts, portWords, skipped } from './rules.js';
+import { alertNames, appPowers, decodeLookup, homes, isPrivate, lookupDomains, malware, onDatabase, openedPorts, portWords, skipped, sshOtherMethods } from './rules.js';
 
 /** Everyday names for the ATT&CK tactics, used by the Simple view. */
 export const STAGES = {
@@ -22,6 +22,7 @@ export const MEANING = {
   'blocked-by-fail2ban': ['fail2ban, a program that watches for failed logins, noticed this address.', 'It turns an address away for a while after too many tries. It doesn\'t record logins that worked, so check the login log too.'],
   'login-after-block': ['An address that had been blocked for failed tries logged in later.', 'It could be a person who mistyped a password, or a guess that finally worked.'],
   'success-after-fail': ['After a run of wrong passwords, a login worked.', 'This is what it looks like when a guessed password turns out to be right. Find out if it was the real owner.'],
+  'ssh-login-review': ['An SSH login worked after several failed sign-ins.', 'The methods recorded do not establish successful password guessing. Ask the account owner whether they recognize this login.'],
   'mfa-prompts': ['Someone kept asking this person to approve a sign-in, and they kept refusing.', 'Prompts like this usually mean the password is already known. The attacker hopes the owner gives in.'],
   'mfa-worn-down': ['After refusing several sign-in prompts, this person approved one.', 'People give in to make the prompts stop, or tap the wrong button. That one tap lets the attacker in.'],
   'impossible-travel': ['One account signed in from two places too far apart to travel between.', 'A VPN, an inaccurate address location or a shared account can look like this. Ask the owner before assuming a break-in.'],
@@ -96,7 +97,9 @@ export const MEANING = {
   'log-cleared': ['A log was wiped.', 'There\'s rarely a good reason to do this, and it hides what happened before it.']
 };
 /** [what it means, why it matters]; custom and Sigma rules fall back to the finding's own words. */
-export const meaning = f => MEANING[f.rule.id] ?? [f.summary, 'This came from a rule you added, so check the rule and the log lines to decide if it matters.'];
+export const meaning = f => ['brute-force', 'spray', 'distributed'].includes(f.rule.id) && sshOtherMethods(f.evidence || [])
+  ? ['Several SSH sign-ins failed. Not every failure identifies a password attempt.', 'A client may try several keys or sign-in methods. Check the account and method before calling it password guessing.']
+  : MEANING[f.rule.id] ?? [f.summary, 'This came from a rule you added, so check the rule and the log lines to decide if it matters.'];
 
 const svc = p => ({ 21: 'file transfer', 22: 'remote login (SSH)', 23: 'old remote login (Telnet)', 25: 'email', 53: 'name lookup', 80: 'web', 443: 'secure web', 445: 'Windows file sharing', 3306: 'MySQL database', 3389: 'Windows remote desktop', 5432: 'PostgreSQL database', 6379: 'Redis database', 8080: 'web' }[p]);
 const WEB = s => s >= 500 ? 'the server ran into an error' : s === 404 ? 'the page doesn\'t exist' : s === 401 || s === 403 ? 'it was refused' : s >= 400 ? 'the request was rejected' : s >= 300 ? 'it was sent to another page' : 'it worked';
@@ -242,7 +245,7 @@ export function groupFindings(findings) {
   const byRule = new Map();
   for (const f of findings) byRule.set(f.rule.id, [...(byRule.get(f.rule.id) || []), f]);
   return [...byRule.values()].flatMap(all => all.length < GROUP_FROM ? all.map(f => ({ title: f.title, findings: [f] }))
-    : [{ title: `${all[0].rule.name}: ${n(new Set(all.map(f => f.key)).size, ...(ENTITIES[all[0].rule.entity] || ['source']))}`, findings: all }])
+    : [{ title: `${all.find(f => GUESSING.has(f.rule.id) && sshOtherMethods(f.evidence || []))?.rule.name || all[0].rule.name}: ${n(new Set(all.map(f => f.key)).size, ...(ENTITIES[all[0].rule.entity] || ['source']))}`, findings: all }])
     .map(g => ({ ...g, at: findings.indexOf(g.findings[0]) })).sort((a, b) => a.at - b.at);
 }
 
@@ -256,7 +259,7 @@ function onlyGuessing(open, events, unread) {
   if ([...from].some(src => !src || isPrivate(src)) || wins.some(e => from.has(e.src))) return null;
   const tries = events.filter(e => e.category === 'auth' && e.outcome === 'failure' && from.has(e.src)).length;
   const who = [...new Set(wins.map(e => [e.user, e.src].filter(Boolean).join(' from ')))];
-  return { level: 'medium', title: 'Password guessing, but no sign it worked',
+  return { level: 'medium', title: guesses.some(f => sshOtherMethods(f.evidence)) ? 'Repeated sign-in failures, but no sign of access' : 'Password guessing, but no sign it worked',
     text: `${n(from.size, 'address', 'addresses')} failed to log in ${n(tries, 'time')}, and these logs don't show ${from.size === 1 ? 'it' : 'any of them'} getting in. Anything open to the internet gets this.${others ? ` Signal also flagged ${n(others, 'other thing')}.` : ''}${unread}`,
     next: [findingSafeguard(guesses[0]), 'Let only addresses you know reach the login, if you can.',
       ...(who.length ? [`Make sure you know who did log in: ${who.slice(0, 3).join(', ')}${who.length > 3 ? ` and ${who.length - 3} more` : ''}.`] : [])].filter(Boolean), focus: guesses[0].id };
@@ -292,6 +295,9 @@ export function shortAnswer({ findings, storylines, events, lines, unparsed, ver
   if (open.some(f => ['db-program', 'db-deleted', 'db-read'].includes(f.rule.id))) unread += ' Database statements show requests, not confirmed results.';
   const wpReview = open.filter(f => ['wp-login-review', 'site-changed'].includes(f.rule.id));
   if (wpReview.length) unread += ' WordPress access logs do not confirm logins or code changes.';
+  const sshReview = open.filter(f => f.rule.id === 'ssh-login-review');
+  const sshContext = ' An SSH review login does not prove successful password guessing.';
+  if (sshReview.length && open.some(f => f.rule.id !== 'ssh-login-review')) unread += sshContext;
   const savedConfig = open.filter(f => ['palo-account-saved', 'palo-logging-saved'].includes(f.rule.id));
   if (savedConfig.length) unread += ' Saved firewall edits are not proof of active settings.';
   const ordered = story && storyClock(story);
@@ -333,6 +339,9 @@ export function shortAnswer({ findings, storylines, events, lines, unparsed, ver
   if (story?.findings.some(f => ['db-program', 'db-deleted', 'db-read'].includes(f.rule.id))) return { story, level: 'medium', title: 'Suspicious database activity',
     text: `Signal linked suspicious database requests and other findings to ${story.src}.${unread}`,
     next: ['Check the recorded logins and whether the requested actions succeeded.', 'Preserve the evidence and review the findings.'], focus: story.findings.sort((a, b) => b.severity - a.severity)[0].id };
+  if (sshReview.length && open.every(f => GUESSING.has(f.rule.id) || ['ssh-login-review', 'off-hours', 'new-source', 'baseline-login'].includes(f.rule.id))) return {
+    level: 'medium', title: 'SSH login worth checking', text: sshReview[0].summary + (sshReview.length > 1 ? ` Signal found ${n(sshReview.length - 1, 'other similar sequence')}.` : '') + unread.replace(sshContext, ''),
+    next: ['Ask the account owner if they recognize the recorded login.', 'Review the recorded sign-in methods before changing credentials.'], focus: sshReview[0].id };
   if (story) return { story, level: 'medium', title: 'Someone tried to get in', text: `${story.src} did ${n(attackSteps(story).length, 'suspicious thing')}, but Signal found no sign that it worked.${unread}`,
     next: [`Block ${story.src} if you don't recognize it.`, 'Open each finding below and decide if it\'s a real problem.'], focus: story.findings.sort((a, b) => b.severity - a.severity)[0].id };
   if (wpReview.length && wpReview.length === open.length) return { level: 'medium', title: 'WordPress requests worth checking', text: 'Repeated login form requests were recorded.' + unread, next: ['Compare them with WordPress authentication and change audit logs.', 'Ask the site owner about the activity.'], focus: wpReview.find(f => f.rule.id === 'site-changed')?.id || wpReview[0].id };

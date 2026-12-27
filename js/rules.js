@@ -390,19 +390,76 @@ function authBySource(evs) {
   authCache.set(evs, { size: evs.length, sources });
   return sources;
 }
+// A successful SSH key or keyboard-interactive login does not establish
+// that a guessed password worked. Even an accepted password needs enough
+// explicitly failed passwords, not just failures of other methods.
+const sshPassword = e => e.parser === 'sshd' && e.fields?.method === 'password';
+export const sshOtherMethods = rows => rows.length > 0 && rows.every(e => e.parser === 'sshd') && rows.some(e => !sshPassword(e));
+const sshMethod = e => e.fields?.method === 'publickey' ? 'key' : e.fields?.method === 'password' ? 'password' : 'keyboard-interactive';
+// The failures are already sorted by authBySource. Reuse scoped time
+// indexes so many successful logins cannot cause repeated full-file scans.
+// Named hosts match across inputs; anonymous ones match only within a part.
+const sshFailureIndexes = new WeakMap();
+const sshScope = (e, clock) => JSON.stringify([clock, e.host || null, e.host ? null : (e.inputPart ?? 0)]);
+function sshFailureIndex(fails) {
+  let index = sshFailureIndexes.get(fails);
+  if (index) return index;
+  index = new Map();
+  for (const f of fails) {
+    if (f.parser !== 'sshd') continue;
+    const clock = clockGroup(f.time);
+    if (!clock) continue;
+    const scope = sshScope(f, clock);
+    let rows = index.get(scope);
+    if (!rows) index.set(scope, rows = { all: [], passwords: [] });
+    rows.all.push(f);
+    if (sshPassword(f)) rows.passwords.push(f);
+  }
+  sshFailureIndexes.set(fails, index);
+  return index;
+}
+function firstAtOrAfter(rows, at) {
+  let lo = 0, hi = rows.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (rows[mid].time.time < at) lo = mid + 1; else hi = mid;
+  }
+  return lo;
+}
+function sshPrior(fails, win, clock, ms, threshold, review) {
+  const scope = sshFailureIndex(fails).get(sshScope(win, clock));
+  if (!scope) return null;
+  const t = win.time.time, start = t - ms, rows = review ? scope.all : scope.passwords;
+  const lo = firstAtOrAfter(rows, start), hi = firstAtOrAfter(rows, t);
+  if (hi - lo < threshold) return null;
+  if (review && sshPassword(win) &&
+      firstAtOrAfter(scope.passwords, t) - firstAtOrAfter(scope.passwords, start) >= threshold) return null;
+  return rows.slice(lo, hi);
+}
 /** Logins that worked soon after enough wrong passwords from the same address, with the failures before each.
+ *  For SSH, a separate review pass retains other-method sequences, without promoting them to an access step.
  *  Only the first for each `keyOf(login)` counts. A login with no key is skipped. */
-function guessedLogins(evs, c, keyOf) {
+function guessedLogins(evs, c, keyOf, reviewSSH = false) {
   const out = [], ms = c.windowMin * 60000;
+  // A damaged saved setting must not turn an invalid comparison into
+  // an open-ended binary-search window or a zero-failure finding.
+  if (!(ms >= 0) || !(c.failThreshold >= 1)) return out;
   for (const [src, fails, wins] of authBySource(evs)) {
     const done = new Set();
     if (fails.length < c.failThreshold) continue;
+    // Avoid another pass over every password-success window when all recorded
+    // failures for the source already use passwords.
+    const otherSSH = reviewSSH && fails.some(f => f.parser === 'sshd' && !sshPassword(f));
     for (const win of wins) {
+      const ssh = win.parser === 'sshd';
+      if (reviewSSH ? !ssh || sshPassword(win) && !otherSSH : ssh && !sshPassword(win)) continue;
       const clock = clockGroup(win.time), key = keyOf(win);
       if (!clock || !key || done.has(key)) continue;
-      const prior = fails.filter(f => clockGroup(f.time) === clock && f.time.time < win.time.time &&
-        win.time.time - f.time.time <= ms && sameGuessScope(f, win));
-      if (prior.length >= c.failThreshold) { done.add(key); out.push({ src, win, prior }); }
+      const prior = ssh ? sshPrior(fails, win, clock, ms, c.failThreshold, reviewSSH) :
+        fails.filter(f => clockGroup(f.time) === clock && f.time.time < win.time.time &&
+          win.time.time - f.time.time <= ms && sameGuessScope(f, win));
+      if (!prior || prior.length < c.failThreshold) continue;
+      done.add(key); out.push({ src, win, prior });
     }
   }
   return out;
@@ -488,9 +545,13 @@ export const RULES = [
       const out = [];
       for (const [src, items] of Object.entries(group(evs.filter(e => e.category === 'auth' && e.outcome === 'failure'), e => e.src))) {
         const cl = slide(items, c.windowMin * 60000, c.failThreshold);
-        if (cl) out.push({ key: src, title: `Password guessing from ${src}`, evidence: cl,
-          summary: `${cl.length} failed logins in ${fmtSpan(span(cl))}${cl.some(e => e.user) ? ` against ${uniq(cl.map(e => e.user)).length} account(s): ${uniq(cl.map(e => e.user)).slice(0, 5).join(', ')}` : '. The log doesn\'t name the account'}.`,
-          confidence: cl.length >= c.failThreshold * 3 ? 'high' : 'medium', severityBoost: cl.length >= 20 ? 1 : 0 });
+        if (cl) {
+          const other = sshOtherMethods(cl);
+          out.push({ key: src, title: `${other ? 'Repeated SSH sign-in failures' : 'Password guessing'} from ${src}`, evidence: cl,
+            ...(other ? { ruleName: 'Repeated SSH sign-in failures', attack: { id: 'T1110', name: 'Brute Force (possible)', tactic: 'Credential Access' } } : {}),
+            summary: `${cl.length} failed logins in ${fmtSpan(span(cl))}${cl.some(e => e.user) ? ` against ${uniq(cl.map(e => e.user)).length} account(s): ${uniq(cl.map(e => e.user)).slice(0, 5).join(', ')}` : '. The log doesn\'t name the account'}.`,
+            confidence: cl.length >= c.failThreshold * 3 ? 'high' : 'medium', severityBoost: cl.length >= 20 ? 1 : 0 });
+        }
       }
       return out;
     }
@@ -505,9 +566,13 @@ export const RULES = [
       const out = [];
       for (const [src, items] of Object.entries(group(evs.filter(e => e.category === 'auth' && e.outcome === 'failure' && e.user), e => e.src))) {
         const cl = slide(items, c.windowMin * 60000, c.sprayUsers, e => e.user);
-        if (cl) out.push({ key: src, title: `Password spraying from ${src}`, evidence: cl,
-          summary: `${uniq(cl.map(e => e.user)).length} distinct accounts tried in ${fmtSpan(span(cl))}; ${cl.filter(e => e.fields?.invalidUser).length} attempts used accounts that do not exist.`,
-          confidence: uniq(cl.map(e => e.user)).length >= c.sprayUsers * 2 ? 'high' : 'medium' });
+        if (cl) {
+          const other = sshOtherMethods(cl);
+          out.push({ key: src, title: `${other ? 'SSH failures across accounts' : 'Password spraying'} from ${src}`, evidence: cl,
+            ...(other ? { ruleName: 'SSH failures across accounts', attack: { id: 'T1110', name: 'Brute Force (possible)', tactic: 'Credential Access' } } : {}),
+            summary: `${uniq(cl.map(e => e.user)).length} distinct accounts tried in ${fmtSpan(span(cl))}; ${cl.filter(e => e.fields?.invalidUser).length} attempts used accounts that do not exist.`,
+            confidence: uniq(cl.map(e => e.user)).length >= c.sprayUsers * 2 ? 'high' : 'medium' });
+        }
       }
       return out;
     }
@@ -535,7 +600,7 @@ export const RULES = [
   {
     id: 'success-after-fail', name: 'Login succeeded after guessing', severity: 4, entity: 'src',
     attack: { id: 'T1078', name: 'Valid Accounts', tactic: 'Initial Access' },
-    logic: c => `a successful login from a source within ${c.windowMin} min after it reached ${c.failThreshold} failures on the same clock (SSH on the same host or unnamed input; home servers and databases in the same app)`,
+    logic: c => `a successful login from a source within ${c.windowMin} min after it reached ${c.failThreshold} failures on the same clock (SSH password failures and password success on the same host or unnamed input; home servers and databases in the same app)`,
     benign: ['The real user finally typed the right password', 'A script retried with corrected credentials'],
     next: ['Treat the account as possibly compromised until verified with its owner', 'Review everything this account and source did afterward', 'Rotate the credential and check for added keys in ~/.ssh/authorized_keys'],
     run(evs, c) {
@@ -548,6 +613,20 @@ export const RULES = [
           confidence: sameUser ? 'high' : 'medium' });
       }
       return out;
+    }
+  },
+  {
+    id: 'ssh-login-review', name: 'SSH login to review', severity: 2, entity: 'src',
+    attack: { id: 'T1110', name: 'Brute Force (possible)', tactic: 'Credential Access' },
+    logic: c => `an SSH login within ${c.windowMin} min after ${c.failThreshold} failed logins on the same host or unnamed input and clock, without enough failed passwords followed by an accepted password`,
+    benign: ['A client tried several keys or switched sign-in methods', 'Different people or programs share this address'],
+    next: ['Ask the account owner whether they recognize the recorded login', 'Check which sign-in method and account were used before deciding whether to take action'],
+    run(evs, c) {
+      return guessedLogins(evs, c, () => 'first', true).map(({ src, win, prior }) => ({
+        key: src, title: `SSH ${sshMethod(win)} login as "${win.user}" after ${prior.length} failures`,
+        evidence: [...prior, win], focus: [win], confidence: 'high',
+        summary: `${prior.length} failed logins (${prior.filter(sshPassword).length} recorded password failures), then a ${sshMethod(win)} login from ${src}. ${sshPassword(win) ? 'Too few recorded password failures to link it to password guessing.' : 'This sign-in method does not establish that a guessed password worked.'} A shared address does not identify the person.`
+      }));
     }
   },
   {
@@ -1670,9 +1749,20 @@ function decodeSafe(s) { try { return decodeURIComponent(s); } catch { return s;
  * Correlation: tie findings into per-source "storylines" ordered by ATT&CK
  * tactic. A source that progresses through more stages is ranked higher.
  */
-export function buildStorylines(findings, events, cfg) {
-  // Saved candidate edits are review leads, not steps proving a break-in or identity hand-off.
-  findings = findings.filter(f => !['palo-account-saved', 'palo-logging-saved', 'wp-login-review', 'site-changed'].includes(f.rule.id));
+const sshReviewLines = findings => new Set(findings.filter(f => f.rule.id === 'ssh-login-review').flatMap(f => f.triggerLines || []));
+export function buildStorylines(findings, events, cfg, reviewLines = sshReviewLines(findings)) {
+  // Review leads are not attack steps. A context finding with an uncertain
+  // SSH login trigger must not independently supply an Initial Access stage
+  // (for example, a legitimate key login outside working hours). Context
+  // remains in Findings, including any additional independent records.
+  const context = new Set(['off-hours', 'new-source', 'baseline-login']);
+  findings = findings.filter(f => {
+    if (['palo-account-saved', 'palo-logging-saved', 'wp-login-review', 'site-changed', 'ssh-login-review'].includes(f.rule.id)) return false;
+    if (!context.has(f.rule.id)) return true;
+    const triggers = new Set(f.triggerLines || f.evidence.map(e => e.n));
+    return !f.evidence.some(e => triggers.has(e.n) && (reviewLines.has(e.n) ||
+      e.parser === 'sshd' && e.type === 'Successful login' && !sshPassword(e)));
+  });
   const bySrc = {};
   // A local date without a year/zone is not a UTC timestamp or a dated local
   // timestamp. Inferred timing links need one known clock across their proof.
@@ -1831,7 +1921,7 @@ export function buildStorylines(findings, events, cfg) {
  * Remove inferred linkage before re-deriving it from the remaining proof. */
 export function reviewedStorylines(findings, events, cfg, verdicts = {}) {
   for (const f of findings) delete f.linkedVia;
-  return buildStorylines(findings.filter(f => verdicts[f.id] !== 'benign'), events, cfg);
+  return buildStorylines(findings.filter(f => verdicts[f.id] !== 'benign'), events, cfg, sshReviewLines(findings));
 }
 
 export const TACTICS = ['Reconnaissance', 'Discovery', 'Credential Access', 'Initial Access', 'Execution', 'Privilege Escalation', 'Persistence', 'Defense Evasion', 'Lateral Movement', 'Collection', 'Command and Control', 'Exfiltration', 'Impact'];
@@ -1909,7 +1999,7 @@ export function runRules(events, cfg, enabled = null, custom = []) {
       if (rule.entity === 'src' && !rule.inside && ['private', 'loopback', 'link-local'].includes(ipContext(hit.key))) {
         confidence = { high: 'medium', medium: 'low', low: 'low' }[confidence]; context = `Source is a ${ipContext(hit.key)} address: often an internal system, so confidence was lowered.`;
       }
-      findings.push({ id: `${rule.id}:${hit.key}`, rule: hit.attack ? { ...rule, attack: hit.attack } : rule, key: hit.key, srcs: hit.srcs, title: hit.title, summary: hit.summary, evidence: ev, confidence, context,
+      findings.push({ id: `${rule.id}:${hit.key}`, rule: hit.attack ? { ...rule, attack: hit.attack, ...(hit.ruleName ? { name: hit.ruleName } : {}) } : rule, key: hit.key, srcs: hit.srcs, title: hit.title, summary: hit.summary, evidence: ev, confidence, context,
         // Explicit triggers are a subset of proof; other lines can explain why a rule fired without being suspicious themselves.
         ...(hit.focus ? { triggerLines: [...new Set(hit.focus.map(e => e.n))] } : {}),
         severity: sev, score: [1, 4, 10, 25, 50][sev] * ({ low: .6, medium: 1, high: 1.3 }[confidence] || 1), first: minOf(times), last: maxOf(times) });
