@@ -53,7 +53,7 @@ Paste addresses, network ranges (IPv4), websites or file hashes from a security 
 
 ### Blind spots
 
-The Simple view shows the first five lines Signal couldn't read, and says what to add instead when it recognizes the file. Search all unread lines by literal text or exact physical line number (`line:123`), page through them, and click any line to confirm why it was not evaluated. No unread lines are treated as findings automatically.
+The Simple view shows the first five lines Signal couldn't read, and says what to add instead when it recognizes the file. Search all unread lines by literal text or exact physical line number (`line:123`), page through them, and click any line to confirm why it was not evaluated. Save matches includes all matching unread lines, with known names and addresses hidden by default. Original text is still available; review either copy before sharing. No unread lines are treated as findings automatically.
 
 ### Context
 
@@ -124,7 +124,7 @@ When an account whose password was guessed from outside is then used from an int
 
 ### Near misses
 
-Signal reruns the threshold rules one notch lower and lists what would have fired, naming the exact threshold responsible. Expand a near miss to review the original log lines before deciding. Reviewing those lines does not lower the threshold or make it a finding. One click lowers the threshold. In the stolen-credentials scenario this is how you notice the attacker's two failed logins before success.
+Signal reruns the threshold rules one notch lower and lists what would have fired, naming the exact threshold responsible. Expand a near miss to review the original log lines before deciding. Reviewing or saving those lines does not lower the threshold or make it a finding. Long previews offer a full download with known names and addresses hidden by default. One click lowers the threshold. In the stolen-credentials scenario this is how you notice the attacker's two failed logins before success.
 
 ### Hunt
 

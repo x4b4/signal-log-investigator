@@ -149,6 +149,12 @@ export function findingEvidenceText(f, redact) {
   return numberedLogText(f.evidence, redact);
 }
 
+/** Export only the selected numbered lines. A redacted file uses the generic scope name, not a case title. */
+export function reviewEvidenceFile(proof, redacted, redact = s => s) {
+  return { filename: `${redacted ? proof.redactedName + '-redacted' : proof.name}.txt`,
+    text: numberedLogText(proof.evidence, redacted ? redact : s => s) };
+}
+
 export function download(name, text, type) {
   const url = URL.createObjectURL(new Blob([text], { type }));
   const a = Object.assign(document.createElement('a'), { href: url, download: name });

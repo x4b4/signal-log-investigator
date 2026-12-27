@@ -1,7 +1,7 @@
 import { parseLogs, PARSERS, ipContext } from './parse.js';
 import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, buildStorylines, fmtSpan, isPrivate, customRule, minOf, maxOf, buildBaseline, nearMisses, decodePowerShell, lookupText } from './rules.js';
 import { SCENARIOS } from './samples.js';
-import { toMarkdown, toMessage, toJSON, download, toHTML, toCSV, findingEvidenceText, numberedLogText, exportCaseName } from './report.js';
+import { toMarkdown, toMessage, toJSON, download, toHTML, toCSV, reviewEvidenceFile, numberedLogText, exportCaseName } from './report.js';
 import { HUNTS, huntLeadMode } from './hunts.js';
 import { labData, labRow, labVerdict, labNeedsReview } from './lab.js';
 import { compile, splitMatches, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
@@ -657,9 +657,9 @@ function renderFindings() {
       const { rows, remaining } = evidencePreview(f.evidence);
       const content = detail.lastElementChild;
       content.innerHTML = `<div class="evidence">${rows.map(e => `<div class="ev"><button class="link ln" data-inspect="${e.n}" aria-label="Inspect line ${e.n}">L${e.n}</button><code>${esc(e.raw)}</code></div>`).join('')}</div>
-        ${remaining ? `<div class="row"><span class="muted small">+${remaining.toLocaleString()} more lines.</span><button class="secondary small" data-save-near>Save all raw lines (.txt)</button></div><p class="muted small">Original log lines may contain private details.</p>` : ''}`;
+        ${remaining ? `<div class="row"><span class="muted small">+${remaining.toLocaleString()} more lines.</span><button class="secondary small" data-save-near>Save all lines (.txt)</button></div>` : ''}`;
       const save = content.querySelector('[data-save-near]');
-      if (save) save.onclick = () => download(`signal-near-miss-${Number(detail.dataset.nearEvidence) + 1}.txt`, numberedLogText(f.evidence), 'text/plain;charset=utf-8');
+      if (save) save.onclick = () => openReviewEvidenceExport(f.evidence, `signal-near-miss-${Number(detail.dataset.nearEvidence) + 1}`, 'near-miss');
       detail.dataset.loaded = 'true';
     });
   });
@@ -1193,7 +1193,7 @@ function renderCoverage() {
       <section><h2 class="section">Blind spots <span class="pill">${state.unparsed.length}</span></h2><div class="panel">
         ${state.unparsed.length ? `<p class="muted">These lines matched no parser, so no rule saw them. An attacker's activity could be here.</p><label class="small" for="blindQuery">Search unread lines (or enter line:123)</label>
         <input class="blind-query" id="blindQuery" type="search" autocomplete="off" spellcheck="false" value="${esc(state.blindQuery)}">
-        <div class="row event-pager"><button class="secondary small" id="blindPrev">Previous</button><button class="secondary small" id="blindNext">Next</button><button class="secondary small" id="blindSave" type="button" aria-describedby="blindStatus blindSaveHint">Save raw matches (.txt)</button><span class="small muted" id="blindStatus" role="status"></span><span class="sr-only" id="blindSaveHint">Raw logs may contain private details. Saves all matches, not only this page.</span></div>
+        <div class="row event-pager"><button class="secondary small" id="blindPrev">Previous</button><button class="secondary small" id="blindNext">Next</button><button class="secondary small" id="blindSave" type="button" aria-describedby="blindStatus blindSaveHint">Save matches (.txt)</button><span class="small muted" id="blindStatus" role="status"></span><span class="sr-only" id="blindSaveHint">Saves all matches, not only this page.</span></div>
         <div class="blind-lines" id="blindRows"></div>` : '<p>Every line was recognized.</p>'}
         <details class="ran"><summary><strong>Rules that ran</strong> <span class="muted">· ${RULES.filter(r => state.enabled[r.id] !== false && (!r.needsBaseline || state.baseline) && (!r.needsList || state.badList)).length} of ${RULES.length} built-in, ${state.custom.length} custom</span></summary><ul class="small">${RULES.filter(r => state.enabled[r.id] !== false && (!r.needsBaseline || state.baseline) && (!r.needsList || state.badList)).map(r => `<li><strong>${esc(r.name)}</strong> · ${esc(r.logic(state.cfg))}</li>`).join('')}</ul></details>
       </div></section>
@@ -1224,7 +1224,7 @@ function renderCoverage() {
     $('blindSave').onclick = () => {
       const matches = filterBlindSpots(state.unparsed, state.blindQuery);
       if (!matches.length) return;
-      download(`${slug()}-unread-matches.txt`, numberedLogText(matches), 'text/plain;charset=utf-8');
+      openReviewEvidenceExport(matches, `${slug()}-unread-matches`, 'unread', 'signal-case-unread-matches');
     };
     renderBlindSpots();
   }
@@ -1417,17 +1417,20 @@ const caseData = () => ({ name: $('caseName').value || 'Untitled case', cfg: sta
 const slug = () => exportCaseName($('caseName').value).filename;
 
 const redactor = () => makeRedactor([...state.events, ...(state.baselineParsed?.events || [])], [...state.lines, ...(state.baselineParsed?.lines || [])]);
-// Snapshot the exact finding and case-wide aliases before showing the chooser.
+// Snapshot the exact selected lines and case-wide aliases before showing the chooser.
 let pendingEvidence = null;
 function openEvidenceExport(f) {
-  if (!f.evidence.length) return;
+  openReviewEvidenceExport(f.evidence, `signal-finding-${state.findings.indexOf(f) + 1}-evidence`, 'supporting');
+}
+function openReviewEvidenceExport(evidence, name, kind, redactedName = name) {
+  if (!evidence.length) return;
   pendingEvidence = {
-    name: `signal-finding-${state.findings.indexOf(f) + 1}-evidence`,
-    evidence: [...f.evidence],
+    name, redactedName,
+    evidence: [...evidence],
     events: [...state.events, ...(state.baselineParsed?.events || [])],
     lines: [...state.lines, ...(state.baselineParsed?.lines || [])]
   };
-  $('findingEvidenceCount').textContent = `${f.evidence.length} supporting log line${f.evidence.length === 1 ? '' : 's'}`;
+  $('findingEvidenceCount').textContent = `${evidence.length} ${kind} log line${evidence.length === 1 ? '' : 's'}`;
   $('findingEvidenceForm').querySelector('[name="redact"]').checked = true;
   $('findingEvidenceDlg').returnValue = '';
   $('findingEvidenceDlg').showModal();
@@ -1437,7 +1440,8 @@ $('findingEvidenceDlg').addEventListener('close', () => {
   if (!proof || $('findingEvidenceDlg').returnValue !== 'go') return;
   const redact = new FormData($('findingEvidenceForm')).has('redact');
   const fn = redact ? makeRedactor(proof.events, proof.lines) : s => s;
-  download(`${proof.name}${redact ? '-redacted' : ''}.txt`, findingEvidenceText(proof, fn), 'text/plain;charset=utf-8');
+  const file = reviewEvidenceFile(proof, redact, fn);
+  download(file.filename, file.text, 'text/plain;charset=utf-8');
 });
 const indicators = (includeBenign = false) => extractIndicators(state.findings, state.verdicts, includeBenign);
 const iocText = ioc => Object.entries(ioc).filter(([, v]) => v.length).map(([k, v]) => `# ${k}\n${v.join('\n')}`).join('\n\n') + '\n';

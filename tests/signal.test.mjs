@@ -13,7 +13,7 @@ import { parseLogs, parseTimestamp, ipContext, databaseAction } from '../js/pars
 import { RULES, runRules, buildStorylines, customRule, DEFAULTS, kmApart } from '../js/rules.js';
 import { compile, splitMatches, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview, clockGroup } from '../js/query.js';
 import { makeRedactor, redactDeep, extractIndicators, pageIndicators, copyRawLine, createEvidenceRequestGate } from '../js/evidence.js';
-import { answerParts, toMarkdown, toJSON, findingEvidenceText, numberedLogText, exportCaseName } from '../js/report.js';
+import { answerParts, toMarkdown, toJSON, findingEvidenceText, reviewEvidenceFile, numberedLogText, exportCaseName } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
 import { attackSteps, stepTime, storyClock, storyFindingOrder } from '../js/narrative.js';
 import { replayFrames, pickLines, holdFor } from '../js/replay.js';
@@ -5192,4 +5192,21 @@ test('AWS target response is separate from the load balancer and never proves ex
   const r=analyze([req(200,200),calls].join('\n'));
   assert.match(r.findings.find(f=>f.rule.id==='c2-port').linkedVia,/recorded non-error target response/);
   assert.match(narrate(r.storylines[0]).map(x=>x.text).join(' '),/not proof it worked/);
+});
+
+test('review downloads hide case filenames and recognized private details by default, without changing exact scope', () => {
+  const known = { n: 1, src: '203.0.113.7', user: 'case-user', host: 'case-host', raw: 'case-host case-user 203.0.113.7' };
+  const a = { n: 3, raw: 'marker case-host case-user 203.0.113.7 private@example.test' };
+  const b = { n: 7, raw: 'marker 2001:db8::9 private@example.test' };
+  const excluded = { n: 5, raw: 'unrelated 192.0.2.8' };
+  const all = [known, a, excluded, b], fn = makeRedactor([known], all);
+  const matches = filterBlindSpots([a, excluded, b], 'marker');
+  for (const [name, redactedName] of [['private-client-unread-matches', 'signal-case-unread-matches'], ['signal-near-miss-2', 'signal-near-miss-2'], ['signal-finding-1-evidence', 'signal-finding-1-evidence']]) {
+    const proof = { name, redactedName, evidence: matches };
+    const hidden = reviewEvidenceFile(proof, true, fn);
+    assert.equal(hidden.filename, redactedName + '-redacted.txt');
+    assert.equal(hidden.text, 'L3\tmarker host-1 user-1 ip-1 user-2\nL7\tmarker ip-3 user-2\n');
+    assert.doesNotMatch(hidden.text, /private|case-host|case-user|203\.0\.113\.7|2001:db8|unrelated/);
+    assert.deepEqual(reviewEvidenceFile(proof, false, fn), { filename: name + '.txt', text: numberedLogText(matches) });
+  }
 });
