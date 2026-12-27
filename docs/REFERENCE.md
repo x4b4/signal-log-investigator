@@ -284,8 +284,8 @@ Events carry a *clock*. Zoned ISO 8601, web logs, epoch times, and anchored sysl
 Signal's rules do the detecting. An AI model can act as a second analyst, but Signal treats its answer as one more piece of evidence to check:
 
 - **Redacted by default.** Addresses, accounts, and hosts become pseudonyms before anything leaves the browser, and the answer is mapped back locally.
-- **Least data.** By default only the lines behind findings are sent, along with the rule findings and your verdicts. You can opt into sending every line.
-- **Every paragraph is checked.** ✓ cites lines that were sent and that contain the identifiers it names · ◐ names something the cited lines don't contain (including invented pseudonyms) · ✕ cites lines that were never sent · ○ makes a claim without a citation. Only cited lines actually sent to the helper are clickable. Changing logs, checks or verdicts clears the old opinion and ignores delayed replies, so the Markdown report cannot attach old citations to new evidence.
+- **Least data.** By default only the lines behind findings are sent, along with the rule findings and your verdicts. You can opt into sending every line. The helper receives up to 2,000 lines, each capped at 2,000 characters, with up to 8,000 characters of rule context; shortened lines are marked and only transmitted text is checked.
+- **Every paragraph is checked.** ✓ checks cited lines and recognized identifiers, not reasoning · ◐ names something absent from the cited lines (including invented IPs, emails or pseudonyms) · ✕ invalid or unsent line/range · ○ uncited prose, even short claims. Entire ranges must be verifiable; malformed, reversed or oversized ranges are never truncated into a green check. Only cited lines actually sent to the helper are clickable. Changing logs, checks or verdicts clears the old opinion and ignores delayed replies, so the Markdown report cannot attach old citations to new evidence.
 
 GitHub Pages is static and can't hold an API key, so the request goes through a small local helper:
 

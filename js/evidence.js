@@ -148,25 +148,98 @@ export function pageIndicators(values, requested = 0) {
   return { count, index, start, end, rows: values.slice(start, end) };
 }
 
+// The local helper caps transmitted line text at 2,000 Unicode characters
+// and context at 8,000. Send and check the same bounded text, without a
+// partial identifier at the cut point. This does not modify original logs.
+const TOKEN = /[\p{L}\p{N}_@.:\-]/u, AI_CLIP_MARKER=' [truncated]';
+export function clipAiText(value, limit) {
+  const text=String(value), chars=[];
+  for(const c of text){chars.push(c);if(chars.length>limit)break;}
+  if(chars.length<=limit)return {text,clipped:false};
+  const marker=AI_CLIP_MARKER, cut=Math.max(0,limit-marker.length);
+  let end=cut;
+  if(TOKEN.test(chars[end-1]||'')&&TOKEN.test(chars[end]||''))while(end>0&&TOKEN.test(chars[end-1]))end--;
+  return {text:chars.slice(0,end).join('')+marker.slice(0,limit),clipped:true};
+}
+
+// Whole identifiers, not substrings: ip-1 is not ip-10, and a plain account
+// name isn't a different account's suffix. A sentence-ending dot is okay.
+const ID_PART=/[\p{L}\p{N}_@-]/u;
+const atCodePoint=(s,i)=>i>=0&&i<s.length?String.fromCodePoint(s.codePointAt(i)):'';
+const beforeCodePoint=(s,i)=>{const low=s.charCodeAt(i-1);return atCodePoint(s,i-(low>=0xdc00&&low<=0xdfff?2:1));};
+function wholeAt(text,start,length) {
+  const end=start+length, before=beforeCodePoint(text,start), after=atCodePoint(text,end);
+  return !ID_PART.test(before)&&!(before==='.'&&ID_PART.test(beforeCodePoint(text,start-1)))&&
+    !ID_PART.test(after)&&!(after==='.'&&ID_PART.test(atCodePoint(text,end+1)));
+}
+function names(text,id) {
+  if(!id)return false;
+  for(let from=0,i;(i=text.indexOf(id,from))!==-1;from=i+id.length)if(wholeAt(text,i,id.length))return true;
+  return false;
+}
+function literalIdentifiers(text) {
+  const out=new Map(), six=[...ipv6Literals(text,true)];let ipv6At=0;
+  for(const {literal,value} of six)out.set('ipv6:'+value,literal);
+  for(const m of text.matchAll(IPV4)){
+    // A dotted tail of a valid IPv6 literal is part of that address, not a
+    // second independent IPv4 claim.
+    while(ipv6At<six.length&&six[ipv6At].index+six[ipv6At].literal.length<=m.index)ipv6At++;
+    const v=six[ipv6At];
+    if(v&&m.index>=v.index&&m.index+m[0].length<=v.index+v.literal.length)continue;
+    if(isAddress(m[0]))out.set('ipv4:'+m[0],m[0]);
+  }
+  for(const m of text.matchAll(EMAIL_ADDRESS))out.set('email:'+m[0],m[0]);
+  return out;
+}
+const MAX_RANGE=2000, MAX_BAD=20;
+const HEADING_LABELS=new Set(['header','summary','overview','evidence','findings','recommendations','next steps','what happened','what to check next','limitations','conclusion','assessment','benign explanations']);
+const isHeading=p=>/^(?:#{1,6}\s+[^\n]+|[-*]\s*)$/.test(p)||HEADING_LABELS.has(p.replace(/^\*\*|\*\*$/g,'').replace(/:$/,'').replace(/\*\*$/,'').trim().toLowerCase());
+
 /**
- * Check an AI answer against the evidence it was given. Each paragraph is
- * labelled: "supported" (cites known lines and every identifier it names
- * appears in those lines), "partial" (cites known lines, but names something
- * not in them), "unknown-lines" (cites lines that were never sent), or
- * "uncited" (makes claims without citations).
+ * Check references and recognizable identifiers, not whether reasoning is
+ * correct. Only actually supplied line numbers become clickable. Invalid
+ * ranges or omitted rows cannot be silently truncated into a green check.
  */
 export function checkCitations(text, sentLines, identifiers = [], pattern = null) {
-  const byN = new Map(sentLines.map(l => [l.n, l.text]));
-  return String(text).split(/\n{2,}/).map(p => p.trim()).filter(Boolean).map(para => {
-    const refs = [...new Set([...para.matchAll(/\bL(\d+)(?:\s*[-–]\s*L?(\d+))?/g)].flatMap(m => {
-      const a = Number(m[1]), b = m[2] ? Number(m[2]) : a; const out = []; for (let i = a; i <= Math.min(b, a + 200); i++) out.push(i); return out;
-    }))];
-    if (!refs.length) return { para, status: /^#|^\*\*[^*]+\*\*:?$|^[-*] *$/.test(para) || para.length < 60 ? 'heading' : 'uncited', refs, missing: [], unknown: [] };
-    const unknown = refs.filter(n => !byN.has(n));
-    const cited = refs.filter(n => byN.has(n)).map(n => byN.get(n)).join('\n');
-    const named = new Set([...identifiers.filter(id => para.includes(id)), ...(pattern ? [...para.matchAll(pattern)].map(m => m[0]) : [])]);
-    const missing = [...named].filter(id => !cited.includes(id));
-    return { para, refs, unknown, missing, status: unknown.length ? 'unknown-lines' : missing.length ? 'partial' : 'supported' };
+  const aliasPattern=pattern||/\b(?:ip|user|host|secret)-\d+\b/g;
+  const byN=new Map(sentLines.map(l=>{
+    const text=String(l.text);
+    // The transmitted clipping notice is metadata, not a log identifier.
+    return [l.n,l.clipped&&text.endsWith(AI_CLIP_MARKER)?text.slice(0,-AI_CLIP_MARKER.length):text];
+  })), literalByN=new Map();
+  // Known account/host names complement literal IP/email and alias checks.
+  // IPs and emails already have a whole-literal matcher.
+  const known=[...new Set(identifiers.filter(id=>typeof id==='string'&&id&&!isAddress(id)&&!(id.includes('@')&&literalIdentifiers(id).has('email:'+id))))];
+  return String(text).split(/\n{2,}/).map(p=>p.trim()).filter(Boolean).map(para=>{
+    const refs=new Set(),unknown=new Set(),invalid=new Set(),ranges=new Set();let moreUnknown=false,moreInvalid=false;
+    const badRange=value=>{const v=value.slice(0,80);if(invalid.size<MAX_BAD)invalid.add(v);else if(!invalid.has(v))moreInvalid=true;};
+    // Require complete numerical tokens. An attempted but malformed range
+    // (L12-Lx) is invalid, not a valid single-line citation.
+    for(const m of para.matchAll(/\bL(\d+)\b(?:\s*[-–—]\s*L?(\d+)\b)?/g)){
+      const suffix=para.slice(m.index+m[0].length), malformed=suffix.match(/^(?:\s*[-–—]\s*(?:L\w*|\d\w*|$)|\.\d+\w*)/);
+      const a=Number(m[1]),b=m[2]===undefined?a:Number(m[2]);
+      if(malformed||!Number.isSafeInteger(a)||!Number.isSafeInteger(b)||a<1||b<a||b-a+1>MAX_RANGE){
+        badRange(m[0]+(malformed?.[0]||''));continue;
+      }
+      const key=a+':'+b;if(ranges.has(key))continue;ranges.add(key);
+      for(let n=a;n<=b;n++){
+        if(byN.has(n))refs.add(n);
+        else if(unknown.size<MAX_BAD)unknown.add(n);
+        else if(!unknown.has(n))moreUnknown=true;
+      }
+    }
+    const actual=[...refs], missingLines=[...unknown], invalidRanges=[...invalid];
+    if(!actual.length&&!missingLines.length&&!invalidRanges.length)return {para,status:isHeading(para)?'heading':'uncited',refs:[],missing:[],unknown:[],invalid:[]};
+    const cited=actual.map(n=>byN.get(n)).join('\n'), answerIdentifiers=literalIdentifiers(para), citedIdentifiers=new Set();
+    for(const n of actual){
+      if(!literalByN.has(n))literalByN.set(n,literalIdentifiers(byN.get(n)));
+      for(const key of literalByN.get(n).keys())citedIdentifiers.add(key);
+    }
+    const missing=new Set([...answerIdentifiers].filter(([key])=>!citedIdentifiers.has(key)).map(([,id])=>id));
+    for(const id of known)if(names(para,id)&&!names(cited,id))missing.add(id);
+    for(const m of para.matchAll(aliasPattern))if(wholeAt(para,m.index,m[0].length)&&!names(cited,m[0]))missing.add(m[0]);
+    return {para,refs:actual,unknown:missingLines,invalid:invalidRanges,moreUnknown,moreInvalid,missing:[...missing],
+      status:missingLines.length||invalidRanges.length?'unknown-lines':missing.size?'partial':'supported'};
   });
 }
 

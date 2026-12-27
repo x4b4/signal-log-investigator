@@ -462,7 +462,7 @@ test('100k lines analyze in reasonable time', () => {
   assert.ok(performance.now() - t < 5000, `took ${performance.now() - t} ms`);
 });
 
-import { checkCitations } from '../js/evidence.js';
+import { checkCitations, clipAiText } from '../js/evidence.js';
 test('AI citation checker labels each paragraph', () => {
   const lines = [{ n: 1, text: 'Failed password for deploy from ip-1' }, { n: 2, text: 'Accepted password for deploy from ip-1' }];
   const out = checkCitations('Header\n\nGuessing from ip-1 against deploy (L1).\n\nLogin from ip-1 as user-9 (L2).\n\nSomething at L44 happened here too.\n\nThis is a long uncited claim that the server is definitely compromised by attackers.', lines, ['deploy'], /\b(?:ip|user|host)-\d+\b/g);
@@ -6257,4 +6257,70 @@ test('original portable case can explicitly include analyzed baseline/list; defa
   const invalid=importedCase({...opted,settings:{failThreshold:99},custom:[{id:'injected'}],enabled:{'on-list':false},analysisInputs:{baseline:['not text'],badList:'a\n'.repeat(100001),custom:['injected']}});
   assert.equal(invalid.baseline,'');assert.equal(invalid.badList,'');assert.match(invalid.inputNotice,/not restored/);
   for(const k of ['settings','enabled','custom','analysisInputs'])assert.equal(Object.hasOwn(invalid,k),false);
+});
+
+test('AI citation ranges check every actually sent line and never green-light invalid or truncated ranges',()=>{
+  const sent=Array.from({length:201},(_,i)=>({n:i+1,text:'fictional log record'}));
+  const verify=text=>checkCitations(text,sent)[0];
+  const good=verify('Recorded in L1-L201.');
+  assert.equal(good.status,'supported');assert.equal(good.refs.length,201);
+  const beyond=verify('Recorded in L1-L202.');
+  assert.equal(beyond.status,'unknown-lines');assert.deepEqual(beyond.unknown,[202]);assert.equal(beyond.refs.length,201);
+  const sparse=checkCitations('L1–L4 is the proof.',[{n:1,text:'one'},{n:4,text:'four'}])[0];
+  assert.equal(sparse.status,'unknown-lines');assert.deepEqual(sparse.refs,[1,4]);assert.deepEqual(sparse.unknown,[2,3]);
+  for(const claim of ['L5-L1 happened.','L0 was the evidence.','L1-L9999999999999999999 was the evidence.','L1-L2001 was the evidence.','L1-Lx was the evidence.','L1-L2typo was the evidence.','L1-L2-L3 was the evidence.','L1.7 was the evidence.']){
+    const result=verify(claim);assert.equal(result.status,'unknown-lines',claim);assert.ok(result.invalid.length,claim);
+  }
+  const oversize=verify('L900000000-L900001999 was the evidence.');
+  assert.equal(oversize.status,'unknown-lines');assert.equal(oversize.refs.length,0);assert.equal(oversize.unknown.length,20);assert.equal(oversize.moreUnknown,true);
+  assert.equal(verify('Server compromised.').status,'uncited');
+  assert.equal(verify('It worked').status,'uncited');
+  assert.equal(verify('**The server is compromised**').status,'uncited');
+  assert.equal(verify('**Server compromised:**').status,'uncited');
+  assert.equal(verify('**Findings:**').status,'heading');
+  assert.equal(verify('**Findings**').status,'heading');assert.equal(verify('## What happened').status,'heading');
+  assert.equal(verify('Header').status,'heading');
+  const max=Array.from({length:2000},(_,i)=>({n:i+1,text:'fictional'}));
+  assert.equal(checkCitations('L1—L2000.',max)[0].refs.length,2000);
+});
+
+test('AI citation identifiers are whole literals, including invented IP/email/aliases and Unicode accounts',()=>{
+  const rows=[
+    {n:1,text:'viewer ip-10 user-20 host-30 secret-40 other alice-admin deployment 203.0.113.10 someone@example.invalid 2001:0db8:0:0::9'},
+    {n:2,text:'alice deploy ip-1 user-2 host-3 secret-4 203.0.113.1 valid@example.invalid ::ffff:192.0.2.7'},
+    {n:3,text:'𐐀alice alice.smith 203.0.113.19'}
+  ];
+  const known=['alice','deploy','ip-1','ip-10','user-2','host-3','secret-4','203.0.113.1','valid@example.invalid'];
+  const aliases=/\b(?:ip|user|host|secret)-\d+\b/g;
+  const check=t=>checkCitations(t,rows,known,aliases)[0];
+  for(const id of ['ip-1','user-2','host-3','secret-4','alice','deploy','203.0.113.1','203.0.113.77','invented@example.invalid','2001:db8::10','secret-999']){
+    const result=check(`${id} was mentioned (L1).`);assert.equal(result.status,'partial',id);assert.ok(result.missing.includes(id),id);
+  }
+  for(const id of ['ip-10','someone@example.invalid','2001:db8::9','203.0.113.10']){const r=check(`${id} was mentioned (L1).`);assert.equal(r.status,'supported',id+': '+r.missing.join(','));}
+  for(const id of known.filter(x=>x!=='ip-10'))assert.equal(check(`${id}. (L2)`).status,'supported',id);
+  assert.equal(check('ip-10. (L2)').status,'partial','the other alias does not support this claim');
+  assert.equal(check('alice was named (L3).').status,'partial','a longer Unicode account is not alice');
+  assert.equal(check('alice.smith (L3).').status,'supported','do not mistake a longer username for the known alice');
+  assert.equal(check('192.0.2.7 was named (L2).').status,'partial','a dotted IPv6 tail is not a separate address');
+  assert.equal(check('::ffff:c000:207 was named (L2).').status,'supported','canonical IPv6 spelling compares the literal address');
+  assert.equal(check('Valid address 203.0.113.1 and nonexistent 203.0.113.99 (L1-L2).').status,'partial');
+  const invented=checkCitations('203.0.113.77 and madeup@example.invalid (L1).',rows)[0];
+  assert.equal(invented.status,'partial');assert.deepEqual(invented.missing,['203.0.113.77','madeup@example.invalid']);
+  assert.equal(checkCitations('ip-999 was named (L1).',rows)[0].status,'partial','recognizable invented aliases remain unsupported without a custom pattern');
+});
+
+test('AI evidence is Unicode bounded before sending; identifiers beyond the cut or split token do not verify',()=>{
+  assert.deepEqual(clipAiText('plain 🐇 sample',2000),{text:'plain 🐇 sample',clipped:false});
+  const long='🦋'.repeat(3000), short=clipAiText(long,2000);
+  assert.equal(short.clipped,true);assert.equal([...short.text].length,2000);assert.match(short.text,/ \[truncated\]$/);
+  const raw='evidence '+'x'.repeat(1976)+' ip-1234567890 post-cut secret-99';
+  const sent=clipAiText(raw,2000);
+  assert.ok([...sent.text].length<=2000);assert.ok(!sent.text.includes('ip-12345'));assert.ok(!sent.text.includes('secret-99'));
+  assert.match(sent.text,/\[truncated\]$/);
+  const clipped=checkCitations('Secret-99, ip-1234567890 were present (L1).',[{n:1,text:sent.text}],['ip-1234567890'],/\b(?:ip|user|host|secret)-\d+\b/gi)[0];
+  assert.equal(clipped.status,'partial');assert.ok(clipped.missing.includes('ip-1234567890'));assert.ok(clipped.missing.includes('Secret-99'));
+  assert.equal(checkCitations('The account truncated was named (L1).',[{n:1,text:sent.text,clipped:true}],['truncated'])[0].status,'partial','synthetic metadata is not evidence for an account');
+  assert.equal(checkCitations('The account truncated was named (L1).',[{n:1,text:'account truncated',clipped:false}],['truncated'])[0].status,'supported');
+  const context=clipAiText('🔐'.repeat(9000)+' sensitive-marker',8000);
+  assert.equal([...context.text].length,8000);assert.doesNotMatch(context.text,/sensitive-marker/);
 });
