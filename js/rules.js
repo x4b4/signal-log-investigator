@@ -197,9 +197,9 @@ export const runsCommands = e => { const p = decodeSafe(e.fields?.path || ''); r
 // A load balancer can answer without a response from its target. A response is not proof the exploit worked.
 export const webResponseOK = e => e.fields?.status >= 200 && e.fields.status < 400 && (e.parser !== 'aws' || e.fields.dst && e.fields.targetStatus >= 200 && e.fields.targetStatus < 400);
 export const onDatabase = e => e.parser === 'postgres' || e.parser === 'mysql';
-export const onWordPress = e => e.category === 'auth' && e.fields?.app === 'WordPress';
+export const onWordPress = e => e.category === 'web' && e.fields?.wpLogin === true;
 /** One log can hold several sites. The folder WordPress sits in tells two on one server apart. */
-const wordpressSite = e => JSON.stringify([e.host, e.fields.site, e.fields.dst, e.fields.path.split('?')[0].replace(/\/(?:wp-login\.php|wp-admin\/.*)$/i, '')]);
+const wordpressSite = e => JSON.stringify([e.host, e.fields.site, e.fields.dst, e.fields.path.split('?')[0].replace(/\/(?:wp-login\.php|wp-admin\/.*)$/i, ''), e.host || e.fields.site || e.fields.dst ? null : e.inputPart ?? 0]);
 const ADDS_CODE = /^[^?]*\/wp-admin\/(?:network\/)?(?:update\.php\?(?:.*&)?action=(?:upload|install)-(?:plugin|theme)\b|(?:plugin|theme)-editor\.php|plugins\.php\?(?:.*&)?action=activate&)/i;
 /** The plugins a finding names. An upload never names its own, but switching one on does. */
 export const pluginNames = f => [...new Set(f.evidence.map(e => decodeSafe(e.fields.path).match(/[?&]plugin=([\w.-]{1,80})/)?.[1]).filter(Boolean))];
@@ -370,7 +370,7 @@ const group = (arr, key) => arr.reduce((m, e) => { const k = key(e); if (k) (m[k
 const uniq = arr => [...new Set(arr.filter(Boolean))];
 // A source can knock on many doors. A success only proves access to its
 // own home app, not a password accepted by some other service or device.
-const sameLoginScope = (a, b) => onDatabase(a) || onDatabase(b) ? a.parser === b.parser && (a.inputPart ?? 0) === (b.inputPart ?? 0) : onWordPress(a) || onWordPress(b) ? onWordPress(a) && onWordPress(b) && wordpressSite(a) === wordpressSite(b) : a.parser !== 'home' && b.parser !== 'home' ||
+const sameLoginScope = (a, b) => onDatabase(a) || onDatabase(b) ? a.parser === b.parser && (a.inputPart ?? 0) === (b.inputPart ?? 0) : a.parser !== 'home' && b.parser !== 'home' ||
   a.parser === 'home' && b.parser === 'home' && Boolean(a.fields?.app) &&
   a.fields.app === b.fields?.app && (!a.host || !b.host || a.host === b.host);
 // An SSH login must not inherit failures from a different authentication
@@ -407,13 +407,47 @@ function guessedLogins(evs, c, keyOf) {
   }
   return out;
 }
-/** Code put on a WordPress site by an address that had just guessed its password: a plugin or theme uploaded, switched on or edited. */
+// Access logs can flag a suspicious sequence of requests, not prove a login
+// or code installation. Keep scope and clock exact, including anonymous files.
+const wpCodeRequest = e => e.category === 'web' && e.time && e.src && webResponseOK(e) && ADDS_CODE.test(e.fields.path) &&
+  (e.fields.method === 'POST' || /[?&]action=(?:install|activate)/.test(e.fields.path));
+const wpScope = e => JSON.stringify([e.src, clockGroup(e.time), wordpressSite(e)]);
+function wordpressBursts(evs, c) {
+  const ms = c.windowMin * 60000, grouped = group(evs.filter(e => onWordPress(e) && e.src && clockGroup(e.time)), wpScope);
+  return Object.values(grouped).map(items => slide(items, ms, c.failThreshold)).filter(Boolean);
+}
 function codeAfterGuess(evs, c) {
-  const changes = evs.filter(e => e.category === 'web' && e.time && e.src && e.fields?.status < 400 && ADDS_CODE.test(e.fields.path) && (e.fields.method === 'POST' || /[?&]action=(?:install|activate)/.test(e.fields.path)));
+  const changes = evs.filter(wpCodeRequest);
   if (!changes.length) return [];
-  const wins = group(guessedLogins(evs, c, w => onWordPress(w) && JSON.stringify([clockGroup(w.time), wordpressSite(w)])).map(g => g.win), w => w.src);
-  return changes.filter(e => wins[e.src]?.some(w => clockGroup(w.time) === clockGroup(e.time) && wordpressSite(w) === wordpressSite(e) &&
-    (e.time.time > w.time.time || e.time.time === w.time.time && e.n > w.n)));
+  const ms = c.windowMin * 60000, groups = group([...evs.filter(e => onWordPress(e) && e.src && clockGroup(e.time)), ...changes.filter(e => clockGroup(e.time))], wpScope);
+  const results = [];
+  for (const items of Object.values(groups)) {
+    const before = [], proof = new Set(), requested = [];
+    let start = 0, redirect = null, support = [];
+    items.sort((a,b) => a.time.time-b.time.time || a.n-b.n);
+    for (let i = 0; i < items.length;) {
+      const at = items[i].time.time;
+      let j = i; while (j < items.length && items[j].time.time === at) j++;
+      while (start < before.length && at-before[start].time.time > ms) start++;
+      // Only strictly earlier records can establish this sequence.
+      for (let k = i; k < j; k++) {
+        const e = items[k];
+        if (wpCodeRequest(e) && redirect && at-redirect.time.time <= ms) {
+          support.forEach(row => proof.add(row)); proof.add(redirect); proof.add(e); requested.push(e);
+        }
+      }
+      for (let k = i; k < j; k++) {
+        const e = items[k];
+        if (onWordPress(e) && e.fields.status === 302 && before.length-start >= c.failThreshold) {
+          redirect = e; support = before.slice(Math.max(start, before.length-c.failThreshold));
+        }
+      }
+      for (let k = i; k < j; k++) if (onWordPress(items[k]) && items[k].fields.status !== 302) before.push(items[k]);
+      i = j;
+    }
+    if (requested.length) results.push({ src: requested[0].src, changes: requested, evidence: [...proof] });
+  }
+  return results;
 }
 /** Exact successful authentication record: evidence is displayed in physical file order, not chronological order. */
 export const recordedLogin = f => f?.evidence.find(e => e.type === 'Successful login' || f.rule.id === 'mfa-worn-down' && e.type === 'Sign-in prompt approved');
@@ -501,14 +535,14 @@ export const RULES = [
   {
     id: 'success-after-fail', name: 'Login succeeded after guessing', severity: 4, entity: 'src',
     attack: { id: 'T1078', name: 'Valid Accounts', tactic: 'Initial Access' },
-    logic: c => `a successful login from a source within ${c.windowMin} min after it reached ${c.failThreshold} failures on the same clock (SSH on the same host or unnamed input; home servers, WordPress and databases in the same app)`,
+    logic: c => `a successful login from a source within ${c.windowMin} min after it reached ${c.failThreshold} failures on the same clock (SSH on the same host or unnamed input; home servers and databases in the same app)`,
     benign: ['The real user finally typed the right password', 'A script retried with corrected credentials'],
     next: ['Treat the account as possibly compromised until verified with its owner', 'Review everything this account and source did afterward', 'Rotate the credential and check for added keys in ~/.ssh/authorized_keys'],
     run(evs, c) {
       const out = [];
       for (const { src, win: w, prior } of guessedLogins(evs, c, () => 'first')) {
         const sameUser = Boolean(w.user) && prior.some(f => f.user === w.user);
-        const app = w.parser === 'home' ? ` in ${w.fields.app}` : onWordPress(w) || onDatabase(w) ? ` to ${w.fields.app}` : '', how = onWordPress(w) || onDatabase(w) ? w.fields.app : w.fields?.method;
+        const app = w.parser === 'home' ? ` in ${w.fields.app}` : onDatabase(w) ? ` to ${w.fields.app}` : '', how = onDatabase(w) ? w.fields.app : w.fields?.method;
         out.push({ key: src, title: `Login${w.user ? ' as "' + w.user + '"' : ''}${app} succeeded after ${prior.length} failures from ${src}`, evidence: [...prior, w],
           summary: `${prior.length} failures then ${/^[aeiou]/i.test(how || '') ? 'an' : 'a'} ${how ? how + ' ' : ''}success ${fmtSpan(w.time.time - prior[prior.length - 1].time.time)} later${w.parser === 'home' ? app : ''}${sameUser ? ' for an account that had also failed' : w.user && prior.every(f => f.user) ? ' for a different account than those that failed' : ' with incomplete account details'}.`,
           confidence: sameUser ? 'high' : 'medium' });
@@ -616,7 +650,7 @@ export const RULES = [
       for (const [src, items] of Object.entries(group(evs.filter(e => e.category === 'web'), e => e.src))) {
         const misses = items.filter(e => e.fields?.status === 404);
         // Opening a login page that exists is what its owner does. On its own it isn't a scan.
-        const probes = items.filter(e => SENSITIVE_PATHS.test(e.fields?.path || '')), sensitive = probes.every(e => /\/wp-login\.php(?:\?|$)/i.test(e.fields.path) && e.fields.status < 400) ? [] : probes;
+        const probes = items.filter(e => SENSITIVE_PATHS.test(e.fields?.path || '')), sensitive = probes.every(e => /\/wp-login\.php(?:\?|$)/i.test(e.fields.path) && (e.fields.status < 400 || onWordPress(e))) ? [] : probes;
         const distinct = uniq(misses.map(e => e.fields.path));
         if (distinct.length >= c.scan404 || sensitive.length) {
           const hits = sensitive.filter(e => e.fields.status < 400);
@@ -645,19 +679,19 @@ export const RULES = [
     }
   },
   {
-    id: 'web-shell', name: 'Web shell activity', severity: 4, entity: 'src',
+    id: 'web-shell', name: 'Web shell requests', severity: 4, entity: 'src',
     attack: { id: 'T1505.003', name: 'Server Software Component: Web Shell', tactic: 'Persistence' },
-    logic: () => 'a script under an uploads or writable web directory is requested with command-style parameters, or a newly uploaded script is executed right after an upload',
+    logic: () => 'a script under an uploads or writable web directory is requested with command-style parameters, or a possible uploaded script is requested after an upload',
     benign: ['A legitimate plugin that takes a "cmd" parameter (rare; check the file)', 'An authorized penetration test'],
-    next: ['Find the file on disk and preserve a copy before removing it', 'Check which commands ran (decode the query strings) and what they downloaded', 'Look for cron jobs, new users, or outbound connections created afterward'],
+    next: ['Check the file on disk; if unauthorized, preserve a copy before removing it', 'Compare requested commands with server execution and data access logs', 'Look for cron jobs, new users, or outbound connections created afterward'],
     run(evs, c) {
-      const web = evs.filter(e => e.category === 'web' && e.fields?.path), changes = new Set(codeAfterGuess(evs, c)); // these have a finding of their own
+      const web = evs.filter(e => e.category === 'web' && e.fields?.path), changes = new Set(codeAfterGuess(evs, c).flatMap(hit => hit.changes)); // these have a finding of their own
       const shellish = web.filter(runsCommands);
       return Object.entries(group(shellish, e => e.src)).map(([src, items]) => {
-        const uploads = web.filter(e => e.src === src && e.fields.method === 'POST' && e.n < items[0].n && !changes.has(e));
+        const uploads = web.filter(e => e.src === src && e.fields.method === 'POST' && e.n < items[0].n && !onWordPress(e) && !changes.has(e));
         const cmds = items.map(e => decodeSafe(e.fields.path).match(/[?&](?:cmd|exec|command|c|run|shell|q)=([^&]*)/i)?.[1]).filter(Boolean);
-        return { key: src, title: `Web shell commands from ${src}`, evidence: [...uploads, ...items], confidence: cmds.length ? 'high' : 'medium',
-          summary: `${items.length} request(s) to ${uniq(items.map(e => e.fields.path.split('?')[0])).join(', ')}${uploads.length ? ` after ${uploads.length} upload POST(s)` : ''}. Commands: ${cmds.slice(0, 5).map(c => `"${c}"`).join(', ')}${cmds.length > 5 ? '…' : ''}.` };
+        return { key: src, title: `Possible web shell requests from ${src}`, evidence: [...uploads, ...items], confidence: cmds.length ? 'high' : 'medium',
+          summary: `${items.length} request(s) to ${uniq(items.map(e => e.fields.path.split('?')[0])).join(', ')}${uploads.length ? ` after ${uploads.length} upload POST(s)` : ''}. Requested commands: ${cmds.slice(0, 5).map(c => `"${c}"`).join(', ')}${cmds.length > 5 ? '…' : ''}.` };
       });
     }
   },
@@ -785,16 +819,29 @@ export const RULES = [
     }
   },
   {
-    id: 'site-changed', name: 'Website code added after a guessed login', severity: 4, entity: 'src',
-    attack: { id: 'T1505', name: 'Server Software Component', tactic: 'Persistence' },
-    logic: () => 'a WordPress plugin or theme uploaded, switched on or edited by the address that had just guessed a password',
-    benign: ['The real owner mistyped the password, then updated the site'],
-    next: ['Ask everyone who runs the site if they made this change', 'If not, keep a copy of the files, then remove them'],
+    id: 'wp-login-review', name: 'Repeated WordPress login requests', severity: 2, entity: 'src',
+    attack: { id: 'T1110', name: 'Brute Force (possible)', tactic: 'Credential Access' },
+    logic: c => `at least ${c.failThreshold} login form POSTs to the same website within ${c.windowMin} min on one clock`,
+    benign: ['A user retrying the login form', 'A plugin or proxy redirecting or limiting requests'],
+    next: ['Compare these requests with WordPress authentication or audit logs', 'Check whether the site owner recognizes the activity'],
     run(evs, c) {
-      return Object.entries(group(codeAfterGuess(evs, c), e => e.src)).map(([src, items]) => {
-        const names = pluginNames({ evidence: items });
-        return { key: src, title: `${src} added code to the website`, evidence: items, confidence: 'high',
-          summary: `${items.length} change(s) to plugins or themes after the guessed login${names.length ? `: ${names.slice(0, 4).join(', ')}` : ''}.` };
+      return Object.entries(group(wordpressBursts(evs, c).flat(), e => e.src)).map(([src, evidence]) => ({
+        key: src, title: `Repeated WordPress login requests from ${src}`, evidence, confidence: 'medium',
+        summary: `${evidence.length} login form requests, including ${evidence.filter(e => e.fields.status === 302).length} redirect(s). HTTP status does not show whether anyone logged in.`
+      }));
+    }
+  },
+  {
+    id: 'site-changed', name: 'WordPress code change requests', severity: 2, entity: 'src',
+    attack: { id: 'T1505', name: 'Server Software Component (possible)', tactic: 'Persistence' },
+    logic: c => `repeated login form POSTs, then a 302 redirect, then a non-error plugin or theme change request within ${c.windowMin} min on the same site and clock`,
+    benign: ['An administrator doing routine login and updates', 'A proxy or login page that redirects without authenticating'],
+    next: ['Compare WordPress authentication and change audit logs with these requests', 'Verify installed plugins and themes with the owner before changing anything'],
+    run(evs, c) {
+      return Object.entries(group(codeAfterGuess(evs, c), hit => hit.src)).map(([src, hits]) => {
+        const changes = hits.flatMap(hit => hit.changes), names = pluginNames({ evidence: changes });
+        return { key: src, title: `${src} requested WordPress code changes`, evidence: hits.flatMap(hit => hit.evidence), focus: changes, confidence: 'medium',
+          summary: `${changes.length} plugin or theme change request(s)${names.length ? `: ${names.slice(0, 4).join(', ')}` : ''}. Login or installation is not confirmed.` };
       });
     }
   },
@@ -1625,7 +1672,7 @@ function decodeSafe(s) { try { return decodeURIComponent(s); } catch { return s;
  */
 export function buildStorylines(findings, events, cfg) {
   // Saved candidate edits are review leads, not steps proving a break-in or identity hand-off.
-  findings = findings.filter(f => !['palo-account-saved', 'palo-logging-saved'].includes(f.rule.id));
+  findings = findings.filter(f => !['palo-account-saved', 'palo-logging-saved', 'wp-login-review', 'site-changed'].includes(f.rule.id));
   const bySrc = {};
   // A local date without a year/zone is not a UTC timestamp or a dated local
   // timestamp. Inferred timing links need one known clock across their proof.

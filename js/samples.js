@@ -1092,32 +1092,32 @@ export const SCENARIOS = [
   "title": "The bakery's website",
   "level": "Beginner",
   "system": "Website",
-  "blurb": "A bakery runs its site on WordPress. Two strangers tried the login page overnight. Find out if either got in, and what they left behind.",
+  "blurb": "A bakery runs its site on WordPress. Two addresses submitted the login form overnight. Follow the suspicious requests and note what the access log cannot prove.",
   "text": "198.51.100.24 - - [20/Dec/2026:16:02:11 +0000] \"GET /wp-login.php HTTP/1.1\" 200 6120 \"-\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64)\"\n198.51.100.24 - - [20/Dec/2026:16:02:25 +0000] \"POST /wp-login.php HTTP/1.1\" 200 6391 \"https://bakery.example/wp-login.php\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64)\"\n198.51.100.24 - - [20/Dec/2026:16:02:41 +0000] \"POST /wp-login.php HTTP/1.1\" 302 0 \"https://bakery.example/wp-login.php\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64)\"\n198.51.100.24 - - [20/Dec/2026:16:02:42 +0000] \"GET /wp-admin/ HTTP/1.1\" 200 48210 \"https://bakery.example/wp-login.php\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64)\"\n198.51.100.24 - - [20/Dec/2026:16:20:07 +0000] \"POST /wp-admin/post.php HTTP/1.1\" 302 0 \"https://bakery.example/wp-admin/post.php?post=88&action=edit\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64)\"\n198.51.100.90 - - [20/Dec/2026:18:44:30 +0000] \"GET /menu/ HTTP/1.1\" 200 15220 \"https://bakery.example/\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64)\"\n192.0.2.77 - - [21/Dec/2026:01:10:04 +0000] \"POST /wp-login.php HTTP/1.1\" 200 6391 \"-\" \"python-requests/2.31\"\n192.0.2.77 - - [21/Dec/2026:01:10:09 +0000] \"POST /wp-login.php HTTP/1.1\" 200 6391 \"-\" \"python-requests/2.31\"\n192.0.2.77 - - [21/Dec/2026:01:10:15 +0000] \"POST /wp-login.php HTTP/1.1\" 200 6391 \"-\" \"python-requests/2.31\"\n192.0.2.77 - - [21/Dec/2026:01:10:20 +0000] \"POST /wp-login.php HTTP/1.1\" 200 6391 \"-\" \"python-requests/2.31\"\n192.0.2.77 - - [21/Dec/2026:01:10:26 +0000] \"POST /wp-login.php HTTP/1.1\" 200 6391 \"-\" \"python-requests/2.31\"\n192.0.2.77 - - [21/Dec/2026:01:10:31 +0000] \"POST /wp-login.php HTTP/1.1\" 200 6391 \"-\" \"python-requests/2.31\"\n203.0.113.58 - - [21/Dec/2026:02:31:02 +0000] \"GET /wp-login.php HTTP/1.1\" 200 6120 \"-\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64)\"\n203.0.113.58 - - [21/Dec/2026:02:31:08 +0000] \"POST /wp-login.php HTTP/1.1\" 200 6391 \"https://bakery.example/wp-login.php\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64)\"\n203.0.113.58 - - [21/Dec/2026:02:31:13 +0000] \"POST /wp-login.php HTTP/1.1\" 200 6391 \"https://bakery.example/wp-login.php\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64)\"\n203.0.113.58 - - [21/Dec/2026:02:31:19 +0000] \"POST /wp-login.php HTTP/1.1\" 200 6391 \"https://bakery.example/wp-login.php\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64)\"\n203.0.113.58 - - [21/Dec/2026:02:31:24 +0000] \"POST /wp-login.php HTTP/1.1\" 200 6391 \"https://bakery.example/wp-login.php\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64)\"\n203.0.113.58 - - [21/Dec/2026:02:31:30 +0000] \"POST /wp-login.php HTTP/1.1\" 200 6391 \"https://bakery.example/wp-login.php\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64)\"\n203.0.113.58 - - [21/Dec/2026:02:31:35 +0000] \"POST /wp-login.php HTTP/1.1\" 200 6391 \"https://bakery.example/wp-login.php\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64)\"\n203.0.113.58 - - [21/Dec/2026:02:31:41 +0000] \"POST /wp-login.php HTTP/1.1\" 200 6391 \"https://bakery.example/wp-login.php\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64)\"\n203.0.113.58 - - [21/Dec/2026:02:31:46 +0000] \"POST /wp-login.php HTTP/1.1\" 200 6391 \"https://bakery.example/wp-login.php\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64)\"\n203.0.113.58 - - [21/Dec/2026:02:31:52 +0000] \"POST /wp-login.php HTTP/1.1\" 302 0 \"https://bakery.example/wp-login.php\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64)\"\n203.0.113.58 - - [21/Dec/2026:02:31:53 +0000] \"GET /wp-admin/ HTTP/1.1\" 200 48210 \"https://bakery.example/wp-login.php\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64)\"\n203.0.113.58 - - [21/Dec/2026:02:33:10 +0000] \"GET /wp-admin/plugin-install.php?tab=upload HTTP/1.1\" 200 31877 \"https://bakery.example/wp-admin/\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64)\"\n203.0.113.58 - - [21/Dec/2026:02:33:41 +0000] \"POST /wp-admin/update.php?action=upload-plugin HTTP/1.1\" 200 27540 \"https://bakery.example/wp-admin/plugin-install.php?tab=upload\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64)\"\n203.0.113.58 - - [21/Dec/2026:02:33:55 +0000] \"GET /wp-admin/plugins.php?action=activate&plugin=seo-helper%2Fseo-helper.php&_wpnonce=5d1c0a7b2e HTTP/1.1\" 302 0 \"https://bakery.example/wp-admin/update.php?action=upload-plugin\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64)\"\n203.0.113.58 - - [21/Dec/2026:02:35:20 +0000] \"GET /wp-content/plugins/seo-helper/tools.php?cmd=whoami HTTP/1.1\" 200 9 \"-\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64)\"\n203.0.113.58 - - [21/Dec/2026:02:36:02 +0000] \"GET /wp-content/plugins/seo-helper/tools.php?cmd=cat%20../../../wp-config.php HTTP/1.1\" 200 3214 \"-\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64)\"\n198.51.100.131 - - [21/Dec/2026:07:58:12 +0000] \"GET / HTTP/1.1\" 200 20114 \"-\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64)\"\n198.51.100.24 - - [21/Dec/2026:08:05:33 +0000] \"POST /wp-login.php HTTP/1.1\" 302 0 \"https://bakery.example/wp-login.php\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64)\"",
   "questions": [
    {
-    "q": "Which address got in by guessing?",
+    "q": "Which address received a redirect after repeated login requests?",
     "a": "203.0.113.58",
-    "why": "Eight tries got the login page back (200). The ninth was sent on to the admin pages (302), so the password was right."
+    "why": "Eight form requests returned 200 and the ninth returned 302 (redirect). That does not confirm a successful login."
    },
    {
-    "q": "Did 192.0.2.77 get in too?",
+    "q": "Does the access log confirm that either address logged in?",
     "a": "no",
-    "why": "All six of its tries got the login page back."
+    "why": "HTTP response codes do not record whether WordPress accepted the credentials. Check the authentication audit log."
    },
    {
-    "q": "What is the plugin it added called?",
+    "q": "Which plugin is named in the activation request?",
     "a": "seo-helper",
-    "why": "The upload doesn't name it, but the next line switches it on.",
+    "why": "The activation request names the plugin; it does not prove activation.",
     "also": [
      "seo helper",
      "seo-helper.php"
     ]
    },
    {
-    "q": "What was the first command it ran?",
+    "q": "What is the first command named in a suspicious request?",
     "a": "whoami",
-    "why": "The plugin holds a page that runs whatever follows cmd=. Next it read wp-config.php, which holds the database password."
+    "why": "The request URL names a command. The access log does not prove it ran or returned data."
    }
   ]
  },
