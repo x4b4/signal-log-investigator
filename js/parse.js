@@ -1546,10 +1546,44 @@ export function countLogLines(text, limit = Infinity) {
   return n;
 }
 
+// Repeat-heavy logs (replayed events, rotation overlap, retry noise) often
+// contain exactly the same raw line. Only memoize the context-free parsers;
+// earlier context-sensitive parsers must still run in their original order,
+// including those that update a connection or column state without a match.
+const PURE_PARSERS = new Set(['home', 'ids', 'json', 'web', 'sysmon', 'defender', 'windows', 'cisco',
+  'pfsense', 'dns', 'firewall', 'sshd', 'sudo', 'mac', 'routine', 'accounts', 'system']);
+const BEFORE_CONTEXT = new Map(parsers.map((p, i) => [p, parsers.slice(0, i).filter(prior => !PURE_PARSERS.has(prior.id))]));
+const REPEAT_LIMIT = 2048, REPEAT_CHARS = 2048, REPEAT_PROBE = 4096, MIN_REPEATS = 32;
+function repeatCache(lines) {
+  const seen = new Set(); let hits = 0;
+  for (let i = 0; i < Math.min(lines.length, REPEAT_PROBE); i++) {
+    const raw = lines[i].raw;
+    if (raw.length > REPEAT_CHARS || raw === INPUT_BOUNDARY || W3C_HEADING.test(raw) || flowHeading(raw)) continue;
+    if (seen.has(raw)) { if (++hits >= MIN_REPEATS) return new Map(); }
+    else seen.add(raw);
+  }
+  return null;
+}
+// Most fields contain scalars. Copy them directly, and clone any nested
+// object/array independently rather than sharing mutable values between rows.
+function copyPureEvent(ev) {
+  const copy = { ...ev };
+  for (const key of Object.keys(ev)) {
+    const v = ev[key];
+    if (key === 'time' || !v || typeof v !== 'object') continue; // time is rebuilt per row below
+    if (key === 'fields') {
+      const fields = { ...v };
+      for (const field of Object.keys(v)) if (v[field] && typeof v[field] === 'object') fields[field] = structuredClone(v[field]);
+      copy.fields = fields;
+    } else copy[key] = structuredClone(v);
+  }
+  return copy;
+}
+
 /** Parse all text. Returns { events, unparsed, lines } — nothing is dropped silently. Blank lines and column headings aren't log lines. */
 export function parseLogs(text, cfg = {}) {
   const lines = text.split(/\r?\n/).map((raw, i) => ({ n: i + 1, raw })).filter(l => l.raw.trim()), headings = new Set();
-  const events = [], unparsed = [], ctx = {};
+  const events = [], unparsed = [], ctx = {}, repeat = repeatCache(lines);
   let inputPart = 0;
   for (const l of lines) {
     if (l.raw === INPUT_BOUNDARY) {
@@ -1561,12 +1595,32 @@ export function parseLogs(text, cfg = {}) {
     }
     if (W3C_HEADING.test(l.raw)) { headings.add(l); if (l.raw.startsWith('#Fields')) ctx.w3c = l.raw.slice(8).trim().toLowerCase().split(/\s+/); continue; }
     if (flowHeading(l.raw)) { headings.add(l); ctx.flow = l.raw.trim().split(' '); continue; }
-    const inside = unwrap(l.raw), text = inside ? inside.text : l.raw, ts = parseTimestamp(text, cfg);
+    let prepared = repeat?.get(l.raw);
+    let inside, text, ts;
+    if (prepared) ({ inside, text, ts } = prepared);
+    else {
+      inside = unwrap(l.raw); text = inside ? inside.text : l.raw; ts = parseTimestamp(text, cfg);
+      if (repeat && repeat.size < REPEAT_LIMIT && l.raw.length <= REPEAT_CHARS) {
+        prepared = { inside, text, ts }; repeat.set(l.raw, prepared);
+      }
+    }
     // The wrapper's time has a zone, so it beats a local timestamp inside it.
     ctx.recordLine = l.n;
     ctx.recordTime = ts?.clock === 'local' && inside?.time || ts || inside?.time;
     let ev = null, parser = null;
-    for (const p of parsers) { ev = p.parse(text, ts, cfg, ctx); if (ev) { parser = p; break; } }
+    if (prepared?.parser) {
+      for (const p of BEFORE_CONTEXT.get(prepared.parser)) { ev = p.parse(text, ts, cfg, ctx); if (ev) { parser = p; break; } }
+      if (!ev) {
+        // The template has no line-specific IDs; all mutable fields must be
+        // independent, even when two records have identical text.
+        ev = copyPureEvent(prepared.event); parser = prepared.parser;
+      }
+    } else {
+      for (const p of parsers) { ev = p.parse(text, ts, cfg, ctx); if (ev) { parser = p; break; } }
+      if (ev && prepared && PURE_PARSERS.has(parser.id)) {
+        prepared.event = ev; prepared.parser = parser;
+      }
+    }
     if (!ev || ev.unread) { unparsed.push(l); continue; }
     ev = wordpressLogin(ev);
     // The wrapper's time has a zone, so it beats a line that only says "Nov 30 08:12:04".
