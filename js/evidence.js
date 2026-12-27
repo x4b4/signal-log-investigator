@@ -1,6 +1,7 @@
 // Evidence helpers: identifier redaction and indicator extraction. Pure functions, unit-tested.
 import { ipContext, isAddress } from './parse.js';
 import { outsideMail, recordedLogin } from './rules.js';
+import { canonicalIPv6, ipv6Literals } from './badlist.js';
 
 // Email addresses often occur only in a sender/recipient field or a raw line.
 // Preserve assignment delimiters and punctuation around ordinary mailboxes.
@@ -67,20 +68,42 @@ export function makeRedactor(events, lines) {
     for (const m of l.raw.matchAll(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g)) add(m[0], 'ip');
     // A valid IPv6 address may appear only in an unread raw record. Unlike ordinary
     // hex words or timestamps, it must pass literal validation before adding an alias.
-    for (const m of l.raw.matchAll(/(?<![\w.:])[a-fA-F0-9:.]{2,45}(?![\w.:])/g)) {
-      const ip = m[0].replace(/\.$/, '');
-      if (ip.includes(':') && isAddress(ip)) add(ip, 'ip');
-    }
+    for(const {literal} of ipv6Literals(l.raw)) add(literal,'ip');
+  }
+  // A normalized list entry can use the alias of the same recorded IPv6
+  // address without changing the aliases or reverse spelling of raw proof.
+  const v6ProofAliases=new Map();
+  for(const [literal,alias] of map)if(alias.startsWith('ip-')&&literal.includes(':')){
+    const value=canonicalIPv6(literal);
+    if(value&&!v6ProofAliases.has(value))v6ProofAliases.set(value,alias);
   }
   const keys = [...map.keys()].sort((a, b) => b.length - a.length).map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   // Scan in one pass: whole addresses win over their known user/host parts,
   // and pseudonyms emitted by one alternative are never processed again.
   const known = keys.length ? `|(?<![\\w.-])(?:${keys.join('|')})(?![\\w-]|\\.\\d)` : '';
   const re = new RegExp(`(?:${EMAIL_ADDRESS.source})${known}|(?:${IPV4.source})`, 'g');
-  const identifiers = str => String(str).replace(re, m => {
+  const knownIdentifiers = str => String(str).replace(re, m => {
     if (!map.has(m)) { add(m, m.includes('@') ? 'user' : 'ip'); back.set(map.get(m), m); fn.size = map.size; }
     return map.get(m);
   });
+  // A normalized list range/address can appear only in a finding or report,
+  // not verbatim in the input events. Recognize complete IPv6 literals in
+  // the final text too, including an on-list: ID. Do not leak such a range
+  // merely because its network address isn't one of the recorded hosts.
+  const identifiers=str=>{
+    const text=String(str);let out='',from=0;
+    for(const {literal,index,value} of ipv6Literals(text,true)){
+      if(!map.has(literal)){
+        const proof=v6ProofAliases.get(value);
+        if(proof)map.set(literal,proof);
+        else {add(literal,'ip');back.set(map.get(literal),literal);v6ProofAliases.set(value,map.get(literal));}
+        fn.size=map.size;
+      }
+      out+=knownIdentifiers(text.slice(from,index))+map.get(literal);
+      from=index+literal.length;
+    }
+    return out+knownIdentifiers(text.slice(from));
+  };
   // Explicit labels also protect one-character secrets and notes not in the original logs.
   const fn = str => {
     const text = String(str); let out = '', from = 0;

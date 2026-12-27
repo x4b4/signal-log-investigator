@@ -19,8 +19,8 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90' fill='%23c9ef89'>✳</text></svg>">
 <script>try{const t=localStorage.getItem("signal.theme")||(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");document.documentElement.dataset.theme=t}catch{}</script>
-<link rel="stylesheet" href="css/app.css?v=224">
-<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=224", "./js/archive.js": "./js/archive.js?v=224", "./js/badlist.js": "./js/badlist.js?v=224", "./js/cases.js": "./js/cases.js?v=224", "./js/collect.js": "./js/collect.js?v=224", "./js/commands.js": "./js/commands.js?v=224", "./js/desktop.js": "./js/desktop.js?v=224", "./js/evidence.js": "./js/evidence.js?v=224", "./js/evtx.js": "./js/evtx.js?v=224", "./js/explain.js": "./js/explain.js?v=224", "./js/hunts.js": "./js/hunts.js?v=224", "./js/lab.js": "./js/lab.js?v=224", "./js/logins.js": "./js/logins.js?v=224", "./js/narrative.js": "./js/narrative.js?v=224", "./js/navigator.js": "./js/navigator.js?v=224", "./js/parse.js": "./js/parse.js?v=224", "./js/path.js": "./js/path.js?v=224", "./js/picture.js": "./js/picture.js?v=224", "./js/plain.js": "./js/plain.js?v=224", "./js/practice.js": "./js/practice.js?v=224", "./js/prevent.js": "./js/prevent.js?v=224", "./js/query.js": "./js/query.js?v=224", "./js/recognize.js": "./js/recognize.js?v=224", "./js/replay.js": "./js/replay.js?v=224", "./js/report.js": "./js/report.js?v=224", "./js/route.js": "./js/route.js?v=224", "./js/rules.js": "./js/rules.js?v=224", "./js/samples.js": "./js/samples.js?v=224", "./js/sigma.js": "./js/sigma.js?v=224"}}</script>
+<link rel="stylesheet" href="css/app.css?v=225">
+<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=225", "./js/archive.js": "./js/archive.js?v=225", "./js/badlist.js": "./js/badlist.js?v=225", "./js/cases.js": "./js/cases.js?v=225", "./js/collect.js": "./js/collect.js?v=225", "./js/commands.js": "./js/commands.js?v=225", "./js/desktop.js": "./js/desktop.js?v=225", "./js/evidence.js": "./js/evidence.js?v=225", "./js/evtx.js": "./js/evtx.js?v=225", "./js/explain.js": "./js/explain.js?v=225", "./js/hunts.js": "./js/hunts.js?v=225", "./js/lab.js": "./js/lab.js?v=225", "./js/logins.js": "./js/logins.js?v=225", "./js/narrative.js": "./js/narrative.js?v=225", "./js/navigator.js": "./js/navigator.js?v=225", "./js/parse.js": "./js/parse.js?v=225", "./js/path.js": "./js/path.js?v=225", "./js/picture.js": "./js/picture.js?v=225", "./js/plain.js": "./js/plain.js?v=225", "./js/practice.js": "./js/practice.js?v=225", "./js/prevent.js": "./js/prevent.js?v=225", "./js/query.js": "./js/query.js?v=225", "./js/recognize.js": "./js/recognize.js?v=225", "./js/replay.js": "./js/replay.js?v=225", "./js/report.js": "./js/report.js?v=225", "./js/route.js": "./js/route.js?v=225", "./js/rules.js": "./js/rules.js?v=225", "./js/samples.js": "./js/samples.js?v=225", "./js/sigma.js": "./js/sigma.js?v=225"}}</script>
 </head>
 <body class="simple">
 <a class="skip" href="#main">Skip to content</a>
@@ -96,8 +96,8 @@
       </details>
       <details class="advanced" id="badListBox">
         <summary>Look for known-bad addresses <span class="muted" id="badListCount" role="status"></span></summary>
-        <p class="muted small">Paste addresses, websites or file hashes from a security warning, one per line.</p>
-        <textarea id="badList" class="baseline" spellcheck="false" aria-label="Known-bad addresses, websites and file hashes" placeholder="203.0.113.42&#10;bad-site[.]example"></textarea>
+        <p class="muted small">Paste addresses, network ranges, websites or file hashes from a security warning, one per line.</p>
+        <textarea id="badList" class="baseline" spellcheck="false" aria-label="Known-bad addresses, network ranges, websites and file hashes" placeholder="203.0.113.42&#10;2001:db8::/32&#10;bad-site[.]example"></textarea>
       </details>
       <details class="advanced" id="baselineBox">
         <summary>Compare with logs from a normal day <span class="muted" id="baselineCount"></span></summary>

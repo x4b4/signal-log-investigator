@@ -6142,3 +6142,73 @@ test('cloud storage read proof is not multiplied across actors or grant boundari
   assert.equal(result.reduce((n,h)=>n+h.evidence.filter(e=>e.type==='File accessed').length,0),N);
   assert.ok(touches<N*150,`timestamp reads grew unexpectedly: ${touches}`);
 });
+
+test('IPv6 list ranges use exact canonical boundaries, complete literals and bounded lookup',()=>{
+  const list=readBadList([
+    '2001:DB8:ABCD:1234::9/48','2001:db8:abcd::/48', // same network
+    '2001:db8:1:2:ab8f::5/73','2001:db8::a/127','2001:db8::9/128','2001:DB8:0:0:0:0:0:9',
+    '::ffff:192.0.2.7/120','https://[2001:db8::44]:443/a','198.51.100.0/24','evil.example'
+  ].join('\n'));
+  assert.deepEqual(list.nets6,['2001:db8:abcd::/48','2001:db8:1:2:ab80::/73','2001:db8::a/127','::ffff:c000:200/120']);
+  assert.deepEqual([...list.ips],['2001:db8::9','2001:db8::44']);
+  assert.deepEqual([list.size,list.skipped],[8,0]);
+  const hit=t=>[...onBadList(t,list)];
+  for(const [address,expected] of [
+    ['2001:db8:abcd::',['2001:db8:abcd::/48']],
+    ['[2001:DB8:ABCD:FFFF:FFFF:FFFF:FFFF:FFFF]:443',['2001:db8:abcd::/48']],
+    ['2001:db8:abce::',[]],['2001:db8:abcc:ffff:ffff:ffff:ffff:ffff',[]],
+    ['2001:db8:1:2:ab80::',['2001:db8:1:2:ab80::/73']],
+    ['2001:db8:1:2:abff:ffff:ffff:ffff',['2001:db8:1:2:ab80::/73']],
+    ['2001:db8:1:2:ab7f:ffff:ffff:ffff',[]],['2001:db8:1:2:ac00::',[]],
+    ['2001:db8::a',['2001:db8::a/127']],['2001:db8::b',['2001:db8::a/127']],['2001:db8::c',[]],
+    ['2001:0DB8:0:0:0:0:0:9',['2001:db8::9']],
+    ['2001:db8::44.',['2001:db8::44']],
+    ['[::ffff:192.0.2.255]:53',['::ffff:c000:200/120']],['::ffff:c000:200',['::ffff:c000:200/120']],
+    ['::ffff:192.0.3.0',[]],['::ffff:192.0.2.999',[]],['2001:db8:abcd::9:invalid',[]],
+    ['2001:db8:abcd:::9',[]],['2001:db8:abcd::gg',[]],['2026-12-27T09:10:11Z',[]],
+    ['198.51.100.63',['198.51.100.0/24']],['http://cdn.evil.example/a',['evil.example']]
+  ])assert.deepEqual(hit(address),expected,address);
+  assert.deepEqual([...onBadList('::ffff:192.0.2.7',readBadList('::ffff:192'))],[],'do not match a valid-looking truncated part of a dotted IPv6 literal');
+  const bad=readBadList(['::/0','2001:db8::/15','2001:db8::/129','2001:db8::/-1','2001:db8::/x','2001:::db8/48','::ffff:192.0.2.999/120','2001:db8::/9999'].join('\n'));
+  assert.deepEqual([bad.size,bad.skipped],[0,8]);
+  assert.deepEqual([...onBadList('2001:ffff:ffff:ffff:ffff:ffff:ffff:ffff',readBadList('2001::/16'))],['2001::/16']);
+  assert.deepEqual([...onBadList('2002::',readBadList('2001::/16'))],[]);
+  // Large same-prefix lists still need only one lookup per address/prefix,
+  // not one comparison for each listed network. No wall-clock threshold.
+  const large=readBadList(Array.from({length:4096},(_,i)=>`2001:db8:${i.toString(16)}:1::/64`).join('\n'));
+  assert.equal(large.size,4096);assert.equal(large.v6ByBits.size,1);
+  const group=large.v6ByBits.get(64), original=group.get.bind(group);let calls=0;
+  group.get=key=>{calls++;return original(key);};
+  assert.deepEqual([...onBadList('src=2001:db8:abc:1::23 dst=2001:db8:1000:1::23',large)],['2001:db8:abc:1::/64']);
+  assert.equal(calls,2);
+});
+
+test('IPv6 list findings keep exact original proof and protect normalized ranges in every redacted report',()=>{
+  const raw=[
+    '2026-11-30T09:00:00Z web-01 sshd[1]: Accepted publickey for sam from 2001:0DB8:ABCD:0:0:0:0:9 port 40000 ssh2',
+    '2026-11-30T09:01:00Z web-01 sshd[1]: Failed password for sam from 2001:db8:abce::9 port 40000 ssh2',
+    '2026-11-30T09:02:00Z web-01 sshd[1]: Failed password for sam from 2001:db8:abcd::10 port 40000 ssh2',
+    'unread address 2001:db8:ffff::1'
+  ].join('\n');
+  const list=readBadList('2001:DB8:ABCD:1234::9/48\n2001:db8:abcd::9/128\n2001:db8:ffff::/48\n2001:db8:abc1::/48');
+  const parsed=parseLogs(raw),findings=runRules(parsed.events,{...DEFAULTS,badList:list}),storylines=reviewedStorylines(findings,parsed.events,DEFAULTS);
+  const by=key=>findings.find(f=>f.rule.id==='on-list'&&f.key===key);
+  const range=by('2001:db8:abcd::/48'), exact=by('2001:db8:abcd::9');
+  assert.deepEqual(range.evidence.map(e=>e.n),[1,3]);assert.deepEqual(exact.evidence.map(e=>e.n),[1]);assert.equal(exact.severity,3);
+  assert.equal(range.evidence[0].raw,raw.split('\n')[0]);assert.equal(by('2001:db8:ffff::/48'),undefined);
+  assert.deepEqual(badListCoverage(list,findings,true).rows.map(r=>[r.value,r.lines]),[
+    ['2001:db8:abcd::9',1],['2001:db8:abcd::/48',2],['2001:db8:ffff::/48',0],['2001:db8:abc1::/48',0]
+  ]);
+  const c={...parsed,log:raw,name:'Synthetic list scope',findings,storylines,listed:list.size,verdicts:{},notes:{},caseNotes:'',cfg:DEFAULTS};
+  assert.match(shortAnswer(c).text,/2 of the 4 entries/);
+  const fn=makeRedactor(c.events,c.lines), original=toMarkdown(c), md=fn(original);
+  assert.match(original,/2001:db8:abcd::\/48/);assert.match(original,/2001:0DB8:ABCD:0:0:0:0:9/i);assert.match(md,/ip-\d+\/48/);
+  const json=JSON.stringify(redactDeep(JSON.parse(toJSON(c,{redacted:true})),fn)), parts=answerParts(c,fn);
+  for(const output of [md,json,toCSV(c,fn),toHTML(c,md),numberedLogText(c.lines,fn),findingEvidenceText(range,fn),JSON.stringify(toNavigator(c,fn)),JSON.stringify(parts),summaryCopies(c,fn).redacted]){
+    assert.doesNotMatch(output,/2001:0?db8:/i,output.slice(0,500));
+  }
+  assert.equal(fn.reverse(fn(raw)),raw);
+  assert.equal(fn('2001:db8:abcd::9'),fn('2001:0DB8:ABCD:0:0:0:0:9'),'canonical list address shares the recorded proof alias');
+  assert.match(fn('on-list:2001:db8:abcd::/48; timestamp 2026-12-27T09:10:11Z'),/^on-list:ip-\d+\/48; timestamp 2026-12-27T09:10:11Z$/);
+  assert.match(toJSON(c),/2001:0DB8:ABCD:0:0:0:0:9/,'original export retains recorded proof');
+});
