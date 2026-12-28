@@ -605,3 +605,5 @@ ul.story-steps li::before, ul.story-steps li > .mono, ul.plain-steps li > .mono 
 @media (pointer: coarse) { .entity-clock .clock-count { min-height: 44px; } }
 
 @media (pointer: coarse) { .events .event-host .link { min-height: 44px; } }
+
+@media (pointer: coarse) { .events .event-type-pivot { min-height: 44px; } }

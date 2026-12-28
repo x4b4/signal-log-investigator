@@ -126,6 +126,14 @@ export function narrowEventQuery(query, ref) {
     same(term, after.at(-1)) ? combined : null;
 }
 
+// A visible event's type is an additional exact filter, not a replacement
+// for the current query. An existing exact term needs no extra control.
+export function eventTypePivot(query, type) {
+  if (typeof type !== 'string' || !type) return null;
+  const next = narrowEventQuery(query, 'type:' + type);
+  return next !== query ? next : null;
+}
+
 // Narrow an entity's events by exact activity type as well as its identity.
 export function entityTypeQuery(kind, key, type) {
   return `${recordedValueQuery(kind, key)} ${exactEntityQuery('type', type)}`;

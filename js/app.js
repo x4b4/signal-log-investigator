@@ -4,7 +4,7 @@ import { SCENARIOS } from './samples.js';
 import { toMarkdown, summaryCopies, snapshotCase, exportFindingScope, toJSON, download, toHTML, toCSV, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from './report.js';
 import { HUNTS, huntLeadMode } from './hunts.js';
 import { labData, labRow, labVerdict, labNeedsReview } from './lab.js';
-import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, unreadMatchNavigation, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, relationshipEdges, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
+import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, unreadMatchNavigation, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, eventTypePivot, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, relationshipEdges, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
 import { prevention, findingSafeguard } from './prevent.js';
 import { says, narrate, untold, responsePlan, watchList, planProofFindings, PHASES, attackSteps, storyClock, storyFindingOrder, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
 import { whoLoggedIn, loginRowQuery, ownerQuestionDetails } from './logins.js';
@@ -898,8 +898,15 @@ function renderEvents() {
   const marked = text => simple ? markQueryText(text, q.terms) : esc(text);
   const showHost = eventTableHostColumn(rows, simple);
   $('hostHead').hidden = !showHost;
+  const typePivots = new Map();
+  const eventType = type => {
+    if (simple) return `<span class="ev-type">${marked(type)}</span>`;
+    if (!typePivots.has(type)) typePivots.set(type, eventTypePivot(state.query, type));
+    return typePivots.get(type) === null ? `<span class="ev-type">${esc(type)}</span>`
+      : `<button type="button" class="link ev-type event-type-pivot" data-event-type="${esc(type)}" aria-label="Narrow to ${esc(type)}" title="Narrow current matches to this type">${esc(type)}</button>`;
+  };
   $('eventRows').innerHTML = !rows.length ? '<tr role="row"><td role="cell" colspan="6" class="no-lines">No matching lines.</td></tr>' : page.rows.map(e => { const f = flagged.get(e.n); return `<tr role="row" id="row-${e.n}" class="${f ? 'flag sev-row-' + f.severity : ''}">
-    <td role="cell"><button class="link" data-inspect="${e.n}" data-match-inspect title="How Signal read this line">${e.n}</button></td><td role="cell" class="mono">${fmtTime(e)}</td><td role="cell">${f ? `<button class="link" data-finding="${esc(f.id)}" title="${esc(plainName(f))}">●</button> ` : ''}<span class="ev-type">${marked(e.type)}</span></td>
+    <td role="cell"><button class="link" data-inspect="${e.n}" data-match-inspect title="How Signal read this line">${e.n}</button></td><td role="cell" class="mono">${fmtTime(e)}</td><td role="cell">${f ? `<button class="link" data-finding="${esc(f.id)}" title="${esc(plainName(f))}">●</button> ` : ''}${eventType(e.type)}</td>
     <td role="cell">${e.src ? `<button class="link" data-entity="src:${esc(e.src)}">${marked(e.src)}</button>` : ''}</td><td role="cell">${e.user ? `<button class="link" data-entity="user:${esc(e.user)}">${marked(e.user)}</button>` : ''}</td>${showHost ? `<td role="cell" class="event-host">${e.host ? `<span class="event-host-label" aria-hidden="true">Host </span><button type="button" class="link" data-entity="host:${esc(e.host)}" aria-label="Open host: ${esc(e.host)}">${esc(e.host)}</button>` : ''}</td>` : ''}<td role="cell" class="${simple ? 'says' : 'mono detail'}">${marked(simple ? describeEvent(e) : detail(e))}</td></tr>`; }).join('');
 }
 function resetTableScroll() { $('eventRows').closest('.table-wrap').scrollTop = 0; }
@@ -933,6 +940,7 @@ let qTimer; $('query').addEventListener('input', e => {
   clearTimeout(qTimer); syncClearEventFilters();
   // Do not offer the previous entity while a newer query is being typed.
   if ($('openEventEntity')) $('openEventEntity').hidden = true;
+  $('eventRows').querySelectorAll('[data-event-type]').forEach(button => { button.disabled = true; });
   qTimer = setTimeout(() => { state.query = e.target.value; state.eventPage = 0; renderEvents(); resetTableScroll(); }, 120);
 });
 $('clearEventFilters').onclick = () => {
@@ -1432,6 +1440,16 @@ document.addEventListener('click', e => {
     $('tab-findings').focus({ preventScroll: true });
     const first = filterFindings(state.findings, state.verdicts, 'priority')[0];
     if (first) openFinding(first.id);
+    return;
+  }
+  const typePivot = e.target.closest('[data-event-type]');
+  if (typePivot) {
+    // A row may still be visible during the query input debounce. Never
+    // narrow an older result set or overwrite what the user just typed.
+    if (typePivot.disabled || $('query').value !== state.query) return;
+    const q = eventTypePivot(state.query, typePivot.dataset.eventType);
+    if (q === null) return;
+    filterEvents(q, true); $('query').focus({ preventScroll: true });
     return;
   }
   const t = e.target.closest('[data-to-sigma],[data-finding],[data-entity],[data-line],[data-raw],[data-verdict],[data-filter],[data-narrow-filter],[data-filter-q],[data-entity-type-filter],[data-inspect],[data-relax],[data-tab]'); if (!t) return;
