@@ -32,7 +32,7 @@ const SETTINGS_KEY = 'signal.settings.v1';
 const state = {
   cfg: { ...DEFAULTS }, enabled: {}, anchorYear: null,
   events: [], unparsed: [], lines: [], findings: [], storylines: [],
-  verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, evidenceFinding: null, eventPage: 0, lastFirst: false, blindPage: 0, blindQuery: '', findingFilter: 'all', findingSearch: '', entitySearch: '', entityPages: {}, indicatorPages: {}, badListPage: 0, badListOpen: false, huntLeadsOnly: false, custom: [], caseId: null
+  verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, evidenceFinding: null, eventPage: 0, lastFirst: false, blindPage: 0, blindQuery: '', findingFilter: 'all', findingSearch: '', entitySearch: '', entityRiskOnly: false, entityPages: {}, indicatorPages: {}, badListPage: 0, badListOpen: false, huntLeadsOnly: false, custom: [], caseId: null
 };
 
 const aiGate = createEvidenceRequestGate();
@@ -262,7 +262,7 @@ function analyze({ keepView = false, stay = false, link = false, solo = false } 
   state.analysisInput = { raw: logs.value, baseline: $('baselineLogs').value, badList: $('badList').value,
     cfg: { ...state.cfg }, scenario: state.scenario?.id || null, own: Boolean(state.own) };
   state.ms = performance.now() - t0;
-  if (!keepView) { state.caseId = null; state.triage = { seen: {}, saved: false, near: false }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); state.chartClock = null; state.lastFirst = false; state.blindPage = 0; state.blindQuery = ''; Object.assign(state, emptyFindingFilters()); state.entitySearch = ''; state.entityPages = {}; state.indicatorPages = {}; state.badListPage = 0; state.badListOpen = false; state.huntLeadsOnly = false; $('query').value = ''; }
+  if (!keepView) { state.caseId = null; state.triage = { seen: {}, saved: false, near: false }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); state.chartClock = null; state.lastFirst = false; state.blindPage = 0; state.blindQuery = ''; Object.assign(state, emptyFindingFilters()); state.entitySearch = ''; state.entityRiskOnly = false; state.entityPages = {}; state.indicatorPages = {}; state.badListPage = 0; state.badListOpen = false; state.huntLeadsOnly = false; $('query').value = ''; }
   if (!keepView || !$('intake').hidden) {
     if (!$('intake').hidden) startScroll = scrollY;
     state.linked = link ? state.scenario.id : null; state.routeId = routes.opened(state.linked, !$('intake').hidden);
@@ -961,6 +961,7 @@ function jumpToLine(n, preserveSelection = false) {
 // ---------- entities ----------
 function renderEntities() {
   const all = entityStats(state.events, state.findings, state.verdicts); const maxRisk = Math.max(1, maxOf(all.map(x => x.risk)));
+  const mixedRisk = all.some(x => x.risk > 0) && all.some(x => x.risk === 0);
   const table = (kind, matches) => {
     const page = pageEntities(matches, kind, state.entityPages[kind]);
     state.entityPages[kind] = page.index;
@@ -990,7 +991,7 @@ function renderEntities() {
     <div class="panel ioc-grid" id="iocGroups">${iocHtml || '<p class="muted">No indicators: every finding is benign or there are no findings.</p>'}</div>
     <h2 class="section">Relationship map <span class="muted small" style="text-transform:none;letter-spacing:0">who touched what · click a node</span></h2>
     <div class="panel">${relationMap(all)}</div>
-    ${all.length ? `<div class="query-row finding-search"><label class="sr-only" for="entitySearch">Search sources, accounts and hosts</label><input type="search" id="entitySearch" placeholder="Find a source, account or host" value="${esc(state.entitySearch)}"><span id="entitySearchCount" class="muted small" role="status"></span></div>` : ''}
+    ${all.length ? `<div class="query-row finding-search"><label class="sr-only" for="entitySearch">Search sources, accounts and hosts</label><input type="search" id="entitySearch" placeholder="Find a source, account or host" value="${esc(state.entitySearch)}"><span id="entitySearchCount" class="muted small" role="status"></span>${mixedRisk || state.entityRiskOnly ? '<button class="chip quick" id="entityRiskOnly" type="button" aria-pressed="false" title="Only entities with a positive finding risk score">Risk only</button>' : ''}</div>` : ''}
     <div id="entityResults"></div>`;
   $('iocGroups').onclick = e => {
     const button = e.target.closest('[data-ioc-step]');
@@ -1001,7 +1002,12 @@ function renderEntities() {
     (group.querySelector(`[data-ioc-step="${step}"]:not(:disabled)`) || group.querySelector('[data-ioc-step]:not(:disabled)'))?.focus({ preventScroll: true });
   };
   const renderResults = () => {
-    const matches = filterEntities(all, state.entitySearch);
+    const matches = filterEntities(all, state.entitySearch, state.entityRiskOnly);
+    const toggle = $('entityRiskOnly');
+    if (toggle) {
+      toggle.setAttribute('aria-pressed', String(state.entityRiskOnly));
+      toggle.hidden = !mixedRisk && !state.entityRiskOnly;
+    }
     const count = $('entitySearchCount');
     if (count) count.textContent = `${matches.length.toLocaleString()} of ${all.length.toLocaleString()}`;
     $('entityResults').innerHTML = `<div class="grid-2"><section><h2 class="section">Sources</h2><div class="panel">${table('src', matches)}</div></section><section><h2 class="section">Accounts</h2><div class="panel">${table('user', matches)}</div></section></div>
@@ -1009,6 +1015,11 @@ function renderEntities() {
   };
   const search = $('entitySearch');
   if (search) search.oninput = () => { state.entitySearch = search.value; state.entityPages = {}; renderResults(); };
+  const risk = $('entityRiskOnly');
+  if (risk) risk.onclick = () => {
+    state.entityRiskOnly = !state.entityRiskOnly; state.entityPages = {}; renderResults();
+    if (risk.hidden) search?.focus();
+  };
   $('entityResults').onclick = e => {
     const button = e.target.closest('[data-entity-page]');
     if (!button) return;

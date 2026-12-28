@@ -193,9 +193,10 @@ export function entityStats(events, findings, verdicts = {}) {
 }
 
 // Search the full ranked entity list before the UI caps each group.
-export function filterEntities(entities, search = '') {
+export function filterEntities(entities, search = '', riskOnly = false) {
   const term = String(search).trim().toLowerCase();
-  return term ? entities.filter(entity => String(entity.key).toLowerCase().includes(term)) : entities;
+  if (!term && !riskOnly) return entities;
+  return entities.filter(entity => (!riskOnly || entity.risk > 0) && (!term || String(entity.key).toLowerCase().includes(term)));
 }
 
 /** Page a single entity group without changing its existing risk ranking. */
