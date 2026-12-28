@@ -368,6 +368,10 @@ fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 0 0 12px; 
 .rawline-actions { justify-content: flex-end; margin: 8px 0 4px; }
 .rawline-actions button { min-height: 40px; }
 pre.rawline { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 var(--mono); background: var(--bg); border: 1px solid var(--line); padding: 10px 12px; border-radius: 8px; }
+.rawline .part { padding: 1px 0; border-bottom: 2px solid var(--hue); }
+.rawline .part::after { content: attr(data-label); margin-left: 4px; padding: 1px 5px; border-radius: 4px 4px 0 0; background: var(--panel2); color: var(--muted); font: 600 10px var(--sans); white-space: nowrap; }
+.rawline:has(.part) { line-height: 2.1; }
+.p-time { --hue: var(--c-other); } .p-src, .p-dst { --hue: var(--c-network); } .p-user { --hue: var(--c-account); } .p-host { --hue: var(--c-auth); } .p-what { --hue: var(--c-priv); } .p-result { --hue: var(--c-web); }
 .kv th { position: static; width: 34%; background: none; text-transform: none; letter-spacing: 0; font-size: 12px; }
 
 :root { --c-mail: #dcc39a; } :root[data-theme=light] { --c-mail: #8a6a3b; } .c-mail { fill: var(--c-mail); background: var(--c-mail); }

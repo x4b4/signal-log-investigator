@@ -45,7 +45,7 @@ export function parseTimestamp(text, cfg = {}) {
   return null;
 }
 
-function webTime(s) {
+export function webTime(s) {
   const m = s.match(/^(\d{2})\/(\w{3})\/(\d{4}):(\d{2}):(\d{2}):(\d{2}) ([+-])(\d{2})(\d{2})$/);
   if (!m) return null;
   const mon = MONTHS.indexOf(m[2]); if (mon < 0) return null;
