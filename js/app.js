@@ -23,7 +23,7 @@ import { toNavigator, NAVIGATOR_URL } from './navigator.js';
 import { makeRedactor, redactDeep, extractIndicators, pageIndicators, checkCitations, copyRawLine, createEvidenceRequestGate, clipAiText } from './evidence.js';
 import { readBadList, badListCoverage } from './badlist.js';
 import { recognize, recognizedWords } from './recognize.js';
-import { upsertSavedCase, copySavedCase, filterSavedCases, reviewProofs, recheckVerdicts, portableCaseFile } from './cases.js';
+import { upsertSavedCase, copySavedCase, savedCaseSummary, filterSavedCases, reviewProofs, recheckVerdicts, portableCaseFile } from './cases.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1641,10 +1641,10 @@ function openCase(c) {
   if (!analyze()) return;
   state.inputNotice = c.inputNotice || '';
   state.caseId = c.id || null; state.verdicts = c.verdicts || {}; state.notes = c.notes || {}; state.caseNotes = c.caseNotes || '';
-  if (c.reviewProofs && typeof c.reviewProofs === 'object') {
-    const checked = recheckVerdicts(state.findings, state.verdicts, c.reviewProofs, c.reviewRaw === true);
-    state.verdicts = checked.verdicts; state.reviewNotice = checked.cleared;
-  }
+  // Older saves without proof cannot carry their decisions into a new analysis.
+  const checked = recheckVerdicts(state.findings, state.verdicts,
+    c.reviewProofs && typeof c.reviewProofs === 'object' ? c.reviewProofs : {}, c.reviewRaw === true);
+  state.verdicts = checked.verdicts; state.reviewNotice = checked.cleared;
   state.storylines = reviewedStorylines(state.findings, state.events, state.analysisInput.cfg, state.verdicts);
   const plan = recheckPlanCompletions(state.storylines, c.plan, c.planProofs);
   state.plan = plan.plan; state.planNotice = plan.cleared;
@@ -1655,26 +1655,32 @@ function openCase(c) {
   }
   renderAll();
 }
-let savedSummaries = [];
+let savedSummaries = [], savedReviewOnly = false;
 function renderSavedMatches() {
   const query = $('savedSearch').value;
-  const cases = filterSavedCases(savedSummaries, query);
-  const hideSearch = savedSummaries.length < 2 && !query;
-  const wasFocused = document.activeElement === $('savedSearch');
+  const cases = filterSavedCases(savedSummaries, query, savedReviewOnly);
+  const mixed = savedSummaries.some(c => c.needsReview) && savedSummaries.some(c => !c.needsReview);
+  const toggle = $('savedReviewOnly');
+  const hideSearch = savedSummaries.length < 2 && !query && !savedReviewOnly;
+  const focused = document.activeElement;
   $('savedSearchRow').hidden = hideSearch;
-  $('savedSearchCount').textContent = query.trim() ? `${cases.length} of ${savedSummaries.length}` : '';
+  toggle.hidden = !mixed && !savedReviewOnly;
+  toggle.setAttribute('aria-pressed', String(savedReviewOnly));
+  $('savedSearchCount').textContent = query.trim() || savedReviewOnly ? `${cases.length} of ${savedSummaries.length}` : '';
   $('savedList').innerHTML = cases.length ? cases.map(c => `
-    <div class="saved-case"><button class="link" data-open-case="${esc(c.id)}"><strong>${esc(c.name || 'Untitled case')}</strong></button><span class="muted small">${new Date(c.saved).toLocaleString()} · ${esc(c.lines)} lines · ${c.reviewed}/${esc(c.findings)} reviewed</span><button class="ghost small" data-delete-case="${esc(c.id)}" aria-label="Delete ${esc(c.name || 'Untitled case')}">Delete</button></div>`).join('') : '<p class="muted small">No matching cases.</p>';
-  if (hideSearch && wasFocused) ($('savedList').querySelector('[data-open-case]') || logs).focus();
+    <div class="saved-case"><button class="link" data-open-case="${esc(c.id)}"><strong>${esc(c.name || 'Untitled case')}</strong></button><span class="muted small">${new Date(c.saved).toLocaleString()} · ${esc(c.lines)} lines · ${c.findings === null ? 'Review status unknown' : `${c.reviewed}/${c.findings} reviewed`}</span><button class="ghost small" data-delete-case="${esc(c.id)}" aria-label="Delete ${esc(c.name || 'Untitled case')}">Delete</button></div>`).join('') : '<p class="muted small">No matching cases.</p>';
+  if (hideSearch && (focused === $('savedSearch') || focused === toggle)) ($('savedList').querySelector('[data-open-case]') || logs).focus();
+  else if (toggle.hidden && focused === toggle) $('savedSearch').focus();
 }
 function renderSaved() {
   // Keep only the small list fields for searching. Do not parse saved logs on every keystroke.
-  savedSummaries = loadCases().map(c => ({ id: c.id, name: c.name, saved: c.saved, lines: c.lines, findings: c.findings, reviewed: Object.keys(c.verdicts || {}).length }));
+  savedSummaries = loadCases().map(savedCaseSummary);
   $('savedCases').hidden = !savedSummaries.length;
-  if (!savedSummaries.length) $('savedSearch').value = '';
+  if (!savedSummaries.length) { $('savedSearch').value = ''; savedReviewOnly = false; }
   renderSavedMatches();
 }
 $('savedSearch').addEventListener('input', renderSavedMatches);
+$('savedReviewOnly').onclick = () => { savedReviewOnly = !savedReviewOnly; renderSavedMatches(); };
 $('saveCase').onclick = () => saveCase();
 $('saveCaseCopy').onclick = () => saveCase(true);
 $('savedCases').addEventListener('click', e => {
