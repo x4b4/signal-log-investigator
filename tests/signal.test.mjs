@@ -11,7 +11,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext, databaseAction, INPUT_BOUNDARY, joinLogInputs, countLogLines } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, reviewedStorylines, customRule, DEFAULTS, kmApart, storageDetails, storageReads, storageOpenings } from '../js/rules.js';
-import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, unreadMatchNavigation, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, relationshipEdges, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview, clockGroup } from '../js/query.js';
+import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, unreadMatchNavigation, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, eventTypePivot, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, relationshipEdges, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview, clockGroup } from '../js/query.js';
 import { makeRedactor, redactDeep, extractIndicators, pageIndicators, copyRawLine, createEvidenceRequestGate } from '../js/evidence.js';
 import { answerParts, toMarkdown, exportFindingScope, toJSON, findingEvidenceText, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
@@ -6568,4 +6568,28 @@ test('Expert event host column uses the whole match set without inventing hosts'
   assert.equal(eventTableHostColumn([],false),false);
   assert.equal(eventTableHostColumn([{host:null},{host:''},{}]),false);
   assert.equal(eventTableHostColumn(rows.filter(e=>e.host==='web-01')),true);
+});
+
+test('event type pivots add exact type without widening text/evidence or duplicating a term', () => {
+  const type='Successful login', base='user:=="Casey" "alpha"', q=eventTypePivot(base,type);
+  assert.equal(q,base+' type:="Successful login"');
+  assert.equal(eventTypePivot(q,type),null);
+  assert.equal(eventTypePivot('raw:"incomplete',type),null);
+  assert.equal(eventTypePivot('', ''),null);
+  const special='label "quoted" '+String.fromCharCode(92)+'value';
+  const quoted=eventTypePivot('',special);
+  assert.equal(compile(quoted)({type:special,raw:''}),true);
+  assert.equal(compile(quoted)({type:special+' extra',raw:''}),false);
+  const evs=[
+    {n:1,user:'Casey',type,raw:'alpha',time:{time:1000,clock:'abs'}},
+    {n:2,user:'Casey',type:'Failed login',raw:'alpha',time:{time:1000,clock:'abs'}},
+    {n:3,user:'casey',type,raw:'alpha',time:{time:1000,clock:'abs'}},
+    {n:4,user:'Casey',type,raw:'beta',time:{time:1000,clock:'abs'}},
+    {n:5,user:'Casey',type,raw:'alpha',time:{time:2000,clock:'abs'}},
+    {n:6,user:'Casey',type,raw:'alpha',time:{time:1000,clock:'abs'}},
+    {n:7,user:'Casey',type,raw:'alpha',time:{time:1000,clock:'local'}},
+  ];
+  const range={group:'abs',from:0,to:1500}, finding={evidence:evs.filter(e=>e.n!==6)};
+  assert.deepEqual(selectEvents(evs,base,range,finding).rows.map(e=>e.n),[1,2]);
+  assert.deepEqual(selectEvents(evs,q,range,finding).rows.map(e=>e.n),[1]);
 });
