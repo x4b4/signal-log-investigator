@@ -4,7 +4,7 @@ import { SCENARIOS } from './samples.js';
 import { toMarkdown, summaryCopies, snapshotCase, exportFindingScope, toJSON, download, toHTML, toCSV, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from './report.js';
 import { HUNTS, huntLeadMode } from './hunts.js';
 import { labData, labRow, labVerdict, labNeedsReview } from './lab.js';
-import { compile, splitMatches, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, relationshipEdges, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
+import { compile, splitMatches, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, unreadMatchNavigation, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, relationshipEdges, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
 import { prevention, findingSafeguard } from './prevent.js';
 import { says, narrate, untold, responsePlan, watchList, planProofFindings, PHASES, attackSteps, storyClock, storyFindingOrder, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
 import { whoLoggedIn, loginRowQuery, ownerQuestionDetails } from './logins.js';
@@ -413,7 +413,7 @@ function openReplay(id) {
   if (state.storylines[i]) { replayed = i; replay.open(state.storylines[i], id); }
 }
 const UNREAD_SHOWN = 5;
-const blindLine = l => `<div class="blind-line"><button class="link" data-inspect="${l.n}" aria-label="Inspect unread line ${l.n}">L${l.n}</button><span>${esc(l.raw)}</span></div>`;
+const blindLine = (l, unreadMatch = false) => `<div class="blind-line"><button class="link" data-inspect="${l.n}"${unreadMatch === true ? ' data-unread-inspect' : ''} aria-label="Inspect unread line ${l.n}">L${l.n}</button><span>${esc(l.raw)}</span></div>`;
 const unreadHtml = lines => lines.length ? `<h2 class="section">Lines it couldn't read</h2><div class="panel"><div class="blind-lines">${lines.slice(0, UNREAD_SHOWN).map(blindLine).join('')}</div>${lines.length > UNREAD_SHOWN ? `<button class="ghost small" data-tab="coverage">See all ${lines.length.toLocaleString('en-US')}</button>` : ''}</div>` : '';
 const LOGINS_SHOWN = 6;
 const loginRow = a => {
@@ -1104,15 +1104,16 @@ function relationMap(all) {
 }
 
 // ---------- event inspector ----------
-function inspectLine(n, direction = null, inMatches = false) {
+function inspectLine(n, direction = null, inMatches = false, inUnreadMatches = false) {
   const e = state.events.find(x => x.n === n), raw = state.lines.find(l => l.n === n)?.raw;
   const used = state.findings.filter(f => f.evidence.some(x => x.n === n));
   const fields = e ? Object.entries({ type: e.type, category: e.category, outcome: e.outcome, source: e.src, account: e.user, host: e.host, time: clockGroup(e.time) ? `${clockGroup(e.time) === 'abs' ? new Date(e.time.time).toISOString() : fmtTime(e)} (${e.time.label}${e.time.clock === 'local' ? ', not comparable with zoned clocks' : ''})` : 'none found', parser: PARSERS.find(p => p.id === e.parser)?.name, ...Object.fromEntries(Object.entries(e.fields || {}).filter(([, v]) => v !== undefined && v !== '' && v !== false)), decoded: decodePowerShell(e.fields?.command) || undefined }).filter(([, v]) => v !== undefined && v !== null) : [];
   const does = explainCommand(commandOf(e));
   const scoped = Boolean(inMatches && (state.query.trim() || state.timeRange || state.evidenceFinding));
-  const matches = inMatches && (scoped || state.lastFirst)
-    ? eventMatchNavigation(orderEventRows(eventSelection().rows, state.lastFirst), n) : null;
-  const terms = matches && state.query.trim() ? compile(state.query).terms : [];
+  const unread = inUnreadMatches ? unreadMatchNavigation(state.unparsed, state.blindQuery, n) : null;
+  const matches = unread || (inMatches && (scoped || state.lastFirst)
+    ? eventMatchNavigation(orderEventRows(eventSelection().rows, state.lastFirst), n) : null);
+  const terms = !unread && matches && state.query.trim() ? compile(state.query).terms : [];
   const rawText = typeof raw === 'string' ? markQueryText(raw, terms, true) : esc(raw);
   const explanation = e && describeEvent(e);
   const explained = simple ? markQueryText(explanation, terms) : esc(explanation);
@@ -1138,9 +1139,9 @@ function inspectLine(n, direction = null, inMatches = false) {
     return `<button class="link" ${narrow ? 'data-narrow-filter' : 'data-filter'}="${esc(filter)}" aria-label="${narrow ? 'Narrow matches' : 'Filter events'} by ${esc(fieldLabel(k))}: ${value}" title="${narrow ? 'Narrow current matches by' : 'Show all events for'} this ${esc(fieldLabel(k))}">${value}</button>`;
   };
   const neighbors = adjacentLogLines(state.lines, n);
-  const matchSource = inMatches ? ' data-match-inspect' : '';
-  const matchButton = (key, label) => `<button type="button" class="secondary small" data-match-neighbor="${key}" aria-describedby="matchPosition" ${matches[key] === null ? 'disabled' : `data-inspect="${matches[key]}" data-match-inspect aria-label="${label}, line ${matches[key]}"`}>${label}</button>`;
-  const matchNav = matches ? `<nav class="row log-neighbors" aria-label="Matching events"><span class="small muted match-position" id="matchPosition">Match ${matches.position.toLocaleString()} of ${matches.count.toLocaleString()}</span>${matchButton('previous', '← Previous match')}${matchButton('next', 'Next match →')}</nav>` : '';
+  const matchSource = inUnreadMatches ? ' data-unread-inspect' : inMatches ? ' data-match-inspect' : '';
+  const matchButton = (key, label) => `<button type="button" class="secondary small" data-match-neighbor="${key}" aria-describedby="matchPosition" ${matches[key] === null ? 'disabled' : `data-inspect="${matches[key]}"${matchSource} aria-label="${label}, line ${matches[key]}"`}>${label}</button>`;
+  const matchNav = matches ? `<nav class="row log-neighbors" aria-label="${unread ? 'Matching unread lines' : 'Matching events'}"><span class="small muted match-position" id="matchPosition">${unread ? 'Unread match' : 'Match'} ${matches.position.toLocaleString()} of ${matches.count.toLocaleString()}</span>${matchButton('previous', '← Previous match')}${matchButton('next', 'Next match →')}</nav>` : '';
   const neighborButton = (key, label) => `<button type="button" class="secondary small" aria-describedby="inspectedLine" data-log-neighbor="${key}"${matchSource} ${neighbors[key] === null ? 'disabled' : `data-inspect="${neighbors[key]}" aria-label="${label}, line ${neighbors[key]}"`}>${label}</button>`;
   const neighborNav = neighbors.previous !== null || neighbors.next !== null
     ? `<nav class="row log-neighbors" aria-label="Nearby lines in log order">${neighborButton('previous', '← Previous line')}${neighborButton('next', 'Next line →')}</nav>` : '';
@@ -1152,7 +1153,8 @@ function inspectLine(n, direction = null, inMatches = false) {
     ${scoped && matches ? '<p class="muted small">Field links narrow your current matches.</p>' : ''}
     ${e ? `<table class="ents kv"><tbody>${fields.map(([k, v]) => `<tr><th scope="row">${esc(fieldLabel(k))}</th><td class="mono">${fieldCell(k, v)}</td></tr>`).join('')}</tbody></table>` : '<p class="note">No parser recognized this line, so no rule evaluated it. It appears under Coverage → Blind spots.</p>'}
     ${state.solo ? '' : `<h3>Used as evidence by</h3><div class="list">${used.map(findingRow).join('') || '<p class="muted">No finding uses this line.</p>'}</div>`}
-    ${e ? `<button class="secondary" data-line="${n}"${matches ? ' data-show-match' : ''}>${matches ? 'Show in matches' : 'Show in event table'}</button>` : ''}`;
+    ${unread ? '<button type="button" class="secondary" id="showUnreadMatch">Show in unread matches</button>' : e ? `<button class="secondary" data-line="${n}"${matches ? ' data-show-match' : ''}>${matches ? 'Show in matches' : 'Show in event table'}</button>` : ''}`;
+  if (unread) $('showUnreadMatch').onclick = () => showUnreadMatch(n);
   const copy = $('copyRawLine');
   if (copy) copy.onclick = async () => {
     const status = $('copyRawStatus'), source = $('inspectedRaw');
@@ -1290,8 +1292,17 @@ function renderBlindSpots() {
   $('blindStatus').textContent = matches.length
     ? `Showing ${(page.start + 1).toLocaleString()}–${page.end.toLocaleString()} of ${matches.length.toLocaleString()} matches · ${state.unparsed.length.toLocaleString()} unread total`
     : `No matches · ${state.unparsed.length.toLocaleString()} unread total`;
-  $('blindRows').innerHTML = page.rows.map(blindLine).join('') || '<p class="muted small">No unread lines match this search.</p>';
+  $('blindRows').innerHTML = page.rows.map(l => blindLine(l, true)).join('') || '<p class="muted small">No unread lines match this search.</p>';
   $('blindRows').scrollTop = 0;
+}
+
+function showUnreadMatch(n) {
+  const match = unreadMatchNavigation(state.unparsed, state.blindQuery, n);
+  if (!match) return;
+  closeDrawer();
+  selectTab('coverage'); state.blindPage = match.page; renderBlindSpots();
+  const button = $('blindRows').querySelector(`[data-inspect="${n}"]`);
+  button?.scrollIntoView({ block: 'center' }); button?.focus({ preventScroll: true });
 }
 
 /** Every rule with whether it ran, as the coverage map and its download both show it. */
@@ -1425,7 +1436,7 @@ document.addEventListener('click', e => {
   if (t.dataset.toSigma) { showSigma(state.custom.find(d => d.id === t.dataset.toSigma)); return; }
   if (t.dataset.tab) { selectTab(t.dataset.tab); $('tab-' + t.dataset.tab).focus(); if (t.dataset.tab === 'findings') document.querySelector('details.near')?.scrollIntoView({ block: 'start' }); return; }
   if (t.dataset.relax) { const [k, v] = t.dataset.relax.split(':'); state.cfg[k] = Number(v); saveSettings(); const inp = document.querySelector(`[data-cfg="${k}"]`); if (inp) inp.value = v; analyze({ keepView: true }); return; }
-  if (t.dataset.inspect) inspectLine(Number(t.dataset.inspect), t.dataset.matchNeighbor ? 'match-' + t.dataset.matchNeighbor : t.dataset.logNeighbor, t.hasAttribute('data-match-inspect'));
+  if (t.dataset.inspect) inspectLine(Number(t.dataset.inspect), t.dataset.matchNeighbor ? 'match-' + t.dataset.matchNeighbor : t.dataset.logNeighbor, t.hasAttribute('data-match-inspect'), t.hasAttribute('data-unread-inspect'));
   else if (t.dataset.finding) openFinding(t.dataset.finding);
   else if (t.dataset.entity) openEntity(t.dataset.entity);
   else if (t.dataset.line || t.dataset.raw) { closeDrawer(); jumpToLine(Number(t.dataset.line || t.dataset.raw), t.hasAttribute('data-show-match')); }
