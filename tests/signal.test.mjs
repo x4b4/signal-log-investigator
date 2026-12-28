@@ -11,7 +11,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext, databaseAction, INPUT_BOUNDARY, joinLogInputs, countLogLines } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, reviewedStorylines, customRule, DEFAULTS, kmApart, storageDetails, storageReads, storageOpenings } from '../js/rules.js';
-import { compile, splitMatches, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, entityTypeQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, relationshipEdges, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview, clockGroup } from '../js/query.js';
+import { compile, splitMatches, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, relationshipEdges, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview, clockGroup } from '../js/query.js';
 import { makeRedactor, redactDeep, extractIndicators, pageIndicators, copyRawLine, createEvidenceRequestGate } from '../js/evidence.js';
 import { answerParts, toMarkdown, exportFindingScope, toJSON, findingEvidenceText, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
@@ -6515,4 +6515,35 @@ test('related entity counts rank by exact shared lines without broadening the pa
     }
   }
   assert.deepEqual(entityRelatedGroups(all,'host','missing'),[]);
+});
+
+test('entity timeline clock pivots match every row in exactly one clock and identity', () => {
+  const t=(time,clock,label)=>({time,clock,label});
+  const key='Casey "Ops"';
+  const events=[
+    {n:1,time:t(100,'abs','UTC')},{n:2,time:t(10,'abs','UTC')},
+    {n:3,time:t(50,'local','no zone')},{n:4,time:t(0,'local','no year/zone')},
+    {n:5,time:null},{n:6,time:t(25,'unknown','not comparable')},
+    {n:7,time:t('100','abs','not numeric')},{n:8,time:t(Infinity,'abs','invalid')}
+  ].map(e=>({...e,user:key,raw:''}));
+  events.push({n:9,time:t(50,'abs','UTC'),user:key.toLowerCase(),raw:''});
+  const exact=events.filter(e=>e.user===key);
+  const groups=entityTimeline(exact,4);
+  assert.deepEqual(groups.map(g=>[g.id,g.count,g.rows.map(e=>e.n)]),[
+    ['abs',2,[2]],['dated-local',1,[3]],['yearless',1,[4]],['untimed',4,[5]]
+  ]);
+  const newest=entityTimeline(exact,4,true);
+  assert.equal(newest[3].rows[0].n,8);
+  assert.equal(newest[3].first,null);
+  for (const group of groups) {
+    const q=compile(entityClockQuery('user',key,group.id)), rows=events.filter(q);
+    assert.equal(rows.length,group.count);
+    assert.deepEqual(rows,exact.filter(e=>(clockGroup(e.time)||'untimed')===group.id));
+    assert.deepEqual(scopedEventEntity(rows,q.terms),{kind:'user',key});
+    assert.equal(scopedEventEntity(rows,q.terms,{group:group.id}),null);
+    assert.equal(scopedEventEntity(rows,q.terms,null,'finding'),null);
+  }
+  for (const q of [`user:=="Casey Ops" clock:untimed`,`user:=="Casey Ops" clock:=unknown`,`user:=="Casey Ops" -clock:=untimed`]) {
+    assert.equal(scopedEventEntity(exact,compile(q).terms),null);
+  }
 });

@@ -594,3 +594,6 @@ ul.story-steps { border-left: 0; padding-left: 0; }
 ul.story-steps li, ul.plain-steps li { grid-template-columns: minmax(0, 1fr) auto; gap: 0; padding-left: 0; }
 ul.story-steps li::before, ul.story-steps li > .mono, ul.plain-steps li > .mono { display: none; }
 .events tbody td.no-lines { padding: 20px 12px; color: var(--muted); white-space: normal; }
+
+.entity-clock .clock-count { min-height: 32px; padding: 2px 4px; text-transform: none; letter-spacing: 0; }
+@media (pointer: coarse) { .entity-clock .clock-count { min-height: 44px; } }
