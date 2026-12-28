@@ -5589,6 +5589,24 @@ test('review downloads hide case filenames and recognized private details by def
   }
 });
 
+test('saving all unread lines includes every original physical line, no recognized events or private title', () => {
+  const raw = [
+    '2026-12-27T18:00:01Z web-01 sshd[100]: Accepted publickey for case-user from 192.0.2.8 port 50200 ssh2',
+    'not a supported format: case-user at 192.0.2.8',
+    '',
+    'unknown event 2001:db8::9 private@example.test',
+  ].join('\n');
+  const parsed = parseLogs(raw);
+  assert.deepEqual(parsed.events.map(e => e.n), [1]);
+  assert.deepEqual(parsed.unparsed.map(l => l.n), [2,4]);
+  const proof = { name: 'private-client-unread-lines', redactedName: 'signal-case-unread-lines', evidence: parsed.unparsed };
+  const hidden = reviewEvidenceFile(proof, true, makeRedactor(parsed.events, parsed.lines));
+  assert.equal(hidden.filename, 'signal-case-unread-lines-redacted.txt');
+  assert.deepEqual(hidden.text.trimEnd().split('\n').map(l => l.split('\t')[0]), ['L2','L4']);
+  assert.doesNotMatch(hidden.text, /case-user|192\.0\.2\.8|2001:db8|private@example/);
+  assert.equal(reviewEvidenceFile(proof, false).text, numberedLogText(parsed.unparsed));
+});
+
 test('new login sources require strictly earlier comparable proof and keep one stable finding per account/source', () => {
   const login = (at, src, user = 'ana') => `${at} host sshd[1]: Accepted publickey for ${user} from ${src} port 1 ssh2`;
   const abs = (i,src,user) => login(`2026-12-01T10:00:0${i}Z`,src,user);

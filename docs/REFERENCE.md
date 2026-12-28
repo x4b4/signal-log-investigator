@@ -57,7 +57,7 @@ Signal inserts a heading between separately added files, without naming them. It
 
 ### Blind spots
 
-The Simple view shows the first five lines Signal couldn't read, and says what to add instead when it recognizes the file. Search all unread lines by literal text or exact physical line number (`line:123`), page through them, and click any line to confirm why it was not evaluated. Previous/Next match follows the full unread search across pages, separate from nearby original log lines; Show in unread matches returns to the matching page. Save matches includes all matching unread lines, with known names and addresses hidden by default. Original text is still available; review either copy before sharing. No unread lines are treated as findings automatically.
+The Simple view shows the first five lines Signal couldn't read, and says what to add instead when it recognizes the file. **Save unread lines** downloads all unread lines from the Answer page with the same private-details option, and you can keep case notes even if none of the lines are recognized. Search all unread lines by literal text or exact physical line number (`line:123`), page through them, and click any line to confirm why it was not evaluated. Previous/Next match follows the full unread search across pages, separate from nearby original log lines; Show in unread matches returns to the matching page. Save matches includes all matching unread lines, with known names and addresses hidden by default. Original text is still available; review either copy before sharing. No unread lines are treated as findings automatically.
 
 ### Context
 

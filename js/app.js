@@ -302,7 +302,10 @@ const routes = startRoutes({
 });
 $('backBtn').onclick = () => routes.back();
 let wantKinds = false; // go back to the list of logs Signal can read, not to the box
-$('view-overview').addEventListener('click', e => { if (e.target.closest('[data-log-kinds]')) { wantKinds = true; routes.back(); } });
+$('view-overview').addEventListener('click', e => {
+  if (e.target.closest('[data-log-kinds]')) { wantKinds = true; routes.back(); }
+  if (e.target.closest('[data-save-unread]')) openReviewEvidenceExport(state.unparsed, `${slug()}-unread-lines`, 'unread', 'signal-case-unread-lines');
+});
 // Look for the same attacker in logs from after the attack: their addresses go on the known-bad list.
 let wantNewer = null;
 $('view-overview').addEventListener('click', e => {
@@ -415,7 +418,9 @@ function openReplay(id) {
 }
 const UNREAD_SHOWN = 5;
 const blindLine = (l, unreadMatch = false) => `<div class="blind-line"><button class="link" data-inspect="${l.n}"${unreadMatch === true ? ' data-unread-inspect' : ''} aria-label="Inspect unread line ${l.n}">L${l.n}</button><span>${esc(l.raw)}</span></div>`;
-const unreadHtml = lines => lines.length ? `<h2 class="section">Lines it couldn't read</h2><div class="panel"><div class="blind-lines">${lines.slice(0, UNREAD_SHOWN).map(blindLine).join('')}</div>${lines.length > UNREAD_SHOWN ? `<button class="ghost small" data-tab="coverage">See all ${lines.length.toLocaleString('en-US')}</button>` : ''}</div>` : '';
+const unreadHtml = lines => lines.length ? `<h2 class="section">Lines it couldn't read</h2><div class="panel"><div class="blind-lines">${lines.slice(0, UNREAD_SHOWN).map(blindLine).join('')}</div><div class="row"><button class="secondary small" type="button" data-save-unread aria-haspopup="dialog">Save unread lines</button>${lines.length > UNREAD_SHOWN ? `<button class="ghost small" data-tab="coverage">See all ${lines.length.toLocaleString('en-US')}</button>` : ''}</div></div>` : '';
+const simpleNotes = () => `<h2 class="section">Your notes</h2><textarea id="caseNotes" class="notes" aria-label="Your notes" placeholder="What do you think happened? What do you still need to check?">${esc(state.caseNotes)}</textarea>`;
+function bindSimpleNotes() { $('caseNotes').oninput = e => { state.caseNotes = e.target.value; }; }
 const LOGINS_SHOWN = 6;
 const loginRow = a => {
   const question = a.flagged && ownerQuestionDetails(a.user, state.events, state.findings, state.verdicts);
@@ -446,12 +451,17 @@ function renderSimpleOverview() {
   const rest = untold(findings, storylines.slice(0, 3)), groups = groupFindings(rest);
   const flagged = rest.length ? `<h2 class="section">${rest.length < findings.length ? 'Also flagged' : 'Everything it flagged'}</h2><div class="panel list">${groups.slice(0, 6).map(groupRow).join('')}${groups.length > 6 || rest.length > 6 ? `<button class="ghost small" data-tab="findings">See all ${findings.length}</button>` : ''}</div>` : '';
   const { events, unparsed } = state;
-  if (!events.length) { state.hist = null; $('view-overview').innerHTML = answerHtml() + unreadHtml(unparsed); return; }
+  if (!events.length) {
+    state.hist = null; answerParts = [];
+    $('view-overview').innerHTML = answerHtml() + unreadHtml(unparsed) + simpleNotes();
+    bindSimpleNotes();
+    return;
+  }
   const left = flagged + loginsHtml(whoLoggedIn(events, findings, state.verdicts)) + unreadHtml(unparsed);
   $('view-overview').innerHTML = `${answerHtml()}${stories}${left ? `<section data-col="0">${left}</section>` : ''}
       <section data-col="1"><h2 class="section">When it happened</h2><div class="panel" id="activityChart">${histogram()}</div>
-        <h2 class="section">Your notes</h2><textarea id="caseNotes" class="notes" aria-label="Your notes" placeholder="What do you think happened? What do you still need to check?">${esc(state.caseNotes)}</textarea></section></div>`;
-  $('caseNotes').oninput = e => { state.caseNotes = e.target.value; };
+        ${simpleNotes()}</section></div>`;
+  bindSimpleNotes();
   answerParts = [...$('view-overview').querySelectorAll('.grid-2')].map(grid => [grid, [...grid.children]]);
   arrangeAnswer();
 }
