@@ -177,6 +177,28 @@ export function eventFieldFilter(event, field, value) {
   return kind && scalar && FIELDS[kind](event) === value ? kind + ':' + value : null;
 }
 
+// Map links count recorded co-occurrence, not inferred success. The query
+// reproduces exactly those events, including the auth-only source/account scope.
+export function relationshipEdges(events, sources, users, hosts) {
+  const keys = list => new Set(list.map(x => x.key));
+  const src = keys(sources), user = keys(users), host = keys(hosts), edges = new Map();
+  const add = (fromKind, from, toKind, to, event) => {
+    const key = JSON.stringify([fromKind, from, toKind, to]);
+    if (!edges.has(key)) edges.set(key, {
+      fromKind, from, toKind, to, ok: 0, bad: 0, unknown: 0,
+      query: [recordedValueQuery(fromKind, from), recordedValueQuery(toKind, to),
+        fromKind === 'src' ? exactEntityQuery('cat', 'auth') : ''].filter(Boolean).join(' ')
+    });
+    const edge = edges.get(key);
+    edge[event.outcome === 'success' ? 'ok' : event.outcome === 'failure' ? 'bad' : 'unknown']++;
+  };
+  for (const e of events) {
+    if (e.category === 'auth' && src.has(e.src) && user.has(e.user)) add('src', e.src, 'user', e.user, e);
+    if (user.has(e.user) && host.has(e.host)) add('user', e.user, 'host', e.host, e);
+  }
+  return [...edges.values()];
+}
+
 // Rank sources, accounts and hosts from observed events and finding evidence.
 export function entityStats(events, findings, verdicts = {}) {
   const entities = new Map();

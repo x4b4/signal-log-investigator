@@ -4,7 +4,7 @@ import { SCENARIOS } from './samples.js';
 import { toMarkdown, summaryCopies, snapshotCase, exportFindingScope, toJSON, download, toHTML, toCSV, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from './report.js';
 import { HUNTS, huntLeadMode } from './hunts.js';
 import { labData, labRow, labVerdict, labNeedsReview } from './lab.js';
-import { compile, splitMatches, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, entityTypeQuery, scopedEventEntity, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
+import { compile, splitMatches, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, entityTypeQuery, scopedEventEntity, relationshipEdges, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
 import { prevention, findingSafeguard } from './prevent.js';
 import { says, narrate, untold, responsePlan, watchList, planProofFindings, PHASES, attackSteps, storyClock, storyFindingOrder, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
 import { whoLoggedIn, loginRowQuery, ownerQuestionDetails } from './logins.js';
@@ -997,7 +997,7 @@ function renderEntities() {
   const iocHtml = Object.entries(ioc).filter(([, v]) => v.length).map(([k, v]) => `<div class="ioc" data-ioc-group="${k}">${indicatorGroup(k, v)}</div>`).join('');
   $('view-entities').innerHTML = `<h2 class="section">Indicators <span class="muted small" style="text-transform:none;letter-spacing:0">from findings not marked benign</span> ${iocHtml ? '<button class="ghost small" id="copyIoc">Copy all</button>' : ''}</h2>
     <div class="panel ioc-grid" id="iocGroups">${iocHtml || '<p class="muted">No indicators: every finding is benign or there are no findings.</p>'}</div>
-    <h2 class="section">Relationship map <span class="muted small" style="text-transform:none;letter-spacing:0">who touched what · click a node</span></h2>
+    <h2 class="section">Relationship map <span class="muted small" style="text-transform:none;letter-spacing:0">select a node or link</span></h2>
     <div class="panel">${relationMap(all)}</div>
     ${all.length ? `<div class="query-row finding-search"><label class="sr-only" for="entitySearch">Search sources, accounts and hosts</label><input type="search" id="entitySearch" placeholder="Find a source, account or host" value="${esc(state.entitySearch)}"><span id="entitySearchCount" class="muted small" role="status"></span>${mixedRisk || state.entityRiskOnly ? '<button class="chip quick" id="entityRiskOnly" type="button" aria-pressed="false" title="Only entities with a positive finding risk score">Risk only</button>' : ''}</div>` : ''}
     <div id="entityResults"></div>`;
@@ -1086,22 +1086,23 @@ function relationMap(all) {
   const cols = { src: 130, user: 390, host: 640 };
   const place = (list, kind) => list.map((x, i) => ({ ...x, x: cols[kind], y: 30 + (i + .5) * ((H - 40) / list.length) }));
   const S = place(srcs, 'src'), U = place(users, 'user'), Hn = place(hosts, 'host');
-  const find = (list, k) => list.find(x => x.key === k);
-  const edges = {};
-  for (const e of state.events) {
-    if (e.src && e.user && e.category === 'auth') { const a = find(S, e.src), b = find(U, e.user); if (a && b) { const k = `s|${e.src}|${e.user}`; const x = edges[k] ??= { a, b, ok: 0, bad: 0 }; e.outcome === 'success' ? x.ok++ : x.bad++; } }
-    if (e.user && e.host) { const a = find(U, e.user), b = find(Hn, e.host); if (a && b) { const k = `h|${e.user}|${e.host}`; const x = edges[k] ??= { a, b, ok: 0, bad: 0 }; e.outcome === 'failure' ? x.bad++ : x.ok++; } }
-  }
+  const points = { src: S, user: U, host: Hn };
+  const edges = relationshipEdges(state.events, S, U, Hn);
   const maxR = Math.max(1, maxOf(all.map(x => x.risk)));
-  const path = ({ a, b }) => { const mx = (a.x + b.x) / 2; return `M${a.x + 10},${a.y} C${mx},${a.y} ${mx},${b.y} ${b.x - 10},${b.y}`; };
-  const edgeSvg = Object.values(edges).map(x => { const n = x.ok + x.bad; const cls = x.ok && x.bad ? 'mixed' : x.ok ? 'ok' : 'bad';
-    return `<path d="${path(x)}" class="edge e-${cls}" stroke-width="${(1 + Math.log2(n) * 1.2).toFixed(1)}"><title>${esc(x.a.key)} → ${esc(x.b.key)}: ${x.ok} success, ${x.bad} failure</title></path>`; }).join('');
+  const path = (a, b) => { const mx = (a.x + b.x) / 2; return `M${a.x + 10},${a.y} C${mx},${a.y} ${mx},${b.y} ${b.x - 10},${b.y}`; };
+  const edgeSvg = edges.map(x => {
+    const a = points[x.fromKind].find(p => p.key === x.from), b = points[x.toKind].find(p => p.key === x.to);
+    const n = x.ok + x.bad + x.unknown, cls = x.ok && x.bad ? 'mixed' : x.ok ? 'ok' : x.bad ? 'bad' : 'unknown';
+    const label = `${x.from} → ${x.to}: ${x.ok} success, ${x.bad} failure, ${x.unknown} other/unknown`;
+    const d = path(a, b);
+    return `<g class="map-link" tabindex="0" role="button" aria-label="Show ${esc(label)}" data-entity-type-filter="${esc(x.query)}"><title>${esc(label)}</title><path d="${d}" class="edge-hit"></path><path d="${d}" class="edge e-${cls}" stroke-width="${(1 + Math.log2(n) * 1.2).toFixed(1)}"></path></g>`;
+  }).join('');
   const node = (x, anchor) => { const r = 6 + (x.risk / maxR) * 8; const attr = `data-entity="${x.kind}:${esc(x.key)}"`;
     return `<g class="node ${x.risk ? 'risky' : ''}" ${attr} tabindex="0" role="button" aria-label="${x.kind} ${esc(x.key)}"><circle cx="${x.x}" cy="${x.y}" r="${r.toFixed(1)}"></circle><text x="${x.x + (anchor === 'end' ? -r - 6 : r + 6)}" y="${x.y + 4}" text-anchor="${anchor}">${esc(x.key.length > 22 ? x.key.slice(0, 21) + '…' : x.key)}</text></g>`; };
-  return `<svg viewBox="0 0 ${W} ${H}" class="relmap" role="img" aria-label="Map of sources, accounts and hosts">
+  return `<svg viewBox="0 0 ${W} ${H}" class="relmap" role="group" aria-label="Map of sources, accounts and hosts">
     <text x="${cols.src}" y="14" class="colhead" text-anchor="middle">SOURCES</text><text x="${cols.user}" y="14" class="colhead" text-anchor="middle">ACCOUNTS</text><text x="${cols.host}" y="14" class="colhead" text-anchor="middle">HOSTS</text>
     ${edgeSvg}${S.map(x => node(x, 'end')).join('')}${U.map(x => node(x, 'start')).join('')}${Hn.map(x => node(x, 'start')).join('')}</svg>
-    <div class="legend"><span><i class="lg-ok"></i>successful</span><span><i class="lg-bad"></i>failed</span><span><i class="lg-mixed"></i>both</span><span>node size = risk (excludes benign findings) · line width = event count</span></div>`;
+    <div class="legend"><span><i class="lg-ok"></i>successful</span><span><i class="lg-bad"></i>failed</span><span><i class="lg-mixed"></i>both</span><span><i class="lg-unknown"></i>other/unknown only</span><span>node size = risk (excludes benign findings) · line width = event count</span></div>`;
 }
 
 // ---------- event inspector ----------
@@ -1447,7 +1448,7 @@ document.addEventListener('keydown', e => {
   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); if (!$('intake').hidden) analyze(); return; }
   if (e.key === 'Escape') { if ($('drawer').getAttribute('aria-hidden') === 'false') { closeDrawer(); e.preventDefault(); } return; }
   if (typing || e.metaKey || e.ctrlKey || e.altKey || $('workspace').hidden) { if (e.key === '?' && !typing) $('help').showModal(); return; }
-  if ((e.key === 'Enter' || e.key === ' ') && e.target.closest?.('.node, .bin')) { e.preventDefault(); e.target.closest('.node, .bin').dispatchEvent(new MouseEvent('click', { bubbles: true })); return; }
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.closest?.('.node, .bin, .map-link')) { e.preventDefault(); e.target.closest('.node, .bin, .map-link').dispatchEvent(new MouseEvent('click', { bubbles: true })); return; }
   if (e.key === '?') $('help').showModal();
   else if (/^[1-7]$/.test(e.key)) selectTab(TABS[Number(e.key) - 1]);
   else if (e.key === '/') { e.preventDefault(); selectTab('events'); $('query').focus(); }
