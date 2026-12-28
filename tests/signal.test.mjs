@@ -2465,6 +2465,21 @@ test('entity search finds accounts, sources and hosts before a display cap', () 
   assert.equal(filterEntities(entries, ' '), entries);
 });
 
+test('risk-only entity search includes positive scores and preserves exact matching evidence', () => {
+  const entries = [
+    {kind: 'src', key: '192.0.2.10', risk: 6, events: [{n: 1}]},
+    {kind: 'src', key: '192.0.2.11', risk: 0, events: [{n: 2}]},
+    {kind: 'host', key: 'Lab-01', risk: 2, events: [{n: 3}]},
+    {kind: 'host', key: 'Lab-02', risk: 0, events: [{n: 4}]},
+  ];
+  assert.deepEqual(filterEntities(entries, '', true), [entries[0], entries[2]]);
+  assert.deepEqual(filterEntities(entries, ' lab ', true), [entries[2]]);
+  assert.deepEqual(filterEntities(entries, '192.0.2.11', true), []);
+  assert.deepEqual(filterEntities(entries, '192.0.2.11', false), [entries[1]]);
+  assert.equal(filterEntities(entries, 'lab', true)[0], entries[2]);
+  assert.deepEqual(pageEntities(filterEntities(entries, '', true), 'src', 99).rows, [entries[0]]);
+});
+
 test('entity pages reach every ranked result independently after filtering', () => {
   const build = (kind, n) => Array.from({ length: n }, (_, i) => ({ kind, key: kind + '-' + i, risk: n - i }));
   const users = build('user', 405), sources = build('src', 201), hosts = build('host', 5);
