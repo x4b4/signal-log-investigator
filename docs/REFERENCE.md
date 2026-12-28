@@ -244,7 +244,7 @@ Export captures the analyzed case when you open the chooser, including its revie
 
 ### Indicators
 
-Addresses, URLs, dropped files, accounts of interest, and user agents pulled from findings you haven't marked benign. Browse longer groups 50 at a time; Copy all and export still include every indicator, not only the displayed pages.
+Addresses, URLs, dropped files, accounts of interest, and user agents pulled from findings you haven't marked benign. Select an indicator to see its exact supporting log lines in Events. Browse longer groups 50 at a time; Copy all and export still include every indicator, not only the displayed pages.
 
 ### ATT&CK Navigator
 

@@ -296,6 +296,10 @@ fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 0 0 12px; 
 .ioc-pager { gap: 6px; margin: 0 0 6px; } .ioc-pager button { min-width: 40px; min-height: 40px; }
 .ioc h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 4px 0 6px; }
 .ioc ul { list-style: none; margin: 0; padding: 0; font-size: 12px; } .ioc li { padding: 2px 0; overflow-wrap: anywhere; }
+.ioc-evidence { max-width: 100%; overflow-wrap: anywhere; }
+.query-hint .indicator-evidence { max-width: 100%; } .indicator-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#returnToIndicator { margin: 4px; color: var(--text); }
+@media (pointer: coarse), (max-width: 600px) { .ioc-evidence { min-height: 44px; } #returnToIndicator { min-height: 44px; } }
 @media (max-width: 400px) { .rule-grid { grid-template-columns: minmax(0, 1fr); } }
 @media (min-width: 401px) and (max-width: 600px) { .rule-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 600px) { .saved-case { grid-template-columns: 1fr auto; } .saved-case .muted { grid-column: 1 / -1; grid-row: 2; } }

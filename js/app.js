@@ -20,7 +20,7 @@ import { startRoutes, addressFor } from './route.js';
 import { startPractice, LEVELS, KINDS, ofKind, isRight } from './practice.js';
 import { startReplay } from './replay.js';
 import { toNavigator, NAVIGATOR_URL } from './navigator.js';
-import { makeRedactor, redactDeep, extractIndicators, pageIndicators, checkCitations, copyRawLine, createEvidenceRequestGate, clipAiText } from './evidence.js';
+import { makeRedactor, redactDeep, extractIndicators, indicatorEvidenceSelection, resolveIndicatorEvidenceSelection, pageIndicators, checkCitations, copyRawLine, createEvidenceRequestGate, clipAiText } from './evidence.js';
 import { readBadList, badListCoverage } from './badlist.js';
 import { recognize, recognizedWords } from './recognize.js';
 import { upsertSavedCase, copySavedCase, savedCaseSummary, filterSavedCases, reviewProofs, recheckVerdicts, portableCaseFile } from './cases.js';
@@ -203,8 +203,8 @@ let decided = null; // your decisions so far, put back when Signal's findings re
 function setSolo(on) {
   closeDrawer(); if (on) { decided = { verdicts: state.verdicts, reviewProofs: reviewProofs(state.findings, state.verdicts, true), plan: state.plan, planProofs: planCompletionProofs(state.storylines, state.plan) }; state.verdicts = {}; state.plan = {}; }
   // Starting a hidden-answer practice session deliberately opens the original logs;
-  // a selected finding queue cannot remain active when all findings are hidden.
-  if (on && state.evidenceFinding?.kind === 'finding-selection') {
+  // a selected finding or indicator scope cannot remain active when findings are hidden.
+  if (on && ['finding-selection', 'indicator-selection'].includes(state.evidenceFinding?.kind)) {
     clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); $('query').value = '';
   }
   state.solo = on; analyze({ keepView: true });
@@ -836,7 +836,7 @@ const markQueryText = (text, terms, raw = false) => splitMatches(text, terms, ra
 function eventSelection() {
   const tr = state.timeRange;
   const scope = state.evidenceFinding;
-  const finding = scope === ALL_EVIDENCE ? allFindingEvidence(state.findings) : scope?.kind === 'finding-selection' ? resolveFindingEvidenceSelection(scope, state.findings) : state.findings.find(f => f.id === scope);
+  const finding = scope === ALL_EVIDENCE ? allFindingEvidence(state.findings) : scope?.kind === 'finding-selection' ? resolveFindingEvidenceSelection(scope, state.findings) : scope?.kind === 'indicator-selection' ? resolveIndicatorEvidenceSelection(scope, state.findings, state.verdicts) : state.findings.find(f => f.id === scope);
   if (!finding) state.evidenceFinding = null;
   return { tr, finding, ...selectEvents(state.events, state.query, tr, finding, simple ? plainText : undefined) };
 }
@@ -848,14 +848,17 @@ function renderEvents() {
   syncClearEventFilters();
   const allEvidence = state.evidenceFinding === ALL_EVIDENCE;
   const selection = state.evidenceFinding?.kind === 'finding-selection' ? state.evidenceFinding : null;
-  const source = selection ? null : eventSourceFinding(state.findings, state.evidenceFinding, tr);
+  const indicator = state.evidenceFinding?.kind === 'indicator-selection' ? state.evidenceFinding : null;
+  const source = selection || indicator ? null : eventSourceFinding(state.findings, state.evidenceFinding, tr);
   const entity = scopedEventEntity(rows, q.terms, tr, state.evidenceFinding);
   const entityLabel = entity && ({ src: 'source', user: 'account', host: 'host' })[entity.kind];
   $('queryHint').innerHTML = (q.unknownFields.length ? `Unknown field${q.unknownFields.length > 1 ? 's' : ''}: ${esc(q.unknownFields.join(', '))} (matched as text). ` : '')
     + (tr ? `<span class="chip">${CLOCK_NAMES[tr.group] || "Time"}${tr.group === 'untimed' ? '' : ' · ' + chartRangeLabel(tr)} <button class="link" id="clearTime" aria-label="Clear time filter">✕</button></span>` : '')
-    + (finding ? `<span class="chip" title="${esc(plainName(finding))}">${allEvidence ? 'All finding evidence' : selection ? 'Selected evidence' : 'Finding evidence'} · ${scoped.length.toLocaleString()} lines <button class="link" id="clearFindingEvidence" aria-label="Clear finding evidence filter">✕</button></span>` : '')
+    + (indicator ? `<span class="chip indicator-evidence" title="${esc(indicator.value)}">Indicator <span class="indicator-value">${esc(indicator.value)}</span> · ${scoped.length.toLocaleString()} lines <button class="link" id="clearFindingEvidence" aria-label="Clear indicator evidence filter">✕</button></span>`
+      : finding ? `<span class="chip" title="${esc(plainName(finding))}">${allEvidence ? 'All finding evidence' : selection ? 'Selected evidence' : 'Finding evidence'} · ${scoped.length.toLocaleString()} lines <button class="link" id="clearFindingEvidence" aria-label="Clear finding evidence filter">✕</button></span>` : '')
     + (source ? `<button type="button" class="secondary small" id="returnToFinding" title="${esc(plainName(source))}" aria-label="Back to finding: ${esc(plainName(source))}">← Back to finding</button>` : '')
     + (selection ? '<button type="button" class="secondary small" id="returnToFindingSelection">← Back to findings</button>' : '')
+    + (indicator ? '<button type="button" class="secondary small" id="returnToIndicator">← Back to indicators</button>' : '')
     + (entity ? `<button type="button" class="secondary small" id="openEventEntity" data-entity="${entity.kind}:${esc(entity.key)}" aria-label="Open ${entityLabel}: ${esc(entity.key)}">Open ${entityLabel}</button>` : '');
   if (source) $('returnToFinding').onclick = () => openFinding(source.id);
   if (selection) $('returnToFindingSelection').onclick = () => {
@@ -863,6 +866,15 @@ function renderEvents() {
     selectTab('findings'); renderFindings();
     const button = $('viewMatchingEvidence');
     (button && !button.hidden ? button : $('findingSearch') || $('tab-findings')).focus({ preventScroll: true });
+  };
+  if (indicator) $('returnToIndicator').onclick = () => {
+    selectTab('entities');
+    const values = indicators()[indicator.group];
+    const index = values.indexOf(indicator.value);
+    if (index >= 0) state.indicatorPages[indicator.group] = Math.floor(index / pageIndicators(values).rows.length);
+    renderEntities();
+    const group = $('iocGroups').querySelector(`[data-ioc-group="${indicator.group}"]`);
+    (group?.querySelector(`[data-ioc-item="${index}"]`) || $('tab-entities')).focus();
   };
   if (finding) $('clearFindingEvidence').onclick = () => { state.evidenceFinding = null; state.eventPage = 0; renderEvents(); resetTableScroll(); $('tab-events').focus({ preventScroll: true }); };
   if (tr) $('clearTime').onclick = () => { state.timeRange = null; state.eventPage = 0; renderEvents(); resetTableScroll(); $('query').focus(); };
@@ -878,7 +890,7 @@ function renderEvents() {
   const evidenceCount = allEvidence ? timeScoped.length : timeScoped.filter(e => flagged.has(e.n)).length;
   const evidenceToggle = (!finding || allEvidence) && (evidenceCount || allEvidence)
     ? `<button class="chip quick" id="allEvidenceToggle" aria-pressed="${allEvidence}">Evidence only <b>${evidenceCount.toLocaleString()}</b></button>` : '';
-  $('quickFilters').innerHTML = evidenceToggle + [[selection ? 'Selected lines' : finding ? 'All evidence' : tr ? 'All in range' : 'Everything', ''], ...QUICK_FILTERS].map(([label, fq]) => [label, fq, fq ? timeScoped.filter(compile(fq)).length : timeScoped.length]).filter(x => x[2]).map(([label, fq, c]) => `<button class="chip quick" data-filter-q="${esc(fq)}" aria-pressed="${state.query === fq}">${label} <b>${c.toLocaleString()}</b></button>`).join('');
+  $('quickFilters').innerHTML = evidenceToggle + [[selection || indicator ? 'Selected lines' : finding ? 'All evidence' : tr ? 'All in range' : 'Everything', ''], ...QUICK_FILTERS].map(([label, fq]) => [label, fq, fq ? timeScoped.filter(compile(fq)).length : timeScoped.length]).filter(x => x[2]).map(([label, fq, c]) => `<button class="chip quick" data-filter-q="${esc(fq)}" aria-pressed="${state.query === fq}">${label} <b>${c.toLocaleString()}</b></button>`).join('');
   const toggle = $('allEvidenceToggle');
   if (toggle) toggle.onclick = () => {
     clearTimeout(qTimer); state.query = $('query').value; state.eventPage = 0;
@@ -1002,7 +1014,7 @@ function renderEntities() {
         <span class="muted small" role="status">${page.start + 1}–${page.end}</span>
         <button type="button" class="secondary small" data-ioc-step="1" aria-label="Next ${labels[key]} page" ${page.index + 1 === page.count ? 'disabled' : ''}>→</button>
       </div>` : ''}
-      <ul>${page.rows.map(x => `<li class="mono">${esc(x)}</li>`).join('')}</ul>`;
+      <ul>${page.rows.map((x, i) => `<li class="mono"><button type="button" class="link ioc-evidence" data-ioc-item="${page.start + i}" title="Show indicator evidence" aria-label="Show evidence for ${esc(x)}">${esc(x)}</button></li>`).join('')}</ul>`;
   };
   const iocHtml = Object.entries(ioc).filter(([, v]) => v.length).map(([k, v]) => `<div class="ioc" data-ioc-group="${k}">${indicatorGroup(k, v)}</div>`).join('');
   $('view-entities').innerHTML = `<h2 class="section">Indicators <span class="muted small" style="text-transform:none;letter-spacing:0">from findings not marked benign</span> ${iocHtml ? '<button class="ghost small" id="copyIoc">Copy all</button>' : ''}</h2>
@@ -1012,6 +1024,14 @@ function renderEntities() {
     ${all.length ? `<div class="query-row finding-search"><label class="sr-only" for="entitySearch">Search sources, accounts and hosts</label><input type="search" id="entitySearch" placeholder="Find a source, account or host" value="${esc(state.entitySearch)}"><span id="entitySearchCount" class="muted small" role="status"></span>${mixedRisk || state.entityRiskOnly ? '<button class="chip quick" id="entityRiskOnly" type="button" aria-pressed="false" title="Only entities with a positive finding risk score">Risk only</button>' : ''}</div>` : ''}
     <div id="entityResults"></div>`;
   $('iocGroups').onclick = e => {
+    const item = e.target.closest('[data-ioc-item]');
+    if (item) {
+      const group = item.closest('[data-ioc-group]').dataset.iocGroup;
+      const value = ioc[group][Number(item.dataset.iocItem)];
+      const scope = indicatorEvidenceSelection(state.findings, state.verdicts, group, value);
+      if (scope) showEvidenceScope(scope);
+      return;
+    }
     const button = e.target.closest('[data-ioc-step]');
     if (!button) return;
     const group = button.closest('[data-ioc-group]'), key = group.dataset.iocGroup, step = Number(button.dataset.iocStep);
