@@ -134,6 +134,41 @@ export function eventTypePivot(query, type) {
   return next !== query ? next : null;
 }
 
+// Questions beside a finding follow the exact identities recorded in its proof.
+export function findingActivityQuestions(finding, events) {
+  const out = [];
+  const ask = (q, query, describe) => {
+    const hits = events.filter(compile(query));
+    out.push({ q, query, n: hits.length, a: describe(hits) });
+  };
+  const sources = [...new Set(finding.evidence.map(e => e.src).filter(Boolean))].slice(0, 2);
+  for (const src of sources) {
+    ask(`Did ${src} ever log in successfully?`, entityTypeQuery('src', src, 'Successful login'), h => h.length
+      ? `Yes: ${[...new Set(h.map(e => e.user || 'account not recorded'))].join(', ')} (first listed at L${h[0].n})`
+      : 'No successful login in these logs');
+    ask(`What else did ${src} do?`, `${recordedValueQuery('src', src)} -${exactEntityQuery('cat', finding.evidence[0].category)}`, h => {
+      const counts = new Map();
+      for (const e of h) counts.set(e.type, (counts.get(e.type) || 0) + 1);
+      return [...counts].map(([type, count]) => `${count} ${type}`).join(', ') || 'Nothing outside this activity';
+    });
+  }
+  const winners = events.filter(e => e.type === 'Successful login' && sources.includes(e.src));
+  const users = [...new Set([...winners.map(e => e.user), ...(finding.rule.entity === 'user' ? [finding.key] : [])].filter(Boolean))].slice(0, 2);
+  for (const user of users) {
+    ask(`Where else did ${user} log in from?`, entityTypeQuery('user', user, 'Successful login'), h => {
+      const addrs = [...new Set(h.map(e => e.src).filter(Boolean))];
+      return addrs.length ? addrs.join(', ') : h.length ? 'No source recorded for these logins' : 'No logins recorded';
+    });
+    ask(`What privileged activity did ${user} perform?`, `${recordedValueQuery('user', user)} ${exactEntityQuery('cat', 'priv')}`, h => h.length
+      ? h.slice(0, 3).map(e => e.fields?.command?.split(' ')[0] || e.type).join(', ') + (h.length > 3 ? ` +${h.length - 3}` : '')
+      : 'No privileged activity recorded');
+  }
+  if ((winners.length || finding.rule.entity === 'user') && finding.rule.id !== 'account-change')
+    ask('Were any accounts created or changed?', exactEntityQuery('cat', 'account'), h => h.length
+      ? [...new Set(h.map(e => `${e.user || 'account not recorded'} (${e.type.toLowerCase()})`))].join(', ') : 'None');
+  return out;
+}
+
 // Narrow an entity's events by exact activity type as well as its identity.
 export function entityTypeQuery(kind, key, type) {
   return `${recordedValueQuery(kind, key)} ${exactEntityQuery('type', type)}`;
