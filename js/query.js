@@ -377,6 +377,12 @@ export function nextEvidenceEvent(evidence, events) {
 export function orderEventRows(rows, lastFirst = false) {
   return lastFirst ? rows.slice().reverse() : rows;
 }
+// Expert events display recorded hosts when the entire matching set has
+// any; keep the column stable while paging and leave Simple uncluttered.
+export function eventTableHostColumn(rows, simple = false) {
+  return !simple && rows.some(e => Boolean(e.host));
+}
+
 export const EVENTS_PER_PAGE = 250;
 export function pageEvents(rows, requested = 0) {
   const count = Math.max(1, Math.ceil(rows.length / EVENTS_PER_PAGE));

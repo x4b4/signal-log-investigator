@@ -11,7 +11,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext, databaseAction, INPUT_BOUNDARY, joinLogInputs, countLogLines } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, reviewedStorylines, customRule, DEFAULTS, kmApart, storageDetails, storageReads, storageOpenings } from '../js/rules.js';
-import { compile, splitMatches, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, unreadMatchNavigation, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, relationshipEdges, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview, clockGroup } from '../js/query.js';
+import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, unreadMatchNavigation, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, relationshipEdges, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview, clockGroup } from '../js/query.js';
 import { makeRedactor, redactDeep, extractIndicators, pageIndicators, copyRawLine, createEvidenceRequestGate } from '../js/evidence.js';
 import { answerParts, toMarkdown, exportFindingScope, toJSON, findingEvidenceText, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
@@ -6558,4 +6558,14 @@ test('unread inspector follows literal matches across pages, separate from raw n
   assert.equal(unreadMatchNavigation(unread,'alpha',750),null);
   assert.equal(unreadMatchNavigation(unread,'missing',1),null);
   assert.equal(unreadMatchNavigation(unread,'',35).position,13);
+});
+
+test('Expert event host column uses the whole match set without inventing hosts', () => {
+  const rows=Array.from({length:251},(_,i)=>({n:i+1,host:i===250?'web-01':undefined}));
+  assert.equal(eventTableHostColumn(rows),true);
+  assert.equal(eventTableHostColumn(rows,true),false);
+  assert.equal(eventTableHostColumn(rows.slice(0,250)),false);
+  assert.equal(eventTableHostColumn([],false),false);
+  assert.equal(eventTableHostColumn([{host:null},{host:''},{}]),false);
+  assert.equal(eventTableHostColumn(rows.filter(e=>e.host==='web-01')),true);
 });
