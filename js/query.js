@@ -131,6 +131,17 @@ export function entityTypeQuery(kind, key, type) {
   return `${recordedValueQuery(kind, key)} ${exactEntityQuery('type', type)}`;
 }
 
+// The event table can reopen one exact recorded entity. Only the scopes
+// produced by the entity drawer (identity alone or narrowed to one type)
+// qualify; never replace a finding or time-scope return route.
+export function scopedEventEntity(rows, terms, range = null, evidence = null) {
+  if (range || evidence || !rows.length || terms.length > 2) return null;
+  const identity = terms.find(t => ['src', 'user', 'host'].includes(t.field) && t.op === '==' && !t.neg && t.value);
+  if (!identity || terms.some(t => t !== identity && (t.field !== 'type' || t.op !== '=' || t.neg || !t.value))) return null;
+  const { field: kind, value: key } = identity;
+  return rows.every(e => e[kind] === key) ? { kind, key } : null;
+}
+
 // Offer exact pivots only for inspector fields backed by the query language.
 export function eventFieldFilter(event, field, value) {
   const kinds = { source: 'src', account: 'user', host: 'host', type: 'type', category: 'cat',
