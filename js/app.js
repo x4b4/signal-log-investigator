@@ -4,7 +4,7 @@ import { SCENARIOS } from './samples.js';
 import { toMarkdown, summaryCopies, snapshotCase, exportFindingScope, toJSON, download, toHTML, toCSV, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from './report.js';
 import { HUNTS, huntLeadMode } from './hunts.js';
 import { labData, labRow, labVerdict, labNeedsReview } from './lab.js';
-import { compile, splitMatches, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, entityTypeQuery, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
+import { compile, splitMatches, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, entityTypeQuery, scopedEventEntity, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
 import { prevention, findingSafeguard } from './prevent.js';
 import { says, narrate, untold, responsePlan, watchList, planProofFindings, PHASES, attackSteps, storyClock, storyFindingOrder, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
 import { whoLoggedIn, loginRowQuery, ownerQuestionDetails } from './logins.js';
@@ -849,11 +849,14 @@ function renderEvents() {
   const allEvidence = state.evidenceFinding === ALL_EVIDENCE;
   const selection = state.evidenceFinding?.kind === 'finding-selection' ? state.evidenceFinding : null;
   const source = selection ? null : eventSourceFinding(state.findings, state.evidenceFinding, tr);
+  const entity = scopedEventEntity(rows, q.terms, tr, state.evidenceFinding);
+  const entityLabel = entity && ({ src: 'source', user: 'account', host: 'host' })[entity.kind];
   $('queryHint').innerHTML = (q.unknownFields.length ? `Unknown field${q.unknownFields.length > 1 ? 's' : ''}: ${esc(q.unknownFields.join(', '))} (matched as text). ` : '')
     + (tr ? `<span class="chip">${CLOCK_NAMES[tr.group] || "Time"}${tr.group === 'untimed' ? '' : ' · ' + chartRangeLabel(tr)} <button class="link" id="clearTime" aria-label="Clear time filter">✕</button></span>` : '')
     + (finding ? `<span class="chip" title="${esc(plainName(finding))}">${allEvidence ? 'All finding evidence' : selection ? 'Selected evidence' : 'Finding evidence'} · ${scoped.length.toLocaleString()} lines <button class="link" id="clearFindingEvidence" aria-label="Clear finding evidence filter">✕</button></span>` : '')
     + (source ? `<button type="button" class="secondary small" id="returnToFinding" title="${esc(plainName(source))}" aria-label="Back to finding: ${esc(plainName(source))}">← Back to finding</button>` : '')
-    + (selection ? '<button type="button" class="secondary small" id="returnToFindingSelection">← Back to findings</button>' : '');
+    + (selection ? '<button type="button" class="secondary small" id="returnToFindingSelection">← Back to findings</button>' : '')
+    + (entity ? `<button type="button" class="secondary small" id="openEventEntity" data-entity="${entity.kind}:${esc(entity.key)}" aria-label="Open ${entityLabel}: ${esc(entity.key)}">Open ${entityLabel}</button>` : '');
   if (source) $('returnToFinding').onclick = () => openFinding(source.id);
   if (selection) $('returnToFindingSelection').onclick = () => {
     state.findingFilter = selection.filter; state.findingSearch = selection.search;
@@ -924,7 +927,12 @@ $('lineJump').onsubmit = e => {
   clearLineJumpStatus(); input.value = ''; jumpToLine(n);
 };
 $('lineJumpInput').oninput = clearLineJumpStatus;
-let qTimer; $('query').addEventListener('input', e => { clearTimeout(qTimer); syncClearEventFilters(); qTimer = setTimeout(() => { state.query = e.target.value; state.eventPage = 0; renderEvents(); resetTableScroll(); }, 120); });
+let qTimer; $('query').addEventListener('input', e => {
+  clearTimeout(qTimer); syncClearEventFilters();
+  // Do not offer the previous entity while a newer query is being typed.
+  if ($('openEventEntity')) $('openEventEntity').hidden = true;
+  qTimer = setTimeout(() => { state.query = e.target.value; state.eventPage = 0; renderEvents(); resetTableScroll(); }, 120);
+});
 $('clearEventFilters').onclick = () => {
   clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); $('query').value = '';
   renderEvents(); resetTableScroll(); $('query').focus({ preventScroll: true });
