@@ -410,6 +410,31 @@ test('host investigation ranks observed evidence once and keeps unrelated hosts 
   assert.equal(ranked.find(e => e.kind === 'src' && e.key === '192.0.2.1').events.length, 2);
 });
 
+test('entity risk excludes harmless reviews without removing supporting findings or events', () => {
+  const events = [
+    { n: 1, host: 'east', user: 'ops', src: '192.0.2.1' },
+    { n: 2, host: 'east', user: 'ops', src: '192.0.2.1' },
+    { n: 3, host: 'west', user: 'sam', src: '192.0.2.2' },
+  ];
+  const findings = [
+    { id: 'a', rule: { entity: 'host' }, key: 'east', score: 9, evidence: events.slice(0, 2) },
+    { id: 'b', rule: { entity: 'user' }, key: 'ops', score: 3, evidence: events.slice(0, 1) },
+    { id: 'c', rule: { entity: 'src' }, key: '192.0.2.2', score: 5, evidence: events.slice(2) },
+  ];
+  const hosts = verdicts => entityStats(events, findings, verdicts).filter(e => e.kind === 'host');
+  assert.deepEqual(hosts({}).map(h => [h.key, h.risk]), [['east', 12], ['west', 5]]);
+  const reviewed = hosts({ a: 'benign', b: 'confirmed' });
+  assert.deepEqual(reviewed.map(h => [h.key, h.risk]), [['west', 5], ['east', 3]]);
+  assert.deepEqual(reviewed[1].events, events.slice(0, 2));
+  assert.deepEqual([...reviewed[1].findings], findings.slice(0, 2));
+  for (const e of entityStats(events, findings, { a: 'benign', b: 'benign' }).filter(e => ['east', 'ops', '192.0.2.1'].includes(e.key))) {
+    assert.equal(e.risk, 0);
+    assert.equal(e.findings.size, 2);
+    assert.equal(e.events.length, 2);
+  }
+  assert.deepEqual(hosts({ b: 'confirmed' }).map(h => [h.key, h.risk]), [['east', 12], ['west', 5]]);
+});
+
 test('custom rules', () => {
   const evs = parseLogs(SCENARIOS[0].text).events;
   const hits = customRule({ id: 'x', name: 'Root tries', query: 'user:=root cat:auth', groupBy: 'src', threshold: 1 }).run(evs);
