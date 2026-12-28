@@ -343,10 +343,13 @@ fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 0 0 12px; 
 /* relationship map & inspector */
 .relmap { width: 100%; height: auto; display: block; }
 .relmap .colhead { fill: var(--muted); font: 700 10px var(--sans); letter-spacing: .08em; }
-.relmap .edge { fill: none; opacity: .55; } .relmap .edge:hover { opacity: 1; }
-.e-ok { stroke: var(--accent); } .e-bad { stroke: var(--s4); } .e-mixed { stroke: var(--s2); }
-.lg-ok, .lg-bad, .lg-mixed { display: inline-block; width: 14px; height: 3px; border-radius: 2px; margin-right: 5px; vertical-align: 3px; }
-.lg-ok { background: var(--accent); } .lg-bad { background: var(--s4); } .lg-mixed { background: var(--s2); }
+.relmap .edge { fill: none; opacity: .55; pointer-events: none; }
+.relmap .map-link { cursor: pointer; } .relmap .edge-hit { fill: none; stroke: transparent; stroke-width: 20; }
+.relmap .map-link:hover .edge, .relmap .map-link:focus .edge { opacity: 1; }
+.relmap .map-link:focus-visible { outline: none; } .relmap .map-link:focus-visible .edge { filter: drop-shadow(0 0 3px var(--text)); }
+.e-ok { stroke: var(--accent); } .e-bad { stroke: var(--s4); } .e-mixed { stroke: var(--s2); } .e-unknown { stroke: var(--muted); }
+.lg-ok, .lg-bad, .lg-mixed, .lg-unknown { display: inline-block; width: 14px; height: 3px; border-radius: 2px; margin-right: 5px; vertical-align: 3px; }
+.lg-ok { background: var(--accent); } .lg-bad { background: var(--s4); } .lg-mixed { background: var(--s2); } .lg-unknown { background: var(--muted); }
 .relmap .node { cursor: pointer; } .relmap .node circle { fill: var(--panel2); stroke: var(--line2); stroke-width: 2; }
 .relmap .node.risky circle { fill: #ff9f5a33; stroke: var(--s3); }
 .relmap .node text { fill: var(--text); font: 11px var(--mono); }

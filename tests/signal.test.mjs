@@ -11,7 +11,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext, databaseAction, INPUT_BOUNDARY, joinLogInputs, countLogLines } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, reviewedStorylines, customRule, DEFAULTS, kmApart, storageDetails, storageReads, storageOpenings } from '../js/rules.js';
-import { compile, splitMatches, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, entityTypeQuery, scopedEventEntity, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview, clockGroup } from '../js/query.js';
+import { compile, splitMatches, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, entityTypeQuery, scopedEventEntity, relationshipEdges, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview, clockGroup } from '../js/query.js';
 import { makeRedactor, redactDeep, extractIndicators, pageIndicators, copyRawLine, createEvidenceRequestGate } from '../js/evidence.js';
 import { answerParts, toMarkdown, exportFindingScope, toJSON, findingEvidenceText, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
@@ -6458,4 +6458,34 @@ test('AI evidence is Unicode bounded before sending; identifiers beyond the cut 
   assert.equal(checkCitations('The account truncated was named (L1).',[{n:1,text:'account truncated',clipped:false}],['truncated'])[0].status,'supported');
   const context=clipAiText('🔐'.repeat(9000)+' sensitive-marker',8000);
   assert.equal([...context.text].length,8000);assert.doesNotMatch(context.text,/sensitive-marker/);
+});
+
+
+test('relationship links count recorded outcomes and reproduce their exact events', () => {
+  const events = [
+    {n: 1, src:'203.0.113.42', user:'Admin|A', host:'web-01', category:'auth', outcome:'success'},
+    {n: 2, src:'203.0.113.42', user:'Admin|A', host:'web-01', category:'auth', outcome:'failure'},
+    {n: 3, src:'203.0.113.42', user:'Admin|A', host:'web-01', category:'auth', outcome:null},
+    {n: 4, src:'203.0.113.42', user:'Admin|A', host:'web-01', category:'process'},
+    {n: 5, src:'203.0.113.42', user:'admin|a', host:'web-01', category:'auth', outcome:'failure'},
+    {n: 6, src:'203.0.113.43', user:'Admin|A', host:'web-010', category:'auth', outcome:'success'},
+    {n: 7, src:'2001:db8::1', user:'a|"b', host:'test|host', category:'auth', outcome:null},
+    {n: 8, src:'2001:db8::1', user:'a|"b', host:'test|host', category:'other', outcome:'unknown'},
+    {n: 9, src:'203.0.113.42', user:'Admin|A', category:'web', outcome:'success'}
+  ];
+  const entities = names => names.map(key => ({key}));
+  const edges = relationshipEdges(events, entities(['203.0.113.42','2001:db8::1']), entities(['Admin|A','a|"b']), entities(['web-01','test|host']));
+  assert.equal(edges.length, 4);
+  const checks = [
+    ['src','203.0.113.42','Admin|A',[1,2,3],[1,1,1]],
+    ['user','Admin|A','web-01',[1,2,3,4],[1,1,2]],
+    ['src','2001:db8::1','a|"b',[7],[0,0,1]],
+    ['user','a|"b','test|host',[7,8],[0,0,2]]
+  ];
+  for (const [kind,from,to,lines,counts] of checks) {
+    const edge = edges.find(x => x.fromKind===kind && x.from===from && x.to===to);
+    assert.deepEqual([edge.ok,edge.bad,edge.unknown],counts);
+    assert.deepEqual(events.filter(compile(edge.query)).map(e=>e.n),lines);
+  }
+  assert.deepEqual(relationshipEdges(events,[],[],[]),[]);
 });
