@@ -8,6 +8,7 @@ import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents
 import { prevention, findingSafeguard } from './prevent.js';
 import { says, narrate, untold, responsePlan, watchList, planProofFindings, PHASES, attackSteps, storyClock, storyFindingOrder, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
 import { whoLoggedIn, loginRowQuery, ownerQuestionDetails } from './logins.js';
+import { lineParts } from './lineparts.js';
 import { drawPicture } from './picture.js';
 import { compileSigma, toSigma } from './sigma.js';
 import { attackPath, attackPace, shortName } from './path.js';
@@ -1144,7 +1145,10 @@ function inspectLine(n, direction = null, inMatches = false, inUnreadMatches = f
   const matches = unread || (inMatches && (scoped || state.lastFirst)
     ? eventMatchNavigation(orderEventRows(eventSelection().rows, state.lastFirst), n) : null);
   const terms = !unread && matches && state.query.trim() ? compile(state.query).terms : [];
-  const rawText = typeof raw === 'string' ? markQueryText(raw, terms, true) : esc(raw);
+  // Search highlights win over labels, so a match is never split.
+  const searched = typeof raw === 'string' && splitMatches(raw, terms, true).length > 1;
+  const rawText = typeof raw !== 'string' ? esc(raw) : searched || !e ? markQueryText(raw, terms, true)
+    : lineParts(raw, e, { syslogYear: state.anchorYear ?? undefined }).map(p => p.kind ? `<span class="part p-${p.kind}" data-label="${p.label}">${esc(p.text)}</span>` : esc(p.text)).join('');
   const explanation = e && describeEvent(e);
   const explained = simple ? markQueryText(explanation, terms) : esc(explanation);
   const dns = e?.parser === 'dns' || (e?.parser === 'ids' && e.type === 'Name looked up');
@@ -1177,7 +1181,7 @@ function inspectLine(n, direction = null, inMatches = false, inUnreadMatches = f
     ? `<nav class="row log-neighbors" aria-label="Nearby lines in log order">${neighborButton('previous', '← Previous line')}${neighborButton('next', 'Next line →')}</nav>` : '';
   $('drawerBody').innerHTML = `<p class="eyebrow" id="inspectedLine">Line ${n}</p><h2>${simple ? 'What this line says' : 'How Signal read this line'}</h2>
     ${matchNav}${neighborNav}
-    ${e ? `<div class="plain-box panel"><h3>In plain English</h3><p>${explained}</p>${does ? `<p><strong>What it does:</strong> ${esc(does)}</p>` : ''}</div>` : ''}
+    ${e ? `<div class="plain-box panel">${simple ? '' : '<h3>In plain English</h3>'}<p>${explained}</p>${does ? `<p><strong>What it does:</strong> ${esc(does)}</p>` : ''}</div>` : ''}
     ${typeof raw === 'string' ? '<div class="row rawline-actions"><button type="button" class="secondary small" id="copyRawLine">Copy line</button><span class="muted small" id="copyRawStatus" role="status"></span></div>' : ''}
     <pre class="rawline" id="inspectedRaw">${rawText}</pre>
     ${scoped && matches ? '<p class="muted small">Field links narrow your current matches.</p>' : ''}

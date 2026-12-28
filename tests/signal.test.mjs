@@ -20,6 +20,7 @@ import { replayFrames, pickLines, holdFor } from '../js/replay.js';
 import { prevention, findingSafeguard } from '../js/prevent.js';
 import { attackPath, attackPace, shortName } from '../js/path.js';
 import { whoLoggedIn, loginRowQuery, ownerQuestion, ownerQuestionDetails } from '../js/logins.js';
+import { lineParts } from '../js/lineparts.js';
 import { toNavigator } from '../js/navigator.js';
 import { layoutPicture } from '../js/picture.js';
 import { startPractice, inOrder, isRight, LEVELS, KINDS, ofKind } from '../js/practice.js';
@@ -6592,4 +6593,28 @@ test('event type pivots add exact type without widening text/evidence or duplica
   const range={group:'abs',from:0,to:1500}, finding={evidence:evs.filter(e=>e.n!==6)};
   assert.deepEqual(selectEvents(evs,base,range,finding).rows.map(e=>e.n),[1,2]);
   assert.deepEqual(selectEvents(evs,q,range,finding).rows.map(e=>e.n),[1]);
+});
+
+test('an original line labels exactly the parts Signal read', () => {
+  const labels = (line, cfg) => lineParts(line, parseLogs(line, cfg).events[0], cfg).filter(p => p.kind).map(p => `${p.label}=${p.text}`);
+  assert.deepEqual(labels('Nov 30 08:12:00 web-01 sshd[1090]: Failed password for root from 203.0.113.42 port 42001 ssh2'),
+    ['When=Nov 30 08:12:00', 'Computer=web-01', 'Account=root', 'From=203.0.113.42']);
+  assert.deepEqual(labels('Nov 30 08:12:00 web-01 sshd[1090]: Failed password for root from 203.0.113.42 port 42001 ssh2', { syslogYear: 2026 })[0], 'When=Nov 30 08:12:00');
+  assert.deepEqual(labels('198.51.100.61 - - [30/Nov/2026:07:58:00 +0000] "GET /pricing HTTP/1.1" 404 512 "-" "x"'),
+    ['From=198.51.100.61', 'When=30/Nov/2026:07:58:00 +0000', 'Page=/pricing', 'Result=404']);
+  assert.ok(!labels('198.51.100.61 - - [30/Nov/2026:07:58:00 +0000] "GET /pricing HTTP/1.1" 404 404 "-" "x"').some(l => l.startsWith('Result')), 'an unclear repeat stays unlabeled');
+  assert.deepEqual(labels('2026-11-30T08:12:00Z web-01 sshd[1]: Failed password for sshd from 203.0.113.42 port 1 ssh2').filter(l => l.startsWith('Account')), ['Account=sshd']);
+  // The program name is not the account, and part of a longer address is not the source.
+  const parts = lineParts('2026-11-30T08:12:00Z web-01 sshd[1]: Failed password for sshd from 10.0.0.1 port 1 ssh2, not 110.0.0.1 or 10.0.0.12', { src: '10.0.0.1', user: 'sshd', fields: {} });
+  assert.deepEqual(parts.map(p => p.kind).filter(Boolean), ['user', 'src']);
+  assert.match(parts[parts.findIndex(p => p.kind === 'user') - 1].text, /for $/);
+});
+
+test('labels never change the text of any example line', () => {
+  for (const s of SCENARIOS) for (const e of parseLogs(s.text).events) {
+    const parts = lineParts(e.raw, e);
+    assert.equal(parts.map(p => p.text).join(''), e.raw);
+    assert.ok(parts.every(p => p.text));
+  }
+  assert.deepEqual(lineParts('<b>unread</b>', undefined), [{ text: '<b>unread</b>' }]);
 });
