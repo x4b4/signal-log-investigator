@@ -11,7 +11,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext, databaseAction, INPUT_BOUNDARY, joinLogInputs, countLogLines } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, reviewedStorylines, customRule, DEFAULTS, kmApart, storageDetails, storageReads, storageOpenings } from '../js/rules.js';
-import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, unreadMatchNavigation, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, eventTypePivot, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, relationshipEdges, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview, clockGroup } from '../js/query.js';
+import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, unreadMatchNavigation, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, eventTypePivot, findingActivityQuestions, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, relationshipEdges, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview, clockGroup } from '../js/query.js';
 import { makeRedactor, redactDeep, extractIndicators, pageIndicators, copyRawLine, createEvidenceRequestGate } from '../js/evidence.js';
 import { answerParts, toMarkdown, exportFindingScope, toJSON, findingEvidenceText, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
@@ -362,6 +362,39 @@ test('activity-type pivots combine exact entity and type rather than unrelated m
   assert.deepEqual(events.filter(compile(entityTypeQuery('user', key, type))), [events[0]]);
   assert.equal(compile(entityTypeQuery('src', '2001:db8::1', type))({ src: '2001:db8::10', type, raw: '' }), false);
   assert.equal(compile(entityTypeQuery('host', 'web: east', type))({ host: 'web: east', type, raw: '' }), true);
+});
+
+test('finding questions open only exact recorded identities, including quotes and case', () => {
+  const src = '2001:db8:AB::1', user = 'Svc "Ops" ' + String.fromCharCode(92) + 'team';
+  const ev = (n, source, account, type, category, fields = {}) => ({ n, src: source, user: account, type, category, fields, raw: 'example' });
+  const rows = [
+    ev(1, src, user, 'Failed login', 'auth'),
+    ev(2, src, user, 'Successful login', 'auth'),
+    ev(3, src.toLowerCase(), user.toLowerCase(), 'Successful login', 'auth'),
+    ev(4, src, user, 'Successful login later', 'auth'),
+    ev(5, '192.0.2.8', user, 'Successful login', 'auth'),
+    ev(6, '192.0.2.9', user.toLowerCase(), 'Successful login', 'auth'),
+    ev(7, src, user, 'Privileged command', 'priv', { command: 'id' }),
+    ev(8, src.toLowerCase(), user.toLowerCase(), 'Privileged command', 'priv', { command: 'whoami' }),
+    ev(9, src, undefined, 'Successful login', 'auth'),
+    ev(10, src, user, 'Other event', 'authority')
+  ];
+  const finding = { evidence: [rows[0]], rule: { entity: 'src', id: 'brute-force' } };
+  const pivots = findingActivityQuestions(finding, rows);
+  const lines = entry => rows.filter(compile(entry.query)).map(e => e.n);
+  assert.deepEqual(lines(pivots[0]), [2,9]);
+  assert.equal(pivots[0].a, `Yes: ${user}, account not recorded (first listed at L2)`);
+  assert.deepEqual(lines(pivots[1]), [7,10]);
+  assert.deepEqual(lines(pivots[2]), [2,5]);
+  assert.equal(pivots[2].a, src + ', 192.0.2.8');
+  assert.deepEqual(lines(pivots[3]), [7]);
+  assert.equal(pivots[3].a, 'id');
+  assert.equal(pivots.length, 5, 'a missing account does not create a meaningless pivot');
+  assert.ok(pivots.every(p => p.n === lines(p).length));
+  const userFinding = { evidence: [{...rows[0], src: undefined}], key: user, rule: {entity: 'user', id: 'test'} };
+  const userPivots = findingActivityQuestions(userFinding, rows);
+  assert.deepEqual(lines(userPivots[0]), [2,5]);
+  assert.deepEqual(lines(userPivots[1]), [7]);
 });
 
 test('generated entity pivots preserve the exact recorded spelling and existing scope', () => {

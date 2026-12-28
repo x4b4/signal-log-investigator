@@ -4,7 +4,7 @@ import { SCENARIOS } from './samples.js';
 import { toMarkdown, summaryCopies, snapshotCase, exportFindingScope, toJSON, download, toHTML, toCSV, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from './report.js';
 import { HUNTS, huntLeadMode } from './hunts.js';
 import { labData, labRow, labVerdict, labNeedsReview } from './lab.js';
-import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, unreadMatchNavigation, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, eventTypePivot, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, relationshipEdges, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
+import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, unreadMatchNavigation, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, eventTypePivot, findingActivityQuestions, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, relationshipEdges, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
 import { prevention, findingSafeguard } from './prevent.js';
 import { says, narrate, untold, responsePlan, watchList, planProofFindings, PHASES, attackSteps, storyClock, storyFindingOrder, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
 import { whoLoggedIn, loginRowQuery, ownerQuestionDetails } from './logins.js';
@@ -798,21 +798,8 @@ function setVerdict(val) {
 }
 
 // ---------- pivots ----------
-const quote = v => /[\s"]/.test(v) ? `"${v.replace(/"/g, '')}"` : v;
 function pivots(f) {
-  const out = []; const count = q => state.events.filter(compile(q));
-  const ask = (q, query, describe) => { const hits = count(query); out.push({ q, query, n: hits.length, a: describe(hits) }); };
-  const srcs = [...new Set(f.evidence.map(e => e.src).filter(Boolean))].slice(0, 2);
-  for (const src of srcs) {
-    ask(`Did ${src} ever log in successfully?`, `src:=${quote(src)} type:"Successful login"`, h => h.length ? `Yes: ${[...new Set(h.map(e => e.user))].join(', ')} (first at L${h[0].n})` : 'No successful login in these logs');
-    ask(`What else did ${src} do?`, `src:=${quote(src)} -cat:${f.evidence[0].category}`, h => h.length ? Object.entries(h.reduce((m, e) => (m[e.type] = (m[e.type] || 0) + 1, m), {})).map(([t, n]) => `${n} ${t}`).join(', ') : 'Nothing outside this activity');
-  }
-  const winners = state.events.filter(e => e.type === 'Successful login' && srcs.includes(e.src));
-  for (const user of [...new Set([...winners.map(e => e.user), ...(f.rule.entity === 'user' ? [f.key] : [])])].slice(0, 2)) {
-    ask(`Where else did ${user} log in from?`, `user:=${quote(user)} type:"Successful login"`, h => { const s = [...new Set(h.map(e => e.src).filter(Boolean))]; return s.length ? s.join(', ') : 'No logins recorded'; });
-    ask(`What did ${user} run as root?`, `user:=${quote(user)} cat:priv`, h => h.length ? h.slice(0, 3).map(e => e.fields?.command?.split(' ')[0] || e.type).join(', ') + (h.length > 3 ? ` +${h.length - 3}` : '') : 'No privileged commands');
-  }
-  if ((winners.length || f.rule.entity === 'user') && f.rule.id !== 'account-change') ask('Were any accounts created or changed?', 'cat:account', h => h.length ? [...new Set(h.map(e => `${e.user} (${e.type.toLowerCase()})`))].join(', ') : 'None');
+  const out = findingActivityQuestions(f, state.events);
   if (f.evidence.some(e => e.time)) {
     const after = nextEvidenceEvent(f.evidence, state.events);
     const a = after.status === 'next' ? `Next recorded event ${fmtSpan(after.elapsed)} later on the same clock (L${after.event.n})` :
@@ -1491,7 +1478,13 @@ document.addEventListener('click', e => {
     if (q === null) return;
     closeDrawer(); filterEvents(q, true); $('tab-events').focus({ preventScroll: true });
   }
-  else if (t.dataset.filterQ !== undefined) { closeDrawer(); filterEvents(t.dataset.filterQ, Boolean(t.closest('#quickFilters'))); }
+  else if (t.dataset.filterQ !== undefined) {
+    const fromQuestion = Boolean(t.closest('.pivots'));
+    // A finding question counts the whole case, not an earlier Events range.
+    if (fromQuestion) state.timeRange = null;
+    closeDrawer(); filterEvents(t.dataset.filterQ, Boolean(t.closest('#quickFilters')));
+    if (fromQuestion) $('tab-events').focus({ preventScroll: true });
+  }
   else if (t.dataset.filter) { closeDrawer(); state.timeRange = null; const [k, ...v] = t.dataset.filter.split(':'); filterEvents(recordedValueQuery(k, v.join(':'))); $('tab-events').focus({ preventScroll: true }); }
 });
 
