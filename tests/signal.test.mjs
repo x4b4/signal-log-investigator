@@ -11,7 +11,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext, databaseAction, INPUT_BOUNDARY, joinLogInputs, countLogLines } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, reviewedStorylines, customRule, DEFAULTS, kmApart, storageDetails, storageReads, storageOpenings } from '../js/rules.js';
-import { compile, splitMatches, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, entityTypeQuery, scopedEventEntity, relationshipEdges, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview, clockGroup } from '../js/query.js';
+import { compile, splitMatches, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, entityTypeQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, relationshipEdges, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview, clockGroup } from '../js/query.js';
 import { makeRedactor, redactDeep, extractIndicators, pageIndicators, copyRawLine, createEvidenceRequestGate } from '../js/evidence.js';
 import { answerParts, toMarkdown, exportFindingScope, toJSON, findingEvidenceText, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
@@ -6488,4 +6488,31 @@ test('relationship links count recorded outcomes and reproduce their exact event
     assert.deepEqual(events.filter(compile(edge.query)).map(e=>e.n),lines);
   }
   assert.deepEqual(relationshipEdges(events,[],[],[]),[]);
+});
+
+test('related entity counts rank by exact shared lines without broadening the pair', () => {
+  const all = [
+    {n:1,src:'203.0.113.42', user:'Admin',host:'web-02', category:'auth'},
+    {n:2,src:'203.0.113.42', user:'Admin',host:'web-01', category:'auth'},
+    {n:3,src:'203.0.113.42', user:'Admin',host:'web-01', category:'network'},
+    {n:4,src:'203.0.113.43', user:'Admin',host:'web-01', category:'auth'},
+    {n:5,src:'203.0.113.42', user:'admin',host:'web-01', category:'auth'},
+    {n:6,src:'203.0.113.42', host:'web-01'},
+    {n:7,src:'2001:db8::1', user:'a|"b',host:'test|host'},
+    {n:8,src:'2001:db8::1', user:'a|"b',host:'test|HOST'}
+  ];
+  assert.deepEqual(entityRelatedGroups(all,'src','203.0.113.42'),[
+    {kind:'user',values:[{key:'Admin',count:3},{key:'admin',count:1}]},
+    {kind:'host',values:[{key:'web-01',count:4},{key:'web-02',count:1}]}
+  ]);
+  for (const [kind,key] of [['src','203.0.113.42'],['user','Admin'],['host','web-01'],['src','2001:db8::1'],['user','a|"b']]) {
+    for (const group of entityRelatedGroups(all,kind,key)) {
+      for (const related of group.values) {
+        const matches=all.filter(compile(relatedEntityQuery(kind,key,group.kind,related.key)));
+        assert.deepEqual(matches,all.filter(e=>e[kind]===key && e[group.kind]===related.key));
+        assert.equal(matches.length,related.count);
+      }
+    }
+  }
+  assert.deepEqual(entityRelatedGroups(all,'host','missing'),[]);
 });

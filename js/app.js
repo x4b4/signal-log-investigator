@@ -4,7 +4,7 @@ import { SCENARIOS } from './samples.js';
 import { toMarkdown, summaryCopies, snapshotCase, exportFindingScope, toJSON, download, toHTML, toCSV, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from './report.js';
 import { HUNTS, huntLeadMode } from './hunts.js';
 import { labData, labRow, labVerdict, labNeedsReview } from './lab.js';
-import { compile, splitMatches, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, entityTypeQuery, scopedEventEntity, relationshipEdges, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
+import { compile, splitMatches, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, entityTypeQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, relationshipEdges, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
 import { prevention, findingSafeguard } from './prevent.js';
 import { says, narrate, untold, responsePlan, watchList, planProofFindings, PHASES, attackSteps, storyClock, storyFindingOrder, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
 import { whoLoggedIn, loginRowQuery, ownerQuestionDetails } from './logins.js';
@@ -1048,15 +1048,13 @@ function openEntity(ref) {
   const timeline = entityTimeline(evs);
   const displayTime = e => e?.time ? new Date(e.time.time).toISOString().replace('T', ' ').slice(e.time.label?.includes('no year') ? 5 : 0, 19) : '—';
   const types = Object.entries(evs.reduce((m, e) => (m[e.type] = (m[e.type] || 0) + 1, m), Object.create(null))).sort((a, b) => b[1] - a[1]);
-  const related = ['src', 'user', 'host'].filter(k => k !== kind).map(k => ({
-    kind: k, values: [...new Set(evs.map(e => e[k]).filter(Boolean))]
-  })).filter(g => g.values.length);
+  const related = entityRelatedGroups(evs, kind, key);
   const labels = { src: 'Sources', user: 'Accounts', host: 'Hosts' };
   $('drawerBody').innerHTML = `
     <p class="eyebrow">${kind === 'src' ? `Source · ${ipContext(key)} address` : kind === 'host' ? 'Host' : 'Account'}</p><h2 class="mono">${esc(key)}</h2>
     <p>${evs.length} events${state.solo ? '' : ` · risk ${x.risk}`}</p>
     <div class="chips">${types.map(([t, n]) => `<button type="button" class="chip link" data-entity-type-filter="${esc(entityTypeQuery(kind, key, t))}" title="Show these events in the event table" aria-label="Show ${esc(t)} events for ${esc(key)}">${esc(t)} <b>${n}</b></button>`).join('')}</div>
-    ${related.map(g => `<h3>${labels[g.kind]}</h3><div class="chips">${g.values.slice(0, 30).map(r => `<button class="chip link" data-entity="${g.kind}:${esc(r)}">${esc(r)}</button>`).join('')}${g.values.length > 30 ? `<span class="muted small">+${g.values.length - 30} more in Events</span>` : ''}</div>`).join('')}
+    ${related.map(g => `<h3>${labels[g.kind]}</h3><div class="chips">${g.values.slice(0, 30).map(r => `<span class="chip related-chip"><button type="button" class="link" data-entity="${g.kind}:${esc(r.key)}" aria-label="Open ${esc(r.key)}">${esc(r.key)}</button><button type="button" class="link related-count" data-entity-type-filter="${esc(relatedEntityQuery(kind, key, g.kind, r.key))}" aria-label="Show ${r.count.toLocaleString()} shared event${r.count === 1 ? '' : 's'} with ${esc(r.key)}" title="Show shared events">${r.count.toLocaleString()}</button></span>`).join('')}${g.values.length > 30 ? `<span class="muted small">+${g.values.length - 30} more in Events</span>` : ''}</div>`).join('')}
     ${state.solo ? '' : `<h3>Findings</h3><div class="list">${[...x.findings].map(findingRow).join('') || '<p class="muted">No findings involve this entity.</p>'}</div>`}
     <h3>Timeline</h3><div class="row"><button class="secondary" data-filter="${kind}:${esc(key)}">Show in event table</button>
     ${timeline.some(g => g.count > 1) ? '<button class="secondary order-toggle" id="entityReverse" type="button" aria-pressed="false" title="Reverse each clock separately; untimed events follow line order">Last first</button>' : ''}</div>
