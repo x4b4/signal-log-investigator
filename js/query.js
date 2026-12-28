@@ -131,13 +131,18 @@ export function entityTypeQuery(kind, key, type) {
   return `${recordedValueQuery(kind, key)} ${exactEntityQuery('type', type)}`;
 }
 
+export function entityClockQuery(kind, key, clock) {
+  return `${recordedValueQuery(kind, key)} ${exactEntityQuery('clock', clock)}`;
+}
+
 // The event table can reopen one exact recorded entity. Only the scopes
-// produced by the entity drawer (identity alone or narrowed to one type)
+// produced by the entity drawer (identity alone or narrowed to one type or clock)
 // qualify; never replace a finding or time-scope return route.
 export function scopedEventEntity(rows, terms, range = null, evidence = null) {
   if (range || evidence || !rows.length || terms.length > 2) return null;
   const identity = terms.find(t => ['src', 'user', 'host'].includes(t.field) && t.op === '==' && !t.neg && t.value);
-  if (!identity || terms.some(t => t !== identity && (t.field !== 'type' || t.op !== '=' || t.neg || !t.value))) return null;
+  const valid = t => t.op === '=' && !t.neg && t.value && (t.field === 'type' || t.field === 'clock' && ['abs', 'dated-local', 'yearless', 'untimed'].includes(t.value));
+  if (!identity || terms.some(t => t !== identity && !valid(t))) return null;
   const { field: kind, value: key } = identity;
   return rows.every(e => e[kind] === key) ? { kind, key } : null;
 }
@@ -264,13 +269,9 @@ export function pageEntities(entities, kind, requested = 0) {
 // Separate uncertain clocks; never claim a single first/last across them.
 // Cap the preview while showing every available clock group.
 export function entityTimeline(events, limit = 200, reverse = false) {
+  const ids = ['abs', 'dated-local', 'yearless', 'untimed'];
   const groups = [[], [], [], []];
-  for (const e of events) {
-    const t = e.time;
-    const group = !t || !Number.isFinite(new Date(t.time).getTime()) ? 3 :
-      t.clock === 'abs' ? 0 : t.label?.includes('no year') ? 2 : 1;
-    groups[group].push(e);
-  }
+  for (const e of events) groups[ids.indexOf(clockGroup(e.time) || 'untimed')].push(e);
   const labels = ['UTC', 'Local · no zone', 'Local · no year or zone', 'No timestamp'];
   const cap = Math.max(1, Math.floor(limit / (groups.filter(g => g.length).length || 1)));
   return groups.flatMap((rows, i) => {
@@ -279,7 +280,7 @@ export function entityTimeline(events, limit = 200, reverse = false) {
     // Take the other end of each clock independently, not just the
     // reverse of the already truncated oldest-first preview.
     const preview = reverse ? rows.slice(-cap).reverse() : rows.slice(0, cap);
-    return [{ label: labels[i], count: rows.length, rows: preview,
+    return [{ id: ids[i], label: labels[i], count: rows.length, rows: preview,
       first: i === 3 ? null : rows[0], last: i === 3 ? null : rows.at(-1) }];
   });
 }

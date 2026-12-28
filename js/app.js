@@ -4,7 +4,7 @@ import { SCENARIOS } from './samples.js';
 import { toMarkdown, summaryCopies, snapshotCase, exportFindingScope, toJSON, download, toHTML, toCSV, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from './report.js';
 import { HUNTS, huntLeadMode } from './hunts.js';
 import { labData, labRow, labVerdict, labNeedsReview } from './lab.js';
-import { compile, splitMatches, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, entityTypeQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, relationshipEdges, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
+import { compile, splitMatches, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, relationshipEdges, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
 import { prevention, findingSafeguard } from './prevent.js';
 import { says, narrate, untold, responsePlan, watchList, planProofFindings, PHASES, attackSteps, storyClock, storyFindingOrder, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
 import { whoLoggedIn, loginRowQuery, ownerQuestionDetails } from './logins.js';
@@ -1061,7 +1061,7 @@ function openEntity(ref) {
     <div id="entityTimeline"></div>`;
   let reverse = false;
   const renderTimeline = groups => {
-    $('entityTimeline').innerHTML = groups.map(g => `<section class="entity-clock"><h3>${g.label} <span class="muted small">${g.rows.length < g.count ? g.rows.length + ' of ' : ''}${g.count.toLocaleString()} events</span></h3>
+    $('entityTimeline').innerHTML = groups.map(g => `<section class="entity-clock"><h3>${g.label} <span class="muted small">${g.rows.length < g.count ? g.rows.length + ' of ' : ''}<button type="button" class="link clock-count" data-entity-type-filter="${esc(entityClockQuery(kind, key, g.id))}" aria-label="Show all ${g.count.toLocaleString()} ${g.label} events for ${esc(key)}" title="Show all events in this clock">${g.count.toLocaleString()} events</button></span></h3>
       ${g.first && g.rows.length < g.count ? `<p class="muted small">${reverse ? 'First: ' + displayTime(g.first) : 'Last: ' + displayTime(g.last)}</p>` : ''}
       <div class="timeline">${g.rows.map(e => `<div class="tl"><span class="mono small">${g.first ? displayTime(e) : '—'}</span><strong>${esc(e.type)}</strong><button class="link ln" data-line="${e.n}">L${e.n}</button><code>${esc(e.raw)}</code></div>`).join('')}</div></section>`).join('');
   };
