@@ -960,7 +960,7 @@ function jumpToLine(n, preserveSelection = false) {
 
 // ---------- entities ----------
 function renderEntities() {
-  const all = entityStats(state.events, state.findings); const maxRisk = Math.max(1, maxOf(all.map(x => x.risk)));
+  const all = entityStats(state.events, state.findings, state.verdicts); const maxRisk = Math.max(1, maxOf(all.map(x => x.risk)));
   const table = (kind, matches) => {
     const page = pageEntities(matches, kind, state.entityPages[kind]);
     state.entityPages[kind] = page.index;
@@ -1023,7 +1023,7 @@ function renderEntities() {
 }
 function openEntity(ref) {
   const [kind, ...rest] = ref.split(':'); const key = rest.join(':');
-  const x = entityStats(state.events, state.findings).find(e => e.kind === kind && e.key === key); if (!x) return;
+  const x = entityStats(state.events, state.findings, state.verdicts).find(e => e.kind === kind && e.key === key); if (!x) return;
   state.openFinding = null;
   const evs = x.events;
   const timeline = entityTimeline(evs);
@@ -1082,7 +1082,7 @@ function relationMap(all) {
   return `<svg viewBox="0 0 ${W} ${H}" class="relmap" role="img" aria-label="Map of sources, accounts and hosts">
     <text x="${cols.src}" y="14" class="colhead" text-anchor="middle">SOURCES</text><text x="${cols.user}" y="14" class="colhead" text-anchor="middle">ACCOUNTS</text><text x="${cols.host}" y="14" class="colhead" text-anchor="middle">HOSTS</text>
     ${edgeSvg}${S.map(x => node(x, 'end')).join('')}${U.map(x => node(x, 'start')).join('')}${Hn.map(x => node(x, 'start')).join('')}</svg>
-    <div class="legend"><span><i class="lg-ok"></i>successful</span><span><i class="lg-bad"></i>failed</span><span><i class="lg-mixed"></i>both</span><span>node size = risk · line width = event count</span></div>`;
+    <div class="legend"><span><i class="lg-ok"></i>successful</span><span><i class="lg-bad"></i>failed</span><span><i class="lg-mixed"></i>both</span><span>node size = risk (excludes benign findings) · line width = event count</span></div>`;
 }
 
 // ---------- event inspector ----------

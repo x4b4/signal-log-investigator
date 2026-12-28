@@ -167,7 +167,7 @@ export function eventFieldFilter(event, field, value) {
 }
 
 // Rank sources, accounts and hosts from observed events and finding evidence.
-export function entityStats(events, findings) {
+export function entityStats(events, findings, verdicts = {}) {
   const entities = new Map();
   const kinds = ['src', 'user', 'host'];
   const ref = (kind, key) => kind + ':' + key;
@@ -186,7 +186,8 @@ export function entityStats(events, findings) {
     for (const key of keys) entities.get(key)?.findings.add(finding);
   }
   for (const entity of entities.values()) {
-    entity.risk = Math.round([...entity.findings].reduce((sum, f) => sum + f.score, 0));
+    // A harmless review changes the risk ranking, not the evidence record.
+    entity.risk = Math.round([...entity.findings].reduce((sum, f) => sum + (verdicts[f.id] === 'benign' ? 0 : f.score), 0));
   }
   return [...entities.values()].sort((a, b) => b.risk - a.risk || b.events.length - a.events.length);
 }
