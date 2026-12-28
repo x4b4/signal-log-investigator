@@ -123,21 +123,56 @@ export function makeRedactor(events, lines) {
 }
 export function redactDeep(v, fn) { if (typeof v === 'string') return fn(v); if (Array.isArray(v)) return v.map(x => redactDeep(x, fn)); if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, redactDeep(x, fn)])); return v; }
 
-export function extractIndicators(findings, verdicts, includeBenign = false) {
+const INDICATOR_GROUPS = ['addresses', 'urls', 'files', 'accounts', 'agents'];
+
+// Share extraction with the evidence view so every displayed value can be
+// traced back to the same physical lines, not a substring search of raw text.
+function eachIndicator(findings, verdicts, includeBenign, emit) {
   const fs = findings.filter(f => includeBenign || verdicts[f.id] !== 'benign');
   const ev = [...new Map(fs.flatMap(f => f.evidence).map(e => [e.n, e])).values()];
-  const set = () => new Set();
-  const out = { addresses: set(), urls: set(), files: set(), accounts: set(), agents: set() };
   for (const e of ev) {
-    if (e.src && !['private', 'loopback', 'link-local'].includes(ipContext(e.src))) out.addresses.add(e.src);
-    if (e.type === 'Program connected out' && e.fields.dst && !['private', 'loopback', 'link-local'].includes(ipContext(e.fields.dst))) out.addresses.add(e.fields.dst);
+    if (e.src && !['private', 'loopback', 'link-local'].includes(ipContext(e.src))) emit('addresses', e.src, e);
+    if (e.type === 'Program connected out' && e.fields.dst && !['private', 'loopback', 'link-local'].includes(ipContext(e.fields.dst))) emit('addresses', e.fields.dst, e);
     const text = [e.fields?.command, e.fields?.path].filter(Boolean).join(' ');
-    for (const m of text.matchAll(/https?:\/\/[^\s'"|;]+/g)) out.urls.add(m[0]);
-    for (const m of (e.fields?.command || '').matchAll(/(?:^|\s|=)(\/(?:tmp|dev\/shm|var\/tmp|var\/log|etc|root|home|usr\/local)\/[^\s;|&'"]+)/g)) out.files.add(m[1]);
-    if (e.fields?.agent && e.category === 'web') out.agents.add(e.fields.agent);
+    for (const m of text.matchAll(/https?:\/\/[^\s'"|;]+/g)) emit('urls', m[0], e);
+    for (const m of (e.fields?.command || '').matchAll(/(?:^|\s|=)(\/(?:tmp|dev\/shm|var\/tmp|var\/log|etc|root|home|usr\/local)\/[^\s;|&'"]+)/g)) emit('files', m[1], e);
+    if (e.fields?.agent && e.category === 'web') emit('agents', e.fields.agent, e);
   }
-  for (const f of fs) { if (f.rule.id === 'mail-forward') for (const e of f.evidence) for (const to of outsideMail(e)) out.accounts.add(to); if (f.rule.id === 'account-change') out.accounts.add(f.key); if (['success-after-fail', 'login-after-block'].includes(f.rule.id)) { const user = recordedLogin(f)?.user; if (user) out.accounts.add(user); } }
+  for (const f of fs) {
+    if (f.rule.id === 'mail-forward') for (const e of f.evidence) for (const to of outsideMail(e)) emit('accounts', to, e);
+    if (f.rule.id === 'account-change') for (const e of f.evidence) emit('accounts', f.key, e);
+    if (['success-after-fail', 'login-after-block'].includes(f.rule.id)) {
+      const login = recordedLogin(f);
+      if (login?.user) emit('accounts', login.user, login);
+    }
+  }
+}
+
+export function extractIndicators(findings, verdicts, includeBenign = false) {
+  const out = Object.fromEntries(INDICATOR_GROUPS.map(k => [k, new Set()]));
+  eachIndicator(findings, verdicts, includeBenign, (group, value) => out[group].add(value));
   return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, [...v].sort()]));
+}
+
+function indicatorLines(findings, verdicts, group, value) {
+  const matches = new Map();
+  eachIndicator(findings, verdicts, false, (kind, v, e) => {
+    if (kind === group && v === value && typeof e.raw === 'string') matches.set(e.n, e);
+  });
+  return [...matches.values()];
+}
+
+export function indicatorEvidenceSelection(findings, verdicts, group, value) {
+  const evidence = indicatorLines(findings, verdicts, group, value).map(e => ({ n: e.n, raw: e.raw }));
+  return evidence.length ? { kind: 'indicator-selection', title: 'Indicator evidence', group, value, evidence } : null;
+}
+
+export function resolveIndicatorEvidenceSelection(selection, findings, verdicts) {
+  const original = new Map(selection.evidence.map(e => [e.n, e.raw]));
+  const evidence = indicatorLines(findings, verdicts, selection.group, selection.value)
+    .filter(e => original.has(e.n) && original.get(e.n) === e.raw);
+  // Keep an empty scope when the proof disappears after reanalysis or review.
+  return { title: selection.title, evidence };
 }
 
 // Keep each indicator group compact without hiding the tail of long lists.
