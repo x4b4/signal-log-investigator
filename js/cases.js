@@ -30,10 +30,21 @@ export function copySavedCase(cases, data, now = Date.now()) {
   return upsertSavedCase(cases, null, { ...data, name }, now);
 }
 
-/** Search case names only, without touching the saved log or review content. */
-export function filterSavedCases(cases, query) {
+/** Review progress in the saved snapshot, not a live recheck of the logs. */
+export function savedCaseSummary(c) {
+  const findings = Number.isSafeInteger(c.findings) && c.findings >= 0 ? c.findings : null;
+  const proofs = c.reviewProofs && typeof c.reviewProofs === 'object' ? c.reviewProofs : {};
+  const reviewed = Object.entries(c.verdicts || {}).filter(([id, verdict]) =>
+    ['confirmed', 'benign'].includes(verdict) && Object.hasOwn(proofs, id) && typeof proofs[id] === 'string' && proofs[id].length > 0).length;
+  const count = findings === null ? null : Math.min(reviewed, findings);
+  return { id: c.id, name: c.name, saved: c.saved, lines: c.lines, findings, reviewed: count,
+    needsReview: findings === null || count < findings };
+}
+
+/** Search case names only, without touching the saved log or note text. */
+export function filterSavedCases(cases, query, needsReview = false) {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  return cases.filter(c => words.every(word => String(c.name || 'Untitled case').toLowerCase().includes(word)));
+  return cases.filter(c => (!needsReview || c.needsReview) && words.every(word => String(c.name || 'Untitled case').toLowerCase().includes(word)));
 }
 
 // A rule/entity ID can survive a recheck even when its proof changes. Compare

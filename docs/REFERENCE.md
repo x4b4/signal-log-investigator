@@ -260,7 +260,7 @@ Each example has its own address, like [`#example=breach`](https://x4b4.github.i
 
 ### Saved cases
 
-Opt-in. Save a case with its verdicts and notes to this browser and resume it from the start screen. Filter saved cases by name when you have several; the search never reads log or note text. Starting a new investigation saves separately; reopening a saved case lets you update it. Choose **Save copy** to save your current notes and decisions in a separate case, keep the original unchanged, and continue working on the copy. Rechecking after a settings change keeps decisions only when their exact evidence and finding details still match. Newly saved cases also check this on reopening; older case files have no saved proof record. Changed or removed findings no longer count as reviewed, but your reasoning is kept.
+Opt-in. Save a case with its verdicts and notes to this browser and resume it from the start screen. Filter saved cases by name or **Needs review**, based on findings with unfinished or unverified decisions when saved; the search never reads log or note text. A case with no saved findings is not proof of safety. Starting a new investigation saves separately; reopening a saved case lets you update it. Choose **Save copy** to save your current notes and decisions in a separate case, keep the original unchanged, and continue working on the copy. Rechecking after a settings change keeps decisions only when their exact evidence and finding details still match. Newly saved cases also check this on reopening; older case files without saved proof need their decisions checked again. Changed or removed findings no longer count as reviewed, but your reasoning is kept.
 
 ### Themes
 
