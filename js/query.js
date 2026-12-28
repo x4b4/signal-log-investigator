@@ -177,6 +177,26 @@ export function eventFieldFilter(event, field, value) {
   return kind && scalar && FIELDS[kind](event) === value ? kind + ':' + value : null;
 }
 
+// Related entities share a recorded line, not merely a similar spelling.
+export function entityRelatedGroups(events, kind, key) {
+  const groups = ['src', 'user', 'host'].filter(k => k !== kind).map(k => ({ kind: k, counts: new Map() }));
+  for (const e of events) {
+    if (e[kind] !== key) continue;
+    for (const group of groups) {
+      const value = e[group.kind];
+      if (value) group.counts.set(value, (group.counts.get(value) || 0) + 1);
+    }
+  }
+  return groups.filter(g => g.counts.size).map(g => ({
+    kind: g.kind,
+    values: [...g.counts].map(([key, count]) => ({ key, count })).sort((a, b) => b.count - a.count)
+  }));
+}
+
+export function relatedEntityQuery(kind, key, otherKind, otherKey) {
+  return `${recordedValueQuery(kind, key)} ${recordedValueQuery(otherKind, otherKey)}`;
+}
+
 // Map links count recorded co-occurrence, not inferred success. The query
 // reproduces exactly those events, including the auth-only source/account scope.
 export function relationshipEdges(events, sources, users, hosts) {
