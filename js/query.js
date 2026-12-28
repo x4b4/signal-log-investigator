@@ -483,6 +483,14 @@ export function filterBlindSpots(lines, query = '') {
   return !term ? lines : line ? lines.filter(l => l.n === Number(line[1])) : lines.filter(l => l.raw.toLowerCase().includes(term));
 }
 
+// Unread review follows the complete filtered set and never turns unread
+// lines into parsed Events or findings, even when moving between pages.
+export function unreadMatchNavigation(lines, query, n) {
+  const rows = filterBlindSpots(lines, query);
+  const match = eventMatchNavigation(rows, n);
+  return match ? { ...match, page: pageForLine(rows, n) } : null;
+}
+
 export function findingFiltersActive(filter, search) {
   return filter !== 'all' || Boolean(search.trim());
 }

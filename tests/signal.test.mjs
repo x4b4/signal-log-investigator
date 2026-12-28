@@ -11,7 +11,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext, databaseAction, INPUT_BOUNDARY, joinLogInputs, countLogLines } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, reviewedStorylines, customRule, DEFAULTS, kmApart, storageDetails, storageReads, storageOpenings } from '../js/rules.js';
-import { compile, splitMatches, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, relationshipEdges, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview, clockGroup } from '../js/query.js';
+import { compile, splitMatches, orderEventRows, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, unreadMatchNavigation, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, relationshipEdges, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview, clockGroup } from '../js/query.js';
 import { makeRedactor, redactDeep, extractIndicators, pageIndicators, copyRawLine, createEvidenceRequestGate } from '../js/evidence.js';
 import { answerParts, toMarkdown, exportFindingScope, toJSON, findingEvidenceText, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
@@ -6546,4 +6546,16 @@ test('entity timeline clock pivots match every row in exactly one clock and iden
   for (const q of [`user:=="Casey Ops" clock:untimed`,`user:=="Casey Ops" clock:=unknown`,`user:=="Casey Ops" -clock:=untimed`]) {
     assert.equal(scopedEventEntity(exact,compile(q).terms),null);
   }
+});
+
+test('unread inspector follows literal matches across pages, separate from raw neighbors', () => {
+  const unread=Array.from({length:251},(_,i)=>({n:i*3+1,raw:'unknown marker: Alpha'}));
+  unread.splice(12,0,{n:35,raw:'another unread record'});
+  assert.deepEqual(unreadMatchNavigation(unread,'ALPHA',748),{position:250,count:251,previous:745,next:751,page:0});
+  assert.deepEqual(unreadMatchNavigation(unread,'ALPHA',751),{position:251,count:251,previous:748,next:null,page:1});
+  assert.deepEqual(unreadMatchNavigation(unread,'line:751',751),{position:1,count:1,previous:null,next:null,page:0});
+  assert.equal(unreadMatchNavigation(unread,'alpha',35),null);
+  assert.equal(unreadMatchNavigation(unread,'alpha',750),null);
+  assert.equal(unreadMatchNavigation(unread,'missing',1),null);
+  assert.equal(unreadMatchNavigation(unread,'',35).position,13);
 });
