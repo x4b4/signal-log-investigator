@@ -169,6 +169,7 @@ td { padding: 6px 10px; border-top: 1px solid var(--line); vertical-align: top; 
 .events .event-host .link { max-width: 100%; overflow-wrap: anywhere; }
 .events .event-host-label { display: none; }
 .events td.detail { max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #c3d1c4; }
+.events tr.reviewed-evidence .event-finding-marker { color: var(--muted); }
 .events tr.flag td:first-child { box-shadow: inset 3px 0 0 var(--s2); }
 .events tr.sev-row-3 td:first-child { box-shadow: inset 3px 0 0 var(--s3); } .events tr.sev-row-4 td:first-child { box-shadow: inset 3px 0 0 var(--s4); }
 .events tr.pulse td { animation: pulse 1.6s ease; }
@@ -563,7 +564,7 @@ code { font-family: var(--mono); font-size: .92em; }
   .events tbody td.event-host { max-width: 100%; }
   .events .event-host-label { display: inline; }
   .events .event-host .link { min-height: 32px; }
-  .simple .ev-type, .simple .events tr:not(.flag) td:nth-child(3), .keys-btn { display: none; }
+  .simple .ev-type, .simple .events tr:not(.flag):not(.reviewed-evidence) td:nth-child(3), .keys-btn { display: none; }
   .events tbody tr.flag { box-shadow: inset 3px 0 0 var(--s2); } .events tbody tr.sev-row-3 { box-shadow: inset 3px 0 0 var(--s3); } .events tbody tr.sev-row-4 { box-shadow: inset 3px 0 0 var(--s4); }
   .events tbody tr.flag td:first-child { box-shadow: none; }
 }
@@ -612,6 +613,6 @@ ul.story-steps li::before, ul.story-steps li > .mono, ul.plain-steps li > .mono 
 .entity-clock .clock-count { min-height: 32px; padding: 2px 4px; text-transform: none; letter-spacing: 0; }
 @media (pointer: coarse) { .entity-clock .clock-count { min-height: 44px; } }
 
-@media (pointer: coarse) { .events .event-host .link { min-height: 44px; } }
+@media (pointer: coarse) { .events .event-host .link, .events .event-finding-marker { min-height: 44px; } .events .event-finding-marker { min-width: 44px; justify-content: center; } }
 
 @media (pointer: coarse) { .events .event-type-pivot { min-height: 44px; } }
