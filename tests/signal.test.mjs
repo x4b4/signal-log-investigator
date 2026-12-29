@@ -760,18 +760,19 @@ test('redaction catches addresses quoted outside the event list (baseline summar
   assert.equal(onlyMain.reverse(onlyMain('seen 203.0.113.250')), 'seen 203.0.113.250', 'backstop pseudonyms reverse too');
 });
 
-import { HUNTS, runHunt, huntLeadMode, beaconEvidenceSelection, resolveBeaconEvidenceSelection } from '../js/hunts.js';
+import { HUNTS, runHunt, huntLeadMode, huntEvidenceSelection, resolveHuntEvidenceSelection } from '../js/hunts.js';
 test('hunts: beacon timing, long tails, and every pivot query is valid', () => {
   const shell = parseLogs(SCENARIOS.find(s => s.id === 'webshell').text).events;
   const b = runHunt('beacons', shell).rows[0];
   assert.match(b.label, /10\.20\.0\.5 → 203\.0\.113\.200:4444/); assert.match(b.detail, /regularity 1\.00/);
-  assert.equal(resolveBeaconEvidenceSelection(beaconEvidenceSelection(b), shell).evidence.length, b.n, 'exact scope shows all connections counted');
+  assert.equal(resolveHuntEvidenceSelection(huntEvidenceSelection('beacons', b), shell).evidence.length, b.n, 'exact scope shows all connections counted');
   const cloud = parseLogs(SCENARIOS.find(s => s.id === 'cloud').text).events;
   assert.ok(runHunt('rare-api', cloud).rows.some(r => /dev-sam · iam:CreateUser/.test(r.label)));
   for (const s of SCENARIOS) { const ev = parseLogs(s.text, { syslogYear: 2026 }).events;
     for (const h of HUNTS) for (const r of h.run(ev).rows) {
-      if (h.id === 'beacons') assert.deepEqual(resolveBeaconEvidenceSelection(beaconEvidenceSelection(r), ev).evidence.map(e => e.n), r.evidence.map(e => e.n));
-      else assert.ok(ev.filter(compile(r.q)).length > 0, `${s.id}/${h.id}: "${r.q}" finds its events`);
+      assert.ok(r.evidence.length > 0, `${s.id}/${h.id} has supporting lines`);
+      assert.deepEqual(resolveHuntEvidenceSelection(huntEvidenceSelection(h.id, r), ev).evidence.map(e => e.n), r.evidence.map(e => e.n));
+      assert.ok(r.evidence.length >= r.n, `${s.id}/${h.id} has at least as many event records as the displayed count`);
     }
   }
 });
@@ -800,17 +801,49 @@ test('beacon hunt keeps clock groups apart and exposes only exact supporting out
   assert.ok(rows.some(r=>r.detail.includes('Local · no zone')));
   assert.ok(rows.some(r=>r.detail.includes('Local · no year or zone')));
   assert.equal(new Set(rows.map(r=>r.key)).size,3);
-  const scope=beaconEvidenceSelection(exact);
-  assert.deepEqual(selectEvents(evs,'',null,resolveBeaconEvidenceSelection(scope,evs)).rows.map(e=>e.n),[10,11,12,13]);
+  const scope=huntEvidenceSelection('beacons',exact);
+  assert.deepEqual(selectEvents(evs,'',null,resolveHuntEvidenceSelection(scope,evs)).rows.map(e=>e.n),[10,11,12,13]);
   const changed=[{...utc[0],raw:'different physical line'},{...utc[1],time:clock('dated-local',2000)},utc[2],utc[3],conn(99,'abs',5000)];
-  assert.deepEqual(resolveBeaconEvidenceSelection(scope,changed).evidence.map(e=>e.n),[12,13]);
-  assert.deepEqual(resolveBeaconEvidenceSelection(scope,[]).evidence,[]);
+  assert.deepEqual(resolveHuntEvidenceSelection(scope,changed).evidence.map(e=>e.n),[12,13]);
+  assert.deepEqual(resolveHuntEvidenceSelection(scope,[]).evidence,[]);
   const raw = (n, incoming, denied = false) => `2026-12-29T00:00:0${n}Z test kernel: [UFW ${denied ? 'BLOCK' : 'ALLOW'}] IN=${incoming ? 'eth0' : ''} OUT=${incoming ? '' : 'eth0'} SRC=10.0.0.5 DST=192.0.2.8 PROTO=TCP SPT=51000 DPT=443`;
   const parsed = parseLogs([raw(1,false),raw(2,false),raw(3,false),raw(4,false),raw(5,true),raw(6,false,true)].join('\n'));
   assert.equal(parsed.events.length,6);
   const parsedRow=runHunt('beacons',parsed.events).rows[0];
   assert.equal(parsedRow.n,4);
-  assert.deepEqual(resolveBeaconEvidenceSelection(beaconEvidenceSelection(parsedRow),parsed.events).evidence.map(e=>e.n),[1,2,3,4]);
+  assert.deepEqual(resolveHuntEvidenceSelection(huntEvidenceSelection('beacons',parsedRow),parsed.events).evidence.map(e=>e.n),[1,2,3,4]);
+});
+
+test('every guided hunt opens its original exact lead records, not approximate query matches', () => {
+  const row = (n, fields = {}, more = {}) => ({ n, raw: 'fictional ' + n, fields, ...more });
+  const when = (time, clock = 'abs') => ({ time, clock, label: clock === 'abs' ? 'UTC' : 'no zone' });
+  const proof = (id, evs, label, expected, n = expected.length) => {
+    const lead = runHunt(id, evs).rows.find(r => r.label === label);
+    assert.ok(lead, id + ': ' + label);
+    assert.equal(lead.n, n);
+    assert.deepEqual(lead.evidence.map(e => e.n), expected);
+    const scope = huntEvidenceSelection(id, lead);
+    assert.deepEqual(selectEvents(evs, '', null, resolveHuntEvidenceSelection(scope, evs)).rows.map(e => e.n), expected);
+    const changed = evs.map(e => e.n === expected[0] ? {...e, raw: 'changed physical line'} : e);
+    assert.deepEqual(resolveHuntEvidenceSelection(scope, [...changed, {...evs.find(e => e.n === expected[0]), n: 999}]).evidence.map(e => e.n), expected.slice(1));
+    const reinterpreted = evs.map(e => e.n === expected[0] ? {...e, type: 'Other event'} : e);
+    assert.deepEqual(resolveHuntEvidenceSelection(scope, reinterpreted).evidence.map(e => e.n), expected.slice(1));
+  };
+  proof('rare-agents', [row(1,{agent:'Agent "A"'}),row(2,{agent:'Agent "A" extra'}),row(3,{agent:'agent "a"'}),row(4,{agent:'Agent "A"'})], 'Agent "A"', [1,4]);
+  const login = (n,user,src,type='Successful login') => row(n,{}, {user,src,type,category:'auth'});
+  proof('many-sources', [login(1,'Casey','192.0.2.1'),login(2,'Casey','192.0.2.2'),login(3,'Casey','192.0.2.1'),login(4,'casey','192.0.2.3'),login(5,'Casey','192.0.2.4','Failed login'),login(6,'Casey',undefined)], 'Casey', [1,2,3],2);
+  proof('wide-sources', [login(1,'A','2001:db8:AB::1'),login(2,'B','2001:db8:AB::1'),login(3,'C','2001:db8:AB::1','Failed login'),login(4,'D','2001:db8:ab::1'),row(5,{}, {user:'D',src:'2001:db8:AB::1',category:'web'}),login(6,undefined,'2001:db8:AB::1')], '2001:db8:AB::1', [1,2,3]);
+  proof('rare-commands', [row(1,{command:'/bin/tool arg'}),row(2,{command:'/bin/toolbox arg'}),row(3,{command:'echo /bin/tool'}),row(4,{command:'/bin/tool other'})], '/bin/tool', [1,4]);
+  proof('downloads', [row(1,{command:'curl https://example.test/file'}),row(2,{path:'/test?name=curl'}),row(3,{}, {raw:'curl only in unrelated raw text'}),row(4,{command:'echo other',path:'/curl'})], 'curl', [1,2]);
+  const cloud = (n,user,service,action) => row(n,{service,action},{user});
+  const api = [cloud(1,'A|B','svc:x','read:thing'),cloud(2,'A','B|svc:x','read:thing'),cloud(3,'A|B','other','read:thing'),cloud(4,'a|b','svc:x','read:thing'),cloud(5,'A|B','svc:x','read'),cloud(6,undefined,'svc:x','read:thing'),cloud(7,'A|B','repeat','x'),cloud(8,'A|B','repeat','x')];
+  // Two tuples can have the same visible punctuation, but they remain unique leads.
+  const apiRows=runHunt('rare-api',api).rows;
+  assert.equal(apiRows.length,5);
+  assert.equal(new Set(apiRows.map(r=>r.key)).size,5);
+  assert.deepEqual(apiRows.map(r=>resolveHuntEvidenceSelection(huntEvidenceSelection('rare-api',r),api).evidence[0].n),[1,2,3,4,5]);
+  const quiet = [row(1,{}, {host:'HOST',time:when(0),type:'Routine message'}),row(2,{}, {host:'HOST',time:when(1000),type:'Routine message'}),row(3,{}, {host:'host',time:when(9000),type:'Routine message'}),row(4,{}, {host:'HOST',time:when(7000,'local'),type:'Routine message'}),row(5,{}, {host:'HOST',type:'Routine message'}),row(6,{}, {host:'other',time:when(10000),type:'Routine message'})];
+  proof('quiet-hosts',quiet,'HOST',[1,2]);
 });
 
 test('Kubernetes audit: exec, privileged pod, cluster-admin binding, secrets, one storyline', () => {
