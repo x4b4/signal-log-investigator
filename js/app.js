@@ -24,7 +24,7 @@ import { toNavigator, NAVIGATOR_URL } from './navigator.js';
 import { makeRedactor, redactDeep, extractIndicators, indicatorEvidenceSelection, resolveIndicatorEvidenceSelection, pageIndicators, checkCitations, copyRawLine, createEvidenceRequestGate, clipAiText } from './evidence.js';
 import { readBadList, badListCoverage } from './badlist.js';
 import { recognize, recognizedWords } from './recognize.js';
-import { upsertSavedCase, copySavedCase, savedCaseSummary, filterSavedCases, reviewProofs, recheckVerdicts, portableCaseFile } from './cases.js';
+import { upsertSavedCase, copySavedCase, savedCaseSummary, filterSavedCases, reviewProofs, recheckVerdicts, portableCaseFile, markCaseChanged, needsUnsavedWarning, currentExport } from './cases.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -37,6 +37,9 @@ const state = {
 };
 
 const aiGate = createEvidenceRequestGate();
+function caseChanged() { markCaseChanged(state.triage); renderTriage(); }
+// The name is part of a saved case and any exported report.
+$('caseName').addEventListener('input', caseChanged);
 
 // ---------- simple / expert view ----------
 const VIEW_KEY = 'signal.view.v1', EXPERT_TABS = ['entities', 'hunt', 'coverage', 'rules'];
@@ -76,7 +79,9 @@ $('settings').addEventListener('change', e => {
 });
 document.addEventListener('change', e => {
   const k = e.target.dataset?.plan; if (!k) return;
+  const changed = Boolean(state.plan[k]) !== e.target.checked;
   if (e.target.checked) state.plan[k] = true; else delete state.plan[k];
+  if (changed) caseChanged();
   const box = e.target.closest('details.brief'), all = box.querySelectorAll('[data-plan]');
   box.querySelector('summary .small').textContent = `${[...all].filter(x => x.checked).length}/${all.length} steps done`;
 });
@@ -260,10 +265,11 @@ function analyze({ keepView = false, stay = false, link = false, solo = false } 
   state.near = state.solo ? [] : nearMisses(events, { ...state.cfg, baseline: null }, enabledNow(), state.findings);
   // The intake remains editable when returning via browser Back. The open
   // analysis must keep its own exact inputs and settings rather than that draft.
+  if (keepView) markCaseChanged(state.triage);
   state.analysisInput = { raw: logs.value, baseline: $('baselineLogs').value, badList: $('badList').value,
     cfg: { ...state.cfg }, scenario: state.scenario?.id || null, own: Boolean(state.own) };
   state.ms = performance.now() - t0;
-  if (!keepView) { state.caseId = null; state.triage = { seen: {}, saved: false, near: false }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); state.chartClock = null; state.lastFirst = false; state.blindPage = 0; state.blindQuery = ''; Object.assign(state, emptyFindingFilters()); Object.assign(state, emptyEntityFilters()); state.indicatorPages = {}; state.badListPage = 0; state.badListOpen = false; state.huntLeadsOnly = false; $('query').value = ''; }
+  if (!keepView) { state.caseId = null; state.triage = { seen: {}, saved: false, near: false, revision: 0 }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); state.chartClock = null; state.lastFirst = false; state.blindPage = 0; state.blindQuery = ''; Object.assign(state, emptyFindingFilters()); Object.assign(state, emptyEntityFilters()); state.indicatorPages = {}; state.badListPage = 0; state.badListOpen = false; state.huntLeadsOnly = false; $('query').value = ''; }
   if (!keepView || !$('intake').hidden) {
     if (!$('intake').hidden) startScroll = scrollY;
     state.linked = link ? state.scenario.id : null; state.routeId = routes.opened(state.linked, !$('intake').hidden);
@@ -310,7 +316,7 @@ $('view-overview').addEventListener('click', e => {
 let wantNewer = null;
 $('view-overview').addEventListener('click', e => {
   const story = state.storylines[e.target.closest('[data-watch]')?.dataset.watch]; if (!story) return;
-  if (!state.linked && !state.caseId && !state.triage.saved && !confirm('This case isn\'t saved. Leave it and check newer logs?')) return;
+  if (needsUnsavedWarning(state.triage, state.linked) && !confirm('This case isn\'t saved. Leave it and check newer logs?')) return;
   wantNewer = watchList(story); routes.back();
 });
 function startNewer(found) {
@@ -425,7 +431,7 @@ const UNREAD_SHOWN = 5;
 const blindLine = (l, unreadMatch = false) => `<div class="blind-line"><button class="link" data-inspect="${l.n}"${unreadMatch === true ? ' data-unread-inspect' : ''} aria-label="Inspect unread line ${l.n}">L${l.n}</button><span>${esc(l.raw)}</span></div>`;
 const unreadHtml = lines => lines.length ? `<h2 class="section">Lines it couldn't read</h2><div class="panel"><div class="blind-lines">${lines.slice(0, UNREAD_SHOWN).map(blindLine).join('')}</div><div class="row"><button class="secondary small" type="button" data-save-unread aria-haspopup="dialog">Save unread lines</button>${lines.length > UNREAD_SHOWN ? `<button class="ghost small" data-tab="coverage">See all ${lines.length.toLocaleString('en-US')}</button>` : ''}</div></div>` : '';
 const simpleNotes = () => `<h2 class="section">Your notes</h2><textarea id="caseNotes" class="notes" aria-label="Your notes" placeholder="What do you think happened? What do you still need to check?">${esc(state.caseNotes)}</textarea>`;
-function bindSimpleNotes() { $('caseNotes').oninput = e => { state.caseNotes = e.target.value; }; }
+function bindSimpleNotes() { $('caseNotes').oninput = e => { if (state.caseNotes !== e.target.value) { state.caseNotes = e.target.value; caseChanged(); } }; }
 const LOGINS_SHOWN = 6;
 const loginRow = a => {
   const question = a.flagged && ownerQuestionDetails(a.user, state.events, state.findings, state.verdicts);
@@ -516,7 +522,7 @@ function renderOverview() {
         </div>
       </section>
     </div>`;
-  $('caseNotes').oninput = e => { state.caseNotes = e.target.value; renderTriage(); };
+  $('caseNotes').oninput = e => { if (state.caseNotes !== e.target.value) { state.caseNotes = e.target.value; caseChanged(); } };
   renderTriage();
   $('aiBtn').onclick = askAI;
 }
@@ -761,7 +767,7 @@ function openFinding(id, focusDirection = null) {
     </div>
     <label class="small" for="fnote">Reasoning</label>
     <textarea id="fnote" class="notes" placeholder="What did you check? Why do you think so?">${esc(state.notes[id] || '')}</textarea>`;
-  $('fnote').oninput = e => { state.notes[id] = e.target.value; };
+  $('fnote').oninput = e => { if ((state.notes[id] || '') !== e.target.value) { state.notes[id] = e.target.value; caseChanged(); } };
   for (const [buttonId, target] of [['prevFinding', nav.previous], ['nextFinding', nav.next]]) {
     const button = $(buttonId);
     if (button) { button.disabled = !target; button.onclick = () => openFinding(target, buttonId); }
@@ -801,7 +807,10 @@ function renderTriage() {
 function setVerdict(val) {
   if (!state.openFinding) return;
   const previous = state.verdicts[state.openFinding] || '';
-  if (previous !== val) invalidateAi('Decisions changed. Ask again for a current opinion.');
+  if (previous !== val) {
+    markCaseChanged(state.triage);
+    invalidateAi('Decisions changed. Ask again for a current opinion.');
+  }
   const rebuild = (previous === 'benign') !== (val === 'benign'), proofs = rebuild ? planCompletionProofs(state.storylines, state.plan) : null;
   if (val) state.verdicts[state.openFinding] = val; else delete state.verdicts[state.openFinding];
   if (rebuild) {
@@ -1682,7 +1691,7 @@ $('exportBtn').onclick = () => {
     c, filtered: available ? { events: [...rows], findings: c.findings, verdicts: c.verdicts } : null,
     events: [...c.events, ...(state.baselineParsed?.events || [])],
     lines: [...c.lines, ...(state.baselineParsed?.lines || [])],
-    analysis: state.analysisInput, triage: state.triage
+    analysis: state.analysisInput, triage: state.triage, revision: state.triage?.revision || 0
   };
   const harmless = c.findings.filter(f => c.verdicts[f.id] === 'benign').length;
   $('exportBenignText').textContent = `Include the ${harmless} you marked ${simple ? 'harmless' : 'benign'}`;
@@ -1722,7 +1731,7 @@ $('exportDlg').addEventListener('close', () => {
   else download(`${filename}-indicators.txt`, fn(iocText(extractIndicators(c.findings, c.verdicts))), 'text/plain');
   // Sharing a partial artifact isn't saving the whole case. Neither is
   // opening a print dialog, or downloading an older snapshot after a recheck.
-  if (isCaseExport(fmt) && state.triage && state.triage === snapshot.triage && state.analysisInput === snapshot.analysis) {
+  if (isCaseExport(fmt) && currentExport(state.triage, snapshot, state.analysisInput)) {
     state.triage.saved = true;
     queueMicrotask(renderTriage);
   }
@@ -1772,6 +1781,9 @@ function openCase(c) {
     const missing = c.importedNotes.filter(n => !current.has(n.id));
     if (missing.length) state.caseNotes = [state.caseNotes, 'Notes from earlier findings:', ...missing.map(n => `${n.title}: ${n.note}`)].filter(Boolean).join('\n\n');
   }
+  // A local case reopened without changed or rejected proof still has a save.
+  // Imported files are not browser saves. Changed reviews need another save.
+  if (state.caseId && !checked.cleared && !plan.cleared && c.findings === state.findings.length) state.triage.saved = true;
   renderAll();
 }
 let savedSummaries = [], savedReviewOnly = false;

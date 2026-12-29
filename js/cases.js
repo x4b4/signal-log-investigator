@@ -1,6 +1,20 @@
 import { countLogLines } from './parse.js';
 import { prepare } from './collect.js';
 
+/** A save is a snapshot of an investigation, not of its later edits. */
+export function markCaseChanged(triage) {
+  if (!triage) return;
+  triage.revision = (triage.revision || 0) + 1;
+  triage.saved = false;
+}
+
+/** An untouched practice example is replaceable; edited examples are not. */
+export const needsUnsavedWarning = (triage, linked) =>
+  Boolean(triage && !triage.saved && (!linked || triage.revision > 0));
+
+export const currentExport = (triage, snapshot, analysis) =>
+  Boolean(triage && triage === snapshot.triage && (triage.revision || 0) === snapshot.revision && analysis === snapshot.analysis);
+
 // Each investigation gets its own saved case. Only reopening that case can update it.
 export function upsertSavedCase(cases, id, data, now = Date.now()) {
   if (id == null) {
