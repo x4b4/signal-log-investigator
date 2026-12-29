@@ -4,7 +4,7 @@ import { SCENARIOS } from './samples.js';
 import { toMarkdown, summaryCopies, snapshotCase, exportFindingScope, isCaseExport, toJSON, download, toHTML, toCSV, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from './report.js';
 import { HUNTS, huntLeadMode, huntEvidenceSelection, resolveHuntEvidenceSelection } from './hunts.js';
 import { labData, labRow, labVerdict, labNeedsReview } from './lab.js';
-import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, unreadMatchNavigation, inputNumber, inputCoverage, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, nextReviewFinding, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, eventTypePivot, findingActivityQuestions, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, pageRelatedEntities, relationshipEdges, entityStats, filterEntities, emptyEntityFilters, entityFiltersActive, pageEntities, adjacentLogLines, eventFieldFilter, eventFindingMarkers, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, nearMissEvidenceSelection, resolveNearMissEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
+import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, unreadMatchNavigation, inputNumber, inputCoverage, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, nextReviewFinding, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, eventTypePivot, findingActivityQuestions, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, pageRelatedEntities, relationshipEdges, entityStats, filterEntities, emptyEntityFilters, entityFiltersActive, pageEntities, adjacentLogLines, eventFieldFilter, eventFindingMarkers, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, nearMissEvidenceSelection, resolveNearMissEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidenceLineReturn, clockGroup, evidencePreview } from './query.js';
 import { prevention, findingSafeguard } from './prevent.js';
 import { says, narrate, untold, responsePlan, watchList, planProofFindings, PHASES, attackSteps, storyClock, storyFindingOrder, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
 import { whoLoggedIn, loginRowQuery, ownerQuestionDetails } from './logins.js';
@@ -36,6 +36,7 @@ const state = {
   verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, evidenceFinding: null, eventPage: 0, lastFirst: false, blindPage: 0, blindQuery: '', findingFilter: 'all', findingSearch: '', entitySearch: '', entityRiskOnly: false, entityPages: {}, indicatorPages: {}, badListPage: 0, badListOpen: false, huntLeadsOnly: false, custom: [], caseId: null, caseSnapshot: null, caseSaveConflict: null
 };
 
+let lineReturn = null; // transient drawer navigation; never part of a saved case
 const aiGate = createEvidenceRequestGate();
 function caseChanged() { markCaseChanged(state.triage); renderTriage(); }
 // The name is part of a saved case and any exported report.
@@ -294,6 +295,7 @@ function analyze({ keepView = false, stay = false, link = false, solo = false, i
   if (!keepView) { state.solo = solo; state.inputNotice = inputNotice; decided = null; }
   state.aiDirty = false;
   invalidateAi(keepView ? 'Logs or checks changed. Ask again for a current opinion.' : '');
+  lineReturn = null;
   Object.assign(state, { events, unparsed, lines, inputGroups: inputCoverage(events, unparsed) });
   $('lineJump').reset(); clearLineJumpStatus();
   const baseRaw = prepare($('baselineLogs').value).text.trim();
@@ -789,6 +791,7 @@ function summaryHtml(f) {
 }
 function openFinding(id, focusDirection = null) {
   const f = state.findings.find(x => x.id === id); if (!f) return;
+  lineReturn = evidenceLineReturn(state.lines, lineReturn);
   state.openFinding = id;
   const v = state.verdicts[id] || '';
   const safeguard = findingSafeguard(f, v);
@@ -801,6 +804,7 @@ function openFinding(id, focusDirection = null) {
   $('drawerBody').innerHTML = `
     <p class="eyebrow">${sevBadge(f.severity)} <span>confidence: ${f.confidence}</span></p>
     <h2>${simple && f.says ? code(f.says) : esc(f.title)}</h2>
+    ${lineReturn ? `<div class="row"><button type="button" class="secondary small" id="backToInspectedLine">← Back to line ${lineReturn.line.n}</button></div>` : ''}
     ${nav.previous || nav.next ? `<div class="row finding-nav" role="group" aria-label="Browse findings">
       <button type="button" class="secondary small" id="prevFinding" aria-label="Previous finding">← Previous</button>
       <span class="muted small">${nav.position ? `${nav.position} of ${nav.count}` : `${nav.count} matching`}</span>
@@ -833,6 +837,17 @@ function openFinding(id, focusDirection = null) {
     <label class="small" for="fnote">Reasoning</label>
     <textarea id="fnote" class="notes" placeholder="What did you check? Why do you think so?">${esc(state.notes[id] || '')}</textarea>
     ${reviewNext ? '<div class="row"><button type="button" class="secondary" id="nextReview" title="Open next matching unreviewed finding">Next to review →</button></div>' : ''}`;
+  const back = $('backToInspectedLine'), origin = lineReturn;
+  if (back) back.onclick = () => {
+    // The originating line and its match context belong to this analysis,
+    // even if verdicts or the finding itself have changed inside the drawer.
+    if (lineReturn !== origin || !evidenceLineReturn(state.lines, origin)) return;
+    inspectLine(origin.line.n, null, origin.inMatches, origin.inUnreadMatches);
+    const target = [...$('lineEvidenceFindings')?.querySelectorAll('[data-finding]') || []]
+      .find(button => button.dataset.finding === origin.findingId);
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: 'nearest' });
+  };
   if (reviewNext) $('nextReview').onclick = () => openFinding(reviewNext);
   $('fnote').oninput = e => { if ((state.notes[id] || '') !== e.target.value) { state.notes[id] = e.target.value; caseChanged(); } };
   for (const [buttonId, target] of [['prevFinding', nav.previous], ['nextFinding', nav.next]]) {
@@ -1202,6 +1217,7 @@ function renderEntities() {
   renderResults();
 }
 function openEntity(ref) {
+  lineReturn = null;
   const [kind, ...rest] = ref.split(':'); const key = rest.join(':');
   const x = entityStats(state.events, state.findings, state.verdicts).find(e => e.kind === kind && e.key === key); if (!x) return;
   state.openFinding = null;
@@ -1315,6 +1331,7 @@ function relationMap(all) {
 
 // ---------- event inspector ----------
 function inspectLine(n, direction = null, inMatches = false, inUnreadMatches = false) {
+  lineReturn = null;
   const e = state.events.find(x => x.n === n), line = state.lines.find(l => l.n === n), raw = line?.raw;
   const used = state.findings.filter(f => f.evidence.some(x => x.n === n));
   const fields = e ? Object.entries({ type: e.type, category: e.category, outcome: e.outcome, source: e.src, account: e.user, host: e.host, time: clockGroup(e.time) ? `${clockGroup(e.time) === 'abs' ? new Date(e.time.time).toISOString() : fmtTime(e)} (${e.time.label}${e.time.clock === 'local' ? ', not comparable with zoned clocks' : ''})` : 'none found', parser: PARSERS.find(p => p.id === e.parser)?.name, ...Object.fromEntries(Object.entries(e.fields || {}).filter(([, v]) => v !== undefined && v !== '' && v !== false)), decoded: decodePowerShell(e.fields?.command) || undefined }).filter(([, v]) => v !== undefined && v !== null) : [];
@@ -1366,8 +1383,15 @@ function inspectLine(n, direction = null, inMatches = false, inUnreadMatches = f
     <pre class="rawline" id="inspectedRaw">${rawText}</pre>
     ${scoped && matches ? '<p class="muted small">Field links narrow your current matches.</p>' : ''}
     ${e ? `<table class="ents kv"><tbody>${fields.map(([k, v]) => `<tr><th scope="row">${esc(fieldLabel(k))}</th><td class="mono">${fieldCell(k, v)}</td></tr>`).join('')}</tbody></table>` : '<p class="note">No parser recognized this line, so no rule evaluated it. It appears under Coverage → Blind spots.</p>'}
-    ${state.solo ? '' : `<h3>Used as evidence by</h3><div class="list">${used.map(findingRow).join('') || '<p class="muted">No finding uses this line.</p>'}</div>`}
+    ${state.solo ? '' : `<h3>Used as evidence by</h3><div class="list" id="lineEvidenceFindings">${used.map(findingRow).join('') || '<p class="muted">No finding uses this line.</p>'}</div>`}
     ${unread ? '<button type="button" class="secondary" id="showUnreadMatch">Show in unread matches</button>' : e ? `<button class="secondary" data-line="${n}"${matches ? ' data-show-match' : ''}>${matches ? 'Show in matches' : 'Show in event table'}</button>` : ''}`;
+  $('lineEvidenceFindings')?.addEventListener('click', event => {
+    const button = event.target.closest('[data-finding]');
+    if (!button || !line) return;
+    event.stopPropagation();
+    lineReturn = { line, findingId: button.dataset.finding, inMatches, inUnreadMatches };
+    openFinding(button.dataset.finding);
+  });
   if (unread) $('showUnreadMatch').onclick = () => showUnreadMatch(n);
   const copy = $('copyRawLine');
   if (copy) copy.onclick = async () => {
@@ -1634,7 +1658,7 @@ $('quiz').addEventListener('click', e => { const b = e.target.closest('[data-nex
 // ---------- drawer, tabs, delegation ----------
 let lastFocus = null;
 function showDrawer() { if ($('drawer').getAttribute('aria-hidden') === 'true') lastFocus = document.activeElement; $('drawer').setAttribute('aria-hidden', 'false'); $('drawer').inert = false; document.body.classList.add('drawer-open'); $('drawer').scrollTop = 0; $('drawer').focus({ preventScroll: true }); }
-function closeDrawer() { $('drawer').setAttribute('aria-hidden', 'true'); $('drawer').inert = true; document.body.classList.remove('drawer-open'); state.openFinding = null; if (lastFocus?.isConnected) lastFocus.focus(); else if (!$('view-findings').hidden) $('view-findings').querySelector('[data-find-filter][aria-pressed="true"]')?.focus();
+function closeDrawer() { $('drawer').setAttribute('aria-hidden', 'true'); $('drawer').inert = true; document.body.classList.remove('drawer-open'); state.openFinding = null; lineReturn = null; if (lastFocus?.isConnected) lastFocus.focus(); else if (!$('view-findings').hidden) $('view-findings').querySelector('[data-find-filter][aria-pressed="true"]')?.focus();
   else if (!$('view-events').hidden && lastFocus?.classList.contains('event-finding-marker')) {
     // A verdict rerenders the table and can change which finding the marker opens.
     const row = $(lastFocus.closest('tr')?.id);
@@ -1699,7 +1723,7 @@ document.addEventListener('click', e => {
   if (t.dataset.tab) { selectTab(t.dataset.tab); $('tab-' + t.dataset.tab).focus(); if (t.dataset.tab === 'findings') document.querySelector('details.near')?.scrollIntoView({ block: 'start' }); return; }
   if (t.dataset.relax) { const [k, v] = t.dataset.relax.split(':'); state.cfg[k] = Number(v); saveSettings(); const inp = document.querySelector(`[data-cfg="${k}"]`); if (inp) inp.value = v; analyze({ keepView: true }); return; }
   if (t.dataset.inspect) inspectLine(Number(t.dataset.inspect), t.dataset.matchNeighbor ? 'match-' + t.dataset.matchNeighbor : t.dataset.logNeighbor, t.hasAttribute('data-match-inspect'), t.hasAttribute('data-unread-inspect'));
-  else if (t.dataset.finding) openFinding(t.dataset.finding);
+  else if (t.dataset.finding) { if (!t.closest('#drawerBody')) lineReturn = null; openFinding(t.dataset.finding); }
   else if (t.dataset.entity) openEntity(t.dataset.entity);
   else if (t.dataset.line || t.dataset.raw) { closeDrawer(); jumpToLine(Number(t.dataset.line || t.dataset.raw), t.hasAttribute('data-show-match')); }
   else if (t.dataset.verdict !== undefined) setVerdict(t.dataset.verdict);
