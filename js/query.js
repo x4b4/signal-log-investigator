@@ -488,6 +488,12 @@ export function adjacentLogLines(lines, n) {
   };
 }
 
+// A finding opened from an inspected line can return only to the same
+// imported record. Another analysis may reuse its line number and text.
+export function evidenceLineReturn(lines, origin) {
+  return origin?.line && lines.includes(origin.line) ? origin : null;
+}
+
 // The event inspector follows the table's full filtered order, not the current
 // page, and never skips outside the matching set or imposes a time order.
 export function eventMatchNavigation(rows, n) {
