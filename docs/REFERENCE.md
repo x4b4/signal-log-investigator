@@ -257,7 +257,7 @@ Pick a kind of log above the examples to see just those, easiest first. Once you
 
 ### Links to examples
 
-Each example has its own address, like [`#example=breach`](https://x4b4.github.io/signal-log-investigator/#example=breach), and a Copy link button. Add `&replay` to [play the attack](https://x4b4.github.io/signal-log-investigator/#example=breach&replay) as soon as it opens, or press **Copy step link** in a replay to share one exact moment. Copy link while solving an example shares a `&solve` link that opens with findings hidden, even if the recipient normally shows answers. Reloading keeps that visit’s choice until you reveal the findings. Back and Forward move between the start page and the open case. Links name only public examples, practice mode or a replay step, never your own logs.
+Each example has its own address, like [`#example=breach`](https://x4b4.github.io/signal-log-investigator/#example=breach), and a Copy link button. Add `&replay` to [play the attack](https://x4b4.github.io/signal-log-investigator/#example=breach&replay) as soon as it opens, or press **Copy step link** in a replay to share one exact moment. Scrolling a long step pauses playback so you can read its evidence; **Play** resumes it, and the next step starts at the top. Copy link while solving an example shares a `&solve` link that opens with findings hidden, even if the recipient normally shows answers. Reloading keeps that visit’s choice until you reveal the findings. Back and Forward move between the start page and the open case. Links name only public examples, practice mode or a replay step, never your own logs.
 
 ### Saved cases
 

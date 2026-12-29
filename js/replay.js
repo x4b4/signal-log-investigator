@@ -37,30 +37,50 @@ export function startReplay({ dialog, esc, code, line, onProof, onPlan, canShare
   let frames = [], at = 0, playing = false, timer = 0;
   const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  function draw() {
+  function syncControls() {
     const f = frames[at], last = at === frames.length - 1;
-    el('track').innerHTML = frames.map((x, i) => `<button type="button" data-step="${i}" class="${i < at ? 'done' : i === at ? 'now' : ''}" aria-label="Step ${i + 1}: ${esc(x.stage)}"${i === at ? ' aria-current="step"' : ''}></button>`).join('');
     el('count').textContent = `Step ${at + 1} of ${frames.length}`;
     // Announce steps the person asked for; a running replay would talk over itself.
     el('body').setAttribute('aria-live', playing ? 'off' : 'polite');
-    const lines = list => list.map(e => `<div class="ev"><span class="ln">L${e.n}</span><div>${/^\s*\{/.test(e.raw) ? `<p class="replay-says">${esc(describeEvent(e))}</p>` : ''}<code>${line(e, f.id)}</code></div></div>`).join('');
-    el('body').innerHTML = `<div class="replay-step"><p class="replay-when"><b class="mono">${f.time ? esc(f.time) : 'Time unknown'}</b>${f.gap ? `<span class="muted">${esc(f.gap)}</span>` : ''}<span class="replay-stage">${esc(f.stage)}</span></p>
-      <p class="replay-text">${code(f.text)}</p>
-      <h3>${f.count === 1 ? 'The log line behind this' : `The ${f.count} log lines behind this`}</h3>
-      <div class="evidence">${lines(f.head)}${f.hidden ? `<p class="muted small replay-more">${f.hidden} more line${f.hidden === 1 ? '' : 's'} in between</p>` : ''}${lines(f.tail)}</div></div>`;
     el('share').hidden = !canShare(f.id);
     el('back').disabled = at === 0;
     el('next').hidden = last; el('plan').hidden = !last;
     el('play').textContent = playing ? 'Pause' : last ? 'Play again' : 'Play';
   }
+  function draw() {
+    const f = frames[at];
+    el('track').innerHTML = frames.map((x, i) => `<button type="button" data-step="${i}" class="${i < at ? 'done' : i === at ? 'now' : ''}" aria-label="Step ${i + 1}: ${esc(x.stage)}"${i === at ? ' aria-current="step"' : ''}></button>`).join('');
+    syncControls();
+    const lines = list => list.map(e => `<div class="ev"><span class="ln">L${e.n}</span><div>${/^\s*\{/.test(e.raw) ? `<p class="replay-says">${esc(describeEvent(e))}</p>` : ''}<code>${line(e, f.id)}</code></div></div>`).join('');
+    el('body').innerHTML = `<div class="replay-step"><p class="replay-when"><b class="mono">${f.time ? esc(f.time) : 'Time unknown'}</b>${f.gap ? `<span class="muted">${esc(f.gap)}</span>` : ''}<span class="replay-stage">${esc(f.stage)}</span></p>
+      <p class="replay-text">${code(f.text)}</p>
+      <h3>${f.count === 1 ? 'The log line behind this' : `The ${f.count} log lines behind this`}</h3>
+      <div class="evidence">${lines(f.head)}${f.hidden ? `<p class="muted small replay-more">${f.hidden} more line${f.hidden === 1 ? '' : 's'} in between</p>` : ''}${lines(f.tail)}</div></div>`;
+    // A different step starts at its own heading, not the last step's scroll.
+    el('body').scrollTop = 0;
+  }
   function schedule() { clearTimeout(timer); if (playing) timer = setTimeout(() => { if (at < frames.length - 1) at++; if (at === frames.length - 1) playing = false; draw(); schedule(); }, holdFor(frames[at])); }
   function go(i, keepPlaying = false) {
     const had = dialog.contains(document.activeElement) ? document.activeElement : null, step = had?.dataset.step;
-    at = Math.max(0, Math.min(frames.length - 1, i)); playing = keepPlaying && at < frames.length - 1; draw(); schedule();
+    const previous = at;
+    at = Math.max(0, Math.min(frames.length - 1, i)); playing = keepPlaying && at < frames.length - 1;
+    // Pause/resume and sharing the same step must not replace the evidence
+    // the reader was inspecting, including its scroll position and selection.
+    if (at === previous) syncControls(); else draw();
+    schedule();
     // The control just used can disappear or be redrawn, so keep the keyboard somewhere useful.
     if (step !== undefined) el('track').children[at].focus(); else if (had && (had.hidden || had.disabled || !had.isConnected)) (el('plan').hidden ? el('next') : el('plan')).focus();
   }
   const toggle = () => playing ? go(at) : go(at === frames.length - 1 ? 0 : at, true);
+  const body = el('body');
+  const pauseForReading = () => {
+    if (!playing || body.scrollHeight <= body.clientHeight) return;
+    playing = false; schedule(); syncControls();
+  };
+  // Pause for deliberate scrolling, not a focus change or a scroll event
+  // from resetting the view to the beginning of a different step.
+  body.addEventListener('wheel', e => { if (e.deltaY && !e.ctrlKey) pauseForReading(); }, { passive: true });
+  body.addEventListener('touchmove', pauseForReading, { passive: true });
 
   dialog.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
@@ -78,6 +98,7 @@ export function startReplay({ dialog, esc, code, line, onProof, onPlan, canShare
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === 'ArrowRight') { e.preventDefault(); go(at + 1); } else if (e.key === 'ArrowLeft') { e.preventDefault(); go(at - 1); }
     else if (e.key === ' ' && !e.target.closest('button')) { e.preventDefault(); toggle(); }
+    else if (e.target === body && ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(e.key)) pauseForReading();
   });
   dialog.addEventListener('close', () => { playing = false; clearTimeout(timer); });
   return {
