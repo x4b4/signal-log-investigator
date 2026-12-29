@@ -11,7 +11,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext, databaseAction, INPUT_BOUNDARY, joinLogInputs, countLogLines } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, reviewedStorylines, customRule, DEFAULTS, kmApart, storageDetails, storageReads, storageOpenings } from '../js/rules.js';
-import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, unreadMatchNavigation, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, eventTypePivot, findingActivityQuestions, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, relationshipEdges, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview, clockGroup } from '../js/query.js';
+import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, unreadMatchNavigation, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, eventTypePivot, findingActivityQuestions, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, relationshipEdges, entityStats, filterEntities, emptyEntityFilters, entityFiltersActive, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview, clockGroup } from '../js/query.js';
 import { makeRedactor, redactDeep, extractIndicators, pageIndicators, copyRawLine, createEvidenceRequestGate } from '../js/evidence.js';
 import { answerParts, toMarkdown, exportFindingScope, toJSON, findingEvidenceText, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
@@ -2611,6 +2611,20 @@ test('risk-only entity search includes positive scores and preserves exact match
   assert.deepEqual(filterEntities(entries, '192.0.2.11', false), [entries[1]]);
   assert.equal(filterEntities(entries, 'lab', true)[0], entries[2]);
   assert.deepEqual(pageEntities(filterEntities(entries, '', true), 'src', 99).rows, [entries[0]]);
+});
+
+test('clearing ranked entity filters restores all groups and keeps other investigation state intact', () => {
+  const entries = [{ kind: 'user', key: 'analyst', risk: 4 }, { kind: 'host', key: 'lab', risk: 0 }];
+  const state = { entitySearch: 'lab', entityRiskOnly: true, entityPages: { user: 2, host: 1 }, indicatorPages: { addresses: 3 }, eventPage: 5, verdicts: { check: 'benign' }, notes: { check: 'Reviewed' } };
+  assert.equal(entityFiltersActive(state.entitySearch, state.entityRiskOnly), true);
+  assert.deepEqual(filterEntities(entries, state.entitySearch, state.entityRiskOnly), []);
+  Object.assign(state, emptyEntityFilters());
+  assert.equal(entityFiltersActive(state.entitySearch, state.entityRiskOnly), false);
+  assert.equal(filterEntities(entries, state.entitySearch, state.entityRiskOnly), entries);
+  assert.deepEqual(state, { entitySearch: '', entityRiskOnly: false, entityPages: {}, indicatorPages: { addresses: 3 }, eventPage: 5, verdicts: { check: 'benign' }, notes: { check: 'Reviewed' } });
+  assert.ok(entityFiltersActive('', true)); assert.ok(entityFiltersActive('lab', false));
+  assert.equal(entityFiltersActive(' ', false), false);
+  assert.notEqual(emptyEntityFilters().entityPages, emptyEntityFilters().entityPages);
 });
 
 test('entity pages reach every ranked result independently after filtering', () => {

@@ -4,7 +4,7 @@ import { SCENARIOS } from './samples.js';
 import { toMarkdown, summaryCopies, snapshotCase, exportFindingScope, toJSON, download, toHTML, toCSV, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from './report.js';
 import { HUNTS, huntLeadMode, huntEvidenceSelection, resolveHuntEvidenceSelection } from './hunts.js';
 import { labData, labRow, labVerdict, labNeedsReview } from './lab.js';
-import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, unreadMatchNavigation, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, eventTypePivot, findingActivityQuestions, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, relationshipEdges, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
+import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, unreadMatchNavigation, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, eventTypePivot, findingActivityQuestions, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, relationshipEdges, entityStats, filterEntities, emptyEntityFilters, entityFiltersActive, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
 import { prevention, findingSafeguard } from './prevent.js';
 import { says, narrate, untold, responsePlan, watchList, planProofFindings, PHASES, attackSteps, storyClock, storyFindingOrder, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
 import { whoLoggedIn, loginRowQuery, ownerQuestionDetails } from './logins.js';
@@ -263,7 +263,7 @@ function analyze({ keepView = false, stay = false, link = false, solo = false } 
   state.analysisInput = { raw: logs.value, baseline: $('baselineLogs').value, badList: $('badList').value,
     cfg: { ...state.cfg }, scenario: state.scenario?.id || null, own: Boolean(state.own) };
   state.ms = performance.now() - t0;
-  if (!keepView) { state.caseId = null; state.triage = { seen: {}, saved: false, near: false }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); state.chartClock = null; state.lastFirst = false; state.blindPage = 0; state.blindQuery = ''; Object.assign(state, emptyFindingFilters()); state.entitySearch = ''; state.entityRiskOnly = false; state.entityPages = {}; state.indicatorPages = {}; state.badListPage = 0; state.badListOpen = false; state.huntLeadsOnly = false; $('query').value = ''; }
+  if (!keepView) { state.caseId = null; state.triage = { seen: {}, saved: false, near: false }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); state.chartClock = null; state.lastFirst = false; state.blindPage = 0; state.blindQuery = ''; Object.assign(state, emptyFindingFilters()); Object.assign(state, emptyEntityFilters()); state.indicatorPages = {}; state.badListPage = 0; state.badListOpen = false; state.huntLeadsOnly = false; $('query').value = ''; }
   if (!keepView || !$('intake').hidden) {
     if (!$('intake').hidden) startScroll = scrollY;
     state.linked = link ? state.scenario.id : null; state.routeId = routes.opened(state.linked, !$('intake').hidden);
@@ -1028,7 +1028,7 @@ function renderEntities() {
     <div class="panel ioc-grid" id="iocGroups">${iocHtml || '<p class="muted">No indicators: every finding is benign or there are no findings.</p>'}</div>
     <h2 class="section">Relationship map <span class="muted small" style="text-transform:none;letter-spacing:0">select a node or link</span></h2>
     <div class="panel">${relationMap(all)}</div>
-    ${all.length ? `<div class="query-row finding-search"><label class="sr-only" for="entitySearch">Search sources, accounts and hosts</label><input type="search" id="entitySearch" placeholder="Find a source, account or host" value="${esc(state.entitySearch)}"><span id="entitySearchCount" class="muted small" role="status"></span>${mixedRisk || state.entityRiskOnly ? '<button class="chip quick" id="entityRiskOnly" type="button" aria-pressed="false" title="Only entities with a positive finding risk score">Risk only</button>' : ''}</div>` : ''}
+    ${all.length ? `<div class="query-row finding-search"><label class="sr-only" for="entitySearch">Search sources, accounts and hosts</label><input type="search" id="entitySearch" placeholder="Find a source, account or host" value="${esc(state.entitySearch)}"><span id="entitySearchCount" class="muted small" role="status"></span>${mixedRisk || state.entityRiskOnly ? '<button class="chip quick" id="entityRiskOnly" type="button" aria-pressed="false" title="Only entities with a positive finding risk score">Risk only</button>' : ''}<button class="secondary small" id="clearEntityFilters" type="button" hidden>Clear filters</button></div>` : ''}
     <div id="entityResults"></div>`;
   $('iocGroups').onclick = e => {
     const item = e.target.closest('[data-ioc-item]');
@@ -1055,6 +1055,12 @@ function renderEntities() {
     }
     const count = $('entitySearchCount');
     if (count) count.textContent = `${matches.length.toLocaleString()} of ${all.length.toLocaleString()}`;
+    const clear = $('clearEntityFilters');
+    if (clear) clear.hidden = !entityFiltersActive(state.entitySearch, state.entityRiskOnly);
+    if (!matches.length) {
+      $('entityResults').innerHTML = `<div class="panel"><p class="muted">${all.length ? 'No matching sources, accounts or hosts.' : 'No sources, accounts or hosts were recorded.'}</p></div>`;
+      return;
+    }
     $('entityResults').innerHTML = `<div class="grid-2"><section><h2 class="section">Sources</h2><div class="panel">${table('src', matches)}</div></section><section><h2 class="section">Accounts</h2><div class="panel">${table('user', matches)}</div></section></div>
       <section><h2 class="section">Hosts</h2><div class="panel">${table('host', matches)}</div></section>`;
   };
@@ -1064,6 +1070,11 @@ function renderEntities() {
   if (risk) risk.onclick = () => {
     state.entityRiskOnly = !state.entityRiskOnly; state.entityPages = {}; renderResults();
     if (risk.hidden) search?.focus();
+  };
+  const clear = $('clearEntityFilters');
+  if (clear) clear.onclick = () => {
+    Object.assign(state, emptyEntityFilters()); search.value = '';
+    renderResults(); search.focus();
   };
   $('entityResults').onclick = e => {
     const button = e.target.closest('[data-entity-page]');
