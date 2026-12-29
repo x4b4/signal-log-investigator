@@ -11,7 +11,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext, databaseAction, INPUT_BOUNDARY, joinLogInputs, countLogLines } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, reviewedStorylines, customRule, DEFAULTS, kmApart, storageDetails, storageReads, storageOpenings } from '../js/rules.js';
-import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, unreadMatchNavigation, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, eventTypePivot, findingActivityQuestions, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, relationshipEdges, entityStats, filterEntities, emptyEntityFilters, entityFiltersActive, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview, clockGroup } from '../js/query.js';
+import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, unreadMatchNavigation, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, eventTypePivot, findingActivityQuestions, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, relationshipEdges, entityStats, filterEntities, emptyEntityFilters, entityFiltersActive, pageEntities, adjacentLogLines, eventFieldFilter, eventFindingMarkers, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview, clockGroup } from '../js/query.js';
 import { makeRedactor, redactDeep, extractIndicators, pageIndicators, copyRawLine, createEvidenceRequestGate } from '../js/evidence.js';
 import { answerParts, toMarkdown, exportFindingScope, isCaseExport, toJSON, findingEvidenceText, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
@@ -2585,6 +2585,26 @@ test('unread export includes all filtered physical lines, not only the current p
   assert.equal(text.includes('exclude'), false);
   assert.equal(numberedLogText(filterBlindSpots(lines, 'line:502')), 'L502\t  marker <tag> & "quote" 500  \n');
   assert.equal(numberedLogText(filterBlindSpots(lines, 'nonexistent')), '');
+});
+
+test('event markers prioritize remaining findings and keep harmless evidence accessible', () => {
+  const lines = [{ n: 1, raw: 'first' }, { n: 2, raw: 'second' }, { n: 3, raw: 'third' }, { n: 4, raw: 'unused' }];
+  const findings = [
+    { id: 'high', severity: 4, evidence: [lines[0], lines[1]] },
+    { id: 'low', severity: 2, evidence: [lines[0], lines[2]] },
+    { id: 'middle', severity: 3, evidence: [lines[0]] },
+    { id: 'tie', severity: 3, evidence: [lines[0]] }
+  ];
+  const markers = verdicts => [...eventFindingMarkers(findings, verdicts)]
+    .map(([line, { finding, harmless }]) => [line, finding.id, harmless]);
+  assert.deepEqual(markers({}), [[1, 'high', false], [2, 'high', false], [3, 'low', false]]);
+  assert.deepEqual(markers({ high: 'benign' }), [[1, 'middle', false], [2, 'high', true], [3, 'low', false]]);
+  assert.deepEqual(markers({ high: 'benign', middle: 'benign', tie: 'confirmed' }), [[1, 'tie', false], [2, 'high', true], [3, 'low', false]]);
+  const allBenign = Object.fromEntries(findings.map(f => [f.id, 'benign']));
+  assert.deepEqual(markers(allBenign), [[1, 'high', true], [2, 'high', true], [3, 'low', true]]);
+  assert.deepEqual(filterEvidenceEvents(lines, allFindingEvidence(findings)).map(e => e.n), [1, 2, 3]);
+  assert.deepEqual(markers({ ...allBenign, low: '' }), [[1, 'low', false], [2, 'high', true], [3, 'low', false]]);
+  assert.equal(eventFindingMarkers([], {}).size, 0);
 });
 
 test('only case files and text reports complete the case-export step', () => {

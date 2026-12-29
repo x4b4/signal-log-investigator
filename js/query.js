@@ -471,6 +471,23 @@ export function eventMatchNavigation(rows, n) {
   };
 }
 
+// Each log line keeps its strongest still-relevant finding. When all its
+// findings are marked benign, keep the original proof link without a warning.
+export function eventFindingMarkers(findings, verdicts = {}) {
+  const markers = new Map();
+  for (const finding of findings) {
+    const harmless = verdicts[finding.id] === 'benign';
+    for (const event of finding.evidence) {
+      const previous = markers.get(event.n);
+      if (!previous || (previous.harmless && !harmless) ||
+          (previous.harmless === harmless && previous.finding.severity < finding.severity)) {
+        markers.set(event.n, { finding, harmless });
+      }
+    }
+  }
+  return markers;
+}
+
 // The combined scope uses the original evidence references from all findings.
 export function allFindingEvidence(findings) {
   return { title: 'All finding evidence', evidence: findings.flatMap(f => f.evidence) };

@@ -4,7 +4,7 @@ import { SCENARIOS } from './samples.js';
 import { toMarkdown, summaryCopies, snapshotCase, exportFindingScope, isCaseExport, toJSON, download, toHTML, toCSV, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from './report.js';
 import { HUNTS, huntLeadMode, huntEvidenceSelection, resolveHuntEvidenceSelection } from './hunts.js';
 import { labData, labRow, labVerdict, labNeedsReview } from './lab.js';
-import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, unreadMatchNavigation, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, eventTypePivot, findingActivityQuestions, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, relationshipEdges, entityStats, filterEntities, emptyEntityFilters, entityFiltersActive, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
+import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, unreadMatchNavigation, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, eventTypePivot, findingActivityQuestions, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, relationshipEdges, entityStats, filterEntities, emptyEntityFilters, entityFiltersActive, pageEntities, adjacentLogLines, eventFieldFilter, eventFindingMarkers, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
 import { prevention, findingSafeguard } from './prevent.js';
 import { says, narrate, untold, responsePlan, watchList, planProofFindings, PHASES, attackSteps, storyClock, storyFindingOrder, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
 import { whoLoggedIn, loginRowQuery, ownerQuestionDetails } from './logins.js';
@@ -890,7 +890,7 @@ function renderEvents() {
   };
   if (finding) $('clearFindingEvidence').onclick = () => { state.evidenceFinding = null; state.eventPage = 0; renderEvents(); resetTableScroll(); $('tab-events').focus({ preventScroll: true }); };
   if (tr) $('clearTime').onclick = () => { state.timeRange = null; state.eventPage = 0; renderEvents(); resetTableScroll(); $('query').focus(); };
-  const flagged = new Map(); for (const f of state.findings) for (const e of f.evidence) if (!flagged.has(e.n) || flagged.get(e.n).severity < f.severity) flagged.set(e.n, f);
+  const flagged = eventFindingMarkers(state.findings, state.verdicts);
   const page = pageEvents(orderEventRows(rows, state.lastFirst), state.eventPage);
   $('lastFirst').setAttribute('aria-pressed', String(state.lastFirst));
   state.eventPage = page.index;
@@ -929,8 +929,12 @@ function renderEvents() {
     return typePivots.get(type) === null ? `<span class="ev-type">${esc(type)}</span>`
       : `<button type="button" class="link ev-type event-type-pivot" data-event-type="${esc(type)}" aria-label="Narrow to ${esc(type)}" title="Narrow current matches to this type">${esc(type)}</button>`;
   };
-  $('eventRows').innerHTML = !rows.length ? '<tr role="row"><td role="cell" colspan="6" class="no-lines">No matching lines.</td></tr>' : page.rows.map(e => { const f = flagged.get(e.n); return `<tr role="row" id="row-${e.n}" class="${f ? 'flag sev-row-' + f.severity : ''}">
-    <td role="cell"><button class="link" data-inspect="${e.n}" data-match-inspect title="How Signal read this line">${e.n}</button></td><td role="cell" class="mono">${fmtTime(e)}</td><td role="cell">${f ? `<button class="link" data-finding="${esc(f.id)}" title="${esc(plainName(f))}">●</button> ` : ''}${eventType(e.type)}</td>
+  $('eventRows').innerHTML = !rows.length ? '<tr role="row"><td role="cell" colspan="6" class="no-lines">No matching lines.</td></tr>' : page.rows.map(e => {
+    const marker = flagged.get(e.n), f = marker?.finding;
+    const reviewed = marker?.harmless ? (simple ? 'Harmless finding' : 'Benign finding') : '';
+    const label = f && `Open ${reviewed ? reviewed.toLowerCase() : 'finding'}: ${plainName(f)}`;
+    return `<tr role="row" id="row-${e.n}" class="${reviewed ? 'reviewed-evidence' : f ? 'flag sev-row-' + f.severity : ''}">
+    <td role="cell"><button class="link" data-inspect="${e.n}" data-match-inspect title="How Signal read this line">${e.n}</button></td><td role="cell" class="mono">${fmtTime(e)}</td><td role="cell">${f ? `<button type="button" class="link event-finding-marker" data-finding="${esc(f.id)}" aria-label="${esc(label)}" title="${esc(label)}">${reviewed || '●'}</button> ` : ''}${eventType(e.type)}</td>
     <td role="cell">${e.src ? `<button class="link" data-entity="src:${esc(e.src)}">${marked(e.src)}</button>` : ''}</td><td role="cell">${e.user ? `<button class="link" data-entity="user:${esc(e.user)}">${marked(e.user)}</button>` : ''}</td>${showHost ? `<td role="cell" class="event-host">${e.host ? `<span class="event-host-label" aria-hidden="true">Host </span><button type="button" class="link" data-entity="host:${esc(e.host)}" aria-label="Open host: ${esc(e.host)}">${esc(e.host)}</button>` : ''}</td>` : ''}<td role="cell" class="${simple ? 'says' : 'mono detail'}">${marked(simple ? describeEvent(e) : detail(e))}</td></tr>`; }).join('');
 }
 function resetTableScroll() { $('eventRows').closest('.table-wrap').scrollTop = 0; }
@@ -1450,6 +1454,11 @@ $('quiz').addEventListener('click', e => { const b = e.target.closest('[data-nex
 let lastFocus = null;
 function showDrawer() { if ($('drawer').getAttribute('aria-hidden') === 'true') lastFocus = document.activeElement; $('drawer').setAttribute('aria-hidden', 'false'); $('drawer').inert = false; document.body.classList.add('drawer-open'); $('drawer').scrollTop = 0; $('drawer').focus({ preventScroll: true }); }
 function closeDrawer() { $('drawer').setAttribute('aria-hidden', 'true'); $('drawer').inert = true; document.body.classList.remove('drawer-open'); state.openFinding = null; if (lastFocus?.isConnected) lastFocus.focus(); else if (!$('view-findings').hidden) $('view-findings').querySelector('[data-find-filter][aria-pressed="true"]')?.focus();
+  else if (!$('view-events').hidden && lastFocus?.classList.contains('event-finding-marker')) {
+    // A verdict rerenders the table and can change which finding the marker opens.
+    const row = $(lastFocus.closest('tr')?.id);
+    (row?.querySelector('.event-finding-marker') || $('query')).focus({ preventScroll: true });
+  }
   else if (!$('view-coverage').hidden && lastFocus?.closest('#listCoverageRows')) {
     const proof = [...$('listCoverageRows')?.querySelectorAll('[data-finding]') || []].find(b => b.dataset.finding === lastFocus.dataset.finding);
     (proof || $('listCoverage')?.querySelector('summary'))?.focus();
