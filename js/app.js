@@ -216,19 +216,24 @@ function renderPractice() {
   const n = practice.total();
   $('practiceNote').textContent = n === SCENARIOS.length ? 'You solved them all. Nice work.' : n ? `You've solved ${n} of ${SCENARIOS.length}.` : '';
   $('practiceReset').hidden = !practice.started();
+  // Only offer this filter when there is something to hide; never change progress.
+  $('unfinishedLabel').hidden = !n;
+  if (!n) $('unfinishedPick').checked = false;
   const next = practice.resume(kind), resume = $('practiceResume');
   resume.hidden = !next;
   if (next) resume.setAttribute('aria-label', 'Continue practice: ' + next.title);
   else resume.removeAttribute('aria-label');
   $('kindPick').value = kind; $('levels').hidden = Boolean(kind);
   $('levels').innerHTML = LEVELS.map(l => { const all = SCENARIOS.filter(s => s.level === l), got = all.filter(practice.solved).length; return `<button data-level="${l}" aria-pressed="${l === level}">${l} <span class="muted">${got === all.length ? '✓' : got ? `${got}/${all.length}` : all.length}</span></button>`; }).join('');
-  $('scenarioList').innerHTML = (kind ? ofKind(SCENARIOS, kind) : SCENARIOS.filter(s => s.level === level)).map(s => {
+  const cases = practice.visible(kind, level, $('unfinishedPick').checked);
+  $('scenarioList').innerHTML = cases.map(s => {
     const total = s.questions.length, got = practice.count(s);
     return `<button class="scenario${practice.solved(s) ? ' solved' : ''}" data-scenario="${s.id}">
   <span class="level">${esc(s.system)}${kind ? ` · ${s.level}` : ''}</span><strong>${esc(s.title)}</strong><span>${esc(s.blurb)}</span><span class="muted small">${s.text.split('\n').length} lines · ${practice.solved(s) ? '<b class="solved-mark">✓ Solved</b>' : got ? `${got} of ${total} answered` : `${total} question${total === 1 ? '' : 's'}`}${s.baseline ? ' · includes a baseline' : ''}</span></button>`;
-  }).join('');
+  }).join('') || '<p class="muted small" role="status">All examples here are solved.</p>';
 }
-$('practiceReset').onclick = () => { if (!confirm('Clear your progress on the examples?')) return; practice.reset(); for (const k in typed) delete typed[k]; renderPractice(); $('practiceNote').textContent = 'Progress cleared.'; };
+$('unfinishedPick').onchange = renderPractice;
+$('practiceReset').onclick = () => { if (!confirm('Clear your progress on the examples?')) return; practice.reset(); for (const k in typed) delete typed[k]; renderPractice(); $('practiceNote').textContent = 'Progress cleared.'; $('kindPick').focus(); };
 $('practiceResume').onclick = () => {
   const next = practice.resume(kind); if (!next) return;
   const question = next.questions.findIndex((_, i) => !practice.answered(next, i));
@@ -343,7 +348,11 @@ const routes = startRoutes({
     renderPractice(); $('workspace').hidden = true; $('intake').hidden = false; renderSaved(); window.scrollTo({ top: startScroll, behavior: 'instant' });
     if (wantNewer) { startNewer(wantNewer); wantNewer = null; return; }
     if (wantKinds) { wantKinds = false; $('logKinds').open = true; $('logKinds').scrollIntoView({ block: 'center' }); $('logKinds').querySelector('summary').focus({ preventScroll: true }); return; }
-    (document.querySelector(`[data-scenario="${state.linked}"]`) ?? logs).focus({ preventScroll: true });
+    const card = document.querySelector(`[data-scenario="${state.linked}"]`);
+    // A just-solved card may have disappeared from the unfinished list.
+    if (!card && seen && $('unfinishedPick').checked) {
+      ($('scenarioList').querySelector('[data-scenario]') ?? $('unfinishedPick')).focus();
+    } else (card ?? logs).focus({ preventScroll: true });
   },
   showCase(id) {
     if (id !== state.routeId) return false;

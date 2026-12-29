@@ -34,6 +34,11 @@ export function startPractice(scenarios, storage = browserStorage()) {
   const count = s => done[s.id]?.length || 0, solved = s => count(s) === s.questions.length;
   return {
     count, solved,
+    /** The chosen level or kind of log, optionally hiding fully solved cases. */
+    visible(kind, level, unfinishedOnly = false) {
+      const all = kind ? ofKind(scenarios, kind) : scenarios.filter(s => s.level === level);
+      return unfinishedOnly ? all.filter(s => !solved(s)) : all;
+    },
     /** The level to show first: the easiest one with a case left to solve. */
     level: () => (inOrder(scenarios).find(s => !solved(s)) || inOrder(scenarios)[0]).level,
     answered: (s, i) => Boolean(done[s.id]?.includes(i)),
