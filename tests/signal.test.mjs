@@ -11,7 +11,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext, databaseAction, INPUT_BOUNDARY, joinLogInputs, countLogLines } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, reviewedStorylines, customRule, DEFAULTS, kmApart, storageDetails, storageReads, storageOpenings } from '../js/rules.js';
-import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, unreadMatchNavigation, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, eventTypePivot, findingActivityQuestions, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, relationshipEdges, entityStats, filterEntities, emptyEntityFilters, entityFiltersActive, pageEntities, adjacentLogLines, eventFieldFilter, eventFindingMarkers, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview, clockGroup } from '../js/query.js';
+import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, unreadMatchNavigation, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, eventTypePivot, findingActivityQuestions, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, relationshipEdges, entityStats, filterEntities, emptyEntityFilters, entityFiltersActive, pageEntities, adjacentLogLines, eventFieldFilter, eventFindingMarkers, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, nearMissEvidenceSelection, resolveNearMissEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview, clockGroup } from '../js/query.js';
 import { makeRedactor, redactDeep, extractIndicators, pageIndicators, copyRawLine, createEvidenceRequestGate } from '../js/evidence.js';
 import { answerParts, toMarkdown, exportFindingScope, isCaseExport, toJSON, findingEvidenceText, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
@@ -707,6 +707,28 @@ test('near-miss evidence previews original lines without changing the candidate'
   assert.deepEqual(hit.evidence, lines);
   assert.ok(!found.some(f => f.id === hit.id), 'reviewing evidence does not promote a near miss');
   assert.equal(DEFAULTS.failThreshold, 3);
+});
+
+test('near-miss event scope contains the full original proof and cannot expand after a recheck', () => {
+  const events = Array.from({ length: 270 }, (_, i) => ({ n: i + 1, raw: 'record ' + i, user: i % 2 ? 'alice' : 'bob' }));
+  const evidence = events.filter(e => e.n !== 10 && e.n !== 11);
+  const candidate = { id: 'a', title: 'Near request burst', evidence };
+  const old = [candidate, { id: 'b', title: 'Other near miss', evidence: [events[9], events[10]] }];
+  const selection = nearMissEvidenceSelection(candidate, old);
+  assert.ok(selection);
+  assert.equal(nearMissEvidenceSelection({ evidence: [] }, old), null);
+  assert.equal(nearMissEvidenceSelection({ ...candidate }, old), null);
+  const scope = resolveNearMissEvidenceSelection(selection, old);
+  assert.equal(scope.available, true);
+  assert.deepEqual(selectEvents(events, '', null, scope).rows, evidence);
+  assert.equal(pageEvents(selectEvents(events, '', null, scope).rows, 1).rows.length, 18);
+  assert.deepEqual(selectEvents(events, 'user:=alice', null, scope).rows, evidence.filter(e => e.user === 'alice'));
+  for (const after of [[{ ...candidate, evidence: [events[9]] }, old[1]], [old[1]], []]) {
+    const stale = resolveNearMissEvidenceSelection(selection, after);
+    assert.equal(stale.available, false);
+    assert.deepEqual(selectEvents(events, '', null, stale).rows, [], 'stale proof is an empty scope, not all logs');
+  }
+  assert.equal(eventSourceFinding([], selection, null), null, 'near miss is not a finding');
 });
 
 import { mdToHtml, toHTML } from '../js/report.js';

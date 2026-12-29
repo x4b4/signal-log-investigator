@@ -512,6 +512,24 @@ export function resolveFindingEvidenceSelection(selection, findings) {
   return { title: selection.title, evidence };
 }
 
+// A near miss is not a finding. Tie its proof to the exact analysis result
+// rather than an ID or list index, which can be reused after a threshold edit.
+export function nearMissEvidenceSelection(candidate, near) {
+  return candidate?.evidence?.length && near.includes(candidate)
+    ? { kind: 'near-miss-selection', candidate } : null;
+}
+
+export function resolveNearMissEvidenceSelection(selection, near) {
+  const available = near.includes(selection.candidate);
+  // A recheck invalidates the old candidate instead of opening a new one
+  // or silently expanding this selection to every imported line.
+  return {
+    title: available ? selection.candidate.title : 'Near miss no longer available',
+    evidence: available ? selection.candidate.evidence : [],
+    available
+  };
+}
+
 // Use original log order for a bounded preview without changing the evidence.
 export function evidencePreview(evidence, limit = 40) {
   const rows = evidence.slice(0, limit);

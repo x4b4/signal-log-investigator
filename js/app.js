@@ -4,7 +4,7 @@ import { SCENARIOS } from './samples.js';
 import { toMarkdown, summaryCopies, snapshotCase, exportFindingScope, isCaseExport, toJSON, download, toHTML, toCSV, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from './report.js';
 import { HUNTS, huntLeadMode, huntEvidenceSelection, resolveHuntEvidenceSelection } from './hunts.js';
 import { labData, labRow, labVerdict, labNeedsReview } from './lab.js';
-import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, unreadMatchNavigation, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, eventTypePivot, findingActivityQuestions, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, relationshipEdges, entityStats, filterEntities, emptyEntityFilters, entityFiltersActive, pageEntities, adjacentLogLines, eventFieldFilter, eventFindingMarkers, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
+import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, unreadMatchNavigation, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, eventTypePivot, findingActivityQuestions, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, relationshipEdges, entityStats, filterEntities, emptyEntityFilters, entityFiltersActive, pageEntities, adjacentLogLines, eventFieldFilter, eventFindingMarkers, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, nearMissEvidenceSelection, resolveNearMissEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
 import { prevention, findingSafeguard } from './prevent.js';
 import { says, narrate, untold, responsePlan, watchList, planProofFindings, PHASES, attackSteps, storyClock, storyFindingOrder, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
 import { whoLoggedIn, loginRowQuery, ownerQuestionDetails } from './logins.js';
@@ -209,8 +209,8 @@ let decided = null; // your decisions so far, put back when Signal's findings re
 function setSolo(on) {
   closeDrawer(); if (on) { decided = { verdicts: state.verdicts, reviewProofs: reviewProofs(state.findings, state.verdicts, true), plan: state.plan, planProofs: planCompletionProofs(state.storylines, state.plan) }; state.verdicts = {}; state.plan = {}; }
   // Starting a hidden-answer practice session deliberately opens the original logs;
-  // a selected finding or indicator scope cannot remain active when findings are hidden.
-  if (on && ['finding-selection', 'indicator-selection'].includes(state.evidenceFinding?.kind)) {
+  // a selected finding, indicator or near-miss scope cannot remain active when findings are hidden.
+  if (on && ['finding-selection', 'indicator-selection', 'near-miss-selection'].includes(state.evidenceFinding?.kind)) {
     clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); $('query').value = '';
   }
   state.solo = on; analyze({ keepView: true });
@@ -704,8 +704,12 @@ function renderFindings() {
       const f = near[Number(detail.dataset.nearEvidence)];
       const { rows, remaining } = evidencePreview(f.evidence);
       const content = detail.lastElementChild;
-      content.innerHTML = `<div class="evidence">${rows.map(e => `<div class="ev"><button class="link ln" data-inspect="${e.n}" aria-label="Inspect line ${e.n}">L${e.n}</button><code>${esc(e.raw)}</code></div>`).join('')}</div>
+      content.innerHTML = `<div class="row"><button type="button" class="secondary small" data-view-near>View all matching lines</button></div><div class="evidence">${rows.map(e => `<div class="ev"><button class="link ln" data-inspect="${e.n}" aria-label="Inspect line ${e.n}">L${e.n}</button><code>${esc(e.raw)}</code></div>`).join('')}</div>
         ${remaining ? `<div class="row"><span class="muted small">+${remaining.toLocaleString()} more lines.</span><button class="secondary small" data-save-near>Save all lines (.txt)</button></div>` : ''}`;
+      content.querySelector('[data-view-near]').onclick = () => {
+        const scope = nearMissEvidenceSelection(f, state.near ?? []);
+        if (scope) showEvidenceScope(scope);
+      };
       const save = content.querySelector('[data-save-near]');
       if (save) save.onclick = () => openReviewEvidenceExport(f.evidence, `signal-near-miss-${Number(detail.dataset.nearEvidence) + 1}`, 'near-miss');
       detail.dataset.loaded = 'true';
@@ -848,7 +852,7 @@ const markQueryText = (text, terms, raw = false) => splitMatches(text, terms, ra
 function eventSelection() {
   const tr = state.timeRange;
   const scope = state.evidenceFinding;
-  const finding = scope === ALL_EVIDENCE ? allFindingEvidence(state.findings) : scope?.kind === 'finding-selection' ? resolveFindingEvidenceSelection(scope, state.findings) : scope?.kind === 'indicator-selection' ? resolveIndicatorEvidenceSelection(scope, state.findings, state.verdicts) : scope?.kind === 'hunt-selection' ? resolveHuntEvidenceSelection(scope, state.events) : state.findings.find(f => f.id === scope);
+  const finding = scope === ALL_EVIDENCE ? allFindingEvidence(state.findings) : scope?.kind === 'finding-selection' ? resolveFindingEvidenceSelection(scope, state.findings) : scope?.kind === 'indicator-selection' ? resolveIndicatorEvidenceSelection(scope, state.findings, state.verdicts) : scope?.kind === 'hunt-selection' ? resolveHuntEvidenceSelection(scope, state.events) : scope?.kind === 'near-miss-selection' ? resolveNearMissEvidenceSelection(scope, state.near ?? []) : state.findings.find(f => f.id === scope);
   if (!finding) state.evidenceFinding = null;
   return { tr, finding, ...selectEvents(state.events, state.query, tr, finding, simple ? plainText : undefined) };
 }
@@ -862,17 +866,20 @@ function renderEvents() {
   const selection = state.evidenceFinding?.kind === 'finding-selection' ? state.evidenceFinding : null;
   const indicator = state.evidenceFinding?.kind === 'indicator-selection' ? state.evidenceFinding : null;
   const hunt = state.evidenceFinding?.kind === 'hunt-selection' ? state.evidenceFinding : null;
-  const source = selection || indicator || hunt ? null : eventSourceFinding(state.findings, state.evidenceFinding, tr);
+  const near = state.evidenceFinding?.kind === 'near-miss-selection' ? state.evidenceFinding : null;
+  const source = selection || indicator || hunt || near ? null : eventSourceFinding(state.findings, state.evidenceFinding, tr);
   const entity = scopedEventEntity(rows, q.terms, tr, state.evidenceFinding);
   const entityLabel = entity && ({ src: 'source', user: 'account', host: 'host' })[entity.kind];
   $('queryHint').innerHTML = (q.unknownFields.length ? `Unknown field${q.unknownFields.length > 1 ? 's' : ''}: ${esc(q.unknownFields.join(', '))} (matched as text). ` : '')
     + (tr ? `<span class="chip">${CLOCK_NAMES[tr.group] || "Time"}${tr.group === 'untimed' ? '' : ' · ' + chartRangeLabel(tr)} <button class="link" id="clearTime" aria-label="Clear time filter">✕</button></span>` : '')
     + (indicator ? `<span class="chip indicator-evidence" title="${esc(indicator.value)}">Indicator <span class="indicator-value">${esc(indicator.value)}</span> · ${scoped.length.toLocaleString()} lines <button class="link" id="clearFindingEvidence" aria-label="Clear indicator evidence filter">✕</button></span>`
+      : near ? `<span class="chip" title="${esc(finding.title)}">${finding.available ? 'Near miss · not a finding' : 'Near miss no longer available'} · ${scoped.length.toLocaleString()} lines <button class="link" id="clearFindingEvidence" aria-label="Clear near-miss evidence filter">✕</button></span>`
       : finding ? `<span class="chip" title="${esc(plainName(finding))}">${hunt ? 'Hunt evidence' + (hunt.clock ? ' · ' + CLOCK_NAMES[hunt.clock] : '') : allEvidence ? 'All finding evidence' : selection ? 'Selected evidence' : 'Finding evidence'} · ${scoped.length.toLocaleString()} lines <button class="link" id="clearFindingEvidence" aria-label="Clear ${hunt ? 'hunt' : 'finding'} evidence filter">✕</button></span>` : '')
     + (source ? `<button type="button" class="secondary small" id="returnToFinding" title="${esc(plainName(source))}" aria-label="Back to finding: ${esc(plainName(source))}">← Back to finding</button>` : '')
     + (selection ? '<button type="button" class="secondary small" id="returnToFindingSelection">← Back to findings</button>' : '')
     + (indicator ? '<button type="button" class="secondary small" id="returnToIndicator">← Back to indicators</button>' : '')
     + (hunt ? '<button type="button" class="secondary small" id="returnToHunt">← Back to hunt</button>' : '')
+    + (near ? '<button type="button" class="secondary small" id="returnToNearMiss">← Back to near misses</button>' : '')
     + (entity ? `<button type="button" class="secondary small" id="openEventEntity" data-entity="${entity.kind}:${esc(entity.key)}" aria-label="Open ${entityLabel}: ${esc(entity.key)}">Open ${entityLabel}</button>` : '');
   if (source) $('returnToFinding').onclick = () => openFinding(source.id);
   if (selection) $('returnToFindingSelection').onclick = () => {
@@ -897,6 +904,17 @@ function renderEvents() {
     const button = [...detail?.querySelectorAll('[data-hunt-key]') || []].find(b => b.dataset.huntKey === JSON.stringify(hunt.key));
     (!detail?.hidden && (button || detail?.querySelector('summary')) || $('tab-hunt')).focus();
   };
+  if (near) $('returnToNearMiss').onclick = () => {
+    // Near misses live in Expert. The evidence remains usable in Simple.
+    if (simple) setView('expert');
+    selectTab('findings');
+    const list = $('view-findings').querySelector('details.near');
+    if (list) list.open = true;
+    const index = (state.near ?? []).indexOf(near.candidate);
+    const detail = index >= 0 ? list?.querySelector(`[data-near-evidence="${index}"]`) : null;
+    if (detail) detail.open = true;
+    (detail?.querySelector('[data-view-near]') || detail?.querySelector('summary') || list?.querySelector('summary') || $('tab-findings')).focus();
+  };
   if (finding) $('clearFindingEvidence').onclick = () => { state.evidenceFinding = null; state.eventPage = 0; renderEvents(); resetTableScroll(); $('tab-events').focus({ preventScroll: true }); };
   if (tr) $('clearTime').onclick = () => { state.timeRange = null; state.eventPage = 0; renderEvents(); resetTableScroll(); $('query').focus(); };
   const flagged = eventFindingMarkers(state.findings, state.verdicts);
@@ -911,7 +929,7 @@ function renderEvents() {
   const evidenceCount = allEvidence ? timeScoped.length : timeScoped.filter(e => flagged.has(e.n)).length;
   const evidenceToggle = (!finding || allEvidence) && (evidenceCount || allEvidence)
     ? `<button class="chip quick" id="allEvidenceToggle" aria-pressed="${allEvidence}">Evidence only <b>${evidenceCount.toLocaleString()}</b></button>` : '';
-  $('quickFilters').innerHTML = evidenceToggle + [[selection || indicator || hunt ? 'Selected lines' : finding ? 'All evidence' : tr ? 'All in range' : 'Everything', ''], ...QUICK_FILTERS].map(([label, fq]) => [label, fq, fq ? timeScoped.filter(compile(fq)).length : timeScoped.length]).filter(x => x[2]).map(([label, fq, c]) => `<button class="chip quick" data-filter-q="${esc(fq)}" aria-pressed="${state.query === fq}">${label} <b>${c.toLocaleString()}</b></button>`).join('');
+  $('quickFilters').innerHTML = evidenceToggle + [[selection || indicator || hunt || near ? 'Selected lines' : finding ? 'All evidence' : tr ? 'All in range' : 'Everything', ''], ...QUICK_FILTERS].map(([label, fq]) => [label, fq, fq ? timeScoped.filter(compile(fq)).length : timeScoped.length]).filter(x => x[2]).map(([label, fq, c]) => `<button class="chip quick" data-filter-q="${esc(fq)}" aria-pressed="${state.query === fq}">${label} <b>${c.toLocaleString()}</b></button>`).join('');
   const toggle = $('allEvidenceToggle');
   if (toggle) toggle.onclick = () => {
     clearTimeout(qTimer); state.query = $('query').value; state.eventPage = 0;

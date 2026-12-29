@@ -132,7 +132,7 @@ When an account whose password was guessed from outside is then used from an int
 
 ### Near misses
 
-Signal reruns the threshold rules one notch lower and lists what would have fired, naming the exact threshold responsible. Expand a near miss to review the original log lines before deciding. Reviewing or saving those lines does not lower the threshold or make it a finding. Long previews offer a full download with known names and addresses hidden by default. One click lowers the threshold. In the stolen-credentials scenario this is how you notice the attacker's two failed logins before success.
+Signal reruns the threshold rules one notch lower and lists what would have fired, naming the exact threshold responsible. Expand a near miss to review the original log lines before deciding. **View all matching lines** opens its exact evidence in Events, where you can filter, inspect, export and return to that near miss. Rechecking invalidates the old selection rather than showing new or unrelated lines. Reviewing or saving those lines does not lower the threshold or make it a finding. Long previews offer a full download with known names and addresses hidden by default. One click lowers the threshold. In the stolen-credentials scenario this is how you notice the attacker's two failed logins before success.
 
 ### Hunt
 
