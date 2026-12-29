@@ -300,6 +300,10 @@ export function filterEntities(entities, search = '', riskOnly = false) {
   return entities.filter(entity => (!riskOnly || entity.risk > 0) && (!term || String(entity.key).toLowerCase().includes(term)));
 }
 
+// Reset just the ranked lists, not evidence, indicators or other view filters.
+export const emptyEntityFilters = () => ({ entitySearch: '', entityRiskOnly: false, entityPages: {} });
+export const entityFiltersActive = (search, riskOnly) => Boolean(String(search).trim() || riskOnly);
+
 /** Page a single entity group without changing its existing risk ranking. */
 export function pageEntities(entities, kind, requested = 0) {
   const list = entities.filter(x => x.kind === kind), size = 200;
