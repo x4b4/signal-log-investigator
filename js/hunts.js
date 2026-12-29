@@ -1,12 +1,18 @@
 // Guided threat hunts: questions an analyst asks of the data when no rule has fired.
 // Each hunt states a hypothesis, how it is tested, and what an innocent answer looks like.
-// run(events) returns { rows: [{ label, detail, n, q }], note? }, where q is a Signal query that shows the events behind a row.
+// run(events) returns { rows: [{ key, label, detail, n, evidence }], note? }, where evidence is the exact set of records counted by a row.
 import { goesOut } from './rules.js';
 import { clockGroup } from './query.js';
 
-const q = v => /[\s"]/.test(String(v)) ? `"${String(v).replace(/"/g, '')}"` : String(v);
-const count = (evs, key) => { const m = new Map(); for (const e of evs) { const k = key(e); if (k != null && k !== '') m.set(k, (m.get(k) || 0) + 1); } return m; };
-const distinct = (evs, key, val) => { const m = new Map(); for (const e of evs) { const k = key(e), v = val(e); if (k == null || v == null || v === '') continue; (m.get(k) ?? m.set(k, new Set()).get(k)).add(v); } return m; };
+const groups = (events, key) => {
+  const out = new Map();
+  for (const e of events) {
+    const k = key(e);
+    if (k != null && k !== '') (out.get(k) ?? out.set(k, []).get(k)).push(e);
+  }
+  return out;
+};
+const distinct = (events, value) => [...new Set(events.map(value).filter(v => v != null && v !== ''))];
 const ts = e => e.time?.time;
 const BEACON_CLOCKS = { abs: 'UTC', 'dated-local': 'Local · no zone', yearless: 'Local · no year or zone' };
 
@@ -19,17 +25,24 @@ function beaconKey(e) {
   return JSON.stringify([clock, e.src, e.fields.dst, String(port)]);
 }
 
-// Retain the original, exact physical evidence, even if the case is rechecked.
-export function beaconEvidenceSelection(row) {
-  return { kind: 'beacon-selection', title: `${row.label} · ${row.clockLabel}`, key: row.key, clock: row.clock,
-    evidence: row.evidence.map(e => ({ n: e.n, raw: e.raw, time: ts(e) })) };
+// All hunt links preserve the precise source lines behind the original lead.
+// A recheck can remove stale evidence, but never silently widen the selection.
+function proof(e) {
+  const f = e.fields || {};
+  return JSON.stringify([e.type, e.category, e.outcome, e.src, e.user, e.host, e.parser, clockGroup(e.time), ts(e),
+    f.agent, f.command, f.path, f.service, f.action, f.dst, f.dport, f.inbound]);
 }
 
-export function resolveBeaconEvidenceSelection(selection, events) {
+export function huntEvidenceSelection(hunt, row) {
+  return { kind: 'hunt-selection', hunt, title: row.label + (row.clockLabel ? ` · ${row.clockLabel}` : ''),
+    key: row.key, clock: row.clock, evidence: row.evidence.map(e => ({ n: e.n, raw: e.raw, proof: proof(e) })) };
+}
+
+export function resolveHuntEvidenceSelection(selection, events) {
   const original = new Map(selection.evidence.map(e => [e.n, e]));
   const evidence = events.filter(e => {
     const prior = original.get(e.n);
-    return prior && prior.raw === e.raw && prior.time === ts(e) && beaconKey(e) === selection.key;
+    return prior && prior.raw === e.raw && prior.proof === proof(e);
   });
   // An empty selection remains empty, not an unfiltered investigation.
   return { title: selection.title, evidence };
@@ -42,11 +55,11 @@ export const HUNTS = [
     method: 'Stack web requests by user agent and list the least common.',
     innocent: 'Monitoring checks, new browser versions, API clients your team runs.',
     run(evs) {
-      const web = evs.filter(e => e.fields?.agent);
-      const c = count(web, e => e.fields.agent);
+      const c = groups(evs, e => e.fields?.agent);
       if (c.size < 2) return { rows: [], note: 'Needs web or CloudTrail events with user agents.' };
-      const srcs = distinct(web, e => e.fields.agent, e => e.src);
-      return { rows: [...c].sort((a, b) => a[1] - b[1]).slice(0, 8).map(([agent, n]) => ({ label: agent, detail: `${n} request(s) from ${[...srcs.get(agent) || []].join(', ')}`, n, q: `agent:${q(agent)}` })) };
+      return { rows: [...c].sort((a, b) => a[1].length - b[1].length).slice(0, 8).map(([agent, evidence]) => ({
+        key: agent, label: agent, detail: `${evidence.length} request(s) from ${distinct(evidence, e => e.src).join(', ') || 'unknown sources'}`, n: evidence.length, evidence
+      })) };
     }
   },
   {
@@ -55,9 +68,10 @@ export const HUNTS = [
     method: 'Count distinct sources per account across successful logins.',
     innocent: 'Laptops moving between home, office and VPN; shared service accounts.',
     run(evs) {
-      const d = distinct(evs.filter(e => e.type === 'Successful login'), e => e.user, e => e.src);
-      return { rows: [...d].filter(([, s]) => s.size > 1).sort((a, b) => b[1].size - a[1].size).slice(0, 10)
-        .map(([user, s]) => ({ label: user, detail: `${s.size} sources: ${[...s].join(', ')}`, n: s.size, q: `user:=${q(user)} type:"successful login"` })) };
+      const d = groups(evs.filter(e => e.type === 'Successful login' && e.user && e.src), e => e.user);
+      return { rows: [...d].map(([user, evidence]) => ({ user, evidence, sources: distinct(evidence, e => e.src) }))
+        .filter(x => x.sources.length > 1).sort((a, b) => b.sources.length - a.sources.length).slice(0, 10)
+        .map(({user, evidence, sources}) => ({ key: user, label: user, detail: `${sources.length} sources: ${sources.join(', ')}`, n: sources.length, evidence })) };
     }
   },
   {
@@ -66,9 +80,10 @@ export const HUNTS = [
     method: 'Count distinct accounts per source across all login attempts.',
     innocent: 'Bastion hosts, VPN concentrators, identity proxies.',
     run(evs) {
-      const d = distinct(evs.filter(e => e.category === 'auth'), e => e.src, e => e.user);
-      return { rows: [...d].filter(([, s]) => s.size > 2).sort((a, b) => b[1].size - a[1].size).slice(0, 10)
-        .map(([src, s]) => ({ label: src, detail: `${s.size} accounts: ${[...s].slice(0, 8).join(', ')}${s.size > 8 ? '…' : ''}`, n: s.size, q: `src:=${q(src)} cat:auth` })) };
+      const d = groups(evs.filter(e => e.category === 'auth' && e.src && e.user), e => e.src);
+      return { rows: [...d].map(([src, evidence]) => ({ src, evidence, accounts: distinct(evidence, e => e.user) }))
+        .filter(x => x.accounts.length > 2).sort((a, b) => b.accounts.length - a.accounts.length).slice(0, 10)
+        .map(({src, evidence, accounts}) => ({ key: src, label: src, detail: `${accounts.length} accounts: ${accounts.slice(0, 8).join(', ')}${accounts.length > 8 ? '…' : ''}`, n: accounts.length, evidence })) };
     }
   },
   {
@@ -77,24 +92,24 @@ export const HUNTS = [
     method: 'Stack sudo and process-creation commands by program and list the least common.',
     innocent: 'One-off maintenance, package installs, troubleshooting.',
     run(evs) {
-      const priv = evs.filter(e => e.fields?.command);
-      const prog = e => e.fields.command.trim().split(/\s+/)[0];
-      const c = count(priv, prog), who = distinct(priv, prog, e => e.user);
-      return { rows: [...c].sort((a, b) => a[1] - b[1]).slice(0, 10).map(([p, n]) => ({ label: p, detail: `${n} run(s) by ${[...who.get(p) || []].join(', ')}`, n, q: `cmd:${q(p)}` })) };
+      const prog = e => e.fields?.command?.trim().split(/\s+/)[0];
+      const c = groups(evs, prog);
+      return { rows: [...c].sort((a, b) => a[1].length - b[1].length).slice(0, 10).map(([p, evidence]) => ({
+        key: p, label: p, detail: `${evidence.length} run(s) by ${distinct(evidence, e => e.user).join(', ') || 'unknown accounts'}`, n: evidence.length, evidence
+      })) };
     }
   },
   {
     id: 'downloads', title: 'Commands that fetch from the internet', tactic: 'Command and Control',
     hypothesis: 'Attackers bring tools with them. Downloads launched from a shell or a web request are a common second stage.',
-    method: 'Search commands, URLs and raw lines for curl, wget, PowerShell download cradles, certutil and similar.',
+    method: 'Search recorded commands and URL paths for curl, wget, PowerShell downloads, certutil and similar.',
     innocent: 'Install scripts, package managers, health checks.',
     run(evs) {
       const re = /\b(curl|wget|Invoke-WebRequest|iwr|DownloadString|DownloadFile|certutil\s+-urlcache|bitsadmin|Start-BitsTransfer)\b/i;
       const text = e => e.fields?.command || safe(e.fields?.path);
       const tool = e => text(e).match(re)?.[1]?.toLowerCase().replace(/\s+/g, ' ');
-      const hits = evs.filter(e => tool(e));
-      const by = count(hits, tool);
-      return { rows: [...by].map(([t, n]) => ({ label: t, detail: `${n} event(s): ${hits.filter(e => tool(e) === t).slice(0, 4).map(e => `L${e.n}`).join(', ')}`, n, q: t.split(' ')[0] })) };
+      const by = groups(evs, tool);
+      return { rows: [...by].map(([t, evidence]) => ({ key: t, label: t, detail: `${evidence.length} event(s): ${evidence.slice(0, 4).map(e => `L${e.n}`).join(', ')}`, n: evidence.length, evidence })) };
     }
   },
   {
@@ -126,10 +141,13 @@ export const HUNTS = [
     method: 'For each principal, list cloud calls made only once.',
     innocent: 'New automation, a one-time setup task.',
     run(evs) {
-      const cloud = evs.filter(e => e.fields?.service && e.fields?.action);
-      if (!cloud.length) return { rows: [], note: 'Needs cloud records, such as AWS, Google Cloud or Microsoft 365.' };
-      const c = count(cloud, e => `${e.user}|${e.fields.service}:${e.fields.action}`);
-      return { rows: [...c].filter(([, n]) => n === 1).slice(0, 15).map(([k]) => { const [user, call] = k.split('|'); return { label: `${user} · ${call}`, detail: 'made once', n: 1, q: `user:=${q(user)} action:=${q(call.split(':')[1])}` }; }) };
+      const cloud = evs.filter(e => e.user && e.fields?.service && e.fields?.action);
+      if (!cloud.length) return { rows: [], note: 'Needs cloud records with a recorded account and call.' };
+      const c = groups(cloud, e => JSON.stringify([e.user, e.fields.service, e.fields.action]));
+      return { rows: [...c].filter(([, evidence]) => evidence.length === 1).slice(0, 15).map(([key, evidence]) => {
+        const [user, service, action] = JSON.parse(key);
+        return { key, label: `${user} · ${service}:${action}`, detail: 'made once', n: 1, evidence };
+      }) };
     }
   },
   {
@@ -138,13 +156,15 @@ export const HUNTS = [
     method: 'For each host, compare its last event with the end of the whole log.',
     innocent: 'A host that was shut down, rotated logs, or simply finished its job.',
     run(evs) {
-      const timed = evs.filter(e => e.host && ts(e) != null && e.time.clock === 'abs');
+      const timed = evs.filter(e => e.host && clockGroup(e.time) === 'abs');
       if (!timed.length) return { rows: [], note: 'Needs events with a host and a full timestamp.' };
-      const end = Math.max(...timed.map(ts)), start = Math.min(...timed.map(ts)), span = end - start;
-      const last = new Map(), n = count(timed, e => e.host);
-      for (const e of timed) if (!last.has(e.host) || ts(e) > ts(last.get(e.host))) last.set(e.host, e);
-      return { rows: [...last].filter(([, e]) => span && end - ts(e) > span * .2).sort((a, b) => ts(a[1]) - ts(b[1]))
-        .map(([h, e]) => ({ label: h, detail: `last event ${fmtGap(end - ts(e))} before the end of the log (L${e.n}: ${e.type}), ${n.get(h)} event(s) total`, n: n.get(h), q: `host:=${q(h)}` })) };
+      let start = Infinity, end = -Infinity;
+      for (const e of timed) { start = Math.min(start, ts(e)); end = Math.max(end, ts(e)); }
+      const span = end - start;
+      const grouped = groups(timed, e => e.host);
+      const last = [...grouped].map(([host, evidence]) => ({ host, evidence, e: evidence.reduce((a, b) => ts(b) > ts(a) ? b : a) }));
+      return { rows: last.filter(({e}) => span && end - ts(e) > span * .2).sort((a, b) => ts(a.e) - ts(b.e))
+        .map(({host, evidence, e}) => ({ key: host, label: host, detail: `last event ${fmtGap(end - ts(e))} before the end of the log (L${e.n}: ${e.type}), ${evidence.length} UTC event(s) checked`, n: evidence.length, evidence, clock: 'abs', clockLabel: BEACON_CLOCKS.abs })) };
     }
   }
 ];
