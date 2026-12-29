@@ -1066,9 +1066,14 @@ function webError(raw, ts, cfg, ctx) {
   let text = nginx ? m[5] : m[6], src, bad, path;
   if (nginx) {
     const from = text.split(', client: ');
-    if (from.length === 2) src = from[1].match(/^[^\s,]+/)?.[0];
+    if (from.length === 2) {
+      src = from[1].match(/^[^\s,]+/)?.[0];
+      // The message before the recorded client can contain visitor text.
+      // Only take a complete, uniquely marked request from the server suffix.
+      if (isAddress(src) && from[1].split(', request: ').length === 2)
+        path = from[1].match(/^[^\s,]+, server: [^,]*, request: "[A-Z]+ ([^"\s]+) HTTP\/\d+(?:\.\d+)?"(?:, |$)/)?.[1];
+    }
     bad = text.match(/^user "(.*?)"(?:: password mismatch|( was not found in ".*?")), client: /);
-    path = text.match(/, request: "[A-Z]+ (\S+)/)?.[1];
   } else {
     // Apache adds the port, without brackets even for IPv6. Before 2.4 there was neither a port nor a [pid].
     const client = text.match(/^(?:\(\w+\)[^[\]]{1,200}: )?\[client ([\da-fA-F:.]+)\] /);
