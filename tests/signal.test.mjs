@@ -1191,8 +1191,6 @@ test('unread logs say what to add instead, but only when it is clear', () => {
   assert.match(next('Level,Date and Time,Source,Event ID,Task Category\nInformation,12/14/2026 2:00:00 AM,Security,4624,Logon'), /choose XML/);
   assert.match(next('Keywords\tDate and Time\tSource\tEvent ID\tTask Category'), /choose XML/);
   assert.match(next('<!DOCTYPE html>\n<html>'), /web page/);
-  assert.match(next('2026/12/14 02:00:00 [error] 123#0: *5 open() "/x" failed (2: No such file), client: 203.0.113.5'), /access log/);
-  assert.match(next('[Mon Dec 14 02:00:00.123456 2026] [core:error] [pid 123] [client 203.0.113.5:1234] File does not exist: /x'), /access log/);
   for (const other of ['hello there\nnot a log', 'Level one done', 'see <html> for help', '2026/12/14 notes']) assert.match(next(other), /Compare your lines/);
 });
 
@@ -6879,4 +6877,59 @@ test('labels never change the text of any example line', () => {
     assert.ok(parts.every(p => p.text));
   }
   assert.deepEqual(lineParts('<b>unread</b>', undefined), [{ text: '<b>unread</b>' }]);
+});
+
+const nginxError = (at, text, src = '203.0.113.9') => `2026/12/04 ${at} [error] 812#812: *44 ${text}, client: ${src}, server: shop.example, request: "GET /admin/ HTTP/1.1", host: "shop.example"`;
+const apacheError = (at, text, client = '203.0.113.9:50122') => `[Fri Dec 04 ${at}.123456 2026] [auth_basic:error] [pid 812:tid 139] [client ${client}] ${text}`;
+
+test('web server error logs: wrong passwords and unknown accounts, from Nginx and Apache', () => {
+  const see = line => { const e = one(line); return e && [e.parser, e.type, e.src, e.user, e.fields.path, e.fields.invalidUser, e.host]; };
+  assert.deepEqual(see(nginxError('09:12:01', 'user "admin": password mismatch')), ['weberror', 'Failed login', '203.0.113.9', 'admin', '/admin/', undefined, undefined]);
+  assert.deepEqual(see(nginxError('09:12:01', 'user "bob" was not found in "/etc/nginx/.htpasswd"', '2001:db8::9')), ['weberror', 'Failed login', '2001:db8::9', 'bob', '/admin/', true, undefined]);
+  assert.deepEqual(see(apacheError('09:12:01', 'AH01617: user admin: authentication failure for "/admin/": Password Mismatch')), ['weberror', 'Failed login', '203.0.113.9', 'admin', '/admin/', undefined, undefined]);
+  assert.deepEqual(see(apacheError('09:12:01', 'AH01618: user bob not found: /admin/, referer: https://shop.example/', '2001:db8::9:50122')), ['weberror', 'Failed login', '2001:db8::9', 'bob', '/admin/', true, undefined]);
+  assert.deepEqual(see('[Fri Dec 04 09:12:01 2026] [error] [client 2001:db8::9] user bob not found: /admin/').slice(1, 4), ['Failed login', '2001:db8::9', 'bob'], 'Apache 2.2 has no port');
+  assert.deepEqual(see(`Dec  4 09:12:01 web-01 nginx: ${nginxError('09:12:01', 'user "admin": password mismatch')}`).slice(1, 7), ['Failed login', '203.0.113.9', 'admin', '/admin/', undefined, 'web-01']);
+  assert.match(describeEvent(one(nginxError('09:12:01', 'user "admin": password mismatch'))), /^Someone from 203\.0\.113\.9 typed a wrong password for \/admin\/ as "admin"\.$/);
+  // Anything else is listed, and never counted as a try.
+  for (const line of [nginxError('09:12:01', 'open() "/srv/x" failed (2: No such file or directory)'), nginxError('09:12:01', 'no user/password was provided for basic authentication'),
+    apacheError('09:12:01', 'AH01630: client denied by server configuration: /srv/x'), '2026/12/04 09:12:01 [notice] 1#1: signal process started']) assert.equal(see(line)[1], 'Other app message', line);
+  assert.equal(one('2026/02/30 09:12:01 [error] 812#812: x'), undefined, 'impossible date');
+  assert.deepEqual(recognize(nginxError('09:12:01', 'x')), ['Website errors']);
+});
+
+test('web server error logs: times keep their honest clock and are labeled', () => {
+  for (const [line, ms] of [[nginxError('09:12:01', 'x'), 0], [apacheError('09:12:01', 'x'), 123]]) {
+    const e = one(line); assert.equal(clockGroup(e.time), 'dated-local'); assert.equal(e.time.time, Date.UTC(2026, 11, 4, 9, 12, 1, ms));
+    const labels = lineParts(line, e).filter(p => p.kind).map(p => p.kind); assert.ok(labels.includes('time') && labels.includes('src'), line);
+  }
+  const wrapped = one(JSON.stringify({ log: nginxError('09:12:01', 'x') + '\n', stream: 'stderr', time: '2026-12-04T14:12:01.5Z' }));
+  assert.deepEqual([wrapped.parser, wrapped.time.clock, wrapped.time.time], ['weberror', 'abs', Date.UTC(2026, 11, 4, 14, 12, 1, 500)]);
+});
+
+test('web server error logs: typed text cannot blame another address', () => {
+  const faked = one(nginxError('09:12:01', 'user "x": password mismatch, client: 198.51.100.7, server: a": password mismatch'));
+  assert.equal(faked.src, undefined);
+  assert.equal(one(apacheError('09:12:01', 'AH01618: user [client 198.51.100.7] not found: /admin/')).src, '203.0.113.9');
+  assert.notEqual(one('Nov 30 08:12:05 web-01 sshd[9]: Invalid user 2026/12/04 09:12:01 [error] 1#1: user "a": password mismatch, client: 198.51.100.7 from 203.0.113.9 port 5')?.parser, 'weberror');
+  const t = performance.now(); parseLogs(nginxError('09:12:01', 'user "' + '": , client: '.repeat(1500))); parseLogs(apacheError('09:12:01', 'user ' + ': authentication failure for "'.repeat(600))); assert.ok(performance.now() - t < 250);
+});
+
+test('a web server error log on its own asks for the access log', () => {
+  const next = text => { const c = analyze(text); assert.equal(c.unparsed.length, 0); return shortAnswer(c).next[0]; };
+  assert.match(next('2026/12/14 02:00:00 [error] 123#0: *5 open() "/x" failed (2: No such file), client: 203.0.113.5'), /access log/);
+  assert.match(next('[Mon Dec 14 02:00:00.123456 2026] [core:error] [pid 123] [client 203.0.113.5:1234] File does not exist: /x'), /access log/);
+  assert.doesNotMatch(next("2026/12/14 02:00:00 [error] 123#0: *5 x, client: 203.0.113.5\n203.0.113.5 - - [14/Dec/2026:02:00:00 +0000] \"GET / HTTP/1.1\" 200 5"), /access log/);
+});
+
+test('web server error logs: guessing is found, a few typos are not, and success is never claimed', () => {
+  const tries = (count, text) => Array.from({ length: count }, (_, i) => nginxError(`09:12:${String(i).padStart(2, '0')}`, text ?? `user "admin": password mismatch`));
+  assert.deepEqual(ids(analyze(tries(2).join('\n'))), []);
+  assert.deepEqual(ids(analyze(tries(30, 'open() "/srv/x" failed (2: No such file or directory)').join('\n'))), []);
+  const guessed = analyze(tries(12).join('\n')), answer = shortAnswer(guessed);
+  assert.deepEqual(ids(guessed), ['brute-force']); assert.equal(answer.title, 'Password guessing, but no sign it worked');
+  assert.match(answer.next[0], /access log for 203\.0\.113\.9.*doesn't record logins that worked/); assert.match(answer.next[1], /fail2ban/);
+  // A login to something else from the same address doesn't show this password worked.
+  const elsewhere = analyze([...tries(12), '2026-12-04 09:20:00 web-01 sshd[9]: Accepted password for ana from 203.0.113.9 port 5 ssh2', '2026-12-04 09:20:00 mail dovecot: imap-login: Login: user=<ana>, method=PLAIN, rip=203.0.113.9, lip=10.0.0.2'].join('\n'));
+  assert.ok(elsewhere.events.filter(e => e.type === 'Successful login').length >= 1); assert.ok(!ids(elsewhere).includes('success-after-fail'));
 });

@@ -5,7 +5,10 @@ import { parseTimestamp, webTime } from './parse.js';
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 // Cisco writes "Dec 22 2026 14:02:10.317".
 const yearTime = text => { const m = text.match(/^(\w{3}) +(\d+) (\d{4}) (.+)$/); return parseTimestamp(`${m[3]}-${String(MONTHS.indexOf(m[1]) + 1).padStart(2, '0')}-${m[2].padStart(2, '0')} ${m[4]}`); };
+// Apache's error log writes "Dec 04 14:02:10.317 2026".
+const lastYear = text => { const [month, day, clock, year] = text.split(/ +/); return yearTime(`${month} ${day} ${year} ${clock}`); };
 const TIMES = [
+  [/(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) +\d{1,2} \d{2}:\d{2}:\d{2}(?:\.\d+)? \d{4}(?=\])/g, lastYear],
   [/(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) +\d{1,2} \d{4} \d{2}:\d{2}:\d{2}(?:\.\d+)?/g, yearTime],
   [/\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?/g, parseTimestamp],
   [/\d{2}\/\w{3}\/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4}/g, webTime],

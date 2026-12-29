@@ -58,7 +58,6 @@ export function whyUnread(lines) {
   const text = lines.slice(0, 20).join('\n');
   if (EVENT_VIEWER.test(text)) return 'This looks like a list from Event Viewer. Save it again and choose XML as the type, because this one leaves out details Signal needs.';
   if (/^\s*(?:<!doctype html|<html\b)/i.test(text)) return 'This is a web page, not a log. Download the log file itself.';
-  if (/^\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d \[\w+\] \d+#\d+:/m.test(text) || /^\[\w{3} \w{3} +\d+ [\d:.]+ \d{4}\] \[[\w:]+\] \[pid /m.test(text)) return 'This looks like a web server\'s error log. Add its access log instead, usually access.log in the same folder.';
   return '';
 }
 

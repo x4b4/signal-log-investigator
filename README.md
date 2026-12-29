@@ -17,7 +17,7 @@ Computers write down what happens on them in logs. Signal reads those logs and a
 
 ## What it can do
 
-- **Read** Linux, Windows (`.evtx` files, Microsoft Defender and Sysmon too), web server (IIS, CloudFront, AWS load balancers and WordPress logins too), firewall, DNS, email server (Postfix and Dovecot), Cisco, FortiGate, Palo Alto, pfSense, OPNsense, OpenVPN, fail2ban, Suricata and Snort logs, home servers (Home Assistant, Nextcloud, Jellyfin, Vaultwarden, Synology and Proxmox), PostgreSQL and MySQL databases, plus AWS (VPC Flow Logs too), Google Cloud, Kubernetes, Okta, Google Workspace, Microsoft 365, Microsoft Entra and GitHub.
+- **Read** Linux, Windows (`.evtx` files, Microsoft Defender and Sysmon too), web server (IIS, CloudFront, AWS load balancers, WordPress logins, and Apache and Nginx error logs too), firewall, DNS, email server (Postfix and Dovecot), Cisco, FortiGate, Palo Alto, pfSense, OPNsense, OpenVPN, fail2ban, Suricata and Snort logs, home servers (Home Assistant, Nextcloud, Jellyfin, Vaultwarden, Synology and Proxmox), PostgreSQL and MySQL databases, plus AWS (VPC Flow Logs too), Google Cloud, Kubernetes, Okta, Google Workspace, Microsoft 365, Microsoft Entra and GitHub.
 - **Spot** break-ins from the first password guess to data leaving, each mapped to [MITRE ATT&CK](https://attack.mitre.org/).
 - **Check** the logs against a list of known-bad addresses from a security warning.
 - **Explain** the attack, and the commands used, in plain English. Replay it step by step, draft a response plan, and see how to stop it next time.

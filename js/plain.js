@@ -111,7 +111,8 @@ export function describeEvent(e) {
   const f = e.fields || {}, who = e.user ? `"${e.user}"` : 'An unknown account', from = e.src ? ` from ${e.src}` : '', on = e.host ? ` on ${e.host}` : '';
   const port = f.dport ? `port ${f.dport}${svc(Number(f.dport)) ? `, ${svc(Number(f.dport))}` : ''}` : 'a port';
   switch (e.type) {
-    case 'Failed login': return `Someone${from} tried to log in${f.app ? ` to ${f.app}` : ''} as ${e.user ? who : 'an unknown account'}${on} and failed.${f.invalidUser ? ' That account doesn\'t exist.' : ''}`;
+    case 'Failed login': if (e.parser === 'weberror') return `Someone${from} typed a wrong ${f.invalidUser ? 'name' : 'password'} for ${f.path || 'a protected page'}${on}${e.user ? ` as ${who}` : ''}.`;
+      return `Someone${from} tried to log in${f.app ? ` to ${f.app}` : ''} as ${e.user ? who : 'an unknown account'}${on} and failed.${f.invalidUser ? ' That account doesn\'t exist.' : ''}`;
     case 'Invalid user': return `Someone${from} tried an account that doesn't exist${e.user ? ` (${who})` : ''}${on}.`;
     case 'Successful login': return `${who} logged in${f.app ? ` to ${f.app}` : ''}${from}${f.place ? ` (${f.place})` : ''}${on}.${f.method === 'publickey' ? ' It used a key file instead of a password.' : ''}`;
     case 'Audit syscall': return `${who} ran ${f.exe || 'a program'}${on}.`;
@@ -262,9 +263,10 @@ function onlyGuessing(open, events, unread) {
   if ([...from].some(src => !src || isPrivate(src)) || wins.some(e => from.has(e.src))) return null;
   const tries = events.filter(e => e.category === 'auth' && e.outcome === 'failure' && from.has(e.src)).length;
   const who = [...new Set(wins.map(e => [e.user, e.src].filter(Boolean).join(' from ')))];
+  const page = events.find(e => e.parser === 'weberror' && e.category === 'auth' && from.has(e.src));
   return { level: 'medium', title: guesses.some(f => sshOtherMethods(f.evidence)) ? 'Repeated sign-in failures, but no sign of access' : 'Password guessing, but no sign it worked',
     text: `${n(from.size, 'address', 'addresses')} failed to log in ${n(tries, 'time')}, and these logs don't show ${from.size === 1 ? 'it' : 'any of them'} getting in. Anything open to the internet gets this.${others ? ` Signal also flagged ${n(others, 'other thing')}.` : ''}${unread}`,
-    next: [findingSafeguard(guesses[0]), 'Let only addresses you know reach the login, if you can.',
+    next: [page && `Search the website's access log for ${page.src}. Its error log doesn't record logins that worked.`, findingSafeguard(guesses[0]), 'Let only addresses you know reach the login, if you can.',
       ...(who.length ? [`Make sure you know who did log in: ${who.slice(0, 3).join(', ')}${who.length > 3 ? ` and ${who.length - 3} more` : ''}.`] : [])].filter(Boolean), focus: guesses[0].id };
 }
 
@@ -365,7 +367,7 @@ export function shortAnswer({ findings, storylines, events, lines, unparsed, ver
     next: ['Open each finding and compare it with what you know about these computers.', 'Mark it harmless if you can explain it.'], focus: open[0].id };
   if (findings.length) return { level: 'clear', title: 'You explained everything Signal flagged', text: `You marked ${findings.length === 1 ? 'the finding' : `all ${findings.length} findings`} harmless.${unread}`, next: ['Export the case so you have a record of why.'], focus: null };
   if (gaps) return { level: 'medium', title: 'Some network traffic is missing', text: `No checks matched the lines Signal read.${unread}`, next: ['Check the affected flow logs and compare with other records for the same time.'], focus: null };
-  return { level: 'clear', title: 'Nothing suspicious found', text: `Signal read ${n(events.length, 'line')} and none of its checks matched. That's a good sign, but it isn't proof that nothing happened.${unread}`, next: ['Make sure the logs cover the time you care about.'], focus: null };
+  return { level: 'clear', title: 'Nothing suspicious found', text: `Signal read ${n(events.length, 'line')} and none of its checks matched. That's a good sign, but it isn't proof that nothing happened.${unread}`, next: [...(events.every(e => e.parser === 'weberror') ? ['Add the website\'s access log too, usually access.log in the same folder. An error log leaves out most visits.'] : []), 'Make sure the logs cover the time you care about.'], focus: null };
 }
 
 /** One-click filters for the log table. Only the ones that match something are shown. */

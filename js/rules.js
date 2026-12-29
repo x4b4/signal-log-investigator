@@ -526,7 +526,8 @@ const group = (arr, key) => arr.reduce((m, e) => { const k = key(e); if (k) (m[k
 const uniq = arr => [...new Set(arr.filter(Boolean))];
 // A source can knock on many doors. A success only proves access to its
 // own home app, not a password accepted by some other service or device.
-const sameLoginScope = (a, b) => onDatabase(a) || onDatabase(b) ? a.parser === b.parser && (a.inputPart ?? 0) === (b.inputPart ?? 0) : a.parser !== 'home' && b.parser !== 'home' ||
+// A web server's error log only has wrong passwords, so no login elsewhere shows that one of them worked.
+const sameLoginScope = (a, b) => a.parser === 'weberror' || b.parser === 'weberror' ? false : onDatabase(a) || onDatabase(b) ? a.parser === b.parser && (a.inputPart ?? 0) === (b.inputPart ?? 0) : a.parser !== 'home' && b.parser !== 'home' ||
   a.parser === 'home' && b.parser === 'home' && Boolean(a.fields?.app) &&
   a.fields.app === b.fields?.app && (!a.host || !b.host || a.host === b.host);
 // An SSH login must not inherit failures from a different authentication
