@@ -1613,6 +1613,8 @@ export function parseLogs(text, cfg = {}) {
     }
     if (W3C_HEADING.test(l.raw)) { headings.add(l); if (l.raw.startsWith('#Fields')) ctx.w3c = l.raw.slice(8).trim().toLowerCase().split(/\s+/); continue; }
     if (flowHeading(l.raw)) { headings.add(l); ctx.flow = l.raw.trim().split(' '); continue; }
+    // Keep the anonymous input ordinal on unread lines and physical evidence too.
+    if (inputPart) l.inputPart = inputPart;
     let prepared = repeat?.get(l.raw);
     let inside, text, ts;
     if (prepared) ({ inside, text, ts } = prepared);

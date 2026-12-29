@@ -14,9 +14,25 @@ const pfTraffic = e => e.parser === 'pfsense' && ['Firewall allow', 'Firewall de
 const alertName = e => (fortiAlert(e) || alertFields(e)) && e.fields?.alert !== 'Unnamed alert' ? e.fields?.alert : undefined;
 const webResponseFields = (e, service) => e.parser === 'w3c' && e.type === 'Web request' && e.fields?.service === service;
 
+// Input numbers describe the saved import's anonymous separators, not host identity.
+export const inputNumber = row => (row.inputPart ?? 0) + 1;
+
+export function inputCoverage(events, unread) {
+  const groups = new Map();
+  const add = (rows, field) => {
+    for (const row of rows) {
+      const number = inputNumber(row);
+      if (!groups.has(number)) groups.set(number, { number, read: 0, unread: 0 });
+      groups.get(number)[field]++;
+    }
+  };
+  add(events, 'read'); add(unread, 'unread');
+  return [...groups.values()].sort((a, b) => a.number - b.number);
+}
+
 export const FIELDS = {
   raw: e => e.raw, src: e => e.src, ip: e => e.src, user: e => e.user, type: e => e.type, cat: e => e.category, category: e => e.category,
-  outcome: e => e.outcome, host: e => e.host, parser: e => e.parser, line: e => e.n, status: e => e.fields?.status,
+  outcome: e => e.outcome, host: e => e.host, parser: e => e.parser, line: e => e.n, input: inputNumber, status: e => e.fields?.status,
   path: e => e.fields?.path, port: e => e.fields?.dport, cmd: e => e.fields?.command ?? e.fields?.paloConfigCommand, command: e => e.fields?.command ?? e.fields?.paloConfigCommand,
   agent: e => e.fields?.agent, method: e => e.fields?.method, event: e => e.fields?.eventId,
   dst: e => e.fields?.dst, action: e => e.fields?.action, service: e => e.fields?.service,
@@ -192,7 +208,7 @@ export function scopedEventEntity(rows, terms, range = null, evidence = null) {
 
 // Offer exact pivots only for inspector fields backed by the query language.
 export function eventFieldFilter(event, field, value) {
-  const kinds = { source: 'src', account: 'user', host: 'host', type: 'type', category: 'cat',
+  const kinds = { source: 'src', account: 'user', host: 'host', type: 'type', category: 'cat', input: 'input',
     outcome: 'outcome', path: 'path', status: 'status', method: 'method', command: 'cmd',
     dport: 'port', eventId: 'event', dst: 'dst', action: 'action', service: 'service', agent: 'agent',
     substatus: 'substatus', winstatus: 'winstatus', edgeLocation: 'edgelocation', edgeResult: 'edgeresult',
@@ -575,11 +591,11 @@ export function selectEvents(events, query = '', timeRange = null, finding = nul
 }
 
 // Unparsed lines have no normalized fields. Only literal raw text or an exact
-// physical line number is searched, not the parsed event query language.
+// physical line or anonymous input number is searched, not the parsed event query language.
 export function filterBlindSpots(lines, query = '') {
   const term = String(query).trim().toLowerCase();
-  const line = /^line:(\d+)$/.exec(term);
-  return !term ? lines : line ? lines.filter(l => l.n === Number(line[1])) : lines.filter(l => l.raw.toLowerCase().includes(term));
+  const line = /^line:(\d+)$/.exec(term), input = /^input:([1-9]\d*)$/.exec(term);
+  return !term ? lines : line ? lines.filter(l => l.n === Number(line[1])) : input ? lines.filter(l => inputNumber(l) === Number(input[1])) : lines.filter(l => l.raw.toLowerCase().includes(term));
 }
 
 // Unread review follows the complete filtered set and never turns unread
