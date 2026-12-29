@@ -760,16 +760,57 @@ test('redaction catches addresses quoted outside the event list (baseline summar
   assert.equal(onlyMain.reverse(onlyMain('seen 203.0.113.250')), 'seen 203.0.113.250', 'backstop pseudonyms reverse too');
 });
 
-import { HUNTS, runHunt, huntLeadMode } from '../js/hunts.js';
+import { HUNTS, runHunt, huntLeadMode, beaconEvidenceSelection, resolveBeaconEvidenceSelection } from '../js/hunts.js';
 test('hunts: beacon timing, long tails, and every pivot query is valid', () => {
   const shell = parseLogs(SCENARIOS.find(s => s.id === 'webshell').text).events;
   const b = runHunt('beacons', shell).rows[0];
   assert.match(b.label, /10\.20\.0\.5 → 203\.0\.113\.200:4444/); assert.match(b.detail, /regularity 1\.00/);
-  assert.equal(shell.filter(compile(b.q)).length, b.n, 'pivot shows exactly the connections counted');
+  assert.equal(resolveBeaconEvidenceSelection(beaconEvidenceSelection(b), shell).evidence.length, b.n, 'exact scope shows all connections counted');
   const cloud = parseLogs(SCENARIOS.find(s => s.id === 'cloud').text).events;
   assert.ok(runHunt('rare-api', cloud).rows.some(r => /dev-sam · iam:CreateUser/.test(r.label)));
   for (const s of SCENARIOS) { const ev = parseLogs(s.text, { syslogYear: 2026 }).events;
-    for (const h of HUNTS) for (const r of h.run(ev).rows) assert.ok(ev.filter(compile(r.q)).length > 0, `${s.id}/${h.id}: "${r.q}" finds its events`); }
+    for (const h of HUNTS) for (const r of h.run(ev).rows) {
+      if (h.id === 'beacons') assert.deepEqual(resolveBeaconEvidenceSelection(beaconEvidenceSelection(r), ev).evidence.map(e => e.n), r.evidence.map(e => e.n));
+      else assert.ok(ev.filter(compile(r.q)).length > 0, `${s.id}/${h.id}: "${r.q}" finds its events`);
+    }
+  }
+});
+
+test('beacon hunt keeps clock groups apart and exposes only exact supporting outbound records', () => {
+  const clock = (group, ms) => ({ time: ms, clock: group === 'abs' ? 'abs' : 'local', label: group === 'yearless' ? 'no year or zone' : group === 'dated-local' ? 'no zone' : 'UTC' });
+  const conn = (n, group, ms, extra = {}) => ({ n, raw: 'fictional line ' + n, src: '10.0.0.5', time: clock(group, ms), type: 'Firewall allow', fields: { dst: '192.0.2.8', dport: 443 }, ...extra });
+  const mixed = [conn(1,'abs',1000),conn(2,'abs',2000),conn(3,'dated-local',3000),conn(4,'yearless',4000)];
+  assert.deepEqual(runHunt('beacons', mixed).rows, [], 'four records across mixed clocks do not form one timing group');
+  const utc = Array.from({length:4},(_,i)=>conn(10+i,'abs',1000+i*1000));
+  const local = Array.from({length:4},(_,i)=>conn(20+i,'dated-local',1200+i*1000));
+  const yearless = Array.from({length:4},(_,i)=>conn(30+i,'yearless',1000+i*2000));
+  const extra = [
+    conn(40,'abs',5000,{type:'Firewall deny'}),
+    conn(41,'abs',6000,{fields:{dst:'192.0.2.8',dport:443,inbound:true}}),
+    conn(42,'abs',7000,{fields:{dst:'192.0.2.8',dport:80}}),
+    conn(43,'abs',8000,{time:undefined}),
+    conn(44,'abs',9000,{src:undefined}),
+  ];
+  const evs = [...utc,...local,...yearless,...extra];
+  const rows=runHunt('beacons',evs).rows;
+  assert.equal(rows.length,3);
+  const exact=rows.find(r=>r.detail.includes('UTC'));
+  assert.match(exact.detail,/4 connections · UTC/);
+  assert.equal(exact.n,4);
+  assert.ok(rows.some(r=>r.detail.includes('Local · no zone')));
+  assert.ok(rows.some(r=>r.detail.includes('Local · no year or zone')));
+  assert.equal(new Set(rows.map(r=>r.key)).size,3);
+  const scope=beaconEvidenceSelection(exact);
+  assert.deepEqual(selectEvents(evs,'',null,resolveBeaconEvidenceSelection(scope,evs)).rows.map(e=>e.n),[10,11,12,13]);
+  const changed=[{...utc[0],raw:'different physical line'},{...utc[1],time:clock('dated-local',2000)},utc[2],utc[3],conn(99,'abs',5000)];
+  assert.deepEqual(resolveBeaconEvidenceSelection(scope,changed).evidence.map(e=>e.n),[12,13]);
+  assert.deepEqual(resolveBeaconEvidenceSelection(scope,[]).evidence,[]);
+  const raw = (n, incoming, denied = false) => `2026-12-29T00:00:0${n}Z test kernel: [UFW ${denied ? 'BLOCK' : 'ALLOW'}] IN=${incoming ? 'eth0' : ''} OUT=${incoming ? '' : 'eth0'} SRC=10.0.0.5 DST=192.0.2.8 PROTO=TCP SPT=51000 DPT=443`;
+  const parsed = parseLogs([raw(1,false),raw(2,false),raw(3,false),raw(4,false),raw(5,true),raw(6,false,true)].join('\n'));
+  assert.equal(parsed.events.length,6);
+  const parsedRow=runHunt('beacons',parsed.events).rows[0];
+  assert.equal(parsedRow.n,4);
+  assert.deepEqual(resolveBeaconEvidenceSelection(beaconEvidenceSelection(parsedRow),parsed.events).evidence.map(e=>e.n),[1,2,3,4]);
 });
 
 test('Kubernetes audit: exec, privileged pod, cluster-admin binding, secrets, one storyline', () => {

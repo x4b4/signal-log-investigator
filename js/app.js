@@ -2,7 +2,7 @@ import { parseLogs, PARSERS, ipContext, INPUT_BOUNDARY, countLogLines } from './
 import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, reviewedStorylines, fmtSpan, isPrivate, customRule, minOf, maxOf, buildBaseline, nearMisses, decodePowerShell, lookupText } from './rules.js';
 import { SCENARIOS } from './samples.js';
 import { toMarkdown, summaryCopies, snapshotCase, exportFindingScope, toJSON, download, toHTML, toCSV, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from './report.js';
-import { HUNTS, huntLeadMode } from './hunts.js';
+import { HUNTS, huntLeadMode, beaconEvidenceSelection, resolveBeaconEvidenceSelection } from './hunts.js';
 import { labData, labRow, labVerdict, labNeedsReview } from './lab.js';
 import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, unreadMatchNavigation, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, eventTypePivot, findingActivityQuestions, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, relationshipEdges, entityStats, filterEntities, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
 import { prevention, findingSafeguard } from './prevent.js';
@@ -834,7 +834,7 @@ const markQueryText = (text, terms, raw = false) => splitMatches(text, terms, ra
 function eventSelection() {
   const tr = state.timeRange;
   const scope = state.evidenceFinding;
-  const finding = scope === ALL_EVIDENCE ? allFindingEvidence(state.findings) : scope?.kind === 'finding-selection' ? resolveFindingEvidenceSelection(scope, state.findings) : scope?.kind === 'indicator-selection' ? resolveIndicatorEvidenceSelection(scope, state.findings, state.verdicts) : state.findings.find(f => f.id === scope);
+  const finding = scope === ALL_EVIDENCE ? allFindingEvidence(state.findings) : scope?.kind === 'finding-selection' ? resolveFindingEvidenceSelection(scope, state.findings) : scope?.kind === 'indicator-selection' ? resolveIndicatorEvidenceSelection(scope, state.findings, state.verdicts) : scope?.kind === 'beacon-selection' ? resolveBeaconEvidenceSelection(scope, state.events) : state.findings.find(f => f.id === scope);
   if (!finding) state.evidenceFinding = null;
   return { tr, finding, ...selectEvents(state.events, state.query, tr, finding, simple ? plainText : undefined) };
 }
@@ -847,16 +847,18 @@ function renderEvents() {
   const allEvidence = state.evidenceFinding === ALL_EVIDENCE;
   const selection = state.evidenceFinding?.kind === 'finding-selection' ? state.evidenceFinding : null;
   const indicator = state.evidenceFinding?.kind === 'indicator-selection' ? state.evidenceFinding : null;
-  const source = selection || indicator ? null : eventSourceFinding(state.findings, state.evidenceFinding, tr);
+  const beacon = state.evidenceFinding?.kind === 'beacon-selection' ? state.evidenceFinding : null;
+  const source = selection || indicator || beacon ? null : eventSourceFinding(state.findings, state.evidenceFinding, tr);
   const entity = scopedEventEntity(rows, q.terms, tr, state.evidenceFinding);
   const entityLabel = entity && ({ src: 'source', user: 'account', host: 'host' })[entity.kind];
   $('queryHint').innerHTML = (q.unknownFields.length ? `Unknown field${q.unknownFields.length > 1 ? 's' : ''}: ${esc(q.unknownFields.join(', '))} (matched as text). ` : '')
     + (tr ? `<span class="chip">${CLOCK_NAMES[tr.group] || "Time"}${tr.group === 'untimed' ? '' : ' · ' + chartRangeLabel(tr)} <button class="link" id="clearTime" aria-label="Clear time filter">✕</button></span>` : '')
     + (indicator ? `<span class="chip indicator-evidence" title="${esc(indicator.value)}">Indicator <span class="indicator-value">${esc(indicator.value)}</span> · ${scoped.length.toLocaleString()} lines <button class="link" id="clearFindingEvidence" aria-label="Clear indicator evidence filter">✕</button></span>`
-      : finding ? `<span class="chip" title="${esc(plainName(finding))}">${allEvidence ? 'All finding evidence' : selection ? 'Selected evidence' : 'Finding evidence'} · ${scoped.length.toLocaleString()} lines <button class="link" id="clearFindingEvidence" aria-label="Clear finding evidence filter">✕</button></span>` : '')
+      : finding ? `<span class="chip" title="${esc(plainName(finding))}">${beacon ? 'Hunt evidence · ' + CLOCK_NAMES[beacon.clock] : allEvidence ? 'All finding evidence' : selection ? 'Selected evidence' : 'Finding evidence'} · ${scoped.length.toLocaleString()} lines <button class="link" id="clearFindingEvidence" aria-label="Clear ${beacon ? 'hunt' : 'finding'} evidence filter">✕</button></span>` : '')
     + (source ? `<button type="button" class="secondary small" id="returnToFinding" title="${esc(plainName(source))}" aria-label="Back to finding: ${esc(plainName(source))}">← Back to finding</button>` : '')
     + (selection ? '<button type="button" class="secondary small" id="returnToFindingSelection">← Back to findings</button>' : '')
     + (indicator ? '<button type="button" class="secondary small" id="returnToIndicator">← Back to indicators</button>' : '')
+    + (beacon ? '<button type="button" class="secondary small" id="returnToBeacon">← Back to hunt</button>' : '')
     + (entity ? `<button type="button" class="secondary small" id="openEventEntity" data-entity="${entity.kind}:${esc(entity.key)}" aria-label="Open ${entityLabel}: ${esc(entity.key)}">Open ${entityLabel}</button>` : '');
   if (source) $('returnToFinding').onclick = () => openFinding(source.id);
   if (selection) $('returnToFindingSelection').onclick = () => {
@@ -874,6 +876,13 @@ function renderEvents() {
     const group = $('iocGroups').querySelector(`[data-ioc-group="${indicator.group}"]`);
     (group?.querySelector(`[data-ioc-item="${index}"]`) || $('tab-entities')).focus();
   };
+  if (beacon) $('returnToBeacon').onclick = () => {
+    selectTab('hunt');
+    const detail = $('view-hunt').querySelector('[data-beacon-hunt]');
+    if (detail) detail.open = true;
+    const button = [...detail?.querySelectorAll('[data-beacon-key]') || []].find(b => b.dataset.beaconKey === beacon.key);
+    (button || detail?.querySelector('summary') || $('tab-hunt')).focus();
+  };
   if (finding) $('clearFindingEvidence').onclick = () => { state.evidenceFinding = null; state.eventPage = 0; renderEvents(); resetTableScroll(); $('tab-events').focus({ preventScroll: true }); };
   if (tr) $('clearTime').onclick = () => { state.timeRange = null; state.eventPage = 0; renderEvents(); resetTableScroll(); $('query').focus(); };
   const flagged = new Map(); for (const f of state.findings) for (const e of f.evidence) if (!flagged.has(e.n) || flagged.get(e.n).severity < f.severity) flagged.set(e.n, f);
@@ -888,7 +897,7 @@ function renderEvents() {
   const evidenceCount = allEvidence ? timeScoped.length : timeScoped.filter(e => flagged.has(e.n)).length;
   const evidenceToggle = (!finding || allEvidence) && (evidenceCount || allEvidence)
     ? `<button class="chip quick" id="allEvidenceToggle" aria-pressed="${allEvidence}">Evidence only <b>${evidenceCount.toLocaleString()}</b></button>` : '';
-  $('quickFilters').innerHTML = evidenceToggle + [[selection || indicator ? 'Selected lines' : finding ? 'All evidence' : tr ? 'All in range' : 'Everything', ''], ...QUICK_FILTERS].map(([label, fq]) => [label, fq, fq ? timeScoped.filter(compile(fq)).length : timeScoped.length]).filter(x => x[2]).map(([label, fq, c]) => `<button class="chip quick" data-filter-q="${esc(fq)}" aria-pressed="${state.query === fq}">${label} <b>${c.toLocaleString()}</b></button>`).join('');
+  $('quickFilters').innerHTML = evidenceToggle + [[selection || indicator || beacon ? 'Selected lines' : finding ? 'All evidence' : tr ? 'All in range' : 'Everything', ''], ...QUICK_FILTERS].map(([label, fq]) => [label, fq, fq ? timeScoped.filter(compile(fq)).length : timeScoped.length]).filter(x => x[2]).map(([label, fq, c]) => `<button class="chip quick" data-filter-q="${esc(fq)}" aria-pressed="${state.query === fq}">${label} <b>${c.toLocaleString()}</b></button>`).join('');
   const toggle = $('allEvidenceToggle');
   if (toggle) toggle.onclick = () => {
     clearTimeout(qTimer); state.query = $('query').value; state.eventPage = 0;
@@ -1215,12 +1224,17 @@ function renderHunt() {
   $('huntCount').textContent = mode.count;
   $('view-hunt').innerHTML = `<p class="muted hunt-intro">Hunts look for patterns beyond the rules. A result is a lead, not a finding.</p>
     <div class="row" style="margin-bottom:12px"><span class="muted small" id="huntLeadCount" role="status"></span>${mode.canFilter ? '<button type="button" class="secondary small" id="huntLeadsOnly" aria-pressed="false">Only leads</button>' : ''}</div>
-    <div class="hunts">${results.map(({ h, r }) => `<details class="hunt panel"${r.rows.length ? '' : ' data-empty'}>
+    <div class="hunts">${results.map(({ h, r }) => `<details class="hunt panel"${h.id === 'beacons' ? ' data-beacon-hunt' : ''}${r.rows.length ? '' : ' data-empty'}>
       <summary><span class="hunt-n ${r.rows.length ? 'has' : ''}">${r.rows.length}</span><span><strong>${esc(h.title)}</strong><small>${esc(h.tactic)}</small></span></summary>
       <dl class="hunt-why"><dt>Hypothesis</dt><dd>${esc(h.hypothesis)}</dd><dt>Method</dt><dd>${esc(h.method)}</dd><dt>Innocent explanations</dt><dd>${esc(h.innocent)}</dd></dl>
-      ${r.rows.length ? `<table class="ents"><tbody>${r.rows.map(x => `<tr><td class="mono">${esc(x.label)}</td><td class="small">${esc(x.detail)}</td><td><button class="link small" data-filter-q="${esc(x.q)}">Events →</button></td></tr>`).join('')}</tbody></table>`
+      ${r.rows.length ? `<table class="ents"><tbody>${r.rows.map(x => `<tr><td class="mono">${esc(x.label)}</td><td class="small">${esc(x.detail)}</td><td><button type="button" class="link small" ${h.id === 'beacons' ? `data-beacon-key="${esc(x.key)}" aria-label="View all ${x.n} supporting connections: ${esc(x.label)} · ${esc(x.clockLabel)}"` : `data-filter-q="${esc(x.q)}"`}>Events →</button></td></tr>`).join('')}</tbody></table>`
         : `<p class="muted small">${esc(r.note || 'Nothing stood out for this question in these logs.')}</p>`}
     </details>`).join('')}</div>`;
+  const beacons = new Map(results.find(({ h }) => h.id === 'beacons')?.r.rows.map(row => [row.key, row]) || []);
+  for (const button of $('view-hunt').querySelectorAll('[data-beacon-key]')) button.onclick = () => {
+    const row = beacons.get(button.dataset.beaconKey);
+    if (row) showEvidenceScope(beaconEvidenceSelection(row));
+  };
   const sync = () => {
     for (const detail of $('view-hunt').querySelectorAll('.hunt[data-empty]')) detail.hidden = state.huntLeadsOnly;
     const toggle = $('huntLeadsOnly');
