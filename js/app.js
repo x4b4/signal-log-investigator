@@ -24,7 +24,7 @@ import { toNavigator, NAVIGATOR_URL } from './navigator.js';
 import { makeRedactor, redactDeep, extractIndicators, indicatorEvidenceSelection, resolveIndicatorEvidenceSelection, pageIndicators, checkCitations, copyRawLine, createEvidenceRequestGate, clipAiText } from './evidence.js';
 import { readBadList, badListCoverage } from './badlist.js';
 import { recognize, recognizedWords } from './recognize.js';
-import { upsertSavedCase, copySavedCase, savedCaseSummary, filterSavedCases, reviewProofs, recheckVerdicts, portableCaseFile, markCaseChanged, needsUnsavedWarning, currentExport } from './cases.js';
+import { upsertSavedCase, copySavedCase, savedCaseSnapshot, savedCaseConflict, savedCaseSummary, filterSavedCases, reviewProofs, recheckVerdicts, portableCaseFile, markCaseChanged, needsUnsavedWarning, currentExport } from './cases.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -33,7 +33,7 @@ const SETTINGS_KEY = 'signal.settings.v1';
 const state = {
   cfg: { ...DEFAULTS }, enabled: {}, anchorYear: null,
   events: [], unparsed: [], lines: [], inputGroups: [], inputCoveragePage: 0, findings: [], storylines: [],
-  verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, evidenceFinding: null, eventPage: 0, lastFirst: false, blindPage: 0, blindQuery: '', findingFilter: 'all', findingSearch: '', entitySearch: '', entityRiskOnly: false, entityPages: {}, indicatorPages: {}, badListPage: 0, badListOpen: false, huntLeadsOnly: false, custom: [], caseId: null
+  verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, evidenceFinding: null, eventPage: 0, lastFirst: false, blindPage: 0, blindQuery: '', findingFilter: 'all', findingSearch: '', entitySearch: '', entityRiskOnly: false, entityPages: {}, indicatorPages: {}, badListPage: 0, badListOpen: false, huntLeadsOnly: false, custom: [], caseId: null, caseSnapshot: null, caseSaveConflict: null
 };
 
 const aiGate = createEvidenceRequestGate();
@@ -269,7 +269,7 @@ function analyze({ keepView = false, stay = false, link = false, solo = false } 
   state.analysisInput = { raw: logs.value, baseline: $('baselineLogs').value, badList: $('badList').value,
     cfg: { ...state.cfg }, scenario: state.scenario?.id || null, own: Boolean(state.own) };
   state.ms = performance.now() - t0;
-  if (!keepView) { state.caseId = null; state.triage = { seen: {}, saved: false, near: false, revision: 0 }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); state.chartClock = null; state.lastFirst = false; state.blindPage = 0; state.blindQuery = ''; state.inputCoveragePage = 0; Object.assign(state, emptyFindingFilters()); Object.assign(state, emptyEntityFilters()); state.indicatorPages = {}; state.badListPage = 0; state.badListOpen = false; state.huntLeadsOnly = false; $('query').value = ''; }
+  if (!keepView) { state.caseId = state.caseSnapshot = state.caseSaveConflict = null; state.triage = { seen: {}, saved: false, near: false, revision: 0 }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); state.chartClock = null; state.lastFirst = false; state.blindPage = 0; state.blindQuery = ''; state.inputCoveragePage = 0; Object.assign(state, emptyFindingFilters()); Object.assign(state, emptyEntityFilters()); state.indicatorPages = {}; state.badListPage = 0; state.badListOpen = false; state.huntLeadsOnly = false; $('query').value = ''; }
   if (!keepView || !$('intake').hidden) {
     if (!$('intake').hidden) startScroll = scrollY;
     state.linked = link ? state.scenario.id : null; state.routeId = routes.opened(state.linked, !$('intake').hidden);
@@ -294,7 +294,7 @@ const routes = startRoutes({
     if ($('workspace').hidden) return;
     replay.close(); closeDrawer(); const seen = SCENARIOS.find(s => s.id === state.linked);
     if (seen) { level = seen.level; if (kind && !ofKind([seen], kind).length) kind = ''; }
-    renderPractice(); $('workspace').hidden = true; $('intake').hidden = false; window.scrollTo({ top: startScroll, behavior: 'instant' });
+    renderPractice(); $('workspace').hidden = true; $('intake').hidden = false; renderSaved(); window.scrollTo({ top: startScroll, behavior: 'instant' });
     if (wantNewer) { startNewer(wantNewer); wantNewer = null; return; }
     if (wantKinds) { wantKinds = false; $('logKinds').open = true; $('logKinds').scrollIntoView({ block: 'center' }); $('logKinds').querySelector('summary').focus({ preventScroll: true }); return; }
     (document.querySelector(`[data-scenario="${state.linked}"]`) ?? logs).focus({ preventScroll: true });
@@ -340,6 +340,7 @@ function renderAll() {
   const { events, findings, lines, unparsed } = state;
   const reviewed = findings.filter(f => state.verdicts[f.id]).length;
   $('saveCaseCopy').hidden = state.caseId === null;
+  renderSaveConflict();
   const notices = [];
   if (state.inputNotice) notices.push(state.inputNotice);
   if (state.baselineParsed && !state.solo) {
@@ -1839,16 +1840,49 @@ function printHTML(html) {
 
 // ---------- saved cases (opt-in, this browser only) ----------
 const CASES_KEY = 'signal.cases.v1';
-const loadCases = () => { try { return JSON.parse(localStorage.getItem(CASES_KEY) || '[]'); } catch { return []; } };
+function readCases() {
+  const cases = JSON.parse(localStorage.getItem(CASES_KEY) ?? '[]');
+  if (!Array.isArray(cases) || cases.some(c => !c || typeof c !== 'object' || Array.isArray(c))) throw Error('Invalid saved cases');
+  return cases;
+}
+const loadCases = () => { try { return readCases(); } catch { return []; } };
+function renderSaveConflict() {
+  const status = $('saveNotice');
+  const why = state.caseSaveConflict;
+  const text = why === 'changed' ? 'The saved case changed. Save a copy to keep this version.'
+    : why === 'removed' ? 'The saved case was removed. Save a copy to keep this version.'
+      : why === 'unavailable' ? 'Saved cases could not be read. Export JSON to keep your work.' : '';
+  status.hidden = !text;
+  status.textContent = text;
+}
+function setSaveConflict(conflict) {
+  if (conflict && state.caseSaveConflict !== conflict && state.triage) {
+    state.triage.saved = false;
+    if (!$('workspace').hidden) renderTriage();
+  }
+  state.caseSaveConflict = conflict;
+  renderSaveConflict();
+}
+function syncSavedCase(cases) {
+  const conflict = savedCaseConflict(cases, state.caseId, state.caseSnapshot);
+  setSaveConflict(conflict);
+  return conflict;
+}
 function saveCase(copy = false) {
   const { raw, baseline, badList, scenario, own } = state.analysisInput;
   const data = { name: $('caseName').value || 'Untitled case', raw, baseline, badList, verdicts: state.verdicts, notes: state.notes, plan: state.plan, planProofs: planCompletionProofs(state.storylines, state.plan), caseNotes: state.caseNotes, reviewProofs: reviewProofs(state.findings, state.verdicts, false, raw), scenario, own, lines: state.lines.length, findings: state.findings.length };
-  const existing = loadCases();
-  const { id, cases } = copy ? copySavedCase(existing, data) : upsertSavedCase(existing, state.caseId, data);
+  let existing;
+  try { existing = readCases(); }
+  catch { setSaveConflict('unavailable'); return; }
+  if (!copy && syncSavedCase(existing)) { $('saveCaseCopy').focus({ preventScroll: true }); renderSaved(existing); return; }
+  const { id, cases } = copy ? copySavedCase(existing, data, Date.now(), state.caseId) : upsertSavedCase(existing, state.caseId, data);
   try {
     localStorage.setItem(CASES_KEY, JSON.stringify(cases));
+    const saved = cases.find(c => c.id === id);
     state.caseId = id;
-    if (copy) $('caseName').value = cases.find(c => c.id === id).name;
+    state.caseSnapshot = savedCaseSnapshot(saved);
+    setSaveConflict(null);
+    if (copy) $('caseName').value = saved.name;
     $('saveCaseCopy').hidden = false;
     if (state.triage) state.triage.saved = true;
     renderTriage(); flash($(copy ? 'saveCaseCopy' : 'saveCase'), 'Saved ✓');
@@ -1863,7 +1897,7 @@ function openCase(c) {
   logs.value = c.raw; $('baselineLogs').value = c.baseline || ''; updateBaselineCount(); setBadList(c.badList || ''); updateCount(); state.scenario = SCENARIOS.find(s => s.id === c.scenario) || null; $('caseName').value = c.name || 'Untitled case';
   if (!analyze()) return;
   state.inputNotice = c.inputNotice || '';
-  state.caseId = c.id || null; state.verdicts = c.verdicts || {}; state.notes = c.notes || {}; state.caseNotes = c.caseNotes || '';
+  state.caseId = c.id || null; state.caseSnapshot = state.caseId === null ? null : savedCaseSnapshot(c); state.caseSaveConflict = null; state.verdicts = c.verdicts || {}; state.notes = c.notes || {}; state.caseNotes = c.caseNotes || '';
   // Older saves without proof cannot carry their decisions into a new analysis.
   const checked = recheckVerdicts(state.findings, state.verdicts,
     c.reviewProofs && typeof c.reviewProofs === 'object' ? c.reviewProofs : {}, c.reviewRaw === true);
@@ -1882,37 +1916,65 @@ function openCase(c) {
   renderAll();
 }
 let savedSummaries = [], savedReviewOnly = false;
-function renderSavedMatches() {
+function renderSavedMatches(focused = document.activeElement) {
   const query = $('savedSearch').value;
   const cases = filterSavedCases(savedSummaries, query, savedReviewOnly);
   const mixed = savedSummaries.some(c => c.needsReview) && savedSummaries.some(c => !c.needsReview);
   const toggle = $('savedReviewOnly');
   const hideSearch = savedSummaries.length < 2 && !query && !savedReviewOnly;
-  const focused = document.activeElement;
   $('savedSearchRow').hidden = hideSearch;
   toggle.hidden = !mixed && !savedReviewOnly;
   toggle.setAttribute('aria-pressed', String(savedReviewOnly));
   $('savedSearchCount').textContent = query.trim() || savedReviewOnly ? `${cases.length} of ${savedSummaries.length}` : '';
   $('savedList').innerHTML = cases.length ? cases.map(c => `
     <div class="saved-case"><button class="link" data-open-case="${esc(c.id)}"><strong>${esc(c.name || 'Untitled case')}</strong></button><span class="muted small">${new Date(c.saved).toLocaleString()} · ${esc(c.lines)} lines · ${c.findings === null ? 'Review status unknown' : `${c.reviewed}/${c.findings} reviewed`}</span><button class="ghost small" data-delete-case="${esc(c.id)}" aria-label="Delete ${esc(c.name || 'Untitled case')}">Delete</button></div>`).join('') : '<p class="muted small">No matching cases.</p>';
-  if (hideSearch && (focused === $('savedSearch') || focused === toggle)) ($('savedList').querySelector('[data-open-case]') || logs).focus();
+  if (hideSearch && (focused === $('savedSearch') || focused === toggle)) ($('savedList').querySelector('[data-open-case]') || logs).focus({ preventScroll: true });
   else if (toggle.hidden && focused === toggle) $('savedSearch').focus();
+  else if (focused?.matches('[data-open-case],[data-delete-case]')) {
+    const attr = focused.hasAttribute('data-open-case') ? 'data-open-case' : 'data-delete-case';
+    const same = [...$('savedList').querySelectorAll('[' + attr + ']')].find(el => el.getAttribute(attr) === focused.getAttribute(attr));
+    (same || ($('savedCases').hidden ? logs : hideSearch ? $('savedList').querySelector('[data-open-case]') || logs : $('savedSearch'))).focus({ preventScroll: true });
+  }
 }
-function renderSaved() {
+function renderSaved(cases = loadCases()) {
+  const focused = document.activeElement;
   // Keep only the small list fields for searching. Do not parse saved logs on every keystroke.
-  savedSummaries = loadCases().map(savedCaseSummary);
+  savedSummaries = cases.map(savedCaseSummary);
   $('savedCases').hidden = !savedSummaries.length;
   if (!savedSummaries.length) { $('savedSearch').value = ''; savedReviewOnly = false; }
-  renderSavedMatches();
+  renderSavedMatches(focused);
 }
-$('savedSearch').addEventListener('input', renderSavedMatches);
+$('savedSearch').addEventListener('input', () => renderSavedMatches());
 $('savedReviewOnly').onclick = () => { savedReviewOnly = !savedReviewOnly; renderSavedMatches(); };
 $('saveCase').onclick = () => saveCase();
 $('saveCaseCopy').onclick = () => saveCase(true);
 $('savedCases').addEventListener('click', e => {
   const o = e.target.closest('[data-open-case]'), d = e.target.closest('[data-delete-case]');
   if (o) openCase(loadCases().find(c => c.id === o.dataset.openCase));
-  if (d) { const c = loadCases().find(x => x.id === d.dataset.deleteCase); if (c && confirm(`Delete "${c.name}" from this browser? This cannot be undone.`)) { localStorage.setItem(CASES_KEY, JSON.stringify(loadCases().filter(x => x.id !== c.id))); renderSaved(); if (!$('savedSearchRow').hidden && !$('savedCases').hidden) $('savedSearch').focus(); else if (!$('savedCases').hidden) $('savedList').querySelector('[data-open-case]')?.focus(); else logs.focus(); } }
+  if (d) {
+    try {
+      const c = readCases().find(x => x.id === d.dataset.deleteCase);
+      if (!c || !confirm(`Delete "${c.name}" from this browser? This cannot be undone.`)) return;
+      const latest = readCases();
+      if (savedCaseConflict(latest, c.id, savedCaseSnapshot(c))) {
+        renderSaved(latest);
+        alert('The saved case changed. Check the list before deleting it.');
+        return;
+      }
+      const remaining = latest.filter(x => x.id !== c.id);
+      localStorage.setItem(CASES_KEY, JSON.stringify(remaining));
+      syncSavedCase(remaining);
+      renderSaved(remaining);
+    } catch { alert('The saved case could not be deleted.'); }
+  }
+});
+window.addEventListener('storage', e => {
+  if ((e.key !== CASES_KEY && e.key !== null) || e.storageArea !== localStorage) return;
+  try {
+    const latest = readCases();
+    syncSavedCase(latest);
+    renderSaved(latest);
+  } catch { if (state.caseId !== null) setSaveConflict('unavailable'); }
 });
 
 // ---------- rules view ----------
@@ -2028,7 +2090,7 @@ if (deskKey) startDesktop({
     const count = countLogLines(prepare(text).text, 100000);
     if (count > 100000) return 'too-large';
     if (!count) return 'empty';
-    state.deskText = logs.value = text; if (!quiet) { $('baselineLogs').value = ''; updateBaselineCount(); $('caseName').value = 'My computer'; state.caseId = null; }
+    state.deskText = logs.value = text; if (!quiet) { $('baselineLogs').value = ''; updateBaselineCount(); $('caseName').value = 'My computer'; state.caseId = state.caseSnapshot = state.caseSaveConflict = null; }
     updateCount(); state.scenario = null; state.own = state.desk = true; analyze({ keepView: quiet, stay: quiet });
     return 'shown';
   }
