@@ -257,7 +257,7 @@ function setSolo(on) {
   if (on && ['finding-selection', 'indicator-selection', 'near-miss-selection'].includes(state.evidenceFinding?.kind)) {
     clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); $('query').value = '';
   }
-  state.solo = on; analyze({ keepView: true });
+  state.solo = on; if (analyze({ keepView: true })) routes.updatePractice(state.linked, on);
   if (!on && decided) {
     const reviews = recheckVerdicts(state.findings, decided.verdicts, decided.reviewProofs, true);
     state.verdicts = reviews.verdicts; state.reviewNotice = reviews.cleared;
@@ -318,7 +318,7 @@ function analyze({ keepView = false, stay = false, link = false, solo = false, i
   if (!keepView) { state.caseId = state.caseSnapshot = state.caseSaveConflict = null; state.triage = { seen: {}, saved: false, near: false, revision: 0 }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); state.chartClock = null; state.lastFirst = false; state.blindPage = 0; state.blindQuery = ''; state.inputCoveragePage = 0; Object.assign(state, emptyFindingFilters()); Object.assign(state, emptyEntityFilters()); state.indicatorPages = {}; state.badListPage = 0; state.badListOpen = false; state.huntLeadsOnly = false; $('query').value = ''; }
   if (!keepView || !$('intake').hidden) {
     if (!$('intake').hidden) startScroll = scrollY;
-    state.linked = link ? state.scenario.id : null; state.routeId = routes.opened(state.linked, !$('intake').hidden);
+    state.linked = link ? state.scenario.id : null; state.routeId = routes.opened(state.linked, !$('intake').hidden, state.solo);
     $('copyLink').hidden = !state.linked || Boolean(deskKey);
   }
   $('intake').hidden = true; $('workspace').hidden = false;
@@ -380,7 +380,7 @@ function startNewer(found) {
   $('drop').scrollIntoView({ block: 'center' }); logs.focus({ preventScroll: true });
 }
 async function copyLink(button, step) {
-  const link = location.origin + addressFor(location.pathname, state.linked, step);
+  const link = location.origin + addressFor(location.pathname, state.linked, step, state.solo);
   try { await navigator.clipboard.writeText(link); flash(button, 'Copied ✓'); } catch { prompt('Copy this link:', link); }
 }
 $('copyLink').onclick = e => copyLink(e.target);
