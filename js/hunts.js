@@ -2,11 +2,38 @@
 // Each hunt states a hypothesis, how it is tested, and what an innocent answer looks like.
 // run(events) returns { rows: [{ label, detail, n, q }], note? }, where q is a Signal query that shows the events behind a row.
 import { goesOut } from './rules.js';
+import { clockGroup } from './query.js';
 
 const q = v => /[\s"]/.test(String(v)) ? `"${String(v).replace(/"/g, '')}"` : String(v);
 const count = (evs, key) => { const m = new Map(); for (const e of evs) { const k = key(e); if (k != null && k !== '') m.set(k, (m.get(k) || 0) + 1); } return m; };
 const distinct = (evs, key, val) => { const m = new Map(); for (const e of evs) { const k = key(e), v = val(e); if (k == null || v == null || v === '') continue; (m.get(k) ?? m.set(k, new Set()).get(k)).add(v); } return m; };
 const ts = e => e.time?.time;
+const BEACON_CLOCKS = { abs: 'UTC', 'dated-local': 'Local · no zone', yearless: 'Local · no year or zone' };
+
+function beaconKey(e) {
+  const clock = clockGroup(e.time), port = e.fields?.dport;
+  if (!clock || !e.src || !e.fields?.dst || port == null || port === '' || !goesOut(e)) return null;
+  // The generic iptables parser may not set inbound. Exclude records whose
+  // interface fields explicitly show arrival at this host, not departure.
+  if (e.parser === 'firewall' && /(?:^|\s)IN=\S+(?=\s|$)/.test(e.raw) && /(?:^|\s)OUT=(?=\s|$)/.test(e.raw)) return null;
+  return JSON.stringify([clock, e.src, e.fields.dst, String(port)]);
+}
+
+// Retain the original, exact physical evidence, even if the case is rechecked.
+export function beaconEvidenceSelection(row) {
+  return { kind: 'beacon-selection', title: `${row.label} · ${row.clockLabel}`, key: row.key, clock: row.clock,
+    evidence: row.evidence.map(e => ({ n: e.n, raw: e.raw, time: ts(e) })) };
+}
+
+export function resolveBeaconEvidenceSelection(selection, events) {
+  const original = new Map(selection.evidence.map(e => [e.n, e]));
+  const evidence = events.filter(e => {
+    const prior = original.get(e.n);
+    return prior && prior.raw === e.raw && prior.time === ts(e) && beaconKey(e) === selection.key;
+  });
+  // An empty selection remains empty, not an unfiltered investigation.
+  return { title: selection.title, evidence };
+}
 
 export const HUNTS = [
   {
@@ -73,20 +100,24 @@ export const HUNTS = [
   {
     id: 'beacons', title: 'Regular outbound connections (beaconing)', tactic: 'Command and Control',
     hypothesis: 'Malware checks in on a timer. Connections from one host to one destination at near-constant intervals look like a heartbeat.',
-    method: 'For each source → destination:port with 4 or more allowed connections, measure how regular the gaps are (coefficient of variation; lower is more regular).',
+    method: 'For each source → destination:port with 4 or more allowed connections, measure how regular the gaps are on one recorded clock (coefficient of variation; lower is more regular).',
     innocent: 'NTP, update checks, monitoring agents, keep-alives.',
     run(evs) {
       const g = new Map();
-      for (const e of evs) if (goesOut(e) && e.fields?.dst && ts(e) != null) { const k = `${e.src} → ${e.fields.dst}:${e.fields.dport}`; (g.get(k) ?? g.set(k, []).get(k)).push(e); }
+      for (const e of evs) {
+        const key = beaconKey(e);
+        if (key) (g.get(key) ?? g.set(key, []).get(key)).push(e);
+      }
       const rows = [];
       for (const [k, list] of g) {
         if (list.length < 4) continue;
         const t = list.map(ts).sort((a, b) => a - b), gaps = t.slice(1).map((x, i) => x - t[i]).filter(x => x > 0);
         if (gaps.length < 3) continue;
         const mean = gaps.reduce((a, b) => a + b, 0) / gaps.length, sd = Math.sqrt(gaps.reduce((a, b) => a + (b - mean) ** 2, 0) / gaps.length), cv = sd / mean;
-        rows.push({ label: k, detail: `${list.length} connections, every ~${fmtGap(mean)}, regularity ${(1 - Math.min(cv, 1)).toFixed(2)} (1 = perfect timer)`, n: list.length, cv, q: `src:=${q(list[0].src)} dst:=${q(list[0].fields.dst)} port:=${list[0].fields.dport}` });
+        const [clock, src, dst, port] = JSON.parse(k);
+        rows.push({ label: `${src} → ${dst}:${port}`, detail: `${list.length} connections · ${BEACON_CLOCKS[clock]}, every ~${fmtGap(mean)}, regularity ${(1 - Math.min(cv, 1)).toFixed(2)} (1 = perfect timer)`, n: list.length, cv, key: k, clock, clockLabel: BEACON_CLOCKS[clock], evidence: list });
       }
-      return { rows: rows.sort((a, b) => a.cv - b.cv).slice(0, 10), note: rows.length ? null : 'Needs firewall allow events with at least four connections per destination.' };
+      return { rows: rows.sort((a, b) => a.cv - b.cv).slice(0, 10), note: rows.length ? null : 'Needs at least four recorded outbound connections on the same clock, source and destination port.' };
     }
   },
   {

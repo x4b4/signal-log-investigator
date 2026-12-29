@@ -136,7 +136,7 @@ Signal reruns the threshold rules one notch lower and lists what would have fire
 
 ### Hunt
 
-Eight guided hunts for when no rule fired: rare user agents, accounts used from many places, sources touching many accounts, rare privileged programs, downloads from a shell, beaconing (timer-like outbound connections, scored by how regular the gaps are), rare cloud API calls, and hosts that went quiet. Each states its hypothesis, method, and innocent explanations, and every result links to its events. When some hunts have leads, **Only leads** hides the empty questions until you turn it off; the count shows what is hidden. A lack of leads is not proof that nothing happened.
+Eight guided hunts for when no rule fired: rare user agents, accounts used from many places, sources touching many accounts, rare privileged programs, downloads from a shell, beaconing (timer-like outbound connections, scored within one recorded clock; its links open the exact supporting lines), rare cloud API calls, and hosts that went quiet. Each states its hypothesis, method, and innocent explanations, and every result links to its events. When some hunts have leads, **Only leads** hides the empty questions until you turn it off; the count shows what is hidden. A lack of leads is not proof that nothing happened.
 
 ### ATT&CK coverage
 
