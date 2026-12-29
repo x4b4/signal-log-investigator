@@ -4,7 +4,7 @@ import { SCENARIOS } from './samples.js';
 import { toMarkdown, summaryCopies, snapshotCase, exportFindingScope, isCaseExport, toJSON, download, toHTML, toCSV, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from './report.js';
 import { HUNTS, huntLeadMode, huntEvidenceSelection, resolveHuntEvidenceSelection } from './hunts.js';
 import { labData, labRow, labVerdict, labNeedsReview } from './lab.js';
-import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, unreadMatchNavigation, inputNumber, inputCoverage, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, eventTypePivot, findingActivityQuestions, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, pageRelatedEntities, relationshipEdges, entityStats, filterEntities, emptyEntityFilters, entityFiltersActive, pageEntities, adjacentLogLines, eventFieldFilter, eventFindingMarkers, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, nearMissEvidenceSelection, resolveNearMissEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
+import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, unreadMatchNavigation, inputNumber, inputCoverage, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, nextReviewFinding, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, eventTypePivot, findingActivityQuestions, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, pageRelatedEntities, relationshipEdges, entityStats, filterEntities, emptyEntityFilters, entityFiltersActive, pageEntities, adjacentLogLines, eventFieldFilter, eventFindingMarkers, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, nearMissEvidenceSelection, resolveNearMissEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
 import { prevention, findingSafeguard } from './prevent.js';
 import { says, narrate, untold, responsePlan, watchList, planProofFindings, PHASES, attackSteps, storyClock, storyFindingOrder, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
 import { whoLoggedIn, loginRowQuery, ownerQuestionDetails } from './logins.js';
@@ -794,6 +794,7 @@ function openFinding(id, focusDirection = null) {
   const safeguard = findingSafeguard(f, v);
   const { filter, search } = findingScope();
   const nav = findingNavigation(state.findings, state.verdicts, filter, id, search);
+  const reviewNext = nextReviewFinding(state.findings, state.verdicts, filter, id, search);
   const says = lookupText(f);
   const contextRange = findingContextRange(f.evidence);
   const others = state.findings.filter(x => x !== f && x.evidence.some(e => f.evidence.some(g => g.n === e.n)));
@@ -830,7 +831,9 @@ function openFinding(id, focusDirection = null) {
       ${[['confirmed', simple ? 'Real problem' : 'Confirmed malicious', 'c'], ['benign', simple ? 'Harmless' : 'Benign / expected', 'b'], ['', simple ? 'Not sure yet' : 'Undecided', 'u']].map(([val, label, key]) => `<button role="radio" aria-checked="${v === val}" data-verdict="${val}" class="${v === val ? 'on' : ''} v-btn-${val || 'none'}">${label} <kbd>${key}</kbd></button>`).join('')}
     </div>
     <label class="small" for="fnote">Reasoning</label>
-    <textarea id="fnote" class="notes" placeholder="What did you check? Why do you think so?">${esc(state.notes[id] || '')}</textarea>`;
+    <textarea id="fnote" class="notes" placeholder="What did you check? Why do you think so?">${esc(state.notes[id] || '')}</textarea>
+    ${reviewNext ? '<div class="row"><button type="button" class="secondary" id="nextReview" title="Open next matching unreviewed finding">Next to review →</button></div>' : ''}`;
+  if (reviewNext) $('nextReview').onclick = () => openFinding(reviewNext);
   $('fnote').oninput = e => { if ((state.notes[id] || '') !== e.target.value) { state.notes[id] = e.target.value; caseChanged(); } };
   for (const [buttonId, target] of [['prevFinding', nav.previous], ['nextFinding', nav.next]]) {
     const button = $(buttonId);
@@ -870,6 +873,14 @@ function renderTriage() {
 
 function setVerdict(val) {
   if (!state.openFinding) return;
+  // Reviewing redraws the case and the drawer. Keep the review and reasoning
+  // where the person was working instead of sending them back to the evidence.
+  const drawer = $('drawer'), top = drawer.scrollTop, active = document.activeElement;
+  const activeId = drawer.contains(active) ? active.id : '';
+  const activeVerdict = drawer.contains(active) && active.matches('[data-verdict]');
+  const whyOpen = drawer.querySelector('details.rule-why')?.open;
+  const row = drawer.querySelector('.verdicts').getBoundingClientRect(), view = drawer.getBoundingClientRect();
+  const anchor = row.top < view.bottom && row.bottom > view.top ? row.top : null;
   const previous = state.verdicts[state.openFinding] || '';
   if (previous !== val) {
     markCaseChanged(state.triage);
@@ -883,6 +894,12 @@ function setVerdict(val) {
     state.plan = checked.plan; state.planNotice = checked.cleared;
   }
   const id = state.openFinding; renderAll(); openFinding(id);
+  if (whyOpen) drawer.querySelector('details.rule-why')?.setAttribute('open', '');
+  drawer.scrollTop = top;
+  // The safeguard text may have changed above the review controls.
+  if (anchor !== null) drawer.scrollTop += drawer.querySelector('.verdicts').getBoundingClientRect().top - anchor;
+  const target = activeVerdict ? [...drawer.querySelectorAll('[data-verdict]')].find(b => b.dataset.verdict === val) : activeId ? $(activeId) : null;
+  if (target && drawer.contains(target) && !target.disabled) target.focus({ preventScroll: true });
 }
 
 // ---------- pivots ----------
