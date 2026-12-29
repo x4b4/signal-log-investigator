@@ -1050,6 +1050,38 @@ function fail2ban(raw, ts, cfg, ctx) {
 }
 
 /**
+ * Apache's and Nginx's error logs. They record wrong passwords for pages the web server protects itself, never the right ones.
+ * Neither writes a time zone. Nginx puts the visitor's address after text the visitor can type, so if it could be read two ways it's left out.
+ */
+const NGINX_ERROR = /^(\d{4})\/(\d\d)\/(\d\d) (\d\d:\d\d:\d\d) \[[a-z]+\] \d+#\d+: (?:\*\d+ )?(.*)$/;
+const APACHE_ERROR = /^\[\w{3} (\w{3}) +(\d{1,2}) (\d\d:\d\d:\d\d(?:\.\d{1,6})?) (\d{4})\] \[(?:\w+:)?[a-z]+\d?\] (\[pid \d+(?::tid \w+)?\] )?(.*)$/;
+function webError(raw, ts, cfg, ctx) {
+  if (raw.length > 20000) return null;
+  // Through syslog, the web server's own line follows "web-01 nginx: ".
+  const line = (ts?.len ? raw.slice(ts.len).replace(/^ (?:[\w.-]+ )?(?:nginx|apache2|httpd)(?:\[\d+\])?: /, '') : raw).trimEnd();
+  const nginx = line.match(NGINX_ERROR), m = nginx || line.match(APACHE_ERROR); if (!m) return null;
+  const stamp = nginx ? `${m[1]}-${m[2]}-${m[3]} ${m[4]}` : `${m[4]}-${String(MONTHS.indexOf(m[1]) + 1).padStart(2, '0')}-${m[2].padStart(2, '0')} ${m[3]}`;
+  const own = parseTimestamp(stamp); if (!own) return null;
+  const time = ctx.recordTime?.clock === 'abs' ? ctx.recordTime : own, app = nginx ? 'Nginx' : 'Apache';
+  let text = nginx ? m[5] : m[6], src, bad, path;
+  if (nginx) {
+    const from = text.split(', client: ');
+    if (from.length === 2) src = from[1].match(/^[^\s,]+/)?.[0];
+    bad = text.match(/^user "(.*?)"(?:: password mismatch|( was not found in ".*?")), client: /);
+    path = text.match(/, request: "[A-Z]+ (\S+)/)?.[1];
+  } else {
+    // Apache adds the port, without brackets even for IPv6. Before 2.4 there was neither a port nor a [pid].
+    const client = text.match(/^(?:\(\w+\)[^[\]]{1,200}: )?\[client ([\da-fA-F:.]+)\] /);
+    if (client) { src = m[5] ? client[1].replace(/:\d+$/, '') : client[1]; text = text.slice(client[0].length); }
+    bad = text.match(/^(?:AH01617: )?user (.*?): authentication failure for "(.*?)": Password Mismatch(?:, referer: .*)?$/) || text.match(/^(?:AH01618: )?user (.*?)( not found): (\S+)(?:, referer: .*)?$/);
+    path = bad?.[3] ?? bad?.[2];
+  }
+  if (!isAddress(src)) src = undefined;
+  if (bad) return { type: 'Failed login', category: 'auth', outcome: 'failure', time, src, user: bad[1] || undefined, fields: { app, path, ...(/ not found/.test(bad[2] || '') && { invalidUser: true }) } };
+  return { type: 'Other app message', category: 'system', outcome: null, time, src, fields: { app, message: text.slice(0, 500) } };
+}
+
+/**
  * PostgreSQL's own log. Only the "connection received" line has the address, so the process number links it to the login
  * and the commands that follow. Reads the usual start of a line (alone or with user@database), pgBadger's and Amazon RDS's.
  */
@@ -1309,6 +1341,7 @@ const parsers = [
         fields: { method: m[4], path: m[5], status: Number(m[7]), bytes: m[8] === '-' ? 0 : Number(m[8]), referrer: m[9], agent: m[10], ...(site && { site }) } };
     }
   },
+  { id: 'weberror', name: 'Web server errors (Apache, Nginx)', parse: webError },
   {
     id: 'w3c', name: 'IIS, Windows Firewall and CloudFront',
     parse(line, ts, cfg, ctx) { return w3c(line, ctx); }
