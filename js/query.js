@@ -656,3 +656,10 @@ export function findingNavigation(findings, verdicts, filter, currentId, search 
   };
   return { count: visible.length, position, previous: neighbor(-1), next: neighbor(1) };
 }
+
+/** Once a verdict is chosen, continue reviewing within the current queue.
+ * A confirmed/harmless filter is deliberately not a review queue. */
+export function nextReviewFinding(findings, verdicts, filter, currentId, search = '') {
+  if (!verdicts[currentId] || !['all', 'pending', 'priority'].includes(filter) || !findings.some(f => f.id === currentId)) return null;
+  return stepFinding(findings, verdicts, filter === 'priority' ? 'priority' : 'pending', currentId, 1, search)?.id ?? null;
+}
