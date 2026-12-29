@@ -245,6 +245,17 @@ export function relatedEntityQuery(kind, key, otherKind, otherKey) {
   return `${recordedValueQuery(kind, key)} ${recordedValueQuery(otherKind, otherKey)}`;
 }
 
+// Browse one already-ranked relationship group. Searching names only never
+// changes event counts or folds differently spelled recorded identities together.
+export function pageRelatedEntities(values, search = '', requested = 0) {
+  const term = String(search).trim().toLowerCase();
+  const list = term ? values.filter(v => String(v.key).toLowerCase().includes(term)) : values;
+  const size = 30, count = Math.max(1, Math.ceil(list.length / size));
+  const index = Math.max(0, Math.min(count - 1, Number.isInteger(requested) ? requested : 0));
+  const start = index * size, end = Math.min(list.length, start + size);
+  return { count, index, start, end, total: list.length, rows: list.slice(start, end) };
+}
+
 // Map links count recorded co-occurrence, not inferred success. The query
 // reproduces exactly those events, including the auth-only source/account scope.
 export function relationshipEdges(events, sources, users, hosts) {
