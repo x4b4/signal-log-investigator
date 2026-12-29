@@ -15,7 +15,7 @@ import { attackPath, attackPace, shortName } from './path.js';
 import { commandOf, explainCommand, explainCommands } from './explain.js';
 import { STAGES, URGENCY, GLOSSARY, QUICK_FILTERS, meaning, describeEvent, shortAnswer, groupFindings, flowGapCount } from './plain.js';
 import { unpack, MAX_BYTES, createImportBudget } from './archive.js';
-import { prepare, decodeFile, planImportedLogs, createImportQueue, SYSTEMS, guessSystem } from './collect.js';
+import { prepare, decodeFile, planImportedLogs, planBaselineLogs, createImportQueue, SYSTEMS, guessSystem } from './collect.js';
 import { desktopKey, startDesktop } from './desktop.js';
 import { startRoutes, addressFor } from './route.js';
 import { startPractice, LEVELS, KINDS, ofKind, isRight } from './practice.js';
@@ -98,7 +98,7 @@ let naming; // waits for a pause in typing
 const updateCount = () => { const n = logs.value ? logs.value.split(/\r?\n/).filter(l => l.trim() && l !== INPUT_BOUNDARY).length : 0; $('count').textContent = `${n.toLocaleString()} line${n === 1 ? '' : 's'}`;
   clearTimeout(naming); naming = setTimeout(() => { $('count').textContent += recognizedWords(recognize(logs.value)); }, 250); };
 logs.addEventListener('input', () => { cancelImports('Pending files were canceled. Add them again if needed.'); state.scenario = null; state.own = state.desk = false; invalidateAi('Logs changed. Investigate again first.', true); updateCount(); });
-const updateBaselineCount = () => { const n = $('baselineLogs').value.split(/\r?\n/).filter(l => l.trim()).length; $('baselineCount').textContent = n ? `· ${n.toLocaleString()} lines` : ''; };
+const updateBaselineCount = () => { const n = countLogLines($('baselineLogs').value); $('baselineCount').textContent = n ? `· ${n.toLocaleString()} lines` : ''; };
 $('baselineLogs').addEventListener('input', () => { cancelImports('Pending files were canceled. Add them again if needed.'); invalidateAi('Logs changed. Investigate again first.', true); updateBaselineCount(); });
 const setBadList = text => { $('badList').value = text; updateBadListCount(); };
 function updateBadListCount() { const { size, skipped } = readBadList($('badList').value); $('badListCount').textContent = size || skipped ? `· ${size.toLocaleString()} entr${size === 1 ? 'y' : 'ies'}${skipped ? `, ${skipped.toLocaleString()} line${skipped === 1 ? '' : 's'} not understood` : ''}` : ''; }
@@ -107,15 +107,22 @@ $('clear').onclick = () => { const canceled = cancelImports(); logs.value = ''; 
 $('example').onclick = () => openExample('breach', null, false);
 $('glossaryList').innerHTML = GLOSSARY.map(([t, d]) => `<dt>${esc(t)}</dt><dd>${esc(d)}</dd>`).join('');
 $('glossaryBtn').onclick = () => $('glossary').showModal();
-const intakeNote = text => { $('intakeNote').textContent = text; $('intakeNote').hidden = !text; };
-let importNotes = [];
-const importQueue = createImportQueue(count => intakeNote([...(count ? ['Reading files…'] : []), ...importNotes].join(' ')));
+const setIntakeNote = (id, text) => { $(id).textContent = text; $(id).hidden = !text; };
+const intakeNote = text => { setIntakeNote('intakeNote', text); setIntakeNote('baselineImportNote', ''); };
+let importNotes = [], importNoticeTarget = 'current';
+// Keep one visible import status near the most recent chooser, including
+// failures: a phone user should not have to scroll up to learn a file was skipped.
+const importNote = text => {
+  intakeNote(importNoticeTarget === 'baseline' ? '' : text);
+  if (importNoticeTarget === 'baseline') setIntakeNote('baselineImportNote', text);
+};
+const importQueue = createImportQueue(count => importNote([...(count ? ['Reading files…'] : []), ...importNotes].join(' ')));
 function cancelImports(message = '') {
   const count = importQueue.pending();
   if (!count) return 0;
   importNotes = [];
   importQueue.cancel();
-  if (message) intakeNote(message);
+  if (message) importNote(message);
   return count;
 }
 const canceledNotice = count => count ? 'Pending files were not added.' : '';
@@ -135,31 +142,34 @@ $('own').onclick = () => { renderCollect(); $('collect').showModal(); };
 $('ownFile').onchange = e => {
   const files = [...e.target.files]; e.target.value = ''; if (!files.length) return;
   $('collect').close();
-  addFiles(files, true);
+  addFiles(files, 'replace-current');
 };
 
-function addFiles(files, replace = false) {
+function addFiles(files, target = 'current') {
   if (!files.length) return;
   // The computer-file chooser explicitly replaces the draft, while ordinary
-  // Add files and drops append in selection order.
-  const canceled = replace ? cancelImports() : 0;
+  // Add files and drops append to their own input in selection order.
+  const canceled = target === 'replace-current' ? cancelImports() : 0;
   if (!importQueue.pending()) importNotes = canceled ? ['Earlier pending files were canceled.'] : [];
+  importNoticeTarget = target;
   importQueue.enqueue(async current => {
-    try { return await readFiles(files, replace, current); }
+    try { return await readFiles(files, target, current); }
     catch {
       // An unexpected read failure should not look like a finished import.
-      if (current()) importNotes.push('Signal could not finish reading this selection. Try adding it again.');
+      if (current()) importNotes.push((target === 'baseline' ? 'Baseline: ' : '') + 'Signal could not finish reading this selection. Try adding it again.');
       return false;
     }
   });
 }
-async function readFiles(files, replace, current) {
+async function readFiles(files, target, current) {
+  const baseline = target === 'baseline', replace = target === 'replace-current';
   const parts = [], budget = createImportBudget();
   // Every skipped file is named, and warnings survive the next selection.
   const say = text => {
     if (!current()) return;
+    if (baseline) text = 'Baseline: ' + text;
     if (!importNotes.includes(text)) importNotes.push(text);
-    intakeNote(['Reading files…', ...importNotes].join(' '));
+    importNote(['Reading files…', ...importNotes].join(' '));
   };
   for (const f of files) {
     if (!current()) return false;
@@ -180,15 +190,23 @@ async function readFiles(files, replace, current) {
       const opened = decodeFile(buffer);
       if (opened.problem) { say(several ? `${name}: ${opened.problem}` : opened.problem); continue; }
       // A case file must open on its own; do not discard other selected inputs.
-      const portable = portableCaseFile(opened.text, name, files.length === 1 && !unpacked.files && importQueue.pending() === 1);
+      const portable = portableCaseFile(opened.text, name, !baseline && files.length === 1 && !unpacked.files && importQueue.pending() === 1);
       if (portable?.data) { openCase(portable.data, true); return false; }
-      if (portable?.notice) { say(portable.notice); continue; }
+      if (portable?.notice) { say(baseline ? `${name}: A saved case cannot be used as a baseline. Add its original logs instead.` : portable.notice); continue; }
       const { text, note } = opened.ready ? opened : prepare(opened.text); if (note) say(several ? `${name}: ${note}` : note);
       if (text.trim()) parts.push(text.trimEnd());
       else say(`${name} has no log text, so Signal skipped it.`);
     }
   }
   if (!current()) return false;
+  if (baseline) {
+    const input = $('baselineLogs'), plan = planBaselineLogs(input.value, parts);
+    if (plan.problem) say(plan.problem);
+    if (!plan.accepted) return false;
+    input.value = plan.text;
+    invalidateAi('Logs changed. Investigate again first.', true); updateBaselineCount();
+    return true;
+  }
   const plan = planImportedLogs(logs.value, parts, replace);
   if (plan.problem) say(plan.problem);
   if (!plan.accepted) return false;
@@ -205,6 +223,7 @@ async function readFiles(files, replace, current) {
   return true;
 }
 $('file').onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };
+$('baselineFile').onchange = e => { addFiles([...e.target.files], 'baseline'); e.target.value = ''; };
 const drop = $('drop');
 ['dragenter', 'dragover'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add('over'); }));
 ['dragleave', 'drop'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.remove('over'); }));

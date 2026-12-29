@@ -19,8 +19,8 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90' fill='%23c9ef89'>✳</text></svg>">
 <script>try{const t=localStorage.getItem("signal.theme")||(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");document.documentElement.dataset.theme=t}catch{}</script>
-<link rel="stylesheet" href="css/app.css?v=266">
-<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=266", "./js/archive.js": "./js/archive.js?v=266", "./js/badlist.js": "./js/badlist.js?v=266", "./js/cases.js": "./js/cases.js?v=266", "./js/collect.js": "./js/collect.js?v=266", "./js/commands.js": "./js/commands.js?v=266", "./js/desktop.js": "./js/desktop.js?v=266", "./js/evidence.js": "./js/evidence.js?v=266", "./js/evtx.js": "./js/evtx.js?v=266", "./js/explain.js": "./js/explain.js?v=266", "./js/hunts.js": "./js/hunts.js?v=266", "./js/lab.js": "./js/lab.js?v=266", "./js/lineparts.js": "./js/lineparts.js?v=266", "./js/logins.js": "./js/logins.js?v=266", "./js/narrative.js": "./js/narrative.js?v=266", "./js/navigator.js": "./js/navigator.js?v=266", "./js/parse.js": "./js/parse.js?v=266", "./js/path.js": "./js/path.js?v=266", "./js/picture.js": "./js/picture.js?v=266", "./js/plain.js": "./js/plain.js?v=266", "./js/practice.js": "./js/practice.js?v=266", "./js/prevent.js": "./js/prevent.js?v=266", "./js/query.js": "./js/query.js?v=266", "./js/recognize.js": "./js/recognize.js?v=266", "./js/replay.js": "./js/replay.js?v=266", "./js/report.js": "./js/report.js?v=266", "./js/route.js": "./js/route.js?v=266", "./js/rules.js": "./js/rules.js?v=266", "./js/samples.js": "./js/samples.js?v=266", "./js/sigma.js": "./js/sigma.js?v=266"}}</script>
+<link rel="stylesheet" href="css/app.css?v=267">
+<script type="importmap">{"imports": {"./js/app.js": "./js/app.js?v=267", "./js/archive.js": "./js/archive.js?v=267", "./js/badlist.js": "./js/badlist.js?v=267", "./js/cases.js": "./js/cases.js?v=267", "./js/collect.js": "./js/collect.js?v=267", "./js/commands.js": "./js/commands.js?v=267", "./js/desktop.js": "./js/desktop.js?v=267", "./js/evidence.js": "./js/evidence.js?v=267", "./js/evtx.js": "./js/evtx.js?v=267", "./js/explain.js": "./js/explain.js?v=267", "./js/hunts.js": "./js/hunts.js?v=267", "./js/lab.js": "./js/lab.js?v=267", "./js/lineparts.js": "./js/lineparts.js?v=267", "./js/logins.js": "./js/logins.js?v=267", "./js/narrative.js": "./js/narrative.js?v=267", "./js/navigator.js": "./js/navigator.js?v=267", "./js/parse.js": "./js/parse.js?v=267", "./js/path.js": "./js/path.js?v=267", "./js/picture.js": "./js/picture.js?v=267", "./js/plain.js": "./js/plain.js?v=267", "./js/practice.js": "./js/practice.js?v=267", "./js/prevent.js": "./js/prevent.js?v=267", "./js/query.js": "./js/query.js?v=267", "./js/recognize.js": "./js/recognize.js?v=267", "./js/replay.js": "./js/replay.js?v=267", "./js/report.js": "./js/report.js?v=267", "./js/route.js": "./js/route.js?v=267", "./js/rules.js": "./js/rules.js?v=267", "./js/samples.js": "./js/samples.js?v=267", "./js/sigma.js": "./js/sigma.js?v=267"}}</script>
 </head>
 <body class="simple">
 <a class="skip" href="#main">Skip to content</a>
@@ -101,8 +101,10 @@
       </details>
       <details class="advanced" id="baselineBox">
         <summary>Compare with logs from a normal day <span class="muted" id="baselineCount"></span></summary>
-        <p class="muted small">Paste logs from a period you trust. Signal flags logins, privileged programs, and outbound destinations that never appear in them.</p>
-        <textarea id="baselineLogs" class="baseline" spellcheck="false" placeholder="Known-good log lines…"></textarea>
+        <p class="muted small">Paste or add logs from a period you trust. Signal compares logins, admin programs and outbound destinations.</p>
+        <textarea id="baselineLogs" class="baseline" spellcheck="false" aria-label="Logs from a normal day" placeholder="Known-good log lines…"></textarea>
+        <div class="row"><label class="btn secondary small">Add baseline files<input id="baselineFile" type="file" multiple accept=".log,.txt,.json,.jsonl,.csv,.xml,.evtx,.gz,.tgz,.tar,.zip,text/plain,application/gzip,application/zip" class="sr-only" aria-describedby="baselineImportNote"></label></div>
+        <p class="note small" id="baselineImportNote" role="status" hidden></p>
       </details>
       <details class="advanced">
         <summary>Change how sensitive it is</summary>

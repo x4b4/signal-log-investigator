@@ -46,7 +46,7 @@ Drop in several files at once, including `.zip`, `.tar.gz` and `.gz` files such 
 
 ### Baselines
 
-Paste logs from a period you trust. Three rules then flag logins (account + source), privileged programs, and outbound destinations that never appear in them. Each comparison requires at least one recognized example of that kind in the baseline. Coverage shows which comparisons are active and how many baseline lines could not be read. A missing or unreadable baseline is not evidence that activity is new. Two scenarios ship with one.
+Paste logs from a period you trust, or choose **Add baseline files**. These use the same local file and archive reader (up to 40 MB per selection and 100,000 baseline lines), append only to the baseline, and never open a saved case. If no logs can be added or the line limit is exceeded, the previous baseline stays intact. Three rules then flag logins (account + source), privileged programs, and outbound destinations that never appear in them. Each comparison requires at least one recognized example of that kind in the baseline. Coverage shows which comparisons are active and how many baseline lines could not be read. A missing or unreadable baseline is not evidence that activity is new. Two scenarios ship with one.
 
 ### Known-bad list
 
