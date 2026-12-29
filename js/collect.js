@@ -78,6 +78,31 @@ export function prepare(text) {
   return { text, converted, note };
 }
 
+// Keep file selections in order. Clearing or replacing the intake starts a
+// new queue immediately: an older read may finish, but it cannot publish.
+export function createImportQueue(onPending = () => {}) {
+  let generation = 0, waiting = 0, tail = Promise.resolve();
+  const pending = () => waiting;
+  const cancel = () => {
+    const count = waiting;
+    generation++; waiting = 0; tail = Promise.resolve();
+    if (count) onPending(0);
+    return count;
+  };
+  const enqueue = task => {
+    const started = generation, current = () => started === generation;
+    waiting++; onPending(waiting);
+    const result = tail.then(async () => {
+      if (!current()) return false;
+      try { return await task(current); }
+      finally { if (current()) onPending(--waiting); }
+    });
+    tail = result.catch(() => false);
+    return result;
+  };
+  return { pending, cancel, enqueue };
+}
+
 // Commit a replacement only when it contains nonblank log evidence and fits the
 // investigation limit. A failed own-computer import must leave the draft intact.
 export function planImportedLogs(current, parts, replace = false) {
