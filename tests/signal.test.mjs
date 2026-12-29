@@ -11,7 +11,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs, parseTimestamp, ipContext, databaseAction, INPUT_BOUNDARY, joinLogInputs, countLogLines } from '../js/parse.js';
 import { RULES, runRules, buildStorylines, reviewedStorylines, customRule, DEFAULTS, kmApart, storageDetails, storageReads, storageOpenings } from '../js/rules.js';
-import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, unreadMatchNavigation, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, eventTypePivot, findingActivityQuestions, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, relationshipEdges, entityStats, filterEntities, emptyEntityFilters, entityFiltersActive, pageEntities, adjacentLogLines, eventFieldFilter, eventFindingMarkers, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, nearMissEvidenceSelection, resolveNearMissEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview, clockGroup } from '../js/query.js';
+import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, unreadMatchNavigation, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, eventTypePivot, findingActivityQuestions, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, pageRelatedEntities, relationshipEdges, entityStats, filterEntities, emptyEntityFilters, entityFiltersActive, pageEntities, adjacentLogLines, eventFieldFilter, eventFindingMarkers, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, nearMissEvidenceSelection, resolveNearMissEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview, clockGroup } from '../js/query.js';
 import { makeRedactor, redactDeep, extractIndicators, pageIndicators, copyRawLine, createEvidenceRequestGate } from '../js/evidence.js';
 import { answerParts, toMarkdown, exportFindingScope, isCaseExport, toJSON, findingEvidenceText, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
@@ -6750,6 +6750,34 @@ test('related entity counts rank by exact shared lines without broadening the pa
     }
   }
   assert.deepEqual(entityRelatedGroups(all,'host','missing'),[]);
+});
+
+test('related entity search and pages keep every ranked identity and exact shared count', () => {
+  const all = Array.from({length: 65}, (_, i) => ({
+    n: i + 1, raw: 'record ' + i, src: '203.0.113.42', user: 'case-' + i, host: 'web-' + i
+  }));
+  all.push({ ...all[64], n: 66 }, {n: 67, raw: 'other', src: '203.0.113.42', user: 'Case-63', host: 'Web-63'},
+    {n: 68, raw: 'other source', src: '203.0.113.43', user: 'case-63', host: 'web-63'});
+  const [users, hosts] = entityRelatedGroups(all, 'src', '203.0.113.42');
+  assert.equal(users.values.length, 66);
+  const first = pageRelatedEntities(users.values), second = pageRelatedEntities(users.values, '', 1), last = pageRelatedEntities(users.values, '', 99);
+  assert.equal(first.rows[0].key, 'case-64');
+  assert.equal(first.rows[0].count, 2);
+  assert.deepEqual([first.rows.length, second.rows.length, last.rows.length], [30, 30, 6]);
+  assert.deepEqual([...first.rows, ...second.rows, ...last.rows], users.values);
+  assert.equal(last.index, 2);
+  assert.equal(pageRelatedEntities(users.values, '', -5).index, 0);
+  const search = pageRelatedEntities(users.values, ' CASE-63 ', 2);
+  assert.equal(search.index, 0);
+  assert.deepEqual(search.rows, [{key:'case-63', count:1}, {key:'Case-63', count:1}]);
+  assert.equal(pageRelatedEntities(users.values, 'not found').total, 0);
+  assert.deepEqual(pageRelatedEntities(hosts.values, ' web-63 ').rows, [{key:'web-63', count:1}, {key:'Web-63', count:1}]);
+  for (const group of [users, hosts]) for (let i = 0; i < pageRelatedEntities(group.values).count; i++) {
+    for (const r of pageRelatedEntities(group.values, '', i).rows)
+      assert.equal(all.filter(compile(relatedEntityQuery('src', '203.0.113.42', group.kind, r.key))).length, r.count);
+  }
+  const punctuation = [{key:'A:"B" <x>', count:2}, {key:'A:B', count:1}];
+  assert.deepEqual(pageRelatedEntities(punctuation, ' "b" ').rows, [punctuation[0]]);
 });
 
 test('entity timeline clock pivots match every row in exactly one clock and identity', () => {
