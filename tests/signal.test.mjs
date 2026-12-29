@@ -651,7 +651,7 @@ test('stolen credentials scenario: JSON identity logs build a storyline', () => 
   assert.ok(!r.storylines.some(x => x.src === '10.8.1.34'), 'the user\'s normal source is not part of the storyline');
 });
 
-import { buildBaseline } from '../js/rules.js';
+import { buildBaseline, baselineReady } from '../js/rules.js';
 test('baseline rules flag only what the known-good logs never show', () => {
   const s = SCENARIOS.find(x => x.id === 'breach');
   const base = buildBaseline(parseLogs(s.baseline).events);
@@ -661,6 +661,28 @@ test('baseline rules flag only what the known-good logs never show', () => {
   const cmds = f.find(x => x.rule.id === 'baseline-command');
   assert.ok(cmds && !/\/usr\/bin\/id\b/.test(cmds.summary), 'a program seen in baseline is not flagged');
   assert.ok(!runRules(parseLogs(s.text).events, DEFAULTS).some(x => x.rule.needsBaseline), 'no baseline, no baseline findings');
+});
+
+test('baseline comparisons require recognized examples of their own activity kind', () => {
+  const login = ip => `2026-12-29T08:00:00Z host sshd[1]: Accepted password for sam from ${ip} port 40000 ssh2`;
+  const cmd = path => `2026-12-29T08:00:01Z host sudo: sam : TTY=pts/1 ; PWD=/home/sam ; USER=root ; COMMAND=${path}`;
+  const fw = ip => `2026-12-29T08:00:02Z host kernel: [UFW ALLOW] IN= OUT=eth0 SRC=10.0.0.5 DST=${ip} PROTO=TCP SPT=51000 DPT=443`;
+  const current = [login('203.0.113.9'), cmd('/usr/bin/date'), fw('203.0.113.10')];
+  const old = [login('192.0.2.8'), cmd('/usr/bin/id'), fw('192.0.2.9')];
+  const ev = parseLogs(current.join('\n')).events;
+  const check = baseline => {
+    const b = buildBaseline(parseLogs(baseline).events);
+    const findings = runRules(ev, {...DEFAULTS, baseline:b}).filter(f=>f.rule.needsBaseline);
+    assert.deepEqual(findings.map(f=>f.rule.id), RULES.filter(r=>r.needsBaseline && baselineReady(r,b)).map(r=>r.id));
+    return findings.map(f=>[f.rule.id, f.evidence.map(e=>e.n)]);
+  };
+  assert.deepEqual(check('unreadable fictional text'), []);
+  assert.deepEqual(check(old[0]), [['baseline-login',[1]]]);
+  assert.deepEqual(check(old[1]), [['baseline-command',[2]]]);
+  assert.deepEqual(check(old[2]), [['baseline-egress',[3]]]);
+  assert.deepEqual(check(old.join('\n')), [['baseline-login',[1]],['baseline-command',[2]],['baseline-egress',[3]]]);
+  const same = buildBaseline(ev);
+  assert.equal(runRules(ev,{...DEFAULTS,baseline:same}).filter(f=>f.rule.needsBaseline).length,0);
 });
 
 import { nearMisses } from '../js/rules.js';

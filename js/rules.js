@@ -1292,13 +1292,13 @@ export const RULES = [
     }
   },
   {
-    id: 'baseline-login', name: 'Login not seen in baseline', severity: 2, entity: 'user', needsBaseline: true,
+    id: 'baseline-login', name: 'Login not seen in baseline', severity: 2, entity: 'user', needsBaseline: true, baselineKey: 'logins',
     attack: { id: 'T1078', name: 'Valid Accounts', tactic: 'Initial Access' },
     logic: () => 'a successful login whose account-and-source pair never appears in the baseline logs',
     benign: ['The baseline period was too short to include this normal login', 'A new employee or a changed office network'],
     next: ['Confirm the login with the account owner', 'Extend the baseline if this turns out to be normal'],
     run(evs, c) {
-      if (!c.baseline) return [];
+      if (!c.baseline?.logins?.size) return [];
       return Object.entries(group(evs.filter(e => e.type === 'Successful login' && e.user && e.src && !c.baseline.logins.has(`${e.user}|${e.src}`)), e => e.user)).map(([user, items]) => ({
         key: user, title: `${user} logged in from ${uniq(items.map(e => e.src)).join(', ')}, not seen in baseline`, evidence: items, srcs: uniq(items.map(e => e.src)),
         summary: c.baseline.users.has(user) ? `In the baseline, ${user} only logged in from ${[...c.baseline.logins].filter(k => k.startsWith(user + '|')).map(k => k.split('|')[1]).join(', ') || 'nowhere'}.` : `${user} does not appear in the baseline at all.`,
@@ -1306,13 +1306,13 @@ export const RULES = [
     }
   },
   {
-    id: 'baseline-command', name: 'Privileged command not seen in baseline', severity: 2, entity: 'user', needsBaseline: true,
+    id: 'baseline-command', name: 'Privileged command not seen in baseline', severity: 2, entity: 'user', needsBaseline: true, baselineKey: 'cmds',
     attack: { id: 'T1059.004', name: 'Command and Scripting Interpreter: Unix Shell', tactic: 'Execution' },
     logic: () => 'an account runs a privileged program it never ran in the baseline logs',
     benign: ['One-off maintenance', 'A baseline that did not cover this kind of work'],
     next: ['Ask the account owner what the command was for', 'Check what the program changed'],
     run(evs, c) {
-      if (!c.baseline) return [];
+      if (!c.baseline?.cmds?.size) return [];
       const exe = e => (e.fields.command || '').trim().split(/\s+/)[0];
       return Object.entries(group(evs.filter(e => e.category === 'priv' && e.fields?.command && !c.baseline.cmds.has(`${e.user}|${exe(e)}`)), e => e.user)).map(([user, items]) => ({
         key: user, title: `New privileged programs for ${user}`, evidence: items,
@@ -1320,13 +1320,13 @@ export const RULES = [
     }
   },
   {
-    id: 'baseline-egress', name: 'Outbound destination not seen in baseline', severity: 2, entity: 'src', needsBaseline: true,
+    id: 'baseline-egress', name: 'Outbound destination not seen in baseline', severity: 2, entity: 'src', needsBaseline: true, baselineKey: 'egress',
     attack: { id: 'T1071', name: 'Application Layer Protocol', tactic: 'Command and Control' },
     logic: () => 'an allowed outbound connection to a destination and port never contacted in the baseline logs',
     benign: ['A new SaaS service or software update server'],
     next: ['Identify the process that made the connection', 'Look up who owns the destination'],
     run(evs, c) {
-      if (!c.baseline) return [];
+      if (!c.baseline?.egress?.size) return [];
       return Object.entries(group(evs.filter(e => goesOut(e) && e.fields?.dst && !c.baseline.egress.has(`${e.fields.dst}:${e.fields.dport}`)), e => e.src)).map(([src, items]) => ({
         key: src, title: `${src} reached new destinations`, evidence: items, srcs: [src],
         summary: `${uniq(items.map(e => `${e.fields.dst}:${e.fields.dport}`)).join(', ')} never appear in the baseline.`, confidence: 'medium' }));
@@ -2169,6 +2169,9 @@ export function nearMisses(events, cfg, enabled, found) {
   return runRules(events, relaxed, enabled).filter(f => !have.has(f.id) && !f.rule.needsBaseline && !found.some(g => g.rule.id === f.rule.id && g.evidence.some(e => f.evidence.includes(e))))
     .map(f => { const only = Object.fromEntries(RULES.map(r => [r.id, r.id === f.rule.id])); return { ...f, near: changed.filter(k => runRules(events, { ...cfg, [k]: relaxed[k] }, only).some(g => g.id === f.id)).map(k => ({ k, from: cfg[k], to: relaxed[k] })) }; });
 }
+
+/** A comparison needs at least one observed example of its own kind. */
+export const baselineReady = (rule, baseline) => !rule.needsBaseline || Boolean(baseline?.[rule.baselineKey]?.size);
 
 /** Summarize known-good logs into the sets the baseline rules compare against. */
 export function buildBaseline(events) {

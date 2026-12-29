@@ -1,5 +1,5 @@
 import { parseLogs, PARSERS, ipContext, INPUT_BOUNDARY, countLogLines } from './parse.js';
-import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, reviewedStorylines, fmtSpan, isPrivate, customRule, minOf, maxOf, buildBaseline, nearMisses, decodePowerShell, lookupText } from './rules.js';
+import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, reviewedStorylines, fmtSpan, isPrivate, customRule, minOf, maxOf, buildBaseline, baselineReady, nearMisses, decodePowerShell, lookupText } from './rules.js';
 import { SCENARIOS } from './samples.js';
 import { toMarkdown, summaryCopies, snapshotCase, exportFindingScope, toJSON, download, toHTML, toCSV, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from './report.js';
 import { HUNTS, huntLeadMode, huntEvidenceSelection, resolveHuntEvidenceSelection } from './hunts.js';
@@ -336,6 +336,11 @@ function renderAll() {
   $('saveCaseCopy').hidden = state.caseId === null;
   const notices = [];
   if (state.inputNotice) notices.push(state.inputNotice);
+  if (state.baselineParsed && !state.solo) {
+    const unread = state.baselineParsed.unparsed.length;
+    if (!state.baselineParsed.events.length) notices.push('Signal could not read the baseline. Baseline comparisons are off.');
+    else if (unread) notices.push(`${unread} baseline line${unread === 1 ? '' : 's'} could not be read. Comparisons may be incomplete.`);
+  }
   if (state.reviewNotice) notices.push(`${state.reviewNotice} earlier decision${state.reviewNotice === 1 ? '' : 's'} cleared because the current proof could not be verified. Your notes are kept.`);
   if (state.planNotice) notices.push(`${state.planNotice} response-plan checkmark${state.planNotice === 1 ? '' : 's'} cleared. Review the updated plan.`);
   $('reviewNotice').hidden = !notices.length; $('reviewNotice').textContent = notices.join(' ');
@@ -1296,7 +1301,7 @@ function renderCoverage() {
         <div class="cov-meter"><i style="width:${pct}%"></i></div><p><strong>${pct}%</strong> of ${state.lines.length.toLocaleString()} non-empty lines became events.</p>${gaps ? `<p class="note">AWS reports missing traffic in ${gaps.toLocaleString()} flow log record(s). ${pivot('flowstatus','SKIPDATA','See missing traffic',gaps)}</p>` : ''}
         <table class="ents"><thead><tr><th>Parser</th><th>Lines</th></tr></thead><tbody>${PARSERS.map(p => `<tr><td>${pivot('parser', p.id, p.name, byParser[p.id] || 0)}</td><td>${byParser[p.id] || 0}</td></tr>`).join('')}</tbody></table>
         <h3>Timestamps</h3><table class="ents"><tbody>${clocks.map(({ id, count }) => `<tr><td>${pivot('clock', id, CLOCK_NAMES[id], count)}</td><td>${count}</td></tr>`).join('')}</tbody></table>
-        <h3>Baseline</h3><p class="small">${state.baseline ? `${state.baseline.events} known-good events: ${state.baseline.logins.size} login pairs, ${state.baseline.cmds.size} privileged programs, ${state.baseline.egress.size} outbound destinations. Baseline rules are active.` : 'None. Add known-good logs on the start screen to enable the three baseline rules.'}</p>
+        <h3>Baseline</h3><p class="small" id="baselineCoverage">${state.baseline ? `${state.baseline.events} recognized events · ${state.baselineParsed.unparsed.length} unread lines. ${RULES.filter(r => r.needsBaseline && baselineReady(r, state.baseline) && enabledNow()[r.id] !== false).length} of 3 comparisons active. ${state.baseline.logins.size} login pairs, ${state.baseline.cmds.size} privileged programs, ${state.baseline.egress.size} outbound destinations.` : 'None. Add known-good logs on the start screen to enable baseline comparisons.'}</p>
         ${listCoverageHtml()}
         <p class="muted small">Events are only correlated when their clocks match. Yearless syslog stays on its own clock unless you anchor it in Detection settings.</p>
       </div></section>
@@ -1305,7 +1310,7 @@ function renderCoverage() {
         <input class="blind-query" id="blindQuery" type="search" autocomplete="off" spellcheck="false" value="${esc(state.blindQuery)}">
         <div class="row event-pager"><button class="secondary small" id="blindPrev">Previous</button><button class="secondary small" id="blindNext">Next</button><button class="secondary small" id="blindSave" type="button" aria-describedby="blindStatus blindSaveHint">Save matches (.txt)</button><span class="small muted" id="blindStatus" role="status"></span><span class="sr-only" id="blindSaveHint">Saves all matches, not only this page.</span></div>
         <div class="blind-lines" id="blindRows"></div>` : '<p>Every line was recognized.</p>'}
-        <details class="ran"><summary><strong>Rules that ran</strong> <span class="muted">· ${RULES.filter(r => state.enabled[r.id] !== false && (!r.needsBaseline || state.baseline) && (!r.needsList || state.badList)).length} of ${RULES.length} built-in, ${state.custom.length} custom</span></summary><ul class="small">${RULES.filter(r => state.enabled[r.id] !== false && (!r.needsBaseline || state.baseline) && (!r.needsList || state.badList)).map(r => `<li><strong>${esc(r.name)}</strong> · ${esc(r.logic(state.cfg))}</li>`).join('')}</ul></details>
+        <details class="ran"><summary><strong>Rules that ran</strong> <span class="muted">· ${RULES.filter(r => state.enabled[r.id] !== false && baselineReady(r, state.baseline) && (!r.needsList || state.badList)).length} of ${RULES.length} built-in, ${state.custom.length} custom</span></summary><ul class="small">${RULES.filter(r => state.enabled[r.id] !== false && baselineReady(r, state.baseline) && (!r.needsList || state.badList)).map(r => `<li><strong>${esc(r.name)}</strong> · ${esc(r.logic(state.cfg))}</li>`).join('')}</ul></details>
       </div></section>
     </div>
     <h2 class="section">ATT&amp;CK coverage <span class="muted small" style="text-transform:none;letter-spacing:0">what this setup can see, and what fired</span></h2>
@@ -1364,7 +1369,7 @@ function showUnreadMatch(n) {
 
 /** Every rule with whether it ran, as the coverage map and its download both show it. */
 function coverageRules() {
-  return [...RULES.map(r => ({ r, on: state.enabled[r.id] !== false && (!r.needsBaseline || state.baseline) && (!r.needsList || state.badList) })),
+  return [...RULES.map(r => ({ r, on: state.enabled[r.id] !== false && baselineReady(r, state.baseline) && (!r.needsList || state.badList) })),
     ...state.custom.map(c => { try { const r = customRule(c); return { r, on: state.enabled['custom-' + c.id] !== false }; } catch { return null; } }).filter(Boolean)];
 }
 
