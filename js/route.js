@@ -1,5 +1,6 @@
-// Links to examples and their replays, and the browser's Back button. Only an example's id,
-// and the id of a step in it, ever go in a link. Anything about your own logs stays out of it.
+// Links to examples, practice mode and replays, and the browser's Back button.
+// Only a public example ID and the practice flag or replay step go in a link.
+// Anything about your own logs stays out of it.
 
 /** 'breach' for #example=breach, '' for an example that doesn't exist, null when the link isn't about one. */
 export function exampleIn(hash, ids) {
@@ -13,8 +14,11 @@ export function replayIn(hash) {
   try { return decodeURIComponent(m[1] || ''); } catch { return null; } // a link that was cut in the middle of a character
 }
 
+/** A shared exercise starts without findings, independently of the recipient's preference. */
+export const solveIn = hash => /^#example=[^&]+&solve$/.test(hash || '');
+
 /** The address for what's on screen. `step` is a finding's id: steps are named, not numbered, so a link can't drift to another one. */
-export const addressFor = (path, exampleId, step) => !exampleId ? path : `${path}#example=${exampleId}${step ? `&replay=${encodeURIComponent(step).replace(/%3A/g, ':')}` : ''}`;
+export const addressFor = (path, exampleId, step, solo = false) => !exampleId ? path : `${path}#example=${exampleId}${step ? `&replay=${encodeURIComponent(step).replace(/%3A/g, ':')}` : solo ? '&solve' : ''}`;
 
 /**
  * Keeps one history entry for the start page and one for the open case.
@@ -24,12 +28,20 @@ export function startRoutes({ ids, showStart, showCase, openExample, missing, wi
   const { history, location } = win, path = location.pathname + location.search;
   const open = () => history.state?.signal === 'case';
   let next = Date.now();
-  const entry = example => ({ signal: 'case', id: ++next, example: example || null });
+  const entry = (example, solo) => ({ signal: 'case', id: ++next, example: example || null, ...(example ? { solo: Boolean(solo) } : {}) });
 
   function follow() { // the address already says which example to open
     const id = exampleIn(location.hash, ids);
     if (id === null) return false;
-    if (id) openExample(id, replayIn(location.hash)); else { history.replaceState(null, '', path); showStart(); missing(); }
+    if (id) {
+      const step = replayIn(location.hash), saved = history.state;
+      // A replay asks to see the findings. A practice link asks to hide them.
+      // Otherwise honor the existing visit's choice (including after reload),
+      // or leave a new ordinary link to the recipient's established preference.
+      const solo = step !== null ? false : solveIn(location.hash) ? true :
+        saved?.signal === 'case' && saved.example === id && typeof saved.solo === 'boolean' ? saved.solo : undefined;
+      openExample(id, step, solo);
+    } else { history.replaceState(null, '', path); showStart(); missing(); }
     return true;
   }
   win.addEventListener('popstate', () => {
@@ -42,10 +54,16 @@ export function startRoutes({ ids, showStart, showCase, openExample, missing, wi
 
   return {
     /** A case is now on screen. Returns the id that brings it back. */
-    opened(example, fromStart) {
+    opened(example, fromStart, solo = false) {
       const here = exampleIn(location.hash, ids);
-      const state = entry(example), way = !fromStart || (here && here === example) ? 'replaceState' : 'pushState';
-      history[way](state, '', addressFor(path, example)); return state.id;
+      const state = entry(example, solo), way = !fromStart || (here && here === example) ? 'replaceState' : 'pushState';
+      history[way](state, '', addressFor(path, example, null, solo)); return state.id;
+    },
+    /** Toggle only this visit's public example mode, with no new history entry. */
+    updatePractice(example, solo) {
+      const state = history.state;
+      if (!example || state?.signal !== 'case' || state.example !== example || !ids.includes(example)) return;
+      history.replaceState({ ...state, solo: Boolean(solo) }, '', addressFor(path, example, null, solo));
     },
     /** The page's own back button. */
     back() { if (open()) history.back(); else { history.pushState(null, '', path); showStart(); } },
