@@ -1870,7 +1870,7 @@ $('exportDlg').addEventListener('close', () => {
       return;
     }
     if (!keepBenign) c.findings = c.findings.filter(f => c.verdicts[f.id] !== 'benign');
-    download(`${filename}-matches.csv`, toCSV(c, fn), 'text/csv');
+    download(`${filename}-matches.csv`, toCSV(c, fn, snapshot.c), 'text/csv');
     return;
   }
   const c = exportFindingScope({ ...snapshot.c, name: title }, keepBenign);
