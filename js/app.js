@@ -15,7 +15,7 @@ import { attackPath, attackPace, shortName } from './path.js';
 import { commandOf, explainCommand, explainCommands } from './explain.js';
 import { STAGES, URGENCY, GLOSSARY, QUICK_FILTERS, meaning, describeEvent, shortAnswer, groupFindings, flowGapCount } from './plain.js';
 import { unpack, MAX_BYTES, createImportBudget } from './archive.js';
-import { prepare, decodeFile, planImportedLogs, SYSTEMS, guessSystem } from './collect.js';
+import { prepare, decodeFile, planImportedLogs, createImportQueue, SYSTEMS, guessSystem } from './collect.js';
 import { desktopKey, startDesktop } from './desktop.js';
 import { startRoutes, addressFor } from './route.js';
 import { startPractice, LEVELS, KINDS, ofKind, isRight } from './practice.js';
@@ -96,17 +96,29 @@ const logs = $('logs');
 let naming; // waits for a pause in typing
 const updateCount = () => { const n = logs.value ? logs.value.split(/\r?\n/).filter(l => l.trim() && l !== INPUT_BOUNDARY).length : 0; $('count').textContent = `${n.toLocaleString()} line${n === 1 ? '' : 's'}`;
   clearTimeout(naming); naming = setTimeout(() => { $('count').textContent += recognizedWords(recognize(logs.value)); }, 250); };
-logs.addEventListener('input', () => { state.scenario = null; state.own = state.desk = false; invalidateAi('Logs changed. Investigate again first.', true); updateCount(); });
+logs.addEventListener('input', () => { cancelImports('Pending files were canceled. Add them again if needed.'); state.scenario = null; state.own = state.desk = false; invalidateAi('Logs changed. Investigate again first.', true); updateCount(); });
 const updateBaselineCount = () => { const n = $('baselineLogs').value.split(/\r?\n/).filter(l => l.trim()).length; $('baselineCount').textContent = n ? `· ${n.toLocaleString()} lines` : ''; };
-$('baselineLogs').addEventListener('input', () => { invalidateAi('Logs changed. Investigate again first.', true); updateBaselineCount(); });
+$('baselineLogs').addEventListener('input', () => { cancelImports('Pending files were canceled. Add them again if needed.'); invalidateAi('Logs changed. Investigate again first.', true); updateBaselineCount(); });
 const setBadList = text => { $('badList').value = text; updateBadListCount(); };
 function updateBadListCount() { const { size, skipped } = readBadList($('badList').value); $('badListCount').textContent = size || skipped ? `· ${size.toLocaleString()} entr${size === 1 ? 'y' : 'ies'}${skipped ? `, ${skipped.toLocaleString()} line${skipped === 1 ? '' : 's'} not understood` : ''}` : ''; }
-$('badList').addEventListener('input', () => { invalidateAi('Your list changed. Investigate again first.', true); updateBadListCount(); });
-$('clear').onclick = () => { logs.value = ''; $('baselineLogs').value = ''; setBadList(''); invalidateAi('Logs changed. Investigate again first.', true); updateBaselineCount(); state.scenario = null; state.own = state.desk = false; intakeNote(''); updateCount(); logs.focus(); };
+$('badList').addEventListener('input', () => { cancelImports('Pending files were canceled. Add them again if needed.'); invalidateAi('Your list changed. Investigate again first.', true); updateBadListCount(); });
+$('clear').onclick = () => { const canceled = cancelImports(); logs.value = ''; $('baselineLogs').value = ''; setBadList(''); invalidateAi('Logs changed. Investigate again first.', true); updateBaselineCount(); state.scenario = null; state.own = state.desk = false; intakeNote(canceled ? 'Pending files were canceled.' : ''); updateCount(); logs.focus(); };
 $('example').onclick = () => openExample('breach', null, false);
 $('glossaryList').innerHTML = GLOSSARY.map(([t, d]) => `<dt>${esc(t)}</dt><dd>${esc(d)}</dd>`).join('');
 $('glossaryBtn').onclick = () => $('glossary').showModal();
 const intakeNote = text => { $('intakeNote').textContent = text; $('intakeNote').hidden = !text; };
+let importNotes = [];
+const importQueue = createImportQueue(count => intakeNote([...(count ? ['Reading files…'] : []), ...importNotes].join(' ')));
+function cancelImports(message = '') {
+  const count = importQueue.pending();
+  if (!count) return 0;
+  importNotes = [];
+  importQueue.cancel();
+  if (message) intakeNote(message);
+  return count;
+}
+const canceledNotice = count => count ? 'Pending files were not added.' : '';
+
 
 // ---------- check my own computer ----------
 let system = guessSystem(navigator.userAgent);
@@ -119,44 +131,76 @@ function renderCollect() {
 }
 $('systems').onclick = e => { const b = e.target.closest('[data-system]'); if (b) { system = b.dataset.system; renderCollect(); $('systems').querySelector(`[data-system="${system}"]`).focus(); } };
 $('own').onclick = () => { renderCollect(); $('collect').showModal(); };
-$('ownFile').onchange = async e => {
+$('ownFile').onchange = e => {
   const files = [...e.target.files]; e.target.value = ''; if (!files.length) return;
   $('collect').close();
-  if (await addFiles(files, true)) { state.own = true; $('caseName').value = 'My computer'; analyze(); }
+  addFiles(files, true);
 };
 
-async function addFiles(files, replace = false) {
-  const parts = [], notes = [], budget = createImportBudget();
-  // Every skipped file is named, so a problem with one never hides behind the next.
-  const say = text => { if (!notes.includes(text)) notes.push(text); intakeNote(notes.join(' ')); };
+function addFiles(files, replace = false) {
+  if (!files.length) return;
+  // The computer-file chooser explicitly replaces the draft, while ordinary
+  // Add files and drops append in selection order.
+  const canceled = replace ? cancelImports() : 0;
+  if (!importQueue.pending()) importNotes = canceled ? ['Earlier pending files were canceled.'] : [];
+  importQueue.enqueue(async current => {
+    try { return await readFiles(files, replace, current); }
+    catch {
+      // An unexpected read failure should not look like a finished import.
+      if (current()) importNotes.push('Signal could not finish reading this selection. Try adding it again.');
+      return false;
+    }
+  });
+}
+async function readFiles(files, replace, current) {
+  const parts = [], budget = createImportBudget();
+  // Every skipped file is named, and warnings survive the next selection.
+  const say = text => {
+    if (!current()) return;
+    if (!importNotes.includes(text)) importNotes.push(text);
+    intakeNote(['Reading files…', ...importNotes].join(' '));
+  };
   for (const f of files) {
+    if (!current()) return false;
     if (!budget.left) { say(`${f.name} was skipped because this selection reached the 40 MB import limit. Add it separately.`); continue; }
     if (f.size > MAX_BYTES) { say(`${f.name} is larger than 40 MB, so Signal skipped it. Try fewer days.`); continue; }
     let unpacked;
-    try { unpacked = await unpack(await f.arrayBuffer(), f.name, MAX_BYTES, budget); }
+    try {
+      const buffer = await f.arrayBuffer();
+      if (!current()) return false;
+      unpacked = await unpack(buffer, f.name, MAX_BYTES, budget);
+    }
     catch { say(`Signal couldn't read ${f.name}, so it was skipped.`); continue; }
+    if (!current()) return false;
     if (unpacked.problem) { say(unpacked.problem); continue; }
     if (unpacked.note) say(unpacked.note);
     const inside = unpacked.files ?? [{ name: f.name, buffer: unpacked.buffer }], several = files.length > 1 || inside.length > 1;
     for (const { name, buffer } of inside) {
       const opened = decodeFile(buffer);
       if (opened.problem) { say(several ? `${name}: ${opened.problem}` : opened.problem); continue; }
-      // A portable case has its own logs and review. Reopen only a sole, direct
-      // case file; otherwise keep all ordinary files and explain the skipped case.
-      const portable = portableCaseFile(opened.text, name, files.length === 1 && !unpacked.files);
-      if (portable?.data) { openCase(portable.data); return false; }
+      // A case file must open on its own; do not discard other selected inputs.
+      const portable = portableCaseFile(opened.text, name, files.length === 1 && !unpacked.files && importQueue.pending() === 1);
+      if (portable?.data) { openCase(portable.data, true); return false; }
       if (portable?.notice) { say(portable.notice); continue; }
       const { text, note } = opened.ready ? opened : prepare(opened.text); if (note) say(several ? `${name}: ${note}` : note);
       if (text.trim()) parts.push(text.trimEnd());
       else say(`${name} has no log text, so Signal skipped it.`);
     }
   }
+  if (!current()) return false;
   const plan = planImportedLogs(logs.value, parts, replace);
   if (plan.problem) say(plan.problem);
   if (!plan.accepted) return false;
   logs.value = plan.text;
   if (replace) { $('baselineLogs').value = ''; updateBaselineCount(); }
   state.scenario = null; state.own = state.desk = false; invalidateAi('Logs changed. Investigate again first.', true); updateCount();
+  // Only auto-investigate an own-computer file when no other selection is
+  // waiting. Otherwise leave all the ordered inputs on the start screen.
+  if (replace && importQueue.pending() === 1) {
+    const inputNotice = importNotes.join(' ');
+    cancelImports();
+    state.own = true; $('caseName').value = 'My computer'; analyze({ inputNotice });
+  }
   return true;
 }
 $('file').onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };
@@ -224,15 +268,17 @@ function setSolo(on) {
   selectTab(on ? 'events' : 'overview'); window.scrollTo({ top: 0 }); $(on ? 'q0' : 'tab-overview').focus({ preventScroll: true });
 }
 function openExample(id, step = null, solo = step === null && $('soloPick').checked) {
+  const inputNotice = canceledNotice(cancelImports());
   replay.close();
-  const s = SCENARIOS.find(x => x.id === id); logs.value = s.text; $('baselineLogs').value = s.baseline || ''; updateBaselineCount(); setBadList(''); updateCount(); state.scenario = s; state.own = state.desk = false; intakeNote(''); $('caseName').value = s.title; analyze({ link: true, solo });
+  const s = SCENARIOS.find(x => x.id === id); logs.value = s.text; $('baselineLogs').value = s.baseline || ''; updateBaselineCount(); setBadList(''); updateCount(); state.scenario = s; state.own = state.desk = false; intakeNote(''); $('caseName').value = s.title; analyze({ link: true, solo, inputNotice });
   if (step !== null) openReplay(step);
 }
 
 // ---------- analysis ----------
 // Evenings and weekends are normal on your own computer, so the work-hours check stays off there.
 const enabledNow = () => state.own ? { 'off-hours': false, ...state.enabled } : state.enabled;
-function analyze({ keepView = false, stay = false, link = false, solo = false } = {}) {
+function analyze({ keepView = false, stay = false, link = false, solo = false, inputNotice = '' } = {}) {
+  if (importQueue.pending()) { intakeNote('Files are still loading. Wait before investigating.'); return false; }
   if (!logs.value.trim()) { logs.focus(); logs.placeholder = 'Paste some log lines here first, or press "Show me an example".'; return false; }
   const ready = prepare(logs.value); if (ready.text !== logs.value) { logs.value = ready.text; updateCount(); } if (ready.note) intakeNote(ready.note);
   const t0 = performance.now();
@@ -240,7 +286,7 @@ function analyze({ keepView = false, stay = false, link = false, solo = false } 
   const priorPlan = keepView ? planCompletionProofs(state.storylines, state.plan) : null;
   const { events, unparsed, lines } = parseLogs(logs.value, { syslogYear: state.anchorYear ?? undefined });
   if (lines.length > 100000) { alert('Signal handles up to 100,000 lines per case in the browser.'); return false; }
-  if (!keepView) { state.solo = solo; state.inputNotice = ''; decided = null; }
+  if (!keepView) { state.solo = solo; state.inputNotice = inputNotice; decided = null; }
   state.aiDirty = false;
   invalidateAi(keepView ? 'Logs or checks changed. Ask again for a current opinion.' : '');
   Object.assign(state, { events, unparsed, lines, inputGroups: inputCoverage(events, unparsed) });
@@ -301,7 +347,11 @@ const routes = startRoutes({
   },
   showCase(id) {
     if (id !== state.routeId) return false;
-    if ($('workspace').hidden) { startScroll = scrollY; $('intake').hidden = true; $('workspace').hidden = false; window.scrollTo({ top: 0, behavior: 'instant' }); }
+    if ($('workspace').hidden) {
+      const canceled = canceledNotice(cancelImports());
+      startScroll = scrollY; $('intake').hidden = true; $('workspace').hidden = false; window.scrollTo({ top: 0, behavior: 'instant' });
+      if (canceled && !state.inputNotice.includes(canceled)) { state.inputNotice = [state.inputNotice, canceled].filter(Boolean).join(' '); renderAll(); }
+    }
     return true;
   },
   missing() { intakeNote('That link is for an example that doesn\'t exist. Pick one from the list below.'); }
@@ -1891,12 +1941,13 @@ function saveCase(copy = false) {
   renderSaved();
 }
 function flash(btn, text) { const o = btn.textContent, had = document.activeElement === btn; btn.textContent = text; btn.disabled = true; setTimeout(() => { btn.textContent = o; btn.disabled = false; if (had && document.activeElement === document.body) btn.focus({ preventScroll: true }); }, 1400); }
-function openCase(c) {
+function openCase(c, fromImport = false) {
   if (!c) return;
+  const canceled = canceledNotice(Math.max(0, cancelImports() - (fromImport ? 1 : 0)));
   state.desk = false; state.own = c.own === true;
   logs.value = c.raw; $('baselineLogs').value = c.baseline || ''; updateBaselineCount(); setBadList(c.badList || ''); updateCount(); state.scenario = SCENARIOS.find(s => s.id === c.scenario) || null; $('caseName').value = c.name || 'Untitled case';
   if (!analyze()) return;
-  state.inputNotice = c.inputNotice || '';
+  state.inputNotice = [c.inputNotice, canceled].filter(Boolean).join(' ');
   state.caseId = c.id || null; state.caseSnapshot = state.caseId === null ? null : savedCaseSnapshot(c); state.caseSaveConflict = null; state.verdicts = c.verdicts || {}; state.notes = c.notes || {}; state.caseNotes = c.caseNotes || '';
   // Older saves without proof cannot carry their decisions into a new analysis.
   const checked = recheckVerdicts(state.findings, state.verdicts,
@@ -2080,18 +2131,19 @@ loadSettings(); renderSettings(); updateCount(); renderSaved();
 const deskKey = desktopKey();
 if (deskKey) startDesktop({
   key: deskKey, $, esc, findings: () => state.findings,
-  canStart: () => !$('intake').hidden && !logs.value.trim(),
+  canStart: () => !$('intake').hidden && !logs.value.trim() && !importQueue.pending(),
   isCurrent: set => { if (set !== undefined) state.desk = set; return Boolean(state.desk); },
   // A quiet recheck keeps their place, and waits if they're in the middle of typing.
   load(text, quiet) {
     if (quiet && text === state.deskText) return 'same';
-    if (quiet && document.activeElement?.matches('textarea, input:not([type=checkbox])')) return 'editing';
+    if (quiet && (importQueue.pending() || document.activeElement?.matches('textarea, input:not([type=checkbox])'))) return 'editing';
     // Check the prepared input before altering the open case or its raw text.
     const count = countLogLines(prepare(text).text, 100000);
     if (count > 100000) return 'too-large';
     if (!count) return 'empty';
+    const inputNotice = canceledNotice(cancelImports());
     state.deskText = logs.value = text; if (!quiet) { $('baselineLogs').value = ''; updateBaselineCount(); $('caseName').value = 'My computer'; state.caseId = state.caseSnapshot = state.caseSaveConflict = null; }
-    updateCount(); state.scenario = null; state.own = state.desk = true; analyze({ keepView: quiet, stay: quiet });
+    updateCount(); state.scenario = null; state.own = state.desk = true; analyze({ keepView: quiet, stay: quiet, inputNotice });
     return 'shown';
   }
 });
