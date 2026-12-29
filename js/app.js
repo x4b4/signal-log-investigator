@@ -1865,13 +1865,13 @@ $('exportDlg').addEventListener('close', () => {
     return;
   }
   const c = exportFindingScope({ ...snapshot.c, name: title }, keepBenign);
-  if (fmt === 'md') download(`${filename}.md`, fn(toMarkdown(c)), 'text/markdown');
+  if (fmt === 'md') download(`${filename}.md`, toMarkdown(c, fn), 'text/markdown');
   else if (fmt === 'json') {
     const { log, ...rest } = JSON.parse(toJSON(c, { redacted: redact, includeInputs: fd.has('inputs') }));
     download(`${filename}.json`, JSON.stringify({ ...redactDeep(rest, fn), log: redactInputLog(log, fn) }, null, 2), 'application/json');
   }
   else if (fmt === 'png') drawPicture(c, fn).then(png => download(`${filename}.png`, png, 'image/png'), () => alert('Your browser couldn\'t make the picture. Try the report.'));
-  else if (fmt === 'print') printHTML(toHTML(c, fn(toMarkdown(c))));
+  else if (fmt === 'print') printHTML(toHTML(c, toMarkdown(c, fn)));
   else if (fmt === 'nav') download(`${filename}-attack-layer.json`, JSON.stringify(toNavigator(c, fn), null, 2), 'application/json');
   else if (fmt === 'csv') download(`${filename}-timeline.csv`, toCSV(c, fn), 'text/csv');
   else download(`${filename}-indicators.txt`, fn(iocText(extractIndicators(c.findings, c.verdicts))), 'text/plain');
