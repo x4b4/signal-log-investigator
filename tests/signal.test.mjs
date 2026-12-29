@@ -2098,7 +2098,29 @@ test('sign-in prompts case: one story across both addresses, and no names left a
   assert.doesNotMatch(c.lines.map(l => hidden(l.raw)).join('\n'), /okoro|duarte|lind|helpdesk/i);
 });
 
-import { upsertSavedCase, copySavedCase, filterSavedCases } from '../js/cases.js';
+import { upsertSavedCase, copySavedCase, filterSavedCases, markCaseChanged, needsUnsavedWarning, currentExport } from '../js/cases.js';
+
+test('case edits invalidate a save and an older export cannot claim the edits', () => {
+  const triage = { saved: false, revision: 0 }, analysis = {};
+  assert.equal(needsUnsavedWarning(triage, null), true);
+  assert.equal(needsUnsavedWarning(triage, 'fictional-example'), false);
+  triage.saved = true;
+  const snapshot = { triage, analysis, revision: 0 };
+  assert.equal(currentExport(triage, snapshot, analysis), true);
+  assert.equal(needsUnsavedWarning(triage, null), false);
+  markCaseChanged(triage);
+  assert.equal(triage.saved, false);
+  assert.equal(needsUnsavedWarning(triage, null), true);
+  assert.equal(needsUnsavedWarning(triage, 'fictional-example'), true);
+  assert.equal(currentExport(triage, snapshot, analysis), false);
+  const newer = { triage, analysis, revision: triage.revision };
+  assert.equal(currentExport(triage, newer, analysis), true);
+  assert.equal(currentExport(triage, newer, {}), false);
+  assert.equal(currentExport({ ...triage }, newer, analysis), false);
+  triage.saved = true;
+  assert.equal(needsUnsavedWarning(triage, 'fictional-example'), false);
+  markCaseChanged(null);
+});
 test('saved case search matches all name words only, in existing order', () => {
   const cases = [
     { id: '1', name: 'Branch <North> investigation', raw: 'secret only' },
