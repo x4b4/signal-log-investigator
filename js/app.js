@@ -1,7 +1,7 @@
 import { parseLogs, PARSERS, ipContext, INPUT_BOUNDARY, countLogLines } from './parse.js';
 import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, reviewedStorylines, fmtSpan, isPrivate, customRule, minOf, maxOf, buildBaseline, baselineReady, nearMisses, decodePowerShell, lookupText } from './rules.js';
 import { SCENARIOS } from './samples.js';
-import { toMarkdown, summaryCopies, snapshotCase, exportFindingScope, toJSON, download, toHTML, toCSV, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from './report.js';
+import { toMarkdown, summaryCopies, snapshotCase, exportFindingScope, isCaseExport, toJSON, download, toHTML, toCSV, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from './report.js';
 import { HUNTS, huntLeadMode, huntEvidenceSelection, resolveHuntEvidenceSelection } from './hunts.js';
 import { labData, labRow, labVerdict, labNeedsReview } from './lab.js';
 import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, unreadMatchNavigation, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, eventTypePivot, findingActivityQuestions, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, relationshipEdges, entityStats, filterEntities, emptyEntityFilters, entityFiltersActive, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
@@ -791,7 +791,7 @@ function renderTriage() {
     { done: !near.length || T.near, label: 'Look at the near misses', hint: near.length ? `${near.length} just below your thresholds` : 'none', go: 'findings' },
     { done: T.seen.events || T.seen.entities, label: 'Pivot through the raw events', hint: 'check what happened around each finding', go: 'events' },
     { done: state.caseNotes.trim().length >= 20, label: 'Write down what happened', hint: 'case notes, below: your theory in your words' },
-    { done: T.saved, label: 'Save or export the case', hint: 'so someone else can check your work' }
+    { done: T.saved, label: 'Save or export the case', hint: 'save here, or download a case file or text report' }
   ];
   const n = steps.filter(x => x.done).length;
   $('triageScore').textContent = `${n}/${steps.length}`;
@@ -1686,9 +1686,6 @@ $('exportBtn').onclick = () => {
 $('exportDlg').addEventListener('close', () => {
   const snapshot = pendingExport; pendingExport = null; $('exportScope').textContent = '';
   if (!snapshot || $('exportDlg').returnValue !== 'go') return;
-  // Downloading an earlier snapshot does not mark newer findings as saved.
-  if (state.triage && state.triage === snapshot.triage && state.analysisInput === snapshot.analysis) state.triage.saved = true;
-  queueMicrotask(renderTriage);
   const fd = new FormData($('exportForm')); const fmt = fd.get('fmt'), redact = fd.has('redact'), keepBenign = fmt === 'json' || BENIGN_FORMATS.has(fmt) && fd.has('benign');
   const { title, filename } = exportCaseName(snapshot.c.name, redact);
   const fn = redact ? makeRedactor(snapshot.events, snapshot.lines) : s => s;
@@ -1714,6 +1711,12 @@ $('exportDlg').addEventListener('close', () => {
   else if (fmt === 'nav') download(`${filename}-attack-layer.json`, JSON.stringify(toNavigator(c, fn), null, 2), 'application/json');
   else if (fmt === 'csv') download(`${filename}-timeline.csv`, toCSV(c, fn), 'text/csv');
   else download(`${filename}-indicators.txt`, fn(iocText(extractIndicators(c.findings, c.verdicts))), 'text/plain');
+  // Sharing a partial artifact isn't saving the whole case. Neither is
+  // opening a print dialog, or downloading an older snapshot after a recheck.
+  if (isCaseExport(fmt) && state.triage && state.triage === snapshot.triage && state.analysisInput === snapshot.analysis) {
+    state.triage.saved = true;
+    queueMicrotask(renderTriage);
+  }
 });
 function printHTML(html) {
   const f = document.createElement('iframe'); f.className = 'print-frame'; f.setAttribute('aria-hidden', 'true'); f.srcdoc = html;

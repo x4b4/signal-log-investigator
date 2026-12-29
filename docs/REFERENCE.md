@@ -204,7 +204,7 @@ Click any bar in the activity histogram to filter the event table to that time s
 
 ### Triage checklist
 
-Six steps on the Overview that check themselves off as you work: read the blind spots, decide every critical and high finding, look at near misses, pivot through raw events, write down what happened, save or export. Each open step links to where you do it. The critical/high step opens Priority review and the first unreviewed finding; Next or j stays in that queue.
+Six steps on the Overview that check themselves off as you work: read the blind spots, decide every critical and high finding, look at near misses, pivot through raw events, write down what happened, save or export. Saving here or downloading a case file or text report completes the last step; partial exports and opening a print dialog do not. Each open step links to where you do it. The critical/high step opens Priority review and the first unreviewed finding; Next or j stays in that queue.
 
 ### Query language
 
