@@ -4,7 +4,7 @@ import { SCENARIOS } from './samples.js';
 import { toMarkdown, summaryCopies, snapshotCase, exportFindingScope, isCaseExport, toJSON, download, toHTML, toCSV, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from './report.js';
 import { HUNTS, huntLeadMode, huntEvidenceSelection, resolveHuntEvidenceSelection } from './hunts.js';
 import { labData, labRow, labVerdict, labNeedsReview } from './lab.js';
-import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, unreadMatchNavigation, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, eventTypePivot, findingActivityQuestions, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, pageRelatedEntities, relationshipEdges, entityStats, filterEntities, emptyEntityFilters, entityFiltersActive, pageEntities, adjacentLogLines, eventFieldFilter, eventFindingMarkers, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, nearMissEvidenceSelection, resolveNearMissEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
+import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, unreadMatchNavigation, inputNumber, inputCoverage, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, eventTypePivot, findingActivityQuestions, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, pageRelatedEntities, relationshipEdges, entityStats, filterEntities, emptyEntityFilters, entityFiltersActive, pageEntities, adjacentLogLines, eventFieldFilter, eventFindingMarkers, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, nearMissEvidenceSelection, resolveNearMissEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, clockGroup, evidencePreview } from './query.js';
 import { prevention, findingSafeguard } from './prevent.js';
 import { says, narrate, untold, responsePlan, watchList, planProofFindings, PHASES, attackSteps, storyClock, storyFindingOrder, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
 import { whoLoggedIn, loginRowQuery, ownerQuestionDetails } from './logins.js';
@@ -32,7 +32,7 @@ const SETTINGS_KEY = 'signal.settings.v1';
 
 const state = {
   cfg: { ...DEFAULTS }, enabled: {}, anchorYear: null,
-  events: [], unparsed: [], lines: [], findings: [], storylines: [],
+  events: [], unparsed: [], lines: [], inputGroups: [], inputCoveragePage: 0, findings: [], storylines: [],
   verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, evidenceFinding: null, eventPage: 0, lastFirst: false, blindPage: 0, blindQuery: '', findingFilter: 'all', findingSearch: '', entitySearch: '', entityRiskOnly: false, entityPages: {}, indicatorPages: {}, badListPage: 0, badListOpen: false, huntLeadsOnly: false, custom: [], caseId: null
 };
 
@@ -243,7 +243,7 @@ function analyze({ keepView = false, stay = false, link = false, solo = false } 
   if (!keepView) { state.solo = solo; state.inputNotice = ''; decided = null; }
   state.aiDirty = false;
   invalidateAi(keepView ? 'Logs or checks changed. Ask again for a current opinion.' : '');
-  Object.assign(state, { events, unparsed, lines });
+  Object.assign(state, { events, unparsed, lines, inputGroups: inputCoverage(events, unparsed) });
   $('lineJump').reset(); clearLineJumpStatus();
   const baseRaw = prepare($('baselineLogs').value).text.trim();
   state.baselineParsed = baseRaw ? parseLogs(baseRaw, { syslogYear: state.anchorYear ?? undefined }) : null;
@@ -269,7 +269,7 @@ function analyze({ keepView = false, stay = false, link = false, solo = false } 
   state.analysisInput = { raw: logs.value, baseline: $('baselineLogs').value, badList: $('badList').value,
     cfg: { ...state.cfg }, scenario: state.scenario?.id || null, own: Boolean(state.own) };
   state.ms = performance.now() - t0;
-  if (!keepView) { state.caseId = null; state.triage = { seen: {}, saved: false, near: false, revision: 0 }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); state.chartClock = null; state.lastFirst = false; state.blindPage = 0; state.blindQuery = ''; Object.assign(state, emptyFindingFilters()); Object.assign(state, emptyEntityFilters()); state.indicatorPages = {}; state.badListPage = 0; state.badListOpen = false; state.huntLeadsOnly = false; $('query').value = ''; }
+  if (!keepView) { state.caseId = null; state.triage = { seen: {}, saved: false, near: false, revision: 0 }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); state.chartClock = null; state.lastFirst = false; state.blindPage = 0; state.blindQuery = ''; state.inputCoveragePage = 0; Object.assign(state, emptyFindingFilters()); Object.assign(state, emptyEntityFilters()); state.indicatorPages = {}; state.badListPage = 0; state.badListOpen = false; state.huntLeadsOnly = false; $('query').value = ''; }
   if (!keepView || !$('intake').hidden) {
     if (!$('intake').hidden) startScroll = scrollY;
     state.linked = link ? state.scenario.id : null; state.routeId = routes.opened(state.linked, !$('intake').hidden);
@@ -1238,7 +1238,7 @@ function relationMap(all) {
 
 // ---------- event inspector ----------
 function inspectLine(n, direction = null, inMatches = false, inUnreadMatches = false) {
-  const e = state.events.find(x => x.n === n), raw = state.lines.find(l => l.n === n)?.raw;
+  const e = state.events.find(x => x.n === n), line = state.lines.find(l => l.n === n), raw = line?.raw;
   const used = state.findings.filter(f => f.evidence.some(x => x.n === n));
   const fields = e ? Object.entries({ type: e.type, category: e.category, outcome: e.outcome, source: e.src, account: e.user, host: e.host, time: clockGroup(e.time) ? `${clockGroup(e.time) === 'abs' ? new Date(e.time.time).toISOString() : fmtTime(e)} (${e.time.label}${e.time.clock === 'local' ? ', not comparable with zoned clocks' : ''})` : 'none found', parser: PARSERS.find(p => p.id === e.parser)?.name, ...Object.fromEntries(Object.entries(e.fields || {}).filter(([, v]) => v !== undefined && v !== '' && v !== false)), decoded: decodePowerShell(e.fields?.command) || undefined }).filter(([, v]) => v !== undefined && v !== null) : [];
   const does = explainCommand(commandOf(e));
@@ -1281,7 +1281,8 @@ function inspectLine(n, direction = null, inMatches = false, inUnreadMatches = f
   const neighborButton = (key, label) => `<button type="button" class="secondary small" aria-describedby="inspectedLine" data-log-neighbor="${key}"${matchSource} ${neighbors[key] === null ? 'disabled' : `data-inspect="${neighbors[key]}" aria-label="${label}, line ${neighbors[key]}"`}>${label}</button>`;
   const neighborNav = neighbors.previous !== null || neighbors.next !== null
     ? `<nav class="row log-neighbors" aria-label="Nearby lines in log order">${neighborButton('previous', '← Previous line')}${neighborButton('next', 'Next line →')}</nav>` : '';
-  $('drawerBody').innerHTML = `<p class="eyebrow" id="inspectedLine">Line ${n}</p><h2>${simple ? 'What this line says' : 'How Signal read this line'}</h2>
+  const input = line && state.inputGroups.some(g => g.number > 1) ? ` · Input ${e ? fieldCell('input', inputNumber(e)) : inputNumber(line)}` : '';
+  $('drawerBody').innerHTML = `<p class="eyebrow" id="inspectedLine">Line ${n}${input}</p><h2>${simple ? 'What this line says' : 'How Signal read this line'}</h2>
     ${matchNav}${neighborNav}
     ${e ? `<div class="plain-box panel">${simple ? '' : '<h3>In plain English</h3>'}<p>${explained}</p>${does ? `<p><strong>What it does:</strong> ${esc(does)}</p>` : ''}</div>` : ''}
     ${typeof raw === 'string' ? '<div class="row rawline-actions"><button type="button" class="secondary small" id="copyRawLine">Copy line</button><span class="muted small" id="copyRawStatus" role="status"></span></div>' : ''}
@@ -1379,6 +1380,7 @@ function renderCoverage() {
     <div class="grid-2">
       <section><h2 class="section">What Signal could read</h2><div class="panel">
         <div class="cov-meter"><i style="width:${pct}%"></i></div><p><strong>${pct}%</strong> of ${state.lines.length.toLocaleString()} non-empty lines became events.</p>${gaps ? `<p class="note">AWS reports missing traffic in ${gaps.toLocaleString()} flow log record(s). ${pivot('flowstatus','SKIPDATA','See missing traffic',gaps)}</p>` : ''}
+        ${state.inputGroups.some(g => g.number > 1) ? '<h3>Log inputs</h3><div id="inputCoverage"></div>' : ''}
         <table class="ents"><thead><tr><th>Parser</th><th>Lines</th></tr></thead><tbody>${PARSERS.map(p => `<tr><td>${pivot('parser', p.id, p.name, byParser[p.id] || 0)}</td><td>${byParser[p.id] || 0}</td></tr>`).join('')}</tbody></table>
         <h3>Timestamps</h3><table class="ents"><tbody>${clocks.map(({ id, count }) => `<tr><td>${pivot('clock', id, CLOCK_NAMES[id], count)}</td><td>${count}</td></tr>`).join('')}</tbody></table>
         <h3>Baseline</h3><p class="small" id="baselineCoverage">${state.baseline ? `${state.baseline.events} recognized events · ${state.baselineParsed.unparsed.length} unread lines. ${RULES.filter(r => r.needsBaseline && baselineReady(r, state.baseline) && enabledNow()[r.id] !== false).length} of 3 comparisons active. ${state.baseline.logins.size} login pairs, ${state.baseline.cmds.size} privileged programs, ${state.baseline.egress.size} outbound destinations.` : 'None. Add known-good logs on the start screen to enable baseline comparisons.'}</p>
@@ -1396,6 +1398,7 @@ function renderCoverage() {
     <h2 class="section">ATT&amp;CK coverage <span class="muted small" style="text-transform:none;letter-spacing:0">what this setup can see, and what fired</span></h2>
     <div class="panel">${attackMatrix()}
       <div class="row nav-row"><button class="secondary small" id="navMap">Download this map</button><span class="muted small">Opens in <a href="${NAVIGATOR_URL}" target="_blank" rel="noopener">MITRE's ATT&amp;CK Navigator</a>: choose <b>Open Existing Layer</b>. It names the accounts and addresses in this case. For a redacted copy, use Export.</span></div></div>`;
+  if ($('inputCoverage')) renderInputCoverage();
   const listDetails = $('listCoverage');
   if (listDetails) {
     listDetails.ontoggle = () => { if (!listDetails.isConnected) return; state.badListOpen = listDetails.open; if (listDetails.open) renderListCoverage(); };
@@ -1424,6 +1427,31 @@ function renderCoverage() {
     renderBlindSpots();
   }
   $('navMap').onclick = () => download(`${slug()}-attack-coverage.json`, JSON.stringify(toNavigator({ ...caseData(), rules: coverageRules().map(({ r, on }) => ({ rule: r, on })) }), null, 2), 'application/json');
+}
+
+function renderInputCoverage() {
+  const box = $('inputCoverage'), page = pageIndicators(state.inputGroups, state.inputCoveragePage);
+  state.inputCoveragePage = page.index;
+  box.innerHTML = (page.count > 1 ? `<div class="row event-pager" role="group" aria-label="Browse log inputs">
+    <button type="button" class="secondary small" data-input-page="-1" ${page.index === 0 ? 'disabled' : ''}>← Previous</button>
+    <span class="muted small" role="status">${page.start + 1}–${page.end} of ${state.inputGroups.length}</span>
+    <button type="button" class="secondary small" data-input-page="1" ${page.index + 1 >= page.count ? 'disabled' : ''}>Next →</button></div>` : '') +
+    `<table class="ents input-coverage-table"><thead><tr><th scope="col">Input</th><th scope="col">Read</th><th scope="col">Unread</th></tr></thead><tbody>${page.rows.map(g => `<tr><th scope="row">${g.number}</th><td>${g.read ? `<button type="button" class="link" data-filter="input:${g.number}" aria-label="Show ${g.read} read ${g.read === 1 ? 'line' : 'lines'} from input ${g.number}">${g.read.toLocaleString()}</button>` : '0'}</td><td>${g.unread ? `<button type="button" class="link" data-unread-input="${g.number}" aria-label="Show ${g.unread} unread ${g.unread === 1 ? 'line' : 'lines'} from input ${g.number}">${g.unread.toLocaleString()}</button>` : '0'}</td></tr>`).join('')}</tbody></table>`;
+  box.onclick = e => {
+    const unread = e.target.closest('[data-unread-input]');
+    if (unread) {
+      state.blindQuery = 'input:' + unread.dataset.unreadInput;
+      $('blindQuery').value = state.blindQuery; state.blindPage = 0; renderBlindSpots();
+      const first = $('blindRows').querySelector('[data-inspect]');
+      first?.scrollIntoView({ block: 'center', behavior: 'instant' }); first?.focus({ preventScroll: true });
+      return;
+    }
+    const stepButton = e.target.closest('[data-input-page]');
+    if (!stepButton) return;
+    const step = Number(stepButton.dataset.inputPage);
+    state.inputCoveragePage += step; renderInputCoverage();
+    (box.querySelector(`[data-input-page="${step}"]:not(:disabled)`) || box.querySelector('[data-input-page]:not(:disabled)'))?.focus({ preventScroll: true });
+  };
 }
 
 function renderBlindSpots() {

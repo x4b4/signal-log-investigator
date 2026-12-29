@@ -187,6 +187,8 @@ td { padding: 6px 10px; border-top: 1px solid var(--line); vertical-align: top; 
 .blind-line + .blind-line { border-top: 1px solid var(--line); }
 .blind-line span { white-space: pre-wrap; overflow-wrap: anywhere; }
 .blind-line button { text-align: left; }
+.input-coverage-table .link { min-width: 32px; text-align: left; }
+@media (pointer: coarse), (max-width: 600px) { .input-coverage-table .link, #inspectedLine .link { min-width: 44px; min-height: 44px; } }
 
 /* quiz */
 .quiz { margin-bottom: 12px; border-color: #3d5a2f; background: linear-gradient(180deg, #1a2a1c, var(--panel)); }
