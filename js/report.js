@@ -286,10 +286,13 @@ function exportTime(e) {
 }
 
 /** Event timeline, one row per parsed event, with the findings each event supports. `fn` redacts. */
-export function toCSV(c, fn = s => s) {
+export function toCSV(c, fn = s => s, source = c) {
+  // A filtered export can contain only input 1; keep the full case's input
+  // column in that selection, including when later inputs were unreadable.
+  const multiInput = source.events.some(e => inputNumber(e) > 1) || (source.unparsed || []).some(e => inputNumber(e) > 1);
   const by = new Map();
   for (const f of c.findings) for (const e of f.evidence) (by.get(e.n) ?? by.set(e.n, []).get(e.n)).push(f);
-  const cols = ['line', 'time_utc', 'clock', 'time_local', 'host', 'source', 'account', 'category', 'type', 'outcome', 'severity', 'findings', 'verdicts', 'attack', 'raw'];
+  const cols = ['line', ...(multiInput ? ['input'] : []), 'time_utc', 'clock', 'time_local', 'host', 'source', 'account', 'category', 'type', 'outcome', 'severity', 'findings', 'verdicts', 'attack', 'raw'];
   const sev = ['info', 'low', 'medium', 'high', 'critical'];
   const rows = c.events.map(e => ({ e, time: exportTime(e) }))
     .sort((a, b) => a.time.group - b.time.group || a.time.sort - b.time.sort || a.e.n - b.e.n).map(({ e, time }) => {
@@ -298,7 +301,7 @@ export function toCSV(c, fn = s => s) {
     // Generated evidence coordinates and schema labels must stay exact even
     // when a recorded account is named "12", "source" or "confirmed".
     const hide = v => fn(v ?? '');
-    return [e.n, time.utc, time.clock, time.local, hide(e.host), hide(e.src), hide(e.user), e.category, e.type, e.outcome,
+    return [e.n, ...(multiInput ? [inputNumber(e)] : []), time.utc, time.clock, time.local, hide(e.host), hide(e.src), hide(e.user), e.category, e.type, e.outcome,
       fs.length ? sev[Math.max(...fs.map(f => f.severity))] : '', hide(fs.map(f => f.title).join(' | ')), fs.map(f => c.verdicts[f.id] || 'undecided').join(' | '),
       hide([...new Set(fs.map(f => f.rule.attack.id))].join(' ')), hide(e.raw)];
   });
