@@ -89,6 +89,10 @@ export function snapshotCase(c) {
     ai: c.ai ? { ...c.ai, checks: [...c.ai.checks] } : null };
 }
 
+/** Only a case file or text report completes the case-export step, not a
+ * partial artifact or opening a print dialog (which may be cancelled). */
+export const isCaseExport = format => format === 'md' || format === 'json';
+
 /** Scope the shared findings list, not the analyzed evidence or working story. */
 export function exportFindingScope(c, keepBenign = false) {
   const findings = keepBenign ? c.findings : c.findings.filter(f => c.verdicts[f.id] !== 'benign');

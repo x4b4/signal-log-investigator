@@ -13,7 +13,7 @@ import { parseLogs, parseTimestamp, ipContext, databaseAction, INPUT_BOUNDARY, j
 import { RULES, runRules, buildStorylines, reviewedStorylines, customRule, DEFAULTS, kmApart, storageDetails, storageReads, storageOpenings } from '../js/rules.js';
 import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterEvidenceEvents, selectEvents, eventFiltersActive, emptyEventFilters, EVENTS_PER_PAGE, filterBlindSpots, unreadMatchNavigation, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, eventTypePivot, findingActivityQuestions, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, relationshipEdges, entityStats, filterEntities, emptyEntityFilters, entityFiltersActive, pageEntities, adjacentLogLines, eventFieldFilter, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidencePreview, clockGroup } from '../js/query.js';
 import { makeRedactor, redactDeep, extractIndicators, pageIndicators, copyRawLine, createEvidenceRequestGate } from '../js/evidence.js';
-import { answerParts, toMarkdown, exportFindingScope, toJSON, findingEvidenceText, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from '../js/report.js';
+import { answerParts, toMarkdown, exportFindingScope, isCaseExport, toJSON, findingEvidenceText, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from '../js/report.js';
 import { SCENARIOS } from '../js/samples.js';
 import { says, attackSteps, stepTime, storyClock, storyFindingOrder } from '../js/narrative.js';
 import { replayFrames, pickLines, holdFor } from '../js/replay.js';
@@ -2585,6 +2585,15 @@ test('unread export includes all filtered physical lines, not only the current p
   assert.equal(text.includes('exclude'), false);
   assert.equal(numberedLogText(filterBlindSpots(lines, 'line:502')), 'L502\t  marker <tag> & "quote" 500  \n');
   assert.equal(numberedLogText(filterBlindSpots(lines, 'nonexistent')), '');
+});
+
+test('only case files and text reports complete the case-export step', () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const formats = [...html.matchAll(/name="fmt" value="([^"]+)"/g)].map(m => m[1]);
+  assert.deepEqual(formats.filter(isCaseExport).sort(), ['json', 'md']);
+  assert.ok(formats.includes('raw-matches'));
+  assert.equal(isCaseExport(null), false);
+  assert.equal(isCaseExport('unknown'), false);
 });
 
 test('every export format on the page has a handler, and one is picked by default', () => {
