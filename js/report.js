@@ -294,9 +294,13 @@ export function toCSV(c, fn = s => s) {
   const rows = c.events.map(e => ({ e, time: exportTime(e) }))
     .sort((a, b) => a.time.group - b.time.group || a.time.sort - b.time.sort || a.e.n - b.e.n).map(({ e, time }) => {
     const fs = by.get(e.n) || [];
-    return [e.n, time.utc, time.clock, time.local, e.host, e.src, e.user, e.category, e.type, e.outcome,
-      fs.length ? sev[Math.max(...fs.map(f => f.severity))] : '', fs.map(f => f.title).join(' | '), fs.map(f => c.verdicts[f.id] || 'undecided').join(' | '),
-      [...new Set(fs.map(f => f.rule.attack.id))].join(' '), e.raw];
+    // Only redact content that can carry names or other private log data.
+    // Generated evidence coordinates and schema labels must stay exact even
+    // when a recorded account is named "12", "source" or "confirmed".
+    const hide = v => fn(v ?? '');
+    return [e.n, time.utc, time.clock, time.local, hide(e.host), hide(e.src), hide(e.user), e.category, e.type, e.outcome,
+      fs.length ? sev[Math.max(...fs.map(f => f.severity))] : '', hide(fs.map(f => f.title).join(' | ')), fs.map(f => c.verdicts[f.id] || 'undecided').join(' | '),
+      hide([...new Set(fs.map(f => f.rule.attack.id))].join(' ')), hide(e.raw)];
   });
-  return '﻿' + [cols, ...rows].map(r => r.map(v => csvCell(fn(v ?? ''))).join(',')).join('\r\n') + '\r\n';
+  return '﻿' + [cols, ...rows].map(r => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
 }
