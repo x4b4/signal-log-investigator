@@ -16,13 +16,13 @@ export const currentExport = (triage, snapshot, analysis) =>
   Boolean(triage && triage === snapshot.triage && (triage.revision || 0) === snapshot.revision && analysis === snapshot.analysis);
 
 // Each investigation gets its own saved case. Only reopening that case can update it.
-export function upsertSavedCase(cases, id, data, now = Date.now()) {
+export function upsertSavedCase(cases, id, data, now = Date.now(), reservedId = null) {
   if (id == null) {
     const base = now.toString(36);
     id = base;
     // Two saves in the same millisecond (or a clock change) must not replace a case.
     let suffix = 1;
-    while (cases.some(c => c.id === id)) id = base + '-' + suffix++;
+    while (id === reservedId || cases.some(c => c.id === id)) id = base + '-' + suffix++;
   }
   const saved = { ...data, id, saved: now };
   const next = [...cases];
@@ -32,7 +32,7 @@ export function upsertSavedCase(cases, id, data, now = Date.now()) {
 }
 
 /** Save the current investigation under a fresh ID without changing any saved case. */
-export function copySavedCase(cases, data, now = Date.now()) {
+export function copySavedCase(cases, data, now = Date.now(), sourceId = null) {
   const names = new Set(cases.map(c => c.name));
   const base = data.name;
   let name = base;
@@ -41,7 +41,17 @@ export function copySavedCase(cases, data, now = Date.now()) {
     let suffix = 2;
     while (names.has(name)) name = base + ' (copy ' + suffix++ + ')';
   }
-  return upsertSavedCase(cases, null, { ...data, name }, now);
+  return upsertSavedCase(cases, null, { ...data, name }, now, sourceId);
+}
+
+// Keep the exact version opened or last saved in memory, not another stored copy.
+export const savedCaseSnapshot = saved => JSON.stringify(saved);
+
+export function savedCaseConflict(cases, id, snapshot) {
+  if (id == null) return null;
+  const current = cases.find(c => c.id === id);
+  if (!current) return 'removed';
+  return savedCaseSnapshot(current) === snapshot ? null : 'changed';
 }
 
 /** Review progress in the saved snapshot, not a live recheck of the logs. */
