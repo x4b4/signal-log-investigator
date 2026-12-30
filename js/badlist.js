@@ -121,3 +121,10 @@ export function badListCoverage(list, findings, checked) {
   }
   return { rows: [...matches, ...rest], matched: matches.length, checked: Boolean(checked) };
 }
+
+/** Filter the recorded entries for review; never rerun detection or infer safety. */
+export function filterBadListCoverage(result, query, matchedOnly = false) {
+  const term = String(query || '').trim().toLowerCase();
+  return result.rows.filter(row => (!matchedOnly || result.checked && row.finding) &&
+    row.value.toLowerCase().includes(term));
+}

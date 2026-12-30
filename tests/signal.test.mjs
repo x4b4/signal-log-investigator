@@ -3750,7 +3750,7 @@ test('the camera that called home: attack, infection and the blocked one', () =>
   assert.ok(responsePlan(c.storylines[0]).some(s => s.text === 'Disconnect 192.168.1.50 from the network now, but leave it on.'));
 });
 
-const { readBadList, onBadList, badListCoverage } = await import('../js/badlist.js');
+const { readBadList, onBadList, badListCoverage, filterBadListCoverage } = await import('../js/badlist.js');
 test('a known-bad list is read the way people paste it', () => {
   const l = readBadList(['# from a warning', '203.0.113[.]42', 'hxxps://Bad-Site[.]example/login.php', '198.51.100.0/24 ; SBL1', '192.0.2.7:443', '*.evil.example', '0.0.0.0 ads.example', 'D41D8CD98F00B204E9800998ECF8427E',
     '"2026-12-01","http://drop.example/a.exe","malware","https://reports.example/url/9/"', '2001:DB8:0:0::9', 'someone@phish.example', '45.0.0.9 # scanner'].join('\n'));
@@ -3800,6 +3800,13 @@ test('list coverage uses exact finding keys and distinct proof, including benign
   assert.equal(off.matched, 0);
   assert.ok(off.rows.every(r => !r.finding && !r.lines));
   assert.deepEqual(badListCoverage(readBadList('not a list entry'), findings, false).rows, []);
+  assert.deepEqual(filterBadListCoverage(result, ' CDN.EXAMPLE ').map(r => r.value), ['cdn.example']);
+  assert.deepEqual(filterBadListCoverage(result, '', true).map(r => r.value), ['203.0.113.42', 'cdn.example']);
+  assert.deepEqual(filterBadListCoverage(result, '198.51', true), []);
+  assert.deepEqual(filterBadListCoverage(result, '198.51').map(r => r.value), ['198.51.100.0/24']);
+  assert.deepEqual(filterBadListCoverage(off, 'cdn').map(r => r.value), ['cdn.example']);
+  assert.deepEqual(filterBadListCoverage(off, '', true), []);
+  assert.equal(result.matched, 2, 'view filters do not alter recorded totals');
 });
 
 test('IIS logs: columns come from the #Fields line, in any order, and headings are not log lines', () => {
