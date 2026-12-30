@@ -5546,7 +5546,7 @@ test('Palo Alto traffic and threat pivots use recorded rule, application, serial
 test('pasted logs are named before they are investigated', () => {
   const first = id => recognize(SCENARIOS.find(s => s.id === id).text)[0];
   const expected = { classic: 'Linux', windows: 'Windows', attachment: 'Windows', antivirus: 'Windows', poster: 'IIS', email: 'Microsoft 365', app: 'Microsoft Entra', workspace: 'Google Workspace', prompts: 'Okta', github: 'GitHub',
-    cloud: 'AWS', robot: 'Google Cloud', k8s: 'Kubernetes', router: 'Cisco', vpn: 'Cisco', fortigate: 'FortiGate', paloalto: 'Palo Alto', pfsense: 'pfSense or OPNsense', openvpn: 'OpenVPN', camera: 'Suricata or Snort', dns: 'DNS', mailbox: 'Email server',
+    cloud: 'AWS', robot: 'Google Cloud', k8s: 'Kubernetes', router: 'Cisco', vpn: 'Cisco', fortigate: 'FortiGate', paloalto: 'Palo Alto', pfsense: 'pfSense or OPNsense', mikrotik: 'MikroTik', openvpn: 'OpenVPN', camera: 'Suricata or Snort', dns: 'DNS', mailbox: 'Email server',
     homeserver: 'Home server', wordpress: 'Website', database: 'PostgreSQL', mysql: 'MySQL' };
   for (const [id, name] of Object.entries(expected)) assert.equal(first(id), name, id);
   // Every reader has a name, so nothing shows as "undefined".

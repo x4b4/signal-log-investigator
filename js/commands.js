@@ -24,6 +24,7 @@ function systemsOf(events) {
     else if (e.parser === 'fortigate') out.add('FortiGate');
     else if (e.parser === 'paloalto') out.add('Palo Alto');
     else if (e.parser === 'pfsense' && e.fields.product) out.add('pfSense'); // OPNsense has no easyrule
+    else if (e.parser === 'mikrotik') out.add('MikroTik');
     else if (e.parser === 'json' && e.fields?.service === 'kubernetes') out.add('Kubernetes');
     else if (e.parser === 'json' && e.fields?.service === 'microsoft365') out.add('Microsoft 365');
     else if (e.parser === 'json' && e.fields?.cloud) out.add(e.fields.cloud);
@@ -54,7 +55,8 @@ const COMMANDS = {
     // Dropping the replies ends its connections without touching an access list, where a wrong line could lock people out.
     Cisco: ip => `configure terminal\n${ip.includes(':') ? `ipv6 route ${ip}/128` : `ip route ${ip} 255.255.255.255`} Null0\nend`,
     'Cisco ASA': ip => IPV4.test(ip) ? `shun ${ip}` : null,
-    pfSense: ip => `easyrule block wan ${ip}`
+    pfSense: ip => `easyrule block wan ${ip}`,
+    MikroTik: ip => IPV4.test(ip) ? `/ip firewall raw add chain=prerouting src-address=${ip} action=drop` : null
   },
   blockout: { Windows: ip => `New-NetFirewallRule -DisplayName "Block ${ip}" -Direction Outbound -RemoteAddress ${ip} -Action Block` },
   reset: {
@@ -81,6 +83,10 @@ const COMMANDS = {
       const path = events.find(e => e.fields?.target === user)?.fields.path; if (!/^(?:system\.admin|user\.local)$/.test(path || '')) return null;
       // A VPN account that is still in a group can't be deleted, so it's switched off.
       return path === 'user.local' ? `config user local\nedit ${user}\nset status disable\nend` : `config system admin\ndelete ${user}\nend`;
+    },
+    MikroTik: (user, events) => {
+      const path = events.find(e => e.fields?.target === user)?.fields.path;
+      return path === 'ppp secret' ? `/ppp secret disable [find name="${user}"]\n/ppp active remove [find name="${user}"]` : path === 'user' && user !== 'admin' ? `/user disable [find name="${user}"]` : null;
     },
     Kubernetes: user => {
       const [, ns, name] = user.match(/^system:serviceaccount:([^:]+):([^:]+)$/) || [];

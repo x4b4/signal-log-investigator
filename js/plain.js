@@ -102,7 +102,7 @@ export const meaning = f => ['brute-force', 'spray', 'distributed'].includes(f.r
   ? ['Several SSH sign-ins failed. Not every failure identifies a password attempt.', 'A client may try several keys or sign-in methods. Check the account and method before calling it password guessing.']
   : MEANING[f.rule.id] ?? [f.summary, 'This came from a rule you added, so check the rule and the log lines to decide if it matters.'];
 
-const svc = p => ({ 21: 'file transfer', 22: 'remote login (SSH)', 23: 'old remote login (Telnet)', 25: 'email', 53: 'name lookup', 80: 'web', 443: 'secure web', 445: 'Windows file sharing', 3306: 'MySQL database', 3389: 'Windows remote desktop', 5432: 'PostgreSQL database', 6379: 'Redis database', 8080: 'web' }[p]);
+const svc = p => ({ 21: 'file transfer', 22: 'remote login (SSH)', 23: 'old remote login (Telnet)', 25: 'email', 53: 'name lookup', 80: 'web', 443: 'secure web', 445: 'Windows file sharing', 3306: 'MySQL database', 3389: 'Windows remote desktop', 5432: 'PostgreSQL database', 6379: 'Redis database', 8080: 'web', 8291: 'MikroTik settings (WinBox)' }[p]);
 const WEB = s => s >= 500 ? 'the server ran into an error' : s === 404 ? 'the page doesn\'t exist' : s === 401 || s === 403 ? 'it was refused' : s >= 400 ? 'the request was rejected' : s >= 300 ? 'it was sent to another page' : 'it worked';
 
 const program = path => String(path || '').split('\\').pop() || 'A program';
@@ -209,7 +209,7 @@ export function describeEvent(e) {
     case 'Privileged pod created': return `${who} started a container that can control its host machine${from}.`;
     case 'Role binding created': return `${who} gave an account more cluster permissions${from}.`;
   }
-  if (['cisco', 'asa', 'fortigate', 'pfsense', 'paloalto'].includes(e.parser)) switch (e.type) {
+  if (['cisco', 'asa', 'fortigate', 'pfsense', 'paloalto', 'mikrotik'].includes(e.parser)) switch (e.type) {
     case 'Firewall configuration action': return `${who} requested a firewall configuration action${on}${from}: ${f.paloConfigCommand || 'not recorded'}${f.paloConfigResult ? ` (${f.paloConfigResult})` : ' (no result recorded)'}. This does not confirm which settings are active.`;
     case 'Firewall account change saved': return `${who} saved an edit to account "${f.target}"${on}${f.group ? `, with ${f.group} rights` : ''}. It may not be active.`;
     case 'Firewall setting change saved': return `${who} saved a firewall setting edit${on}${from}: ${f.paloConfigCommand}. It may not be active.`;
@@ -219,6 +219,9 @@ export function describeEvent(e) {
     case 'Router command': return `${who} typed a command${on}: ${f.command}`;
     case 'Router settings changed': return `${who} changed the settings${on}${from}.`;
     case 'Router logging stopped': return `${e.host || 'The router'} stopped sending its logs to ${f.dst || 'the log server'}.`;
+    case 'Connection noted': return `The router noted a connection${from} to ${f.dst}${f.dport ? ` on port ${f.dport}` : ''}. The line doesn't say if it was let through.`;
+    case 'Other MikroTik event': return `The router recorded "${f.message}". Signal has no check for this one.`;
+    case 'Router setting changed':
     case 'Firewall setting changed': return `${who} changed a setting${on}${from}: ${f.command || f.change}`;
     case 'Other Palo Alto event':
     case 'Other FortiGate event': return `The firewall${on} recorded "${f.message}". Signal has no check for this one.`;
