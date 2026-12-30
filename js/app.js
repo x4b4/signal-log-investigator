@@ -4,7 +4,7 @@ import { SCENARIOS } from './samples.js';
 import { toMarkdown, summaryCopies, snapshotCase, exportFindingScope, isCaseExport, toJSON, download, toHTML, toCSV, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from './report.js';
 import { HUNTS, huntLeadMode, pageHuntRows, filterHuntRows, huntEvidenceSelection, resolveHuntEvidenceSelection } from './hunts.js';
 import { labData, labRow, labVerdict, labNeedsReview } from './lab.js';
-import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, baselineUnreadPage, unreadMatchNavigation, inputNumber, inputCoverage, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, nextReviewFinding, relatedFindingProof, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, eventTypePivot, findingActivityQuestions, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, pageRelatedEntities, relationshipEdges, entityStats, filterEntities, emptyEntityFilters, entityFiltersActive, pageEntities, adjacentLogLines, eventFieldFilter, eventFindingMarkers, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, nearMissEvidenceSelection, resolveNearMissEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidenceLineReturn, clockGroup, evidencePreview } from './query.js';
+import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, baselineUnreadPage, unreadMatchNavigation, inputNumber, inputCoverage, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, nextReviewFinding, relatedFindingProof, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, eventTypePivot, findingActivityQuestions, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, pageRelatedEntities, relationshipEdges, entityStats, filterEntities, emptyEntityFilters, entityFiltersActive, pageEntities, adjacentLogLines, eventFieldFilter, eventFindingMarkers, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, nearMissEvidenceSelection, resolveNearMissEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidenceLineReturn, clockGroup, evidencePreview, findingEvidencePage } from './query.js';
 import { prevention, findingSafeguard } from './prevent.js';
 import { says, narrate, untold, responsePlan, watchList, planProofFindings, PHASES, attackSteps, storyClock, storyFindingOrder, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
 import { whoLoggedIn, loginRowQuery, ownerQuestionDetails } from './logins.js';
@@ -879,7 +879,24 @@ function drawCommandExplanations(known, requested = 0) {
     (box.querySelector(`[data-command-page="${direction}"]:not(:disabled)`) || box.querySelector('[data-command-page]:not(:disabled)'))?.focus({ preventScroll: true });
   };
 }
-function openFinding(id, focusDirection = null, commandPage = 0) {
+function drawFindingEvidence(f, requested = 0) {
+  const box = $('findingEvidencePage');
+  const page = findingEvidencePage(f.evidence, requested);
+  box.dataset.page = String(page.index);
+  box.innerHTML = `<div class="evidence">${page.rows.map(e => `<div class="ev"><button class="link ln" data-line="${e.n}">L${e.n}</button><code>${highlight(e.raw, f)}</code></div>`).join('')}</div>
+    ${page.count > 1 ? `<div class="row event-pager" role="group" aria-label="Browse evidence lines">
+      <button type="button" class="secondary small" data-proof-page="-1" aria-label="Previous evidence lines" ${page.index === 0 ? 'disabled' : ''}>← Previous</button>
+      <span class="muted small" role="status">${page.start + 1}–${page.end} of ${f.evidence.length.toLocaleString()}</span>
+      <button type="button" class="secondary small" data-proof-page="1" aria-label="Next evidence lines" ${page.index + 1 >= page.count ? 'disabled' : ''}>Next →</button></div>` : ''}`;
+  box.onclick = e => {
+    const button = e.target.closest('[data-proof-page]');
+    if (!button) return;
+    const direction = Number(button.dataset.proofPage);
+    drawFindingEvidence(f, page.index + direction);
+    (box.querySelector(`[data-proof-page="${direction}"]:not(:disabled)`) || box.querySelector('[data-proof-page]:not(:disabled)'))?.focus({ preventScroll: true });
+  };
+}
+function openFinding(id, focusDirection = null, commandPage = 0, proofPage = 0) {
   const f = state.findings.find(x => x.id === id); if (!f) return;
   lineReturn = evidenceLineReturn(state.lines, lineReturn);
   state.openFinding = id;
@@ -911,7 +928,7 @@ function openFinding(id, focusDirection = null, commandPage = 0) {
     </div>${simple ? '</details>' : ''}
     <h3>Evidence <span class="muted small">${f.evidence.length} line${f.evidence.length === 1 ? '' : 's'}${f.first !== Infinity && f.last > f.first ? ' over ' + fmtSpan(f.last - f.first) : ''}</span></h3>
     ${f.evidence.length ? `<div class="row"><button class="secondary small" id="showFindingEvidence">View evidence in Events</button>${contextRange ? '<button class="secondary small" id="showFindingContext" title="Show all events on the same clock, from 5 minutes before the evidence to 5 minutes after it">5 min before/after</button>' : ''}<button class="secondary small" id="downloadFindingEvidence" aria-haspopup="dialog">Save evidence…</button></div>` : ''}
-    <div class="evidence">${f.evidence.slice(0, 40).map(e => `<div class="ev"><button class="link ln" data-line="${e.n}">L${e.n}</button><code>${highlight(e.raw, f)}</code></div>`).join('')}${f.evidence.length > 40 ? `<p class="muted small">+${f.evidence.length - 40} more lines; view in Events or save the file.</p>` : ''}</div>
+    <div id="findingEvidencePage"></div>
     <div class="grid-2 tight">
       <div><h3>${simple ? 'It could be harmless if…' : 'Could be benign if…'}</h3><ul>${f.rule.benign.map(b => `<li>${esc(b)}</li>`).join('')}</ul></div>
       <div><h3>${simple ? 'What to check' : 'Next steps'}</h3><ul>${f.rule.next.map(b => `<li>${esc(b)}</li>`).join('')}</ul></div>
@@ -945,6 +962,7 @@ function openFinding(id, focusDirection = null, commandPage = 0) {
     if (button) { button.disabled = !target; button.onclick = () => openFinding(target, buttonId); }
   }
   drawCommandExplanations(explanations.known, commandPage);
+  drawFindingEvidence(f, proofPage);
   const viewEvidence = $('showFindingEvidence');
   if (viewEvidence) viewEvidence.onclick = () => showFindingEvents(id);
   const viewContext = $('showFindingContext');
@@ -984,6 +1002,7 @@ function setVerdict(val) {
   const activeVerdict = drawer.contains(active) && active.matches('[data-verdict]');
   const whyOpen = drawer.querySelector('details.rule-why')?.open;
   const commandPage = Number($('commandExplanations')?.dataset.page || 0);
+  const proofPage = Number($('findingEvidencePage')?.dataset.page || 0);
   const row = drawer.querySelector('.verdicts').getBoundingClientRect(), view = drawer.getBoundingClientRect();
   const anchor = row.top < view.bottom && row.bottom > view.top ? row.top : null;
   const previous = state.verdicts[state.openFinding] || '';
@@ -998,7 +1017,7 @@ function setVerdict(val) {
     const checked = recheckPlanCompletions(state.storylines, state.plan, proofs);
     state.plan = checked.plan; state.planNotice = checked.cleared;
   }
-  const id = state.openFinding; renderAll(); openFinding(id, null, commandPage);
+  const id = state.openFinding; renderAll(); openFinding(id, null, commandPage, proofPage);
   if (whyOpen) drawer.querySelector('details.rule-why')?.setAttribute('open', '');
   drawer.scrollTop = top;
   // The safeguard text may have changed above the review controls.
