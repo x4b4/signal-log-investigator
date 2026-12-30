@@ -2,7 +2,7 @@ import { parseLogs, PARSERS, ipContext, INPUT_BOUNDARY, countLogLines } from './
 import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, reviewedStorylines, fmtSpan, isPrivate, customRule, minOf, maxOf, buildBaseline, baselineReady, baselineComparisonRows, baselineComparisonStatus, nearMisses, decodePowerShell, lookupText } from './rules.js';
 import { SCENARIOS } from './samples.js';
 import { toMarkdown, summaryCopies, snapshotCase, exportFindingScope, isCaseExport, toJSON, download, toHTML, toCSV, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from './report.js';
-import { HUNTS, huntLeadMode, huntEvidenceSelection, resolveHuntEvidenceSelection } from './hunts.js';
+import { HUNTS, huntLeadMode, pageHuntRows, huntEvidenceSelection, resolveHuntEvidenceSelection } from './hunts.js';
 import { labData, labRow, labVerdict, labNeedsReview } from './lab.js';
 import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, baselineUnreadPage, unreadMatchNavigation, inputNumber, inputCoverage, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, nextReviewFinding, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, eventTypePivot, findingActivityQuestions, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, pageRelatedEntities, relationshipEdges, entityStats, filterEntities, emptyEntityFilters, entityFiltersActive, pageEntities, adjacentLogLines, eventFieldFilter, eventFindingMarkers, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, nearMissEvidenceSelection, resolveNearMissEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidenceLineReturn, clockGroup, evidencePreview } from './query.js';
 import { prevention, findingSafeguard } from './prevent.js';
@@ -33,7 +33,7 @@ const SETTINGS_KEY = 'signal.settings.v1';
 const state = {
   cfg: { ...DEFAULTS }, enabled: {}, anchorYear: null,
   events: [], unparsed: [], lines: [], inputGroups: [], inputCoveragePage: 0, findings: [], storylines: [],
-  verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, evidenceFinding: null, eventPage: 0, lastFirst: false, blindPage: 0, blindQuery: '', baselineUnreadPage: 0, baselineUnreadQuery: '', baselineUnreadOpen: false, baselineProofOpen: false, baselineProofKind: '', baselineProofQuery: '', baselineProofPage: 0, findingFilter: 'all', findingSearch: '', entitySearch: '', entityRiskOnly: false, entityPages: {}, indicatorPages: {}, badListPage: 0, badListQuery: '', badListMatchedOnly: false, badListOpen: false, huntLeadsOnly: false, custom: [], caseId: null, caseSnapshot: null, caseSaveConflict: null
+  verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, evidenceFinding: null, eventPage: 0, lastFirst: false, blindPage: 0, blindQuery: '', baselineUnreadPage: 0, baselineUnreadQuery: '', baselineUnreadOpen: false, baselineProofOpen: false, baselineProofKind: '', baselineProofQuery: '', baselineProofPage: 0, findingFilter: 'all', findingSearch: '', entitySearch: '', entityRiskOnly: false, entityPages: {}, indicatorPages: {}, badListPage: 0, badListQuery: '', badListMatchedOnly: false, badListOpen: false, huntLeadsOnly: false, huntPages: {}, custom: [], caseId: null, caseSnapshot: null, caseSaveConflict: null
 };
 
 // Use the browser's native leave-page warning only while a case is unsaved.
@@ -368,7 +368,7 @@ function analyze({ keepView = false, stay = false, link = false, solo = false, i
   state.analysisInput = { raw: logs.value, baseline: $('baselineLogs').value, badList: $('badList').value,
     cfg: { ...state.cfg }, scenario: state.scenario?.id || null, own: Boolean(state.own) };
   state.ms = performance.now() - t0;
-  if (!keepView) { state.caseId = state.caseSnapshot = state.caseSaveConflict = null; state.triage = { seen: {}, saved: false, near: false, revision: 0 }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); state.chartClock = null; state.lastFirst = false; state.blindPage = 0; state.blindQuery = ''; state.inputCoveragePage = 0; Object.assign(state, emptyFindingFilters()); Object.assign(state, emptyEntityFilters()); state.indicatorPages = {}; state.badListPage = 0; state.badListOpen = false; state.huntLeadsOnly = false; $('query').value = ''; }
+  if (!keepView) { state.caseId = state.caseSnapshot = state.caseSaveConflict = null; state.triage = { seen: {}, saved: false, near: false, revision: 0 }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); state.chartClock = null; state.lastFirst = false; state.blindPage = 0; state.blindQuery = ''; state.inputCoveragePage = 0; Object.assign(state, emptyFindingFilters()); Object.assign(state, emptyEntityFilters()); state.indicatorPages = {}; state.badListPage = 0; state.badListOpen = false; state.huntLeadsOnly = false; state.huntPages = {}; $('query').value = ''; }
   if (!keepView || !$('intake').hidden) {
     if (!$('intake').hidden) startScroll = scrollY;
     state.linked = link ? state.scenario.id : null; state.routeId = routes.opened(state.linked, !$('intake').hidden, state.solo);
@@ -1474,15 +1474,36 @@ function renderHunt() {
     <div class="hunts">${results.map(({ h, r }) => `<details class="hunt panel" data-hunt-id="${esc(h.id)}" ${r.rows.length ? '' : ' data-empty'}>
       <summary><span class="hunt-n ${r.rows.length ? 'has' : ''}">${r.rows.length}</span><span><strong>${esc(h.title)}</strong><small>${esc(h.tactic)}</small></span></summary>
       <dl class="hunt-why"><dt>Hypothesis</dt><dd>${esc(h.hypothesis)}</dd><dt>Method</dt><dd>${esc(h.method)}</dd><dt>Innocent explanations</dt><dd>${esc(h.innocent)}</dd></dl>
-      ${r.rows.length ? `<table class="ents"><tbody>${r.rows.map(x => `<tr><td class="mono">${esc(x.label)}</td><td class="small">${esc(x.detail)}</td><td><button type="button" class="link small" data-hunt-key="${esc(JSON.stringify(x.key))}" aria-label="View all ${x.evidence.length} supporting lines: ${esc(x.label)}${x.clockLabel ? ' · ' + esc(x.clockLabel) : ''}" >Events →</button></td></tr>`).join('')}</tbody></table>`
-        : `<p class="muted small">${esc(r.note || 'Nothing stood out for this question in these logs.')}</p>`}
+      ${r.rows.length ? '<div data-hunt-rows></div>' : `<p class="muted small">${esc(r.note || 'Nothing stood out for this question in these logs.')}</p>`}
     </details>`).join('')}</div>`;
-  const byHunt = new Map(results.map(({ h, r }) => [h.id, new Map(r.rows.map(row => [JSON.stringify(row.key), row]))]));
-  for (const button of $('view-hunt').querySelectorAll('[data-hunt-key]')) button.onclick = () => {
-    const id = button.closest('[data-hunt-id]').dataset.huntId;
-    const row = byHunt.get(id)?.get(button.dataset.huntKey);
-    if (row) showEvidenceScope(huntEvidenceSelection(id, row));
+  const byHunt = new Map(results.map(({ h, r }) => [h.id, r.rows]));
+  const drawRows = detail => {
+    const id = detail.dataset.huntId, rows = byHunt.get(id);
+    const box = detail.querySelector('[data-hunt-rows]');
+    if (!box) return;
+    const page = pageHuntRows(rows, state.huntPages[id]);
+    state.huntPages[id] = page.index;
+    box.innerHTML = `${page.count > 1 ? `<div class="row event-pager" role="group" aria-label="Browse hunt leads">
+      <button type="button" class="secondary small" data-hunt-page="-1" aria-label="Previous hunt page" ${page.index === 0 ? 'disabled' : ''}>← Previous</button>
+      <span class="muted small" role="status">${page.start + 1}–${page.end} of ${rows.length.toLocaleString()}</span>
+      <button type="button" class="secondary small" data-hunt-page="1" aria-label="Next hunt page" ${page.index + 1 >= page.count ? 'disabled' : ''}>Next →</button></div>` : ''}
+      <table class="ents"><tbody>${page.rows.map(x => `<tr><td class="mono">${esc(x.label)}</td><td class="small">${esc(x.detail)}</td><td><button type="button" class="link small" data-hunt-key="${esc(JSON.stringify(x.key))}" aria-label="View all ${x.evidence.length} supporting lines: ${esc(x.label)}${x.clockLabel ? ' · ' + esc(x.clockLabel) : ''}">Events →</button></td></tr>`).join('')}</tbody></table>`;
+    box.onclick = e => {
+      const step = e.target.closest('[data-hunt-page]');
+      if (step) {
+        state.huntPages[id] += Number(step.dataset.huntPage);
+        drawRows(detail);
+        (box.querySelector(`[data-hunt-page="${step.dataset.huntPage}"]:not(:disabled)`) || box.querySelector('[data-hunt-page]:not(:disabled)'))?.focus({ preventScroll: true });
+        return;
+      }
+      const button = e.target.closest('[data-hunt-key]');
+      if (button) {
+        const row = page.rows.find(x => JSON.stringify(x.key) === button.dataset.huntKey);
+        if (row) showEvidenceScope(huntEvidenceSelection(id, row));
+      }
+    };
   };
+  for (const detail of $('view-hunt').querySelectorAll('[data-hunt-id]')) drawRows(detail);
   const sync = () => {
     for (const detail of $('view-hunt').querySelectorAll('.hunt[data-empty]')) detail.hidden = state.huntLeadsOnly;
     const toggle = $('huntLeadsOnly');
