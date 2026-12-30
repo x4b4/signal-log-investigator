@@ -22,7 +22,7 @@ import { startPractice, LEVELS, KINDS, ofKind, isRight } from './practice.js';
 import { startReplay } from './replay.js';
 import { toNavigator, NAVIGATOR_URL } from './navigator.js';
 import { makeRedactor, redactDeep, extractIndicators, indicatorEvidenceSelection, resolveIndicatorEvidenceSelection, pageIndicators, checkCitations, copyRawLine, createEvidenceRequestGate, clipAiText } from './evidence.js';
-import { readBadList, badListCoverage } from './badlist.js';
+import { readBadList, badListCoverage, filterBadListCoverage } from './badlist.js';
 import { recognize, recognizedWords } from './recognize.js';
 import { upsertSavedCase, copySavedCase, savedCaseSnapshot, savedCaseConflict, savedCaseSummary, filterSavedCases, reviewProofs, recheckVerdicts, portableCaseFile, markCaseChanged, needsUnsavedWarning, caseReplacementNeedsWarning, currentExport } from './cases.js';
 
@@ -33,7 +33,7 @@ const SETTINGS_KEY = 'signal.settings.v1';
 const state = {
   cfg: { ...DEFAULTS }, enabled: {}, anchorYear: null,
   events: [], unparsed: [], lines: [], inputGroups: [], inputCoveragePage: 0, findings: [], storylines: [],
-  verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, evidenceFinding: null, eventPage: 0, lastFirst: false, blindPage: 0, blindQuery: '', baselineUnreadPage: 0, baselineUnreadQuery: '', baselineUnreadOpen: false, baselineProofOpen: false, baselineProofKind: '', baselineProofQuery: '', baselineProofPage: 0, findingFilter: 'all', findingSearch: '', entitySearch: '', entityRiskOnly: false, entityPages: {}, indicatorPages: {}, badListPage: 0, badListOpen: false, huntLeadsOnly: false, custom: [], caseId: null, caseSnapshot: null, caseSaveConflict: null
+  verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, evidenceFinding: null, eventPage: 0, lastFirst: false, blindPage: 0, blindQuery: '', baselineUnreadPage: 0, baselineUnreadQuery: '', baselineUnreadOpen: false, baselineProofOpen: false, baselineProofKind: '', baselineProofQuery: '', baselineProofPage: 0, findingFilter: 'all', findingSearch: '', entitySearch: '', entityRiskOnly: false, entityPages: {}, indicatorPages: {}, badListPage: 0, badListQuery: '', badListMatchedOnly: false, badListOpen: false, huntLeadsOnly: false, custom: [], caseId: null, caseSnapshot: null, caseSaveConflict: null
 };
 
 // Use the browser's native leave-page warning only while a case is unsaved.
@@ -362,6 +362,9 @@ function analyze({ keepView = false, stay = false, link = false, solo = false, i
   // The intake remains editable when returning via browser Back. The open
   // analysis must keep its own exact inputs and settings rather than that draft.
   if (keepView) markCaseChanged(state.triage);
+  if (!keepView || $('badList').value !== state.analysisInput?.badList) {
+    state.badListPage = 0; state.badListQuery = ''; state.badListMatchedOnly = false;
+  }
   state.analysisInput = { raw: logs.value, baseline: $('baselineLogs').value, badList: $('badList').value,
     cfg: { ...state.cfg }, scenario: state.scenario?.id || null, own: Boolean(state.own) };
   state.ms = performance.now() - t0;
@@ -1500,18 +1503,27 @@ function listCoverageHtml() {
   if (!list || !(list.size || list.skipped)) return '';
   const result = badListCoverage(list, state.findings, state.badList && state.events.length);
   const status = result.checked ? `${result.matched.toLocaleString()} of ${list.size.toLocaleString()} matched` : 'Not checked';
+  const long = pageIndicators(result.rows).count > 1;
+  const canMatch = long && result.checked && result.matched > 0 && result.matched < list.size;
+  if (!canMatch) state.badListMatchedOnly = false;
+  if (!long) state.badListQuery = '';
   return `<details id="listCoverage" class="advanced"${state.badListOpen ? ' open' : ''}><summary><strong>List check</strong> <span class="muted">· ${status}</span></summary>
     <p class="muted small">${result.checked ? 'Only readable log lines were checked.' : list.size ? 'The list rule is off or there are no readable logs.' : 'No valid list entries.'}${list.skipped ? ` ${list.skipped.toLocaleString()} list line${list.skipped === 1 ? '' : 's'} not understood.` : ''}</p>
+    ${long ? `<label class="sr-only" for="listCoverageQuery">Search list entries</label><input class="blind-query" id="listCoverageQuery" type="search" autocomplete="off" spellcheck="false" placeholder="Search list entries" value="${esc(state.badListQuery)}">
+      <div class="row event-pager">${canMatch ? `<button type="button" class="secondary small" id="listCoverageMatched" aria-pressed="${state.badListMatchedOnly}">Matched only</button>` : ''}<span id="listCoverageCount" class="muted small" role="status"></span></div>` : ''}
     <div id="listCoverageRows"></div></details>`;
 }
 function renderListCoverage() {
   const el = $('listCoverageRows');
   if (!el) return;
   const result = badListCoverage(state.badListEntered, state.findings, state.badList && state.events.length);
-  const page = pageIndicators(result.rows, state.badListPage);
+  const rows = filterBadListCoverage(result, state.badListQuery, state.badListMatchedOnly);
+  const page = pageIndicators(rows, state.badListPage);
+  if ($('listCoverageCount')) $('listCoverageCount').textContent = state.badListQuery.trim() || state.badListMatchedOnly
+    ? `${rows.length.toLocaleString()} of ${result.rows.length.toLocaleString()} entries` : '';
   state.badListPage = page.index;
-  el.innerHTML = `${page.count > 1 ? `<div class="row event-pager" role="group" aria-label="Browse list entries"><button class="secondary small" data-list-step="-1" aria-label="Previous list page" ${page.index === 0 ? 'disabled' : ''}>← Previous</button><span class="muted small" role="status">${page.start + 1}–${page.end} of ${result.rows.length.toLocaleString()}</span><button class="secondary small" data-list-step="1" aria-label="Next list page" ${page.index + 1 === page.count ? 'disabled' : ''}>Next →</button></div>` : ''}
-    ${page.rows.length ? `<table class="ents list-check"><thead><tr><th>List entry</th><th>Result</th></tr></thead><tbody>${page.rows.map(r => `<tr><td class="mono">${esc(r.value)}</td><td>${r.finding ? `<button type="button" class="link" data-finding="${esc(r.finding)}" aria-label="View proof for ${esc(r.value)}">${r.lines.toLocaleString()} line${r.lines === 1 ? '' : 's'} →</button>` : `<span class="muted">${result.checked ? 'No match' : 'Not checked'}</span>`}</td></tr>`).join('')}</tbody></table>` : ''}`;
+  el.innerHTML = `${page.count > 1 ? `<div class="row event-pager" role="group" aria-label="Browse list entries"><button class="secondary small" data-list-step="-1" aria-label="Previous list page" ${page.index === 0 ? 'disabled' : ''}>← Previous</button><span class="muted small" role="status">${page.start + 1}–${page.end} of ${rows.length.toLocaleString()}</span><button class="secondary small" data-list-step="1" aria-label="Next list page" ${page.index + 1 === page.count ? 'disabled' : ''}>Next →</button></div>` : ''}
+    ${page.rows.length ? `<table class="ents list-check"><thead><tr><th>List entry</th><th>Result</th></tr></thead><tbody>${page.rows.map(r => `<tr><td class="mono">${esc(r.value)}</td><td>${r.finding ? `<button type="button" class="link" data-finding="${esc(r.finding)}" aria-label="View proof for ${esc(r.value)}">${r.lines.toLocaleString()} line${r.lines === 1 ? '' : 's'} →</button>` : `<span class="muted">${result.checked ? 'No match' : 'Not checked'}</span>`}</td></tr>`).join('')}</tbody></table>` : result.rows.length ? '<p class="muted small">No matching list entries.</p>' : ''}`;
 }
 
 function renderCoverage() {
@@ -1553,6 +1565,12 @@ function renderCoverage() {
   const listDetails = $('listCoverage');
   if (listDetails) {
     listDetails.ontoggle = () => { if (!listDetails.isConnected) return; state.badListOpen = listDetails.open; if (listDetails.open) renderListCoverage(); };
+    if ($('listCoverageQuery')) $('listCoverageQuery').oninput = e => { state.badListQuery = e.target.value; state.badListPage = 0; renderListCoverage(); };
+    if ($('listCoverageMatched')) $('listCoverageMatched').onclick = e => {
+      state.badListMatchedOnly = !state.badListMatchedOnly;
+      e.currentTarget.setAttribute('aria-pressed', String(state.badListMatchedOnly));
+      state.badListPage = 0; renderListCoverage();
+    };
     $('listCoverageRows').onclick = e => {
       const button = e.target.closest('[data-list-step]');
       if (!button) return;
