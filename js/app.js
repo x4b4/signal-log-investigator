@@ -104,7 +104,7 @@ const setBadList = text => { $('badList').value = text; updateBadListCount(); };
 function updateBadListCount() { const { size, skipped } = readBadList($('badList').value); $('badListCount').textContent = size || skipped ? `· ${size.toLocaleString()} entr${size === 1 ? 'y' : 'ies'}${skipped ? `, ${skipped.toLocaleString()} line${skipped === 1 ? '' : 's'} not understood` : ''}` : ''; }
 $('badList').addEventListener('input', () => { cancelImports('Pending files were canceled. Add them again if needed.'); invalidateAi('Your list changed. Investigate again first.', true); updateBadListCount(); });
 $('clear').onclick = () => { const canceled = cancelImports(); logs.value = ''; $('baselineLogs').value = ''; setBadList(''); invalidateAi('Logs changed. Investigate again first.', true); updateBaselineCount(); state.scenario = null; state.own = state.desk = false; intakeNote(canceled ? 'Pending files were canceled.' : ''); updateCount(); logs.focus(); };
-$('example').onclick = () => openExample('breach', null, false);
+$('example').onclick = () => { if (allowExampleReplacement()) openExample('breach', null, false); };
 $('glossaryList').innerHTML = GLOSSARY.map(([t, d]) => `<dt>${esc(t)}</dt><dd>${esc(d)}</dd>`).join('');
 $('glossaryBtn').onclick = () => $('glossary').showModal();
 const setIntakeNote = (id, text) => { $(id).textContent = text; $(id).hidden = !text; };
@@ -255,7 +255,7 @@ function renderPractice() {
 $('unfinishedPick').onchange = renderPractice;
 $('practiceReset').onclick = () => { if (!confirm('Clear your progress on the examples?')) return; practice.reset(); for (const k in typed) delete typed[k]; renderPractice(); $('practiceNote').textContent = 'Progress cleared.'; $('kindPick').focus(); };
 $('practiceResume').onclick = () => {
-  const next = practice.resume(kind); if (!next) return;
+  const next = practice.resume(kind); if (!next || !allowExampleReplacement()) return;
   const question = next.questions.findIndex((_, i) => !practice.answered(next, i));
   quizOpen = next.id;
   openExample(next.id);
@@ -268,7 +268,7 @@ $('levels').addEventListener('click', e => {
 });
 $('kindPick').onchange = e => { kind = e.target.value; renderPractice(); };
 $('scenarioList').addEventListener('click', e => {
-  const b = e.target.closest('[data-scenario]'); if (b) openExample(b.dataset.scenario);
+  const b = e.target.closest('[data-scenario]'); if (b && allowExampleReplacement()) openExample(b.dataset.scenario);
 });
 // Solving a case yourself runs no rules, so nothing on the page can give the answer away.
 const SOLO_KEY = 'signal.solo.v1';
@@ -291,6 +291,11 @@ function setSolo(on) {
     state.plan = restored.plan; state.planNotice = restored.cleared; decided = null; renderAll();
   }
   selectTab(on ? 'events' : 'overview'); window.scrollTo({ top: 0 }); $(on ? 'q0' : 'tab-overview').focus({ preventScroll: true });
+}
+// Explicit practice navigation replaces a case just like opening saved logs.
+function allowExampleReplacement() {
+  return !caseReplacementNeedsWarning(state.routeId, state.triage, state.linked) ||
+    confirm("This case isn't saved. Open an example anyway?");
 }
 function openExample(id, step = null, solo = step === null && $('soloPick').checked) {
   const inputNotice = canceledNotice(cancelImports());
@@ -1782,7 +1787,7 @@ function renderQuiz() {
     renderQuiz(); $('q0').focus();
   };
 }
-$('quiz').addEventListener('click', e => { const b = e.target.closest('[data-next-case]'); if (b) { quizOpen = null; openExample(b.dataset.nextCase, null, state.solo || $('soloPick').checked); $('backBtn').focus({ preventScroll: true }); } });
+$('quiz').addEventListener('click', e => { const b = e.target.closest('[data-next-case]'); if (b && allowExampleReplacement()) { quizOpen = null; openExample(b.dataset.nextCase, null, state.solo || $('soloPick').checked); $('backBtn').focus({ preventScroll: true }); } });
 
 // ---------- drawer, tabs, delegation ----------
 let lastFocus = null;
