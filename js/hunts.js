@@ -132,7 +132,7 @@ export const HUNTS = [
         const [clock, src, dst, port] = JSON.parse(k);
         rows.push({ label: `${src} → ${dst}:${port}`, detail: `${list.length} connections · ${BEACON_CLOCKS[clock]}, every ~${fmtGap(mean)}, regularity ${(1 - Math.min(cv, 1)).toFixed(2)} (1 = perfect timer)`, n: list.length, cv, key: k, clock, clockLabel: BEACON_CLOCKS[clock], evidence: list });
       }
-      return { rows: rows.sort((a, b) => a.cv - b.cv).slice(0, 10), note: rows.length ? null : 'Needs at least four recorded outbound connections on the same clock, source and destination port.' };
+      return { rows: rows.sort((a, b) => a.cv - b.cv), note: rows.length ? null : 'Needs at least four recorded outbound connections on the same clock, source and destination port.' };
     }
   },
   {
