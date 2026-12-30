@@ -144,7 +144,7 @@ export const HUNTS = [
       const cloud = evs.filter(e => e.user && e.fields?.service && e.fields?.action);
       if (!cloud.length) return { rows: [], note: 'Needs cloud records with a recorded account and call.' };
       const c = groups(cloud, e => JSON.stringify([e.user, e.fields.service, e.fields.action]));
-      return { rows: [...c].filter(([, evidence]) => evidence.length === 1).slice(0, 15).map(([key, evidence]) => {
+      return { rows: [...c].filter(([, evidence]) => evidence.length === 1).map(([key, evidence]) => {
         const [user, service, action] = JSON.parse(key);
         return { key, label: `${user} · ${service}:${action}`, detail: 'made once', n: 1, evidence };
       }) };
@@ -179,4 +179,12 @@ export function huntLeadMode(results, requested = false) {
   const count = results.filter(({ r }) => r.rows.length > 0).length;
   const canFilter = count > 0 && count < results.length;
   return { count, canFilter, onlyLeads: canFilter && requested };
+}
+
+// Keep the first fifteen leads visible without losing the rest of a long hunt.
+export function pageHuntRows(rows, requested = 0) {
+  const size = 15, count = Math.max(1, Math.ceil(rows.length / size));
+  const index = Math.max(0, Math.min(count - 1, Number.isInteger(requested) ? requested : 0));
+  const start = index * size, end = Math.min(rows.length, start + size);
+  return { count, index, start, end, rows: rows.slice(start, end) };
 }
