@@ -604,6 +604,14 @@ export function filterBlindSpots(lines, query = '') {
   return !term ? lines : line ? lines.filter(l => l.n === Number(line[1])) : input ? lines.filter(l => inputNumber(l) === Number(input[1])) : lines.filter(l => l.raw.toLowerCase().includes(term));
 }
 
+// Review only the known-good comparison input. These line numbers belong to
+// that input, never to the current investigation or its finding links.
+export function baselineUnreadPage(parsed, query = '', requested = 0) {
+  const unread = parsed?.unparsed ?? [], matches = filterBlindSpots(unread, query);
+  return { ...pageEvents(matches, requested), total: unread.length, matched: matches.length,
+    multiInput: Boolean(parsed?.lines.some(l => inputNumber(l) > 1)) };
+}
+
 // Unread review follows the complete filtered set and never turns unread
 // lines into parsed Events or findings, even when moving between pages.
 export function unreadMatchNavigation(lines, query, n) {

@@ -4,7 +4,7 @@ import { SCENARIOS } from './samples.js';
 import { toMarkdown, summaryCopies, snapshotCase, exportFindingScope, isCaseExport, toJSON, download, toHTML, toCSV, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from './report.js';
 import { HUNTS, huntLeadMode, huntEvidenceSelection, resolveHuntEvidenceSelection } from './hunts.js';
 import { labData, labRow, labVerdict, labNeedsReview } from './lab.js';
-import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, unreadMatchNavigation, inputNumber, inputCoverage, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, nextReviewFinding, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, eventTypePivot, findingActivityQuestions, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, pageRelatedEntities, relationshipEdges, entityStats, filterEntities, emptyEntityFilters, entityFiltersActive, pageEntities, adjacentLogLines, eventFieldFilter, eventFindingMarkers, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, nearMissEvidenceSelection, resolveNearMissEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidenceLineReturn, clockGroup, evidencePreview } from './query.js';
+import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, baselineUnreadPage, unreadMatchNavigation, inputNumber, inputCoverage, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, nextReviewFinding, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, eventTypePivot, findingActivityQuestions, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, pageRelatedEntities, relationshipEdges, entityStats, filterEntities, emptyEntityFilters, entityFiltersActive, pageEntities, adjacentLogLines, eventFieldFilter, eventFindingMarkers, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, nearMissEvidenceSelection, resolveNearMissEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidenceLineReturn, clockGroup, evidencePreview } from './query.js';
 import { prevention, findingSafeguard } from './prevent.js';
 import { says, narrate, untold, responsePlan, watchList, planProofFindings, PHASES, attackSteps, storyClock, storyFindingOrder, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
 import { whoLoggedIn, loginRowQuery, ownerQuestionDetails } from './logins.js';
@@ -33,7 +33,7 @@ const SETTINGS_KEY = 'signal.settings.v1';
 const state = {
   cfg: { ...DEFAULTS }, enabled: {}, anchorYear: null,
   events: [], unparsed: [], lines: [], inputGroups: [], inputCoveragePage: 0, findings: [], storylines: [],
-  verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, evidenceFinding: null, eventPage: 0, lastFirst: false, blindPage: 0, blindQuery: '', findingFilter: 'all', findingSearch: '', entitySearch: '', entityRiskOnly: false, entityPages: {}, indicatorPages: {}, badListPage: 0, badListOpen: false, huntLeadsOnly: false, custom: [], caseId: null, caseSnapshot: null, caseSaveConflict: null
+  verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, evidenceFinding: null, eventPage: 0, lastFirst: false, blindPage: 0, blindQuery: '', baselineUnreadPage: 0, baselineUnreadQuery: '', baselineUnreadOpen: false, findingFilter: 'all', findingSearch: '', entitySearch: '', entityRiskOnly: false, entityPages: {}, indicatorPages: {}, badListPage: 0, badListOpen: false, huntLeadsOnly: false, custom: [], caseId: null, caseSnapshot: null, caseSaveConflict: null
 };
 
 let lineReturn = null; // transient drawer navigation; never part of a saved case
@@ -317,6 +317,10 @@ function analyze({ keepView = false, stay = false, link = false, solo = false, i
   lineReturn = null;
   Object.assign(state, { events, unparsed, lines, inputGroups: inputCoverage(events, unparsed) });
   $('lineJump').reset(); clearLineJumpStatus();
+  // A new baseline has its own physical lines, even during a kept view.
+  if (!keepView || $('baselineLogs').value !== state.analysisInput?.baseline) {
+    state.baselineUnreadPage = 0; state.baselineUnreadQuery = ''; state.baselineUnreadOpen = false;
+  }
   const baseRaw = prepare($('baselineLogs').value).text.trim();
   state.baselineParsed = baseRaw ? parseLogs(baseRaw, { syslogYear: state.anchorYear ?? undefined }) : null;
   state.baseline = state.baselineParsed ? buildBaseline(state.baselineParsed.events) : null;
@@ -1504,6 +1508,7 @@ function renderCoverage() {
         <table class="ents"><thead><tr><th>Parser</th><th>Lines</th></tr></thead><tbody>${PARSERS.map(p => `<tr><td>${pivot('parser', p.id, p.name, byParser[p.id] || 0)}</td><td>${byParser[p.id] || 0}</td></tr>`).join('')}</tbody></table>
         <h3>Timestamps</h3><table class="ents"><tbody>${clocks.map(({ id, count }) => `<tr><td>${pivot('clock', id, CLOCK_NAMES[id], count)}</td><td>${count}</td></tr>`).join('')}</tbody></table>
         <h3>Baseline</h3><p class="small" id="baselineCoverage">${state.baseline ? `${state.baseline.events} recognized events · ${state.baselineParsed.unparsed.length} unread lines. ${RULES.filter(r => r.needsBaseline && baselineReady(r, state.baseline) && enabledNow()[r.id] !== false).length} of 3 comparisons active. ${state.baseline.logins.size} login pairs, ${state.baseline.cmds.size} privileged programs, ${state.baseline.egress.size} outbound destinations.` : 'None. Add known-good logs on the start screen to enable baseline comparisons.'}</p>
+        ${baselineUnreadHtml()}
         ${listCoverageHtml()}
         <p class="muted small">Events are only correlated when their clocks match. Yearless syslog stays on its own clock unless you anchor it in Detection settings.</p>
       </div></section>
@@ -1519,6 +1524,7 @@ function renderCoverage() {
     <div class="panel">${attackMatrix()}
       <div class="row nav-row"><button class="secondary small" id="navMap">Download this map</button><span class="muted small">Opens in <a href="${NAVIGATOR_URL}" target="_blank" rel="noopener">MITRE's ATT&amp;CK Navigator</a>: choose <b>Open Existing Layer</b>. It names the accounts and addresses in this case. For a redacted copy, use Export.</span></div></div>`;
   if ($('inputCoverage')) renderInputCoverage();
+  bindBaselineUnread();
   const listDetails = $('listCoverage');
   if (listDetails) {
     listDetails.ontoggle = () => { if (!listDetails.isConnected) return; state.badListOpen = listDetails.open; if (listDetails.open) renderListCoverage(); };
@@ -1547,6 +1553,44 @@ function renderCoverage() {
     renderBlindSpots();
   }
   $('navMap').onclick = () => download(`${slug()}-attack-coverage.json`, JSON.stringify(toNavigator({ ...caseData(), rules: coverageRules().map(({ r, on }) => ({ rule: r, on })) }), null, 2), 'application/json');
+}
+
+// Keep this optional review apart from current-case Blind spots, including
+// its own search, pagination and labels. No line links or export actions.
+function baselineUnreadHtml() {
+  if (!state.baselineParsed?.unparsed.length) return '';
+  return `<details id="baselineUnread" class="advanced"${state.baselineUnreadOpen ? ' open' : ''}><summary>Review unread baseline lines</summary>
+    <label class="small" for="baselineUnreadQuery">Search baseline (text, line:123 or input:2)</label>
+    <input class="blind-query" id="baselineUnreadQuery" type="search" autocomplete="off" spellcheck="false" value="${esc(state.baselineUnreadQuery)}">
+    <div class="row event-pager"><button type="button" class="secondary small" id="baselineUnreadPrev" aria-label="Previous baseline page">Previous</button><button type="button" class="secondary small" id="baselineUnreadNext" aria-label="Next baseline page">Next</button><span class="small muted" id="baselineUnreadStatus" role="status"></span></div>
+    <div class="blind-lines" id="baselineUnreadRows" tabindex="0" role="region" aria-label="Unread baseline lines"></div>
+    </details>`;
+}
+function renderBaselineUnread() {
+  const page = baselineUnreadPage(state.baselineParsed, state.baselineUnreadQuery, state.baselineUnreadPage);
+  state.baselineUnreadPage = page.index;
+  $('baselineUnreadPrev').disabled = page.index === 0;
+  $('baselineUnreadNext').disabled = page.index + 1 >= page.count;
+  $('baselineUnreadStatus').textContent = page.matched
+    ? `${(page.start + 1).toLocaleString()}–${page.end.toLocaleString()} of ${page.matched.toLocaleString()}${page.matched !== page.total ? ` · ${page.total.toLocaleString()} unread total` : ''}`
+    : 'No matches';
+  const box = $('baselineUnreadRows');
+  box.innerHTML = page.rows.map(l => `<div class="blind-line"><span class="muted">${page.multiInput ? `Input ${inputNumber(l)} · ` : ''}L${l.n}</span><span>${esc(l.raw)}</span></div>`).join('') || '<p class="muted small">No unread baseline lines match.</p>';
+  box.scrollTop = 0;
+}
+function bindBaselineUnread() {
+  const detail = $('baselineUnread');
+  if (!detail) return;
+  detail.ontoggle = () => { if (!detail.isConnected) return; state.baselineUnreadOpen = detail.open; if (detail.open) renderBaselineUnread(); };
+  $('baselineUnreadQuery').oninput = e => { state.baselineUnreadQuery = e.target.value; state.baselineUnreadPage = 0; renderBaselineUnread(); };
+  const move = delta => {
+    const focused = document.activeElement;
+    state.baselineUnreadPage += delta; renderBaselineUnread();
+    if (focused?.disabled) (delta > 0 ? $('baselineUnreadPrev') : $('baselineUnreadNext')).focus({ preventScroll: true });
+  };
+  $('baselineUnreadPrev').onclick = () => move(-1);
+  $('baselineUnreadNext').onclick = () => move(1);
+  if (detail.open) renderBaselineUnread();
 }
 
 function renderInputCoverage() {
