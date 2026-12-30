@@ -52,12 +52,12 @@ export const HUNTS = [
   {
     id: 'rare-agents', title: 'Rare user agents', tactic: 'Reconnaissance',
     hypothesis: 'Tools and scripts announce themselves in the User-Agent. Agents seen only a few times stand out against browsers.',
-    method: 'Stack web requests by user agent and list the least common.',
+    method: 'Group requests by user agent, rarest first.',
     innocent: 'Monitoring checks, new browser versions, API clients your team runs.',
     run(evs) {
       const c = groups(evs, e => e.fields?.agent);
       if (c.size < 2) return { rows: [], note: 'Needs web or CloudTrail events with user agents.' };
-      return { rows: [...c].sort((a, b) => a[1].length - b[1].length).slice(0, 8).map(([agent, evidence]) => ({
+      return { rows: [...c].sort((a, b) => a[1].length - b[1].length).map(([agent, evidence]) => ({
         key: agent, label: agent, detail: `${evidence.length} request(s) from ${distinct(evidence, e => e.src).join(', ') || 'unknown sources'}`, n: evidence.length, evidence
       })) };
     }
@@ -89,12 +89,12 @@ export const HUNTS = [
   {
     id: 'rare-commands', title: 'Rare privileged programs', tactic: 'Execution',
     hypothesis: 'Admins repeat themselves. A program run once with root rights is worth explaining.',
-    method: 'Stack sudo and process-creation commands by program and list the least common.',
+    method: 'Group sudo and process-creation commands by program, rarest first.',
     innocent: 'One-off maintenance, package installs, troubleshooting.',
     run(evs) {
       const prog = e => e.fields?.command?.trim().split(/\s+/)[0];
       const c = groups(evs, prog);
-      return { rows: [...c].sort((a, b) => a[1].length - b[1].length).slice(0, 10).map(([p, evidence]) => ({
+      return { rows: [...c].sort((a, b) => a[1].length - b[1].length).map(([p, evidence]) => ({
         key: p, label: p, detail: `${evidence.length} run(s) by ${distinct(evidence, e => e.user).join(', ') || 'unknown accounts'}`, n: evidence.length, evidence
       })) };
     }
