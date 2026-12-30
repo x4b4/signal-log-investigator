@@ -1,5 +1,5 @@
 import { parseLogs, PARSERS, ipContext, INPUT_BOUNDARY, countLogLines } from './parse.js';
-import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, reviewedStorylines, fmtSpan, isPrivate, customRule, minOf, maxOf, buildBaseline, baselineReady, nearMisses, decodePowerShell, lookupText } from './rules.js';
+import { RULES, DEFAULTS, SEVERITY, TACTIC_ORDER, TACTICS, runRules, reviewedStorylines, fmtSpan, isPrivate, customRule, minOf, maxOf, buildBaseline, baselineReady, baselineComparisonRows, baselineComparisonStatus, nearMisses, decodePowerShell, lookupText } from './rules.js';
 import { SCENARIOS } from './samples.js';
 import { toMarkdown, summaryCopies, snapshotCase, exportFindingScope, isCaseExport, toJSON, download, toHTML, toCSV, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from './report.js';
 import { HUNTS, huntLeadMode, huntEvidenceSelection, resolveHuntEvidenceSelection } from './hunts.js';
@@ -33,7 +33,7 @@ const SETTINGS_KEY = 'signal.settings.v1';
 const state = {
   cfg: { ...DEFAULTS }, enabled: {}, anchorYear: null,
   events: [], unparsed: [], lines: [], inputGroups: [], inputCoveragePage: 0, findings: [], storylines: [],
-  verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, evidenceFinding: null, eventPage: 0, lastFirst: false, blindPage: 0, blindQuery: '', baselineUnreadPage: 0, baselineUnreadQuery: '', baselineUnreadOpen: false, findingFilter: 'all', findingSearch: '', entitySearch: '', entityRiskOnly: false, entityPages: {}, indicatorPages: {}, badListPage: 0, badListOpen: false, huntLeadsOnly: false, custom: [], caseId: null, caseSnapshot: null, caseSaveConflict: null
+  verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, evidenceFinding: null, eventPage: 0, lastFirst: false, blindPage: 0, blindQuery: '', baselineUnreadPage: 0, baselineUnreadQuery: '', baselineUnreadOpen: false, baselineProofOpen: false, baselineProofKind: '', baselineProofQuery: '', baselineProofPage: 0, findingFilter: 'all', findingSearch: '', entitySearch: '', entityRiskOnly: false, entityPages: {}, indicatorPages: {}, badListPage: 0, badListOpen: false, huntLeadsOnly: false, custom: [], caseId: null, caseSnapshot: null, caseSaveConflict: null
 };
 
 let lineReturn = null; // transient drawer navigation; never part of a saved case
@@ -320,6 +320,7 @@ function analyze({ keepView = false, stay = false, link = false, solo = false, i
   // A new baseline has its own physical lines, even during a kept view.
   if (!keepView || $('baselineLogs').value !== state.analysisInput?.baseline) {
     state.baselineUnreadPage = 0; state.baselineUnreadQuery = ''; state.baselineUnreadOpen = false;
+    state.baselineProofOpen = false; state.baselineProofKind = ''; state.baselineProofQuery = ''; state.baselineProofPage = 0;
   }
   const baseRaw = prepare($('baselineLogs').value).text.trim();
   state.baselineParsed = baseRaw ? parseLogs(baseRaw, { syslogYear: state.anchorYear ?? undefined }) : null;
@@ -1507,7 +1508,8 @@ function renderCoverage() {
         ${state.inputGroups.some(g => g.number > 1) ? '<h3>Log inputs</h3><div id="inputCoverage"></div>' : ''}
         <table class="ents"><thead><tr><th>Parser</th><th>Lines</th></tr></thead><tbody>${PARSERS.map(p => `<tr><td>${pivot('parser', p.id, p.name, byParser[p.id] || 0)}</td><td>${byParser[p.id] || 0}</td></tr>`).join('')}</tbody></table>
         <h3>Timestamps</h3><table class="ents"><tbody>${clocks.map(({ id, count }) => `<tr><td>${pivot('clock', id, CLOCK_NAMES[id], count)}</td><td>${count}</td></tr>`).join('')}</tbody></table>
-        <h3>Baseline</h3><p class="small" id="baselineCoverage">${state.baseline ? `${state.baseline.events} recognized events · ${state.baselineParsed.unparsed.length} unread lines. ${RULES.filter(r => r.needsBaseline && baselineReady(r, state.baseline) && enabledNow()[r.id] !== false).length} of 3 comparisons active. ${state.baseline.logins.size} login pairs, ${state.baseline.cmds.size} privileged programs, ${state.baseline.egress.size} outbound destinations.` : 'None. Add known-good logs on the start screen to enable baseline comparisons.'}</p>
+        <h3>Baseline</h3><p class="small" id="baselineCoverage">${state.baseline ? `${state.baseline.events} recognized events · ${state.baselineParsed.unparsed.length} unread lines. ${baselineComparisonStatus(state.baseline, enabledNow()).filter(r => r.status === 'active').length} of 3 comparisons active.` : 'None. Add known-good logs on the start screen to enable baseline comparisons.'}</p>
+        ${baselineProofHtml()}
         ${baselineUnreadHtml()}
         ${listCoverageHtml()}
         <p class="muted small">Events are only correlated when their clocks match. Yearless syslog stays on its own clock unless you anchor it in Detection settings.</p>
@@ -1524,6 +1526,7 @@ function renderCoverage() {
     <div class="panel">${attackMatrix()}
       <div class="row nav-row"><button class="secondary small" id="navMap">Download this map</button><span class="muted small">Opens in <a href="${NAVIGATOR_URL}" target="_blank" rel="noopener">MITRE's ATT&amp;CK Navigator</a>: choose <b>Open Existing Layer</b>. It names the accounts and addresses in this case. For a redacted copy, use Export.</span></div></div>`;
   if ($('inputCoverage')) renderInputCoverage();
+  bindBaselineProof();
   bindBaselineUnread();
   const listDetails = $('listCoverage');
   if (listDetails) {
@@ -1553,6 +1556,65 @@ function renderCoverage() {
     renderBlindSpots();
   }
   $('navMap').onclick = () => download(`${slug()}-attack-coverage.json`, JSON.stringify(toNavigator({ ...caseData(), rules: coverageRules().map(({ r, on }) => ({ rule: r, on })) }), null, 2), 'application/json');
+}
+
+// These are the local comparison inputs, not evidence from the current case.
+const baselineGroupNames = { logins: 'Login pairs', cmds: 'Admin programs', egress: 'Destinations' };
+const baselineGroupStatus = { active: 'Active', disabled: 'Off', missing: 'No examples' };
+function baselineProofHtml() {
+  if (!state.baseline) return '';
+  const groups = baselineComparisonStatus(state.baseline, enabledNow());
+  return `<details id="baselineProof" class="advanced"${state.baselineProofOpen ? ' open' : ''}><summary>Review comparisons</summary>
+    <table class="ents"><thead><tr><th>Comparison</th><th>Known</th><th>Status</th></tr></thead><tbody>${groups.map(g => `<tr><th scope="row">${baselineGroupNames[g.kind]}</th><td>${g.count ? `<button type="button" class="link" data-baseline-proof="${g.kind}" aria-pressed="${state.baselineProofKind === g.kind}" aria-label="Review ${baselineGroupNames[g.kind].toLowerCase()} (${g.count} known)">${g.count.toLocaleString()}</button>` : '0'}</td><td>${baselineGroupStatus[g.status]}</td></tr>`).join('')}</tbody></table>
+    <div id="baselineProofPanel"${state.baselineProofKind ? '' : ' hidden'}></div></details>`;
+}
+function renderBaselineProof() {
+  const box = $('baselineProofPanel'), kind = state.baselineProofKind;
+  if (!kind || !state.baseline?.[kind]?.size) {
+    state.baselineProofKind = ''; box.hidden = true; box.replaceChildren(); return;
+  }
+  const raw = baselineComparisonRows(state.baselineParsed.events, kind);
+  const rows = filterBlindSpots(raw, state.baselineProofQuery), page = pageEvents(rows, state.baselineProofPage);
+  state.baselineProofPage = page.index;
+  const multi = state.baselineParsed.lines.some(l => inputNumber(l) > 1);
+  $('baselineProofPrev').disabled = page.index === 0;
+  $('baselineProofNext').disabled = page.index + 1 >= page.count;
+  $('baselineProofStatus').textContent = rows.length ? `${(page.start + 1).toLocaleString()}–${page.end.toLocaleString()} of ${rows.length.toLocaleString()} lines` : 'No matches';
+  $('baselineProofRows').innerHTML = page.rows.map(l => `<div class="blind-line"><span class="muted">${multi ? `Input ${inputNumber(l)} · ` : ''}L${l.n}</span><span>${esc(l.raw)}</span></div>`).join('') || '<p class="muted small">No matching baseline lines.</p>';
+  $('baselineProofRows').scrollTop = 0;
+}
+function openBaselineProofPanel() {
+  const box = $('baselineProofPanel'), kind = state.baselineProofKind;
+  if (!kind || !state.baseline?.[kind]?.size) { state.baselineProofKind = ''; box.hidden = true; box.replaceChildren(); return; }
+  box.hidden = false;
+  box.innerHTML = `<p class="small"><strong>${baselineGroupNames[kind]} · baseline lines</strong></p>
+    <label class="small" for="baselineProofQuery">Search these lines (text, line:123 or input:2)</label>
+    <input class="blind-query" id="baselineProofQuery" type="search" autocomplete="off" spellcheck="false" value="${esc(state.baselineProofQuery)}">
+    <div class="row event-pager"><button type="button" class="secondary small" id="baselineProofPrev" aria-label="Previous comparison page">Previous</button><button type="button" class="secondary small" id="baselineProofNext" aria-label="Next comparison page">Next</button><span id="baselineProofStatus" class="small muted" role="status"></span></div>
+    <div class="blind-lines" id="baselineProofRows" tabindex="0" role="region" aria-label="${baselineGroupNames[kind]} baseline lines"></div>`;
+  $('baselineProofQuery').oninput = e => { state.baselineProofQuery = e.target.value; state.baselineProofPage = 0; renderBaselineProof(); };
+  const move = delta => {
+    const focused = document.activeElement; state.baselineProofPage += delta; renderBaselineProof();
+    if (focused?.disabled) (delta > 0 ? $('baselineProofPrev') : $('baselineProofNext')).focus({ preventScroll: true });
+  };
+  $('baselineProofPrev').onclick = () => move(-1);
+  $('baselineProofNext').onclick = () => move(1);
+  renderBaselineProof();
+}
+function bindBaselineProof() {
+  const detail = $('baselineProof');
+  if (!detail) return;
+  detail.ontoggle = () => { if (!detail.isConnected) return; state.baselineProofOpen = detail.open; if (detail.open) openBaselineProofPanel(); };
+  detail.onclick = e => {
+    const button = e.target.closest('[data-baseline-proof]');
+    if (!button) return;
+    const kind = button.dataset.baselineProof;
+    if (kind === state.baselineProofKind) return;
+    state.baselineProofKind = kind; state.baselineProofQuery = ''; state.baselineProofPage = 0;
+    for (const b of detail.querySelectorAll('[data-baseline-proof]')) b.setAttribute('aria-pressed', String(b === button));
+    openBaselineProofPanel();
+  };
+  if (detail.open) openBaselineProofPanel();
 }
 
 // Keep this optional review apart from current-case Blind spots, including

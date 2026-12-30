@@ -2174,14 +2174,33 @@ export function nearMisses(events, cfg, enabled, found) {
 /** A comparison needs at least one observed example of its own kind. */
 export const baselineReady = (rule, baseline) => !rule.needsBaseline || Boolean(baseline?.[rule.baselineKey]?.size);
 
+// The existing comparison keys are shared with the baseline proof view so it
+// shows exactly the records that supplied these sets, not all parsed lines.
+const baselineKey = (e, kind) => {
+  if (kind === 'logins' && e.type === 'Successful login' && e.user && e.src) return `${e.user}|${e.src}`;
+  if (kind === 'cmds' && e.category === 'priv' && e.fields?.command) return `${e.user}|${e.fields.command.trim().split(/\s+/)[0]}`;
+  if (kind === 'egress' && goesOut(e) && e.fields?.dst) return `${e.fields.dst}:${e.fields.dport}`;
+  return null;
+};
+export function baselineComparisonRows(events, kind) {
+  return events.filter(e => baselineKey(e, kind) !== null);
+}
+export function baselineComparisonStatus(baseline, enabled = {}) {
+  return RULES.filter(r => r.needsBaseline).map(r => ({
+    kind: r.baselineKey, count: baseline?.[r.baselineKey]?.size ?? 0,
+    status: enabled[r.id] === false ? 'disabled' : baselineReady(r, baseline) ? 'active' : 'missing'
+  }));
+}
+
 /** Summarize known-good logs into the sets the baseline rules compare against. */
 export function buildBaseline(events) {
   const b = { logins: new Set(), cmds: new Set(), egress: new Set(), users: new Set(), events: events.length };
   for (const e of events) {
     if (e.user) b.users.add(e.user);
-    if (e.type === 'Successful login' && e.user && e.src) b.logins.add(`${e.user}|${e.src}`);
-    if (e.category === 'priv' && e.fields?.command) b.cmds.add(`${e.user}|${e.fields.command.trim().split(/\s+/)[0]}`);
-    if (goesOut(e) && e.fields?.dst) b.egress.add(`${e.fields.dst}:${e.fields.dport}`);
+    for (const kind of ['logins', 'cmds', 'egress']) {
+      const key = baselineKey(e, kind);
+      if (key !== null) b[kind].add(key);
+    }
   }
   return b;
 }
