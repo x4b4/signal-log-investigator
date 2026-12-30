@@ -3,6 +3,29 @@ import { ipContext, isAddress } from './parse.js';
 import { outsideMail, recordedLogin } from './rules.js';
 import { canonicalIPv6, ipv6Literals } from './badlist.js';
 
+// Split only the original log text. A recorded name like "mark" or "amp"
+// must never match generated tag names or HTML entities. Keep decoration bounded.
+export function findingHighlightParts(raw, finding) {
+  const text = String(raw ?? ''), keys = new Set();
+  let size = 0;
+  for (const value of [finding?.key, ...(finding?.evidence || []).map(e => e.user)]) {
+    if (typeof value !== 'string' || value.length <= 2 || keys.has(value)) continue;
+    keys.add(value); size += value.length;
+    if (keys.size > 128 || size > 4096) return [text];
+  }
+  if (!keys.size) return [text];
+  const escaped = [...keys].sort((a, b) => b.length - a.length)
+    .map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  let end = 0;
+  const parts = [];
+  for (const m of text.matchAll(new RegExp(escaped.join('|'), 'g'))) {
+    parts.push(text.slice(end, m.index), m[0]); end = m.index + m[0].length;
+    if (parts.length >= 1000) break;
+  }
+  parts.push(text.slice(end));
+  return parts;
+}
+
 // Email addresses often occur only in a sender/recipient field or a raw line.
 // Preserve assignment delimiters and punctuation around ordinary mailboxes.
 const EMAIL_ADDRESS = /(?:(?<=<)[A-Za-z0-9.!#$%&'*+\/=?^_\x60{|}~-]+|(?<![A-Za-z0-9.!#$%&'*+?^{}|~_-])(?:[A-Za-z0-9.!#$%&'*+?^{}|~_-]+|"(?:[^"\\\r\n]|\\.)+"))@(?:\[(?:IPv6:)?[a-fA-F0-9:.]+\]|[A-Za-z0-9_](?:[A-Za-z0-9_-]*[A-Za-z0-9_])?(?:\.[A-Za-z0-9_](?:[A-Za-z0-9_-]*[A-Za-z0-9_])?)*)(?![\w@-]|\.[\w])/g;
