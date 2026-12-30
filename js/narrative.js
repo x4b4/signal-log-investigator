@@ -10,6 +10,15 @@ const uniq = a => [...new Set(a.filter(Boolean))];
 const list = (a, w = 'and') => a.length <= 1 ? (a[0] || '') : a.length === 2 ? `${a[0]} ${w} ${a[1]}` : `${a.slice(0, -1).join(', ')} ${w} ${a.at(-1)}`;
 const guardNames = f => uniq(f.evidence.map(e => guardOf(e)?.name));
 const CONTEXT = new Set(['off-hours', 'new-source', 'baseline-login', 'blocked-by-fail2ban', 'palo-account-saved', 'palo-logging-saved']);
+// Keep the priority order and absolute indexes for replay and response-plan
+// actions. Only three stories need to be rendered at any time.
+export function storylinePage(stories, requested = 0) {
+  const size = 3, count = Math.max(1, Math.ceil(stories.length / size));
+  const index = Math.max(0, Math.min(count - 1, Number.isInteger(requested) ? requested : 0));
+  const start = index * size, end = Math.min(stories.length, start + size);
+  return { count, index, start, end, rows: stories.slice(start, end) };
+}
+
 /** The findings that are steps of the attack (not context such as off-hours activity). */
 export const attackSteps = story => { const s = story.findings.filter(f => !CONTEXT.has(f.rule.id)); return s.length ? s : story.findings; };
 /** A storyline is comparable only when every supporting line uses one known clock.

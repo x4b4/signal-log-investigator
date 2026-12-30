@@ -6,7 +6,7 @@ import { HUNTS, huntLeadMode, pageHuntRows, filterHuntRows, huntEvidenceSelectio
 import { labData, labRow, labVerdict, labNeedsReview } from './lab.js';
 import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, baselineUnreadPage, unreadMatchNavigation, inputNumber, inputCoverage, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, nextReviewFinding, relatedFindingProof, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, eventTypePivot, findingActivityQuestions, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, pageRelatedEntities, relationshipEdges, entityStats, filterEntities, emptyEntityFilters, entityFiltersActive, pageEntities, adjacentLogLines, eventFieldFilter, eventFindingMarkers, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, nearMissEvidenceSelection, resolveNearMissEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidenceLineReturn, clockGroup, evidencePreview, findingEvidencePage } from './query.js';
 import { prevention, findingSafeguard } from './prevent.js';
-import { says, narrate, untold, responsePlan, watchList, planProofFindings, PHASES, attackSteps, storyClock, storyFindingOrder, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
+import { says, narrate, untold, responsePlan, watchList, planProofFindings, PHASES, attackSteps, storyClock, storyFindingOrder, stagesSeen, planCompletionProofs, recheckPlanCompletions, storylinePage } from './narrative.js';
 import { whoLoggedIn, loginRowQuery, ownerQuestionDetails } from './logins.js';
 import { lineParts } from './lineparts.js';
 import { drawPicture } from './picture.js';
@@ -32,7 +32,7 @@ const SETTINGS_KEY = 'signal.settings.v1';
 
 const state = {
   cfg: { ...DEFAULTS }, enabled: {}, anchorYear: null,
-  events: [], unparsed: [], lines: [], inputGroups: [], inputCoveragePage: 0, findings: [], storylines: [],
+  events: [], unparsed: [], lines: [], inputGroups: [], inputCoveragePage: 0, findings: [], storylines: [], storyPage: 0,
   verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, evidenceFinding: null, eventPage: 0, lastFirst: false, blindPage: 0, blindQuery: '', baselineUnreadPage: 0, baselineUnreadQuery: '', baselineUnreadOpen: false, baselineProofOpen: false, baselineProofKind: '', baselineProofQuery: '', baselineProofPage: 0, findingFilter: 'all', findingSearch: '', entitySearch: '', entityRiskOnly: false, entityPages: {}, indicatorPages: {}, badListPage: 0, badListQuery: '', badListMatchedOnly: false, badListOpen: false, huntLeadsOnly: false, huntPages: {}, huntQueries: {}, custom: [], caseId: null, caseSnapshot: null, caseSaveConflict: null
 };
 
@@ -330,7 +330,7 @@ function analyze({ keepView = false, stay = false, link = false, solo = false, i
   // investigation replaces it, whereas editing intake alone does not.
   if (confirmReplacement && caseReplacementNeedsWarning(state.routeId, state.triage, state.linked) &&
       !confirm("This case isn't saved. Start another investigation anyway?")) return false;
-  if (!keepView) { state.solo = solo; state.inputNotice = inputNotice; decided = null; }
+  if (!keepView) { state.storyPage = 0; state.solo = solo; state.inputNotice = inputNotice; decided = null; }
   state.aiDirty = false;
   invalidateAi(keepView ? 'Logs or checks changed. Ask again for a current opinion.' : '');
   lineReturn = null;
@@ -417,6 +417,13 @@ $('backBtn').onclick = () => routes.back();
 let wantKinds = false; // go back to the list of logs Signal can read, not to the box
 $('view-overview').addEventListener('click', e => {
   if (e.target.closest('[data-log-kinds]')) { wantKinds = true; routes.back(); }
+  if (e.target.closest('[data-all-storylines]')) {
+    state.storyPage = 0;
+    setView('expert');
+    $('storylinesHeading')?.focus({ preventScroll: true });
+    $('storylinesHeading')?.scrollIntoView({ block: 'start' });
+    return;
+  }
   if (e.target.closest('[data-save-unread]')) openReviewEvidenceExport(state.unparsed, `${slug()}-unread-lines`, 'unread', 'signal-case-unread-lines');
 });
 // Look for the same attacker in logs from after the attack: their addresses go on the known-bad list.
@@ -598,7 +605,8 @@ function renderSimpleOverview() {
     bindSimpleNotes();
     return;
   }
-  const left = flagged + loginsHtml(whoLoggedIn(events, findings, state.verdicts)) + unreadHtml(unparsed);
+  const moreStories = storylines.length > 3 ? `<button class="secondary small" data-all-storylines>All ${storylines.length.toLocaleString()} storylines (Expert)</button>` : '';
+  const left = moreStories + flagged + loginsHtml(whoLoggedIn(events, findings, state.verdicts)) + unreadHtml(unparsed);
   $('view-overview').innerHTML = `${answerHtml()}${stories}${left ? `<section data-col="0">${left}</section>` : ''}
       <section data-col="1"><h2 class="section">When it happened</h2><div class="panel" id="activityChart">${histogram()}</div>
         ${simpleNotes()}</section></div>`;
@@ -620,10 +628,10 @@ function arrangeAnswer() {
 }
 wide.addEventListener('change', arrangeAnswer);
 
-function renderOverview() {
-  if (simple) return renderSimpleOverview();
-  const { findings, storylines } = state;
-  const stories = storylines.length ? storylines.slice(0, 3).map((s, si) => { const ordered = storyClock(s); return `
+function drawExpertStorylines() {
+  const box = $('expertStorylines'), stories = state.storylines, page = storylinePage(stories, state.storyPage);
+  state.storyPage = page.index;
+  const html = stories.length ? page.rows.map((s, i) => { const si = page.start + i, ordered = storyClock(s); return `
     <article class="story panel">
       <header><div><h3 class="mono">${esc(s.src)}${s.also.length ? ` <span class="handoff">${ordered ? '→ ' : ', '}${s.also.map(esc).join(ordered ? ' → ' : ', ')}</span>` : ""}</h3><span class="muted small">${ipContext(s.src)} address · ${s.stages.length} tactics · ${s.findings.length} findings${ordered ? ' · ' + fmtSpan(maxOf(attackSteps(s).map(f => f.last)) - minOf(attackSteps(s).map(f => f.first))) : ' · Time order unknown'}</span></div><span class="story-actions">${replayBtn(s, si)}<button class="secondary small" data-entity="src:${esc(s.src)}">Open source</button></span></header>
       <div class="chain" role="img" aria-label="ATT&CK tactics reached: ${esc(s.stages.join(', '))}">${TACTIC_ORDER.map(t => `<i class="${s.stages.includes(t) ? 'on' : ''}" title="${t}"></i>`).join('')}</div>
@@ -633,9 +641,25 @@ function renderOverview() {
       ${storyBrief(s, si)}
     </article>`; }).join('')
     : `<div class="panel quiet"><h3>No multi-stage storylines</h3><p class="muted">Storylines appear when one source shows up in two or more ATT&amp;CK tactics, for example scanning and then a successful login.</p></div>`;
+  box.innerHTML = `${page.count > 1 ? `<div class="row event-pager" role="group" aria-label="Browse attack storylines">
+      <button type="button" class="secondary small" data-story-page="-1" aria-label="Previous storylines" ${page.index === 0 ? 'disabled' : ''}>← Previous</button>
+      <span class="muted small" role="status">${page.start + 1}–${page.end} of ${stories.length.toLocaleString()}</span>
+      <button type="button" class="secondary small" data-story-page="1" aria-label="Next storylines" ${page.index + 1 >= page.count ? 'disabled' : ''}>Next →</button></div>` : ''}${html}`;
+  box.onclick = e => {
+    const button = e.target.closest('[data-story-page]');
+    if (!button) return;
+    const direction = Number(button.dataset.storyPage);
+    state.storyPage += direction;
+    drawExpertStorylines();
+    (box.querySelector(`[data-story-page="${direction}"]:not(:disabled)`) || box.querySelector('[data-story-page]:not(:disabled)'))?.focus({ preventScroll: true });
+  };
+}
+function renderOverview() {
+  if (simple) return renderSimpleOverview();
+  const { findings } = state;
   $('view-overview').innerHTML = `${answerHtml()}
     <div class="grid-2">
-      <section><h2 class="section">Attack storylines</h2>${stories}</section>
+      <section><h2 class="section" id="storylinesHeading" tabindex="-1">Attack storylines</h2><div id="expertStorylines"></div></section>
       <section><h2 class="section">Triage checklist <span class="muted small" id="triageScore" style="text-transform:none;letter-spacing:0"></span></h2><div class="panel" id="triage"></div>
         <h2 class="section">Activity</h2><div class="panel" id="activityChart">${histogram()}</div>
         <h2 class="section">Top findings</h2><div class="panel list">${findings.slice(0, 6).map(f => findingRow(f)).join('') || '<p class="muted">No rules matched. That does not mean nothing happened; check Coverage.</p>'}</div>
@@ -653,6 +677,7 @@ function renderOverview() {
         </div>
       </section>
     </div>`;
+  drawExpertStorylines();
   $('caseNotes').oninput = e => { if (state.caseNotes !== e.target.value) { state.caseNotes = e.target.value; caseChanged(); } };
   renderTriage();
   $('aiBtn').onclick = askAI;
