@@ -36,6 +36,16 @@ const state = {
   verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, evidenceFinding: null, eventPage: 0, lastFirst: false, blindPage: 0, blindQuery: '', baselineUnreadPage: 0, baselineUnreadQuery: '', baselineUnreadOpen: false, baselineProofOpen: false, baselineProofKind: '', baselineProofQuery: '', baselineProofPage: 0, findingFilter: 'all', findingSearch: '', entitySearch: '', entityRiskOnly: false, entityPages: {}, indicatorPages: {}, badListPage: 0, badListOpen: false, huntLeadsOnly: false, custom: [], caseId: null, caseSnapshot: null, caseSaveConflict: null
 };
 
+// Use the browser's native leave-page warning only while a case is unsaved.
+function warnBeforeLeaving(e) { e.preventDefault(); e.returnValue = ''; }
+let exitWarning = false;
+function syncExitWarning() {
+  const warn = caseReplacementNeedsWarning(state.routeId, state.triage, state.linked);
+  if (warn === exitWarning) return;
+  exitWarning = warn;
+  if (warn) window.addEventListener('beforeunload', warnBeforeLeaving);
+  else window.removeEventListener('beforeunload', warnBeforeLeaving);
+}
 let lineReturn = null; // transient drawer navigation; never part of a saved case
 const aiGate = createEvidenceRequestGate();
 function caseChanged() { markCaseChanged(state.triage); renderTriage(); }
@@ -419,6 +429,7 @@ function startNewer(found) {
   logs.value = ''; setBadList([$('badList').value.trimEnd(), ...more].filter(Boolean).join('\n')); $('badListBox').open = true;
   invalidateAi('Logs changed. Investigate again first.', true); updateBaselineCount(); updateCount();
   state.scenario = null; state.desk = false; state.routeId = null; // the old case's logs are gone from the box
+  syncExitWarning();
   $('caseName').value = `${$('caseName').value || 'Untitled case'}: newer logs`.replace(/(: newer logs)+$/, ': newer logs');
   intakeNote(`Add newer logs. Signal looks for ${found.length > 3 ? `these ${found.length} addresses` : found.join(', ').replace(/, ([^,]*)$/, ' and $1')} in them.`);
   $('drop').scrollIntoView({ block: 'center' }); logs.focus({ preventScroll: true });
@@ -430,6 +441,7 @@ async function copyLink(button, step) {
 $('copyLink').onclick = e => copyLink(e.target);
 
 function renderAll() {
+  syncExitWarning();
   document.body.classList.toggle('solo', Boolean(state.solo));
   const { events, findings, lines, unparsed } = state;
   const reviewed = findings.filter(f => state.verdicts[f.id]).length;
@@ -903,6 +915,7 @@ function highlight(raw, f) {
   return h;
 }
 function renderTriage() {
+  syncExitWarning();
   const el = $('triage'); if (simple || !el || !state.triage) return;
   const T = state.triage, urgent = state.findings.filter(f => f.severity >= 3), decided = urgent.filter(f => state.verdicts[f.id]);
   const near = state.near ?? [];
@@ -2092,6 +2105,7 @@ function renderSaveConflict() {
 function setSaveConflict(conflict) {
   if (conflict && state.caseSaveConflict !== conflict && state.triage) {
     state.triage.saved = false;
+    syncExitWarning();
     if (!$('workspace').hidden) renderTriage();
   }
   state.caseSaveConflict = conflict;
