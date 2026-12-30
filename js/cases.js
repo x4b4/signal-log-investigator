@@ -13,7 +13,7 @@ export const needsUnsavedWarning = (triage, linked) =>
   Boolean(triage && !triage.saved && (!linked || triage.revision > 0));
 
 /** The start page can still have an investigation available via Forward. */
-export const savedCaseOpenNeedsWarning = (routeId, triage, linked) =>
+export const caseReplacementNeedsWarning = (routeId, triage, linked) =>
   routeId != null && needsUnsavedWarning(triage, linked);
 
 export const currentExport = (triage, snapshot, analysis) =>

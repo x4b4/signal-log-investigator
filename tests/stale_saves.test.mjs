@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { upsertSavedCase, copySavedCase, savedCaseSnapshot, savedCaseConflict, savedCaseOpenNeedsWarning } from '../js/cases.js';
+import { upsertSavedCase, copySavedCase, savedCaseSnapshot, savedCaseConflict, caseReplacementNeedsWarning } from '../js/cases.js';
 
 test('a saved case can update only the exact original snapshot, including same-millisecond edits', () => {
   const original = upsertSavedCase([], null, { name: 'Training', raw: 'fictional log', notes: { n: 'original' } }, 1);
@@ -38,14 +38,14 @@ test('explicit copy preserves another tab’s newer version, with a different ID
   assert.equal(deleted.cases[0].caseNotes, 'older tab draft');
 });
 
-test('opening another saved case warns only when a recoverable investigation would be lost', () => {
+test('replacing a case warns only when a recoverable investigation would be lost', () => {
   const edited = { saved: false, revision: 1 };
   const untouched = { saved: false, revision: 0 };
-  assert.equal(savedCaseOpenNeedsWarning(1, edited, null), true);
-  assert.equal(savedCaseOpenNeedsWarning(1, edited, 'breach'), true);
-  assert.equal(savedCaseOpenNeedsWarning(1, untouched, null), true);
-  assert.equal(savedCaseOpenNeedsWarning(1, untouched, 'breach'), false);
-  assert.equal(savedCaseOpenNeedsWarning(1, { saved: true, revision: 1 }, null), false);
-  assert.equal(savedCaseOpenNeedsWarning(null, edited, null), false);
-  assert.equal(savedCaseOpenNeedsWarning(undefined, undefined, null), false);
+  assert.equal(caseReplacementNeedsWarning(1, edited, null), true);
+  assert.equal(caseReplacementNeedsWarning(1, edited, 'breach'), true);
+  assert.equal(caseReplacementNeedsWarning(1, untouched, null), true);
+  assert.equal(caseReplacementNeedsWarning(1, untouched, 'breach'), false);
+  assert.equal(caseReplacementNeedsWarning(1, { saved: true, revision: 1 }, null), false);
+  assert.equal(caseReplacementNeedsWarning(null, edited, null), false);
+  assert.equal(caseReplacementNeedsWarning(undefined, undefined, null), false);
 });
