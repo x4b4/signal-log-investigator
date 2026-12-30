@@ -6,6 +6,7 @@ import { SCENARIOS } from '../js/samples.js';
 import { shortAnswer, describeEvent } from '../js/plain.js';
 import { commandsFor } from '../js/commands.js';
 import { prevention } from '../js/prevent.js';
+import { compile, eventFieldFilter, narrowEventQuery } from '../js/query.js';
 
 const analyze = text => { const p = parseLogs(text), findings = runRules(p.events, DEFAULTS); return { ...p, findings, storylines: buildStorylines(findings, p.events, DEFAULTS) }; };
 const one = line => { const { events } = parseLogs(line); assert.equal(events.length, 1, line); return events[0]; };
@@ -107,4 +108,36 @@ test('MikroTik commands need a plain name and never switch off admin', () => {
   assert.deepEqual(made('helper', 'user'), ['/user disable [find name="helper"]']);
   assert.deepEqual(made('admin', 'user'), []); assert.deepEqual(made('x";/system reset'), []);
   assert.deepEqual(commandsFor('block', '203.0.113.9', [{ parser: 'mikrotik', fields: {} }]).map(x => x.text), ['/ip firewall raw add chain=prerouting src-address=203.0.113.9 action=drop']);
+});
+
+test('MikroTik: recorded access channels are exact, scoped inspector pivots', () => {
+  const lines = [
+    '2026-10-02 17:35:45 rb1 system,error,critical login failure for user admin from 203.0.113.9 via ssh',
+    '2026-10-02 17:35:46 rb1 system,info,account user admin logged in from 192.0.2.9 via winbox',
+    '2026-10-02 17:35:47 rb1 system,info,account user admin logged out from 192.0.2.9 via winbox',
+    '2026-10-02 17:35:48 rb2 system,info,account user admin logged in from 192.0.2.9 via winbox',
+    '2026-10-02 17:35:49 rb1 system,info,account user admin logged in via local',
+    '2026-10-02 17:35:50 rb1 ppp,info,account helper logged out, 14 100 200 3 4',
+  ];
+  const c = analyze(lines.join('\n'));
+  assert.deepEqual(c.unparsed, []);
+  const [ssh, login, logout, otherRouter, local, vpn] = c.events;
+  assert.deepEqual(c.events.map(e => e.raw), lines);
+  assert.equal(logout.type, 'Session closed');
+  assert.equal(logout.outcome, null);
+  assert.equal(logout.fields.through, 'winbox');
+  assert.equal(eventFieldFilter(ssh, 'through', 'ssh'), 'routeraccess:ssh');
+  assert.equal(eventFieldFilter(login, 'through', 'winbox'), 'routeraccess:winbox');
+  assert.equal(eventFieldFilter(logout, 'through', 'winbox'), 'routeraccess:winbox');
+  assert.equal(eventFieldFilter(local, 'through', 'local'), 'routeraccess:local');
+  assert.equal(eventFieldFilter(vpn, 'through', 'winbox'), null);
+  const impostor = { ...login, parser: 'sshd' };
+  assert.equal(eventFieldFilter(impostor, 'through', 'winbox'), null);
+  assert.equal(eventFieldFilter(login, 'through', 'WINBOX'), null);
+  assert.deepEqual(compile('routeraccess:=winbox').unknownFields, []);
+  assert.deepEqual([...c.events, impostor].filter(compile('routeraccess:=winbox')).map(e => e.n), [login.n, logout.n, otherRouter.n]);
+  const scoped = narrowEventQuery('host:=="rb1"', eventFieldFilter(logout, 'through', 'winbox'));
+  assert.deepEqual(c.events.filter(compile(scoped)).map(e => e.n), [login.n, logout.n]);
+  assert.deepEqual(c.events.filter(compile('routeraccess:=ssh')).map(e => e.n), [ssh.n]);
+  assert.deepEqual(c.findings, []);
 });

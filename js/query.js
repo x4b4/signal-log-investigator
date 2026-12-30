@@ -10,6 +10,7 @@ const fortiAlert = e => ratesAlerts(e) && e.type === 'Network alert';
 const fortiTraffic = e => ratesAlerts(e) && ['Firewall allow', 'Firewall deny'].includes(e.type);
 const paloScope = e => e.parser === 'paloalto' && Boolean(e.fields?.paloSerial || e.fields?.paloVsys);
 const paloFlow = e => e.parser === 'paloalto' && ['Firewall allow', 'Firewall deny', 'Network alert'].includes(e.type);
+const routerAccess = e => e.parser === 'mikrotik' && e.category === 'auth' && e.fields?.method === 'admin' ? e.fields?.through : undefined;
 const pfTraffic = e => e.parser === 'pfsense' && ['Firewall allow', 'Firewall deny'].includes(e.type);
 const alertName = e => (fortiAlert(e) || alertFields(e)) && e.fields?.alert !== 'Unnamed alert' ? e.fields?.alert : undefined;
 const webResponseFields = (e, service) => e.parser === 'w3c' && e.type === 'Web request' && e.fields?.service === service;
@@ -50,6 +51,7 @@ export const FIELDS = {
   palovsys: e => paloScope(e) ? e.fields?.paloVsys : undefined,
   palofromzone: e => paloFlow(e) ? e.fields?.paloFromZone : undefined,
   palotozone: e => paloFlow(e) ? e.fields?.paloToZone : undefined,
+  routeraccess: routerAccess,
   pfrule: e => pfTraffic(e) ? e.fields?.pfRule : undefined,
   pftracker: e => pfTraffic(e) ? e.fields?.pfTracker : undefined,
   pfinterface: e => pfTraffic(e) ? e.fields?.pfInterface : undefined,
@@ -235,6 +237,7 @@ export function eventFieldFilter(event, field, value) {
     event?.parser === 'aws' && field === 'awsPacketSrc' ? 'awspacketsrc' :
     event?.parser === 'aws' && field === 'awsPacketDst' ? 'awspacketdst' :
     event?.parser === 'aws' && field === 'awsDirection' ? 'awsdirection' :
+    event && routerAccess(event) && field === 'through' ? 'routeraccess' :
     event && fortiTraffic(event) && field === 'policy' ? 'firewallpolicy' :
     Object.hasOwn(kinds, field) ? kinds[field] : null;
   const scalar = typeof value === 'string' && value.length > 0 || typeof value === 'number' && Number.isFinite(value);
