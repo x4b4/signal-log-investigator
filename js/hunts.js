@@ -188,3 +188,13 @@ export function pageHuntRows(rows, requested = 0) {
   const start = index * size, end = Math.min(rows.length, start + size);
   return { count, index, start, end, rows: rows.slice(start, end) };
 }
+
+// Search the displayed lead, not the raw log or a narrowed subset of its evidence.
+export function filterHuntRows(rows, query = '') {
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!terms.length) return rows;
+  return rows.filter(row => {
+    const text = [row.label, row.detail, row.clockLabel].filter(Boolean).join(' ').toLowerCase();
+    return terms.every(term => text.includes(term));
+  });
+}

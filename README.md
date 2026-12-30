@@ -21,7 +21,7 @@ Computers write down what happens on them in logs. Signal reads those logs and a
 - **Spot** break-ins from the first password guess to data leaving, each mapped to [MITRE ATT&CK](https://attack.mitre.org/).
 - **Check** the logs against a list of known-bad addresses from a security warning.
 - **Explain** the attack, and the commands used, in plain English. Replay it step by step, draft a response plan, and see how to stop it next time.
-- **Dig deeper** in the Expert view: guided hunts, relationship maps, your own rules, and Sigma import and export.
+- **Dig deeper** in the Expert view: guided hunts with search for long lead lists, relationship maps, your own rules, and Sigma import and export.
 - **Share** a short summary or a picture of the attack, or export a full report or spreadsheet. Names and addresses can be hidden.
 - **Practice** on made-up cases, from beginner to advanced. Hide the answer and solve them yourself.
 

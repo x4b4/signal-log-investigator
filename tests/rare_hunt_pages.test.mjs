@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLogs } from '../js/parse.js';
-import { runHunt, pageHuntRows, huntEvidenceSelection, resolveHuntEvidenceSelection } from '../js/hunts.js';
+import { runHunt, pageHuntRows, filterHuntRows, huntEvidenceSelection, resolveHuntEvidenceSelection } from '../js/hunts.js';
 
 test('all recorded user agents and programs remain ranked by frequency with exact proof', () => {
   const web = agent => `192.0.2.5 - - [30/Nov/2026:10:00:00 +0000] "GET / HTTP/1.1" 200 12 "-" "${agent}"`;
@@ -27,4 +27,19 @@ test('all recorded user agents and programs remain ranked by frequency with exac
     assert.deepEqual(resolveHuntEvidenceSelection(huntEvidenceSelection(id, target), events).evidence.map(e => e.n), proof);
   }
   assert.equal(runHunt('rare-agents', events.filter(e => e.fields?.agent === 'TrainingAgent-1')).rows.length, 0);
+});
+
+test('search across a long hunt keeps order and all matching lead evidence', () => {
+  const web = agent => `192.0.2.5 - - [30/Nov/2026:10:00:00 +0000] "GET / HTTP/1.1" 200 12 "-" "${agent}"`;
+  const lines = Array.from({length:21}, (_, i) => web('TrainingAgent-' + (i + 1)));
+  lines.push(web('TrainingAgent-21'), web('TrainingAgent-21'));
+  const {events} = parseLogs(lines.join('\n'));
+  const rows = runHunt('rare-agents', events).rows;
+  assert.equal(rows.at(-1).label, 'TrainingAgent-21');
+  const matches = filterHuntRows(rows, '  192.0.2.5 agent-21 ');
+  assert.deepEqual(matches, [rows.at(-1)]);
+  assert.deepEqual(resolveHuntEvidenceSelection(huntEvidenceSelection('rare-agents', matches[0]), events).evidence.map(e => e.n), [21,22,23]);
+  assert.deepEqual(filterHuntRows(rows, 'not-found'), []);
+  assert.deepEqual(filterHuntRows(rows, 'trainingagent'), rows);
+  assert.equal(filterHuntRows(rows, '  '), rows);
 });
