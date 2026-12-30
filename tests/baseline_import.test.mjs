@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { planBaselineLogs, planImportedLogs, prepare } from '../js/collect.js';
 import { parseLogs, countLogLines, INPUT_BOUNDARY } from '../js/parse.js';
+import { baselineUnreadPage, inputNumber } from '../js/query.js';
 import { runRules, buildBaseline, DEFAULTS } from '../js/rules.js';
 
 const first = '2026-12-01T10:00:00Z lab.example sshd[1]: Accepted publickey for visitor from 192.0.2.7 port 53101 ssh2';
@@ -45,4 +46,28 @@ test('the baseline reader counts prepared records, not multiline export formatti
   const pastedThenFile = planBaselineLogs(exportText,[first]);
   assert.equal(pastedThenFile.text,[prepared.text,INPUT_BOUNDARY,first].join('\n'));
   assert.equal(countLogLines(pastedThenFile.text),3);
+});
+
+test('unread baseline review pages and searches only comparison lines, keeping anonymous input and physical line identities', () => {
+  const text = planBaselineLogs(first + '\nunread anchor', [Array.from({length:251}, (_, i) => 'baseline unknown ' + (i + 1)).join('\n')]).text;
+  const baseline = parseLogs(text), active = parseLogs('current unread\n' + current);
+  const page = baselineUnreadPage(baseline);
+  assert.equal(page.total, 252);
+  assert.equal(page.matched, 252);
+  assert.equal(page.multiInput, true);
+  assert.equal(page.rows.length, 250);
+  assert.deepEqual(page.rows[0], { n:2, raw:'unread anchor' });
+  assert.equal(page.rows.at(-1).raw, 'baseline unknown 249');
+  const tail = baselineUnreadPage(baseline, '', 1);
+  assert.deepEqual(tail.rows.map(l => [l.n, inputNumber(l), l.raw]), [[253, 2, 'baseline unknown 250'], [254, 2, 'baseline unknown 251']]);
+  assert.deepEqual(baselineUnreadPage(baseline, 'line:254', 1).rows, [tail.rows[1]]);
+  assert.equal(baselineUnreadPage(baseline, 'input:2').total, 252);
+  assert.equal(baselineUnreadPage(baseline, 'input:2').matched, 251);
+  assert.equal(baselineUnreadPage(baseline, 'CURRENT UNREAD').matched, 0);
+  assert.equal(baselineUnreadPage(baseline, 'BASELINE UNKNOWN 251').matched, 1);
+  assert.equal(baselineUnreadPage(null).total, 0);
+  assert.equal(baselineUnreadPage(parseLogs(first)).matched, 0);
+  assert.equal(baselineUnreadPage(active).rows[0].raw, 'current unread');
+  assert.deepEqual(baseline.events.map(e => e.raw), [first]);
+  assert.deepEqual(active.events.map(e => e.raw), [current]);
 });
