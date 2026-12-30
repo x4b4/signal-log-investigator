@@ -70,7 +70,7 @@ export const HUNTS = [
     run(evs) {
       const d = groups(evs.filter(e => e.type === 'Successful login' && e.user && e.src), e => e.user);
       return { rows: [...d].map(([user, evidence]) => ({ user, evidence, sources: distinct(evidence, e => e.src) }))
-        .filter(x => x.sources.length > 1).sort((a, b) => b.sources.length - a.sources.length).slice(0, 10)
+        .filter(x => x.sources.length > 1).sort((a, b) => b.sources.length - a.sources.length)
         .map(({user, evidence, sources}) => ({ key: user, label: user, detail: `${sources.length} sources: ${sources.join(', ')}`, n: sources.length, evidence })) };
     }
   },
@@ -82,7 +82,7 @@ export const HUNTS = [
     run(evs) {
       const d = groups(evs.filter(e => e.category === 'auth' && e.src && e.user), e => e.src);
       return { rows: [...d].map(([src, evidence]) => ({ src, evidence, accounts: distinct(evidence, e => e.user) }))
-        .filter(x => x.accounts.length > 2).sort((a, b) => b.accounts.length - a.accounts.length).slice(0, 10)
+        .filter(x => x.accounts.length > 2).sort((a, b) => b.accounts.length - a.accounts.length)
         .map(({src, evidence, accounts}) => ({ key: src, label: src, detail: `${accounts.length} accounts: ${accounts.slice(0, 8).join(', ')}${accounts.length > 8 ? '…' : ''}`, n: accounts.length, evidence })) };
     }
   },
