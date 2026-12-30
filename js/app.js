@@ -24,7 +24,7 @@ import { toNavigator, NAVIGATOR_URL } from './navigator.js';
 import { makeRedactor, redactDeep, extractIndicators, indicatorEvidenceSelection, resolveIndicatorEvidenceSelection, pageIndicators, checkCitations, copyRawLine, createEvidenceRequestGate, clipAiText } from './evidence.js';
 import { readBadList, badListCoverage } from './badlist.js';
 import { recognize, recognizedWords } from './recognize.js';
-import { upsertSavedCase, copySavedCase, savedCaseSnapshot, savedCaseConflict, savedCaseSummary, filterSavedCases, reviewProofs, recheckVerdicts, portableCaseFile, markCaseChanged, needsUnsavedWarning, savedCaseOpenNeedsWarning, currentExport } from './cases.js';
+import { upsertSavedCase, copySavedCase, savedCaseSnapshot, savedCaseConflict, savedCaseSummary, filterSavedCases, reviewProofs, recheckVerdicts, portableCaseFile, markCaseChanged, needsUnsavedWarning, caseReplacementNeedsWarning, currentExport } from './cases.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -302,7 +302,7 @@ function openExample(id, step = null, solo = step === null && $('soloPick').chec
 // ---------- analysis ----------
 // Evenings and weekends are normal on your own computer, so the work-hours check stays off there.
 const enabledNow = () => state.own ? { 'off-hours': false, ...state.enabled } : state.enabled;
-function analyze({ keepView = false, stay = false, link = false, solo = false, inputNotice = '' } = {}) {
+function analyze({ keepView = false, stay = false, link = false, solo = false, inputNotice = '', confirmReplacement = false } = {}) {
   if (importQueue.pending()) { intakeNote('Files are still loading. Wait before investigating.'); return false; }
   if (!logs.value.trim()) { logs.focus(); logs.placeholder = 'Paste some log lines here first, or press "Show me an example".'; return false; }
   const ready = prepare(logs.value); if (ready.text !== logs.value) { logs.value = ready.text; updateCount(); } if (ready.note) intakeNote(ready.note);
@@ -311,6 +311,10 @@ function analyze({ keepView = false, stay = false, link = false, solo = false, i
   const priorPlan = keepView ? planCompletionProofs(state.storylines, state.plan) : null;
   const { events, unparsed, lines } = parseLogs(logs.value, { syslogYear: state.anchorYear ?? undefined });
   if (lines.length > 100000) { alert('Signal handles up to 100,000 lines per case in the browser.'); return false; }
+  // Back leaves the previous investigation recoverable. An explicit new
+  // investigation replaces it, whereas editing intake alone does not.
+  if (confirmReplacement && caseReplacementNeedsWarning(state.routeId, state.triage, state.linked) &&
+      !confirm("This case isn't saved. Start another investigation anyway?")) return false;
   if (!keepView) { state.solo = solo; state.inputNotice = inputNotice; decided = null; }
   state.aiDirty = false;
   invalidateAi(keepView ? 'Logs or checks changed. Ask again for a current opinion.' : '');
@@ -362,7 +366,7 @@ function analyze({ keepView = false, stay = false, link = false, solo = false, i
   if (!stay) window.scrollTo({ top: 0 });
   return true;
 }
-$('analyze').onclick = () => analyze();
+$('analyze').onclick = () => analyze({ confirmReplacement: true });
 // The start page and the open case each get a place in the browser's history, so Back works.
 let startScroll = 0;
 const routes = startRoutes({
@@ -1871,7 +1875,7 @@ document.addEventListener('click', e => {
 document.addEventListener('keydown', e => {
   if ($('findingEvidenceDlg').open || $('summaryDlg').open || $('exportDlg').open) return; // let the dialog handle Escape, and don't change the case behind it
   const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName);
-  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); if (!$('intake').hidden) analyze(); return; }
+  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); if (!$('intake').hidden) analyze({ confirmReplacement: true }); return; }
   if (e.key === 'Escape') { if ($('drawer').getAttribute('aria-hidden') === 'false') { closeDrawer(); e.preventDefault(); } return; }
   if (typing || e.metaKey || e.ctrlKey || e.altKey || $('workspace').hidden) { if (e.key === '?' && !typing) $('help').showModal(); return; }
   if ((e.key === 'Enter' || e.key === ' ') && e.target.closest?.('.node, .bin, .map-link')) { e.preventDefault(); e.target.closest('.node, .bin, .map-link').dispatchEvent(new MouseEvent('click', { bubbles: true })); return; }
@@ -2119,7 +2123,7 @@ function flash(btn, text) { const o = btn.textContent, had = document.activeElem
 function openCase(c, fromImport = false) {
   if (!c) return;
   // Back preserves the open case. Opening a stored or imported case replaces it.
-  if (savedCaseOpenNeedsWarning(state.routeId, state.triage, state.linked) &&
+  if (caseReplacementNeedsWarning(state.routeId, state.triage, state.linked) &&
       !confirm("This case isn't saved. Open another case anyway?")) {
     if (fromImport) importNotes.push('Case not opened.');
     return;
