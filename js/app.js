@@ -21,7 +21,7 @@ import { startRoutes, addressFor } from './route.js';
 import { startPractice, LEVELS, KINDS, ofKind, isRight } from './practice.js';
 import { startReplay } from './replay.js';
 import { toNavigator, NAVIGATOR_URL } from './navigator.js';
-import { makeRedactor, redactDeep, extractIndicators, indicatorEvidenceSelection, resolveIndicatorEvidenceSelection, pageIndicators, checkCitations, copyRawLine, createEvidenceRequestGate, clipAiText } from './evidence.js';
+import { makeRedactor, redactDeep, extractIndicators, indicatorEvidenceSelection, resolveIndicatorEvidenceSelection, pageIndicators, checkCitations, copyRawLine, createEvidenceRequestGate, clipAiText, findingHighlightParts } from './evidence.js';
 import { readBadList, badListCoverage, filterBadListCoverage } from './badlist.js';
 import { recognize, recognizedWords } from './recognize.js';
 import { upsertSavedCase, copySavedCase, savedCaseSnapshot, savedCaseConflict, savedCaseSummary, filterSavedCases, reviewProofs, recheckVerdicts, portableCaseFile, markCaseChanged, needsUnsavedWarning, caseReplacementNeedsWarning, currentExport } from './cases.js';
@@ -912,10 +912,7 @@ function openFinding(id, focusDirection = null) {
   if (focusDirection) $(focusDirection)?.focus({ preventScroll: true });
 }
 function highlight(raw, f) {
-  let h = esc(raw);
-  const keys = [f.key, ...new Set(f.evidence.flatMap(e => [e.user]).filter(Boolean))].filter(k => k && k.length > 2);
-  for (const k of keys) h = h.split(esc(k)).join(`<mark>${esc(k)}</mark>`);
-  return h;
+  return findingHighlightParts(raw, f).map((part, i) => i % 2 ? `<mark>${esc(part)}</mark>` : esc(part)).join('');
 }
 function renderTriage() {
   syncExitWarning();
