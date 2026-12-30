@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { planBaselineLogs, planImportedLogs, prepare } from '../js/collect.js';
 import { parseLogs, countLogLines, INPUT_BOUNDARY } from '../js/parse.js';
 import { baselineUnreadPage, inputNumber } from '../js/query.js';
-import { runRules, buildBaseline, DEFAULTS } from '../js/rules.js';
+import { runRules, buildBaseline, baselineComparisonRows, baselineComparisonStatus, DEFAULTS } from '../js/rules.js';
 
 const first = '2026-12-01T10:00:00Z lab.example sshd[1]: Accepted publickey for visitor from 192.0.2.7 port 53101 ssh2';
 const second = '2026-12-01T10:05:00Z lab.example sshd[2]: Accepted publickey for visitor from 192.0.2.8 port 53102 ssh2';
@@ -70,4 +70,33 @@ test('unread baseline review pages and searches only comparison lines, keeping a
   assert.equal(baselineUnreadPage(active).rows[0].raw, 'current unread');
   assert.deepEqual(baseline.events.map(e => e.raw), [first]);
   assert.deepEqual(active.events.map(e => e.raw), [current]);
+});
+
+test('comparison review exposes exactly the baseline records that contributed to each comparison set, including repeat lines', () => {
+  const login = first;
+  const failed = first.replace('Accepted publickey','Failed password');
+  const cmd = '2026-12-01T10:00:01Z lab.example sudo: visitor : TTY=pts/1 ; PWD=/home/visitor ; USER=root ; COMMAND=/usr/bin/id -u';
+  const fw = '2026-12-01T10:00:02Z lab.example kernel: [UFW ALLOW] IN= OUT=eth0 SRC=10.0.0.5 DST=192.0.2.9 PROTO=TCP SPT=51000 DPT=443';
+  const inward = 'Dec 01 2026 10:00:03 fw1 : %ASA-6-302013: Built inbound TCP connection 7 for outside:203.0.113.9/50212 (203.0.113.9/50212) to inside:10.0.0.5/443 (192.0.2.2/443)';
+  const baseline = parseLogs(planBaselineLogs([login, failed].join('\n'), [login, cmd, fw, inward, 'fictional unread']).text);
+  assert.equal(baseline.events.length, 6);
+  const b = buildBaseline(baseline.events);
+  assert.deepEqual([...b.logins], ['visitor|192.0.2.7']);
+  assert.deepEqual([...b.cmds], ['visitor|/usr/bin/id']);
+  assert.deepEqual([...b.egress], ['192.0.2.9:443']);
+  assert.deepEqual(baselineComparisonStatus(b), [
+    {kind:'logins',count:1,status:'active'}, {kind:'cmds',count:1,status:'active'}, {kind:'egress',count:1,status:'active'}
+  ]);
+  assert.deepEqual(baselineComparisonStatus(b, {'baseline-login':false})[0], {kind:'logins',count:1,status:'disabled'});
+  assert.deepEqual(baselineComparisonStatus(buildBaseline(parseLogs(first).events)).slice(1), [
+    {kind:'cmds',count:0,status:'missing'}, {kind:'egress',count:0,status:'missing'}
+  ]);
+  assert.equal(baselineComparisonStatus(null, {'baseline-command':false})[1].status,'disabled');
+  assert.deepEqual(baselineComparisonRows(baseline.events,'logins').map(l=>[l.n,inputNumber(l),l.raw]), [[1,1,login],[4,2,login]]);
+  assert.deepEqual(baselineComparisonRows(baseline.events,'cmds').map(l=>[l.n,l.raw]), [[6,cmd]]);
+  assert.deepEqual(baselineComparisonRows(baseline.events,'egress').map(l=>[l.n,l.raw]), [[8,fw]]);
+  assert.deepEqual(baselineComparisonRows(baseline.events,'unknown'), []);
+  const active = parseLogs(current);
+  const findings = runRules(active.events, {...DEFAULTS,baseline:b}).filter(f=>f.rule.needsBaseline);
+  assert.deepEqual(findings.map(f=>[f.rule.id,f.evidence.map(e=>e.raw)]), [['baseline-login',[current]]]);
 });
