@@ -857,7 +857,7 @@ function mikrotik(raw, _, cfg) {
   if (m) {
     // Typed text can hold a copy of the extra details. If the two addresses differ, only the last one is the router's own.
     const agrees = !extra || extra[1] === m.from, src = ip(extra ? extra[1] : m.from), fields = { method: 'admin', through: m.through };
-    if (m.what === 'logged out') return event('Session closed', 'auth', null, m.user, src);
+    if (m.what === 'logged out') return event('Session closed', 'auth', null, m.user, src, fields);
     return event(m.what ? 'Successful login' : 'Failed login', 'auth', m.what ? 'success' : 'failure', agrees ? m.user : undefined, src, fields);
   }
   if (!full) return null;
