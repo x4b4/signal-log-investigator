@@ -821,6 +821,70 @@ function pfsense(raw, _, cfg) {
 }
 
 /**
+ * MikroTik routers: topics such as "system,error,critical", then a sentence. In the BSD style a log server gets, the topics
+ * are left out, so there only sentences no other program writes are read. A firewall line never says whether the connection
+ * was let through, unless the owner put a word like "drop" in the rule's log prefix.
+ */
+const MT_TOPICS = /^(?:([\w.:-]{1,255}) )?(?:<\d{1,3}>)?((?:system|firewall|ppp|pptp|l2tp|sstp|ovpn|pppoe|ipsec|wireguard|wireless|interface|dhcp|dns|script|route|hotspot|radius|certificate|bridge|ntp)(?:,[a-z\d-]{1,24}){0,6},(?:info|warning|error|critical|debug)(?:,[a-z\d-]{1,24}){0,4}):? (.*)$/;
+const MT_BARE = /^([\w.:-]{1,255}) (.*)$/;
+const MT_WIRE = /^(?:(.{0,100}) )?([\w.-]{1,64}):? in:(\S{1,64}) out:(?:\([a-z]+(?: \d+)?\)|\S{1,64}), /;
+const MT_ENDS = new RegExp(String.raw`\bproto ([\w-]{1,24})(?: \([^()]{0,60}\))?, (?:(${IPV4})(?::\d{1,5})?->(${IPV4})(?::(\d{1,5}))?|\[?([\da-fA-F:.]{2,45})(?:\]:\d{1,5})?->\[?([\da-fA-F:.]{2,45})(?:\]:(\d{1,5}))?)(?=, )`);
+// The extra details repeat the address at the very end.
+const MT_EXTRA = / app=\S{1,32} duser=.* outcome=\w{1,16} src=(\S{1,45})$/;
+const MT_CHANGE = /^(.{1,200}) (added|changed|removed|moved|scheduled) by (\S{1,200})(?: \((.*)\))?$/;
+function mikrotik(raw, _, cfg) {
+  if (raw.length > 4000 || !/,(?:info|warning|error|critical|debug)\b| via [\w.-]{1,32}(?: app=|\s*$)| in:\S{1,64} out:/.test(raw)) return null;
+  let line = raw.trim().replace(/^<\d{1,3}>/, '');
+  // A log file on the router writes Oct/02/2026. Its screen may show only the time, which is no date to compare.
+  const slashed = line.match(/^([A-Za-z]{3})\/(\d\d)\/(\d{4}) (\d\d:\d\d:\d\d) /), month = slashed && MONTHS.findIndex(x => x.toLowerCase() === slashed[1].toLowerCase());
+  if (slashed && month < 0) return null;
+  const ts = parseTimestamp(slashed ? `${slashed[3]}-${String(month + 1).padStart(2, '0')}-${slashed[2]} ${slashed[4]}` : line, cfg);
+  line = line.slice(slashed ? slashed[0].length : ts ? ts.len : line.match(/^\d\d:\d\d:\d\d /)?.[0].length ?? 0).trimStart();
+  const full = line.match(MT_TOPICS), bare = full || !ts ? null : line.match(MT_BARE); if (!full && !bare) return null;
+  const host = (full || bare)[1], topics = full ? full[2].split(',') : [], said = full ? full[3] : bare[2];
+  const ip = v => v && pfLiteral(v, v.includes(':')) ? v : undefined;
+  const event = (type, category, outcome, user, src, fields = {}) => ({ time: ts || undefined, host, type, category, outcome, user: user || undefined, src, fields });
+  const wire = (!full || topics[0] === 'firewall') && said.match(MT_WIRE);
+  if (wire) {
+    const ends = said.slice(wire[0].length - 2).match(MT_ENDS), src = ip(ends?.[2] || ends?.[5]), dst = ip(ends?.[3] || ends?.[6]); if (!src || !dst) return full ? { unread: true } : null;
+    const word = w => new RegExp(`(?:^|[^a-z])(?:${w})(?![a-z])`, 'i').test(wire[1] || ''), no = word('drop(?:ped)?|block(?:ed)?|reject(?:ed)?|deny|denied'), yes = word('accept(?:ed)?|allow(?:ed)?|permit(?:ted)?');
+    const port = ends[4] || ends[7], known = no !== yes;
+    return event(!known ? 'Connection noted' : no ? 'Firewall deny' : 'Firewall allow', 'network', !known ? null : no ? 'failure' : 'success', undefined, src,
+      { dst, dport: port && Number(port) <= 65535 ? Number(port) : undefined, proto: ends[1].toLowerCase(), ...(yes && !no && ipContext(src) !== 'private' && { inbound: true }) });
+  }
+  const extra = said.match(MT_EXTRA), text = extra ? said.slice(0, extra.index) : said;
+  let m = mtLogin(text);
+  if (m) {
+    // Typed text can hold a copy of the extra details. If the two addresses differ, only the last one is the router's own.
+    const agrees = !extra || extra[1] === m.from, src = ip(extra ? extra[1] : m.from), fields = { method: 'admin', through: m.through };
+    if (m.what === 'logged out') return event('Session closed', 'auth', null, m.user, src);
+    return event(m.what ? 'Successful login' : 'Failed login', 'auth', m.what ? 'success' : 'failure', agrees ? m.user : undefined, src, fields);
+  }
+  if (!full) return null;
+  if (topics.includes('account') && topics.includes('ppp') && (m = said.match(/^(.{1,128}) logged (?:in, (\S{1,45})(?: from (\S{1,45}))?|(out), [\d ]{1,120})$/))) {
+    if (m[4]) return event('Session closed', 'auth', null, m[1]);
+    return event('Successful login', 'auth', 'success', m[1], ip(m[3]), { method: 'vpn', ...(ip(m[2]) && m[2] !== '0.0.0.0' && { address: m[2] }) });
+  }
+  if (topics[0] === 'system' && (m = said.match(MT_CHANGE))) {
+    // Newer versions write how it was done: "winbox:admin@10.0.4.10" or "scheduler:nightly", which is a job, not a person.
+    const by = m[3].match(/^(?:([^@]{1,120}):)?([^:@/]{1,64})(?:@([\da-fA-F.:]{3,45}))?(?:\/\S*)?$/), job = /^(?:scheduler|script)$/.test(by?.[1] || '');
+    const done = (m[4] || '').replace(/^\S{1,24} = /, ''), change = `${m[1]} ${m[2]}${done ? `: ${done}` : ''}`.slice(0, 500), who = job ? undefined : by?.[2], src = ip(by?.[3]);
+    const made = done.match(/^\/(user|ppp secret) add (?:.* )?name="?([^\s"]{1,64})/), target = made?.[2] || (m[2] === 'removed' ? undefined : m[1].match(/^user (\S{1,64})$/)?.[1]);
+    if (target) return event('Router account changed', 'account', null, who, src, { change, target, people: [target], path: made?.[1] || 'user', ...(made?.[1] === 'user' && /(?:^| )group="?full\b/.test(done) && { group: 'full admin' }) });
+    return event('Router setting changed', 'system', null, who, src, { change });
+  }
+  return event('Other MikroTik event', 'system', null, undefined, undefined, { message: said.slice(0, 500) });
+}
+/** Reads a login sentence from its end, so a typed name like "x from 10.0.0.1 via ssh" can't stand in for the real address. */
+function mtLogin(text) {
+  const failed = text.startsWith('login failure for user '), m = failed || text.startsWith('user ') ? text.match(/ via ([\w.-]{1,32})$/) : null; if (!m) return null;
+  let rest = text.slice(failed ? 23 : 5, m.index);
+  const from = rest.match(/(?:^|.* )from (\S{1,45})$/); if (from) rest = rest.slice(0, rest.lastIndexOf('from ')).trimEnd();
+  const what = failed ? '' : rest.match(/ (logged in|logged out)$/)?.[1]; if (!failed && !what) return null;
+  return { user: what ? rest.slice(0, -what.length - 1) : rest, what, from: from?.[1], through: m[1] };
+}
+
+/**
  * Palo Alto Networks firewalls: comma lists in the default syslog order, where the fourth value names the kind of log.
  * Their time has no zone. Newer versions add a second copy that does, used only when it shows the same clock time.
  */
@@ -1430,6 +1494,7 @@ const parsers = [
   },
   { id: 'paloalto', name: 'Palo Alto firewalls', parse: (line, ts, cfg, ctx) => paloalto(line, cfg, ctx) },
   { id: 'pfsense', name: 'pfSense and OPNsense firewalls', parse: pfsense },
+  { id: 'mikrotik', name: 'MikroTik routers', parse: mikrotik },
   { id: 'openvpn', name: 'OpenVPN servers', parse: openvpn },
   { id: 'fail2ban', name: 'fail2ban', parse: fail2ban },
   {

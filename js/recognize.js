@@ -5,7 +5,7 @@ import { prepare } from './collect.js';
 const LINES = 400, CHARS = 1_000_000;
 const NAMES = {
   postgres: 'PostgreSQL', mysql: 'MySQL', ids: 'Suricata or Snort', web: 'Website', sysmon: 'Windows', defender: 'Windows', windows: 'Windows',
-  cisco: 'Cisco', asa: 'Cisco', fortigate: 'FortiGate', paloalto: 'Palo Alto', pfsense: 'pfSense or OPNsense', openvpn: 'OpenVPN', fail2ban: 'fail2ban',
+  cisco: 'Cisco', asa: 'Cisco', fortigate: 'FortiGate', paloalto: 'Palo Alto', pfsense: 'pfSense or OPNsense', mikrotik: 'MikroTik', openvpn: 'OpenVPN', fail2ban: 'fail2ban',
   mail: 'Email server', dns: 'DNS', firewall: 'Firewall', home: 'Home server', weberror: 'Website errors', mac: 'Mac', json: 'JSON', aws: 'AWS',
   auditd: 'Linux', sshd: 'Linux', sudo: 'Linux', routine: 'Linux', accounts: 'Linux', system: 'Linux'
 };

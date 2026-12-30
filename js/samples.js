@@ -1263,6 +1263,36 @@ export const SCENARIOS = [
   ]
  },
  {
+  "id": "mikrotik",
+  "title": "The shop's router",
+  "level": "Beginner",
+  "system": "MikroTik",
+  "blurb": "A shop's router let anyone on the internet reach its settings. Find out who got in, and what they left behind.",
+  "text": "Dec 23 08:02:11 router-shop system,info,account user nadia logged in from 192.168.88.20 via winbox\nDec 23 08:05:47 router-shop system,info dhcp lease changed by winbox-3.41/tcp-msg(winbox):nadia@192.168.88.20 (/ip dhcp-server lease set 3 comment=printer)\nDec 23 08:06:30 router-shop system,info,account user nadia logged out from 192.168.88.20 via winbox\nDec 23 09:14:02 router-shop dhcp,info lan-dhcp assigned 192.168.88.31 for 02:00:5E:10:00:31 till-1\nDec 23 13:40:55 router-shop firewall,info DROP input: in:ether1 out:(unknown 0), connection-state:new src-mac 02:00:5e:10:00:01, proto TCP (SYN), 198.51.100.77:40112->192.0.2.10:23, len 60\nDec 23 18:21:09 router-shop system,error,critical login failure for user nadia from 192.168.88.20 via winbox\nDec 23 18:21:20 router-shop system,info,account user nadia logged in from 192.168.88.20 via winbox\nDec 23 18:24:02 router-shop system,info,account user nadia logged out from 192.168.88.20 via winbox\nDec 23 23:11:03 router-shop firewall,info DROP input: in:ether1 out:(unknown 0), connection-state:new src-mac 02:00:5e:10:00:01, proto TCP (SYN), 203.0.113.61:47001->192.0.2.10:21, len 60\nDec 23 23:11:04 router-shop firewall,info DROP input: in:ether1 out:(unknown 0), connection-state:new src-mac 02:00:5e:10:00:01, proto TCP (SYN), 203.0.113.61:47002->192.0.2.10:22, len 60\nDec 23 23:11:05 router-shop firewall,info DROP input: in:ether1 out:(unknown 0), connection-state:new src-mac 02:00:5e:10:00:01, proto TCP (SYN), 203.0.113.61:47003->192.0.2.10:23, len 60\nDec 23 23:11:06 router-shop firewall,info DROP input: in:ether1 out:(unknown 0), connection-state:new src-mac 02:00:5e:10:00:01, proto TCP (SYN), 203.0.113.61:47004->192.0.2.10:80, len 60\nDec 23 23:11:07 router-shop firewall,info DROP input: in:ether1 out:(unknown 0), connection-state:new src-mac 02:00:5e:10:00:01, proto TCP (SYN), 203.0.113.61:47005->192.0.2.10:443, len 60\nDec 23 23:11:08 router-shop firewall,info DROP input: in:ether1 out:(unknown 0), connection-state:new src-mac 02:00:5e:10:00:01, proto TCP (SYN), 203.0.113.61:47006->192.0.2.10:3389, len 60\nDec 23 23:11:09 router-shop firewall,info DROP input: in:ether1 out:(unknown 0), connection-state:new src-mac 02:00:5e:10:00:01, proto TCP (SYN), 203.0.113.61:47007->192.0.2.10:8080, len 60\nDec 23 23:11:10 router-shop firewall,info DROP input: in:ether1 out:(unknown 0), connection-state:new src-mac 02:00:5e:10:00:01, proto TCP (SYN), 203.0.113.61:47008->192.0.2.10:8728, len 60\nDec 23 23:11:12 router-shop firewall,info ACCEPT input: in:ether1 out:(unknown 0), connection-state:new src-mac 02:00:5e:10:00:01, proto TCP (SYN), 203.0.113.61:47010->192.0.2.10:8291, len 60\nDec 23 23:12:04 router-shop system,error,critical login failure for user admin from 203.0.113.61 via winbox\nDec 23 23:12:09 router-shop system,error,critical login failure for user admin from 203.0.113.61 via winbox\nDec 23 23:12:15 router-shop system,error,critical login failure for user root from 203.0.113.61 via winbox\nDec 23 23:12:20 router-shop system,error,critical login failure for user admin from 203.0.113.61 via winbox\nDec 23 23:12:26 router-shop system,error,critical login failure for user admin from 203.0.113.61 via winbox\nDec 23 23:12:31 router-shop system,error,critical login failure for user admin from 203.0.113.61 via winbox\nDec 23 23:12:37 router-shop system,error,critical login failure for user admin from 203.0.113.61 via winbox\nDec 23 23:12:52 router-shop system,info,account user admin logged in from 203.0.113.61 via winbox\nDec 23 23:14:10 router-shop system,info ppp secret added by winbox-3.41/tcp-msg(winbox):admin@203.0.113.61 (/ppp secret add name=mt-update service=pptp)\nDec 23 23:14:31 router-shop system,info PPTP Server settings changed by winbox-3.41/tcp-msg(winbox):admin@203.0.113.61 (/interface pptp-server server set enabled=yes)\nDec 23 23:15:02 router-shop system,info,account user admin logged out from 203.0.113.61 via winbox\nDec 23 23:16:40 router-shop pptp,info TCP connection established from 203.0.113.61\nDec 23 23:16:41 router-shop pptp,ppp,info,account mt-update logged in, 192.168.88.240 from 203.0.113.61\nDec 23 23:18:05 router-shop firewall,info ACCEPT forward: in:<pptp-mt-update> out:bridge, connection-state:new proto TCP (SYN), 192.168.88.240:50122->192.168.88.5:445, len 52\nDec 23 23:41:12 router-shop pptp,ppp,info,account mt-update logged out, 1471 90412 48210331 812 40211",
+  "questions": [
+   {
+    "q": "Which port was open to the stranger?",
+    "a": "8291",
+    "why": "Eight tries say DROP. Port 8291 says ACCEPT. It belongs to WinBox, the app that changes MikroTik settings."
+   },
+   {
+    "q": "Which account's password did they guess?",
+    "a": "admin",
+    "why": "Seven wrong passwords, then a login that worked 15 seconds later."
+   },
+   {
+    "q": "What is the name of the VPN account they added?",
+    "a": "mt-update",
+    "why": "\"ppp secret\" is MikroTik's name for a VPN account. This one is named to look like an update."
+   },
+   {
+    "q": "Which computer in the shop did they reach through the VPN?",
+    "a": "192.168.88.5",
+    "why": "The VPN gave them 192.168.88.240. From there they opened port 445, shared files."
+   }
+  ]
+ },
+ {
   "id": "openvpn",
   "title": "Working late",
   "level": "Beginner",
