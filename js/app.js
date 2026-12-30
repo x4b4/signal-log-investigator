@@ -4,7 +4,7 @@ import { SCENARIOS } from './samples.js';
 import { toMarkdown, summaryCopies, snapshotCase, exportFindingScope, isCaseExport, toJSON, download, toHTML, toCSV, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from './report.js';
 import { HUNTS, huntLeadMode, pageHuntRows, huntEvidenceSelection, resolveHuntEvidenceSelection } from './hunts.js';
 import { labData, labRow, labVerdict, labNeedsReview } from './lab.js';
-import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, baselineUnreadPage, unreadMatchNavigation, inputNumber, inputCoverage, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, nextReviewFinding, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, eventTypePivot, findingActivityQuestions, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, pageRelatedEntities, relationshipEdges, entityStats, filterEntities, emptyEntityFilters, entityFiltersActive, pageEntities, adjacentLogLines, eventFieldFilter, eventFindingMarkers, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, nearMissEvidenceSelection, resolveNearMissEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidenceLineReturn, clockGroup, evidencePreview } from './query.js';
+import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, baselineUnreadPage, unreadMatchNavigation, inputNumber, inputCoverage, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, nextReviewFinding, relatedFindingProof, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, eventTypePivot, findingActivityQuestions, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, pageRelatedEntities, relationshipEdges, entityStats, filterEntities, emptyEntityFilters, entityFiltersActive, pageEntities, adjacentLogLines, eventFieldFilter, eventFindingMarkers, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, nearMissEvidenceSelection, resolveNearMissEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidenceLineReturn, clockGroup, evidencePreview } from './query.js';
 import { prevention, findingSafeguard } from './prevent.js';
 import { says, narrate, untold, responsePlan, watchList, planProofFindings, PHASES, attackSteps, storyClock, storyFindingOrder, stagesSeen, planCompletionProofs, recheckPlanCompletions } from './narrative.js';
 import { whoLoggedIn, loginRowQuery, ownerQuestionDetails } from './logins.js';
@@ -617,7 +617,7 @@ function renderOverview() {
       <section><h2 class="section">Attack storylines</h2>${stories}</section>
       <section><h2 class="section">Triage checklist <span class="muted small" id="triageScore" style="text-transform:none;letter-spacing:0"></span></h2><div class="panel" id="triage"></div>
         <h2 class="section">Activity</h2><div class="panel" id="activityChart">${histogram()}</div>
-        <h2 class="section">Top findings</h2><div class="panel list">${findings.slice(0, 6).map(findingRow).join('') || '<p class="muted">No rules matched. That does not mean nothing happened; check Coverage.</p>'}</div>
+        <h2 class="section">Top findings</h2><div class="panel list">${findings.slice(0, 6).map(f => findingRow(f)).join('') || '<p class="muted">No rules matched. That does not mean nothing happened; check Coverage.</p>'}</div>
         <h2 class="section">Case notes</h2><textarea id="caseNotes" class="notes" placeholder="Your working theory, open questions, next steps…">${esc(state.caseNotes)}</textarea>
         <h2 class="section">AI second opinion <span class="pill">optional</span></h2>
         <div class="panel ai">
@@ -637,9 +637,10 @@ function renderOverview() {
   $('aiBtn').onclick = askAI;
 }
 
-function findingRow(f) {
-  const v = state.verdicts[f.id];
-  return `<button class="finding-row ${v ? 'v-' + v : ''}" data-finding="${esc(f.id)}">${sevBadge(f.severity)}<span class="fr-title${simple ? ' says' : ''}">${simple && f.says ? code(f.says) : esc(f.title)}</span><span class="fr-meta">${simple ? '' : esc(f.rule.attack.id) + ' · '}${f.evidence.length} line${f.evidence.length === 1 ? '' : 's'}${v ? ' · ' + (simple ? { confirmed: 'real problem', benign: 'harmless' }[v] : v) : ''}</span></button>`;
+function findingRow(f, { shared } = {}) {
+  const v = state.verdicts[f.id], lines = shared ?? f.evidence.length;
+  const proof = `${lines.toLocaleString('en-US')}${shared == null ? '' : ' shared'} line${lines === 1 ? '' : 's'}`;
+  return `<button class="finding-row ${v ? 'v-' + v : ''}" data-finding="${esc(f.id)}">${sevBadge(f.severity)}<span class="fr-title${simple ? ' says' : ''}">${simple && f.says ? code(f.says) : esc(f.title)}</span><span class="fr-meta">${simple ? '' : esc(f.rule.attack.id) + ' · '}${proof}${v ? ' · ' + (simple ? { confirmed: 'real problem', benign: 'harmless' }[v] : v) : ''}</span></button>`;
 }
 
 /** Many findings from one rule, as one row that opens the full list. */
@@ -774,7 +775,7 @@ function renderFindingResults() {
     view.setAttribute('aria-label', `View evidence for ${visible.length} matching finding${visible.length === 1 ? '' : 's'}`);
   }
   const groups = [4, 3, 2, 1, 0].map(s => [s, visible.filter(f => f.severity === s)]).filter(([, l]) => l.length);
-  $('findingResults').innerHTML = groups.length ? groups.map(([s, list]) => `<h2 class="section">${sevBadge(s)} ${list.length}</h2><div class="panel list">${list.map(findingRow).join('')}</div>`).join('')
+  $('findingResults').innerHTML = groups.length ? groups.map(([s, list]) => `<h2 class="section">${sevBadge(s)} ${list.length}</h2><div class="panel list">${list.map(f => findingRow(f)).join('')}</div>`).join('')
     : state.findings.length ? '<p class="muted">No findings match these filters.</p>' : '<div class="panel quiet"><h3>No findings</h3><p class="muted">These rules did not match. Review Coverage for lines Signal could not read, and remember that absence of a finding is not absence of an attack.</p></div>';
 }
 function renderFindings() {
@@ -848,7 +849,7 @@ function openFinding(id, focusDirection = null) {
   const reviewNext = nextReviewFinding(state.findings, state.verdicts, filter, id, search);
   const says = lookupText(f);
   const contextRange = findingContextRange(f.evidence);
-  const others = state.findings.filter(x => x !== f && x.evidence.some(e => f.evidence.some(g => g.n === e.n)));
+  const others = relatedFindingProof(state.findings, f);
   $('drawerBody').innerHTML = `
     <p class="eyebrow">${sevBadge(f.severity)} <span>confidence: ${f.confidence}</span></p>
     <h2>${simple && f.says ? code(f.says) : esc(f.title)}</h2>
@@ -877,7 +878,7 @@ function openFinding(id, focusDirection = null) {
     ${safeguard ? `<p class="note small" data-finding-safeguard><strong>Reduce repeat risk:</strong> ${v === 'confirmed' ? '' : 'If confirmed, consider: '}${esc(safeguard)} Check with the system owner before making changes.</p>` : ''}
     <h3>${simple ? 'Questions you might have' : 'Pivots'} <span class="muted small">${simple ? 'answered from these logs' : 'questions an analyst would ask next, answered from this case'}</span></h3>
     <div class="pivots">${pivots(f).map(p => `<div class="pivot"><span class="q">${esc(p.q)}</span><span class="a ${p.n ? '' : 'muted'}">${esc(p.a)}</span>${p.line ? `<button class="ghost small" data-line="${p.line}">Show L${p.line}</button>` : p.query ? `<button class="ghost small" data-filter-q="${esc(p.query)}">Show ${p.n}</button>` : ''}</div>`).join('')}</div>
-    ${others.length ? `<h3>Related findings</h3><div class="list">${others.map(findingRow).join('')}</div>` : ''}
+    ${others.length ? `<h3>Related findings</h3><div class="list related-findings">${others.map(({ finding, shared }) => findingRow(finding, { shared })).join('')}</div>` : ''}
     <h3>${simple ? 'What do you think?' : 'Your verdict'}</h3>
     <div class="verdicts" role="radiogroup" aria-label="Verdict">
       ${[['confirmed', simple ? 'Real problem' : 'Confirmed malicious', 'c'], ['benign', simple ? 'Harmless' : 'Benign / expected', 'b'], ['', simple ? 'Not sure yet' : 'Undecided', 'u']].map(([val, label, key]) => `<button role="radio" aria-checked="${v === val}" data-verdict="${val}" class="${v === val ? 'on' : ''} v-btn-${val || 'none'}">${label} <kbd>${key}</kbd></button>`).join('')}
@@ -1285,7 +1286,7 @@ function openEntity(ref) {
           <button type="button" class="secondary small" data-related-step="1" aria-label="Next related ${labels[g.kind].toLowerCase()} page">Next →</button>
         </div>` : ''}
       <div class="chips related-results"></div></section>`).join('')}
-    ${state.solo ? '' : `<h3>Findings</h3><div class="list">${[...x.findings].map(findingRow).join('') || '<p class="muted">No findings involve this entity.</p>'}</div>`}
+    ${state.solo ? '' : `<h3>Findings</h3><div class="list">${[...x.findings].map(f => findingRow(f)).join('') || '<p class="muted">No findings involve this entity.</p>'}</div>`}
     <h3>Timeline</h3><div class="row"><button class="secondary" data-filter="${kind}:${esc(key)}">Show in event table</button>
     ${timeline.some(g => g.count > 1) ? '<button class="secondary order-toggle" id="entityReverse" type="button" aria-pressed="false" title="Reverse each clock separately; untimed events follow line order">Last first</button>' : ''}</div>
     <div id="entityTimeline"></div>`;
@@ -1429,7 +1430,7 @@ function inspectLine(n, direction = null, inMatches = false, inUnreadMatches = f
     <pre class="rawline" id="inspectedRaw">${rawText}</pre>
     ${scoped && matches ? '<p class="muted small">Field links narrow your current matches.</p>' : ''}
     ${e ? `<table class="ents kv"><tbody>${fields.map(([k, v]) => `<tr><th scope="row">${esc(fieldLabel(k))}</th><td class="mono">${fieldCell(k, v)}</td></tr>`).join('')}</tbody></table>` : '<p class="note">No parser recognized this line, so no rule evaluated it. It appears under Coverage → Blind spots.</p>'}
-    ${state.solo ? '' : `<h3>Used as evidence by</h3><div class="list" id="lineEvidenceFindings">${used.map(findingRow).join('') || '<p class="muted">No finding uses this line.</p>'}</div>`}
+    ${state.solo ? '' : `<h3>Used as evidence by</h3><div class="list" id="lineEvidenceFindings">${used.map(f => findingRow(f)).join('') || '<p class="muted">No finding uses this line.</p>'}</div>`}
     ${unread ? '<button type="button" class="secondary" id="showUnreadMatch">Show in unread matches</button>' : e ? `<button class="secondary" data-line="${n}"${matches ? ' data-show-match' : ''}>${matches ? 'Show in matches' : 'Show in event table'}</button>` : ''}`;
   $('lineEvidenceFindings')?.addEventListener('click', event => {
     const button = event.target.closest('[data-finding]');

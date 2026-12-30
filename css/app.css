@@ -109,6 +109,8 @@ section > h2.section:first-child { margin-top: 0; }
 .fr-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fr-title.says { white-space: normal; overflow-wrap: anywhere; line-height: 1.45; }
 .fr-meta { color: var(--muted); font-size: 12px; font-weight: 400; white-space: nowrap; }
+.related-findings .fr-title { white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 600px) { .related-findings .finding-row { grid-template-columns: auto minmax(0, 1fr); } .related-findings .fr-meta { grid-column: 2; white-space: normal; } }
 .login-hint { margin: 6px 10px 2px; } .login-row { grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto; align-items: baseline; } .login-row .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; } .login-row .hot { color: var(--text); } .ask-owner { margin: -4px 10px 8px; } .ask-owner div pre { font-family: inherit; font-size: 13px; }
 @media (max-width: 600px) { .ask-owner .owner-proof .link { min-width: 34px; min-height: 40px; text-align: center; } .ask-owner div { flex-direction: column; } .login-row { grid-template-columns: minmax(0, 1fr) auto; } .login-row .muted { grid-row: 2; grid-column: 1 / -1; } }
 .finding-row.v-benign .fr-title { text-decoration: line-through; color: var(--muted); }

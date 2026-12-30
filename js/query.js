@@ -661,6 +661,16 @@ export function stepFinding(findings, verdicts, filter, currentId, direction, se
 }
 
 
+// Related findings share physical supporting lines, not just a name or address.
+export function relatedFindingProof(findings, source) {
+  const lines = new Set(source.evidence.map(e => e.n));
+  return findings.flatMap(f => {
+    if (f === source) return [];
+    const shared = new Set(f.evidence.filter(e => lines.has(e.n)).map(e => e.n)).size;
+    return shared ? [{ finding: f, shared }] : [];
+  });
+}
+
 // Navigation uses the same search, status filter and order as keyboard stepping.
 // A reviewed finding may no longer match a pending filter; keep its neighbors
 // available without claiming that the current finding is part of that list.
