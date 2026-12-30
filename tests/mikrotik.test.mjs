@@ -32,6 +32,18 @@ test('MikroTik: a login is read in every way the router writes it', () => {
   assert.equal(one('system,info,account user admin logged in from 02:00:5E:10:00:31 via winbox').src, undefined, 'a hardware address is not an IP address');
 });
 
+test('MikroTik: conflicting logout addresses do not identify the user', () => {
+  const prefix = '2026-10-02T17:35:45+02:00 rb1 system,info,account user admin logged out from 10.0.4.9 via winbox';
+  const suffix = ' app=winbox duser=admin outcome=success src=';
+  const conflict = one(prefix + suffix + '203.0.113.9');
+  assert.deepEqual([conflict.type, conflict.user, conflict.src, conflict.fields.through],
+    ['Session closed', undefined, '203.0.113.9', 'winbox']);
+  const consistent = one(prefix + suffix + '10.0.4.9');
+  assert.deepEqual([consistent.type, consistent.user, consistent.src, consistent.fields.through],
+    ['Session closed', 'admin', '10.0.4.9', 'winbox']);
+  assert.equal(one(prefix).user, 'admin');
+});
+
 test('MikroTik: a typed name cannot fake its address', () => {
   assert.equal(one('system,error,critical login failure for user x from 10.0.0.1 via ssh from 203.0.113.9 via winbox').src, '203.0.113.9');
   const typed = 'x from 10.0.0.1 via ssh app=ssh duser=x outcome=failure src=10.0.0.1';
