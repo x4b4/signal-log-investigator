@@ -74,3 +74,17 @@ export function attackPace(story) {
   return [{ ms: login - first, text: 'from first try to login' }, { ms: last - login, text: 'from login to last activity seen' }]
     .filter(p => p.ms >= 1000).map(p => ({ time: span(p.ms), text: p.text }));
 }
+
+/** Keep the old compact preview; every other recorded stop stays available in original order. */
+export function pathStopPreview(items) {
+  if (items.length <= 5) return { shown: items, rest: [] };
+  const shown = items.slice().sort((a, b) => b.did.length - a.did.length).slice(0, 4);
+  const selected = new Set(shown);
+  return { shown, rest: items.filter(i => !selected.has(i)) };
+}
+export function pagePathItems(items, requested = 0) {
+  const size = 15, count = Math.max(1, Math.ceil(items.length / size));
+  const index = Math.max(0, Math.min(count - 1, Number.isInteger(requested) ? requested : 0));
+  const start = index * size, end = Math.min(items.length, start + size);
+  return { index, count, start, end, rows: items.slice(start, end) };
+}
