@@ -572,6 +572,15 @@ export function evidencePreview(evidence, limit = 40) {
   return { rows, remaining: evidence.length - rows.length };
 }
 
+// Read the complete recorded proof in bounded pages, keeping its original
+// order and physical line identities (even when raw texts are identical).
+export function findingEvidencePage(evidence, requested = 0) {
+  const size = 40, count = Math.max(1, Math.ceil(evidence.length / size));
+  const index = Math.max(0, Math.min(count - 1, Number.isInteger(requested) ? requested : 0));
+  const start = index * size, end = Math.min(evidence.length, start + size);
+  return { count, index, start, end, rows: evidence.slice(start, end) };
+}
+
 // A finding is an exact set of physical log line numbers, never a substring
 // query. Keep original event order, and never pull unrelated rows into proof.
 export function filterEvidenceEvents(events, finding) {
