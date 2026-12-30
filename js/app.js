@@ -11,7 +11,7 @@ import { whoLoggedIn, loginRowQuery, ownerQuestionDetails } from './logins.js';
 import { lineParts } from './lineparts.js';
 import { drawPicture } from './picture.js';
 import { compileSigma, toSigma } from './sigma.js';
-import { attackPath, attackPace, shortName } from './path.js';
+import { attackPath, attackPace, shortName, pathStopPreview, pagePathItems } from './path.js';
 import { commandOf, explainCommand, explainCommands, commandExplanationPage } from './explain.js';
 import { STAGES, URGENCY, GLOSSARY, QUICK_FILTERS, meaning, describeEvent, shortAnswer, groupFindings, flowGapCount } from './plain.js';
 import { unpack, MAX_BYTES, createImportBudget } from './archive.js';
@@ -519,11 +519,30 @@ const pathStop = (kind, { name, did }) => {
   return `<div class="stop"><svg viewBox="0 0 16 16" role="img" aria-label="${label}">${icon}</svg><div>${kind === 'web' ? `<b>${text}</b>` : `<button class="link mono" data-entity="${kind}:${esc(name)}" title="${esc(name)}">${text}</button>`}
     ${where ? `<span class="did muted">${where}</span>` : ''}${did.map(d => `<button class="did${d.severity > 2 ? ' hot' : ''}" data-finding="${esc(d.id)}">${esc(d.text)}</button>`).join('')}</div></div>`;
 };
-/** Too many computers to draw one by one: the ones where the most happened, then a count. */
-const pathHtml = (stops, pace, button) => `<section class="path"><div class="path-head"><h2 class="section">The path</h2>${button}</div><div class="panel"><ol>${stops.map(({ kind, items }) => {
-  const shown = items.length > 5 ? items.slice().sort((a, b) => b.did.length - a.did.length).slice(0, 4) : items;
-  return `<li>${shown.map(i => pathStop(kind, i)).join('')}${shown.length < items.length ? `<p class="muted small">and ${items.length - shown.length} more</p>` : ''}</li>`;
+/** Show the compact path first, with a disclosure for every other recorded stop. */
+const pathHtml = (stops, pace, button, folded) => `<section class="path"><div class="path-head"><h2 class="section">The path</h2>${button}</div><div class="panel"><ol>${stops.map(({ kind, items }) => {
+  const { shown, rest } = pathStopPreview(items);
+  const extra = rest.length ? `<details class="path-more" data-path-more="${folded.push({kind, items:rest}) - 1}"><summary>Show ${rest.length.toLocaleString()} more ${kind === 'host' ? 'computers' : 'stops'}</summary><div class="path-extra"></div></details>` : '';
+  return `<li>${shown.map(i => pathStop(kind, i)).join('')}${extra}</li>`;
 }).join('')}</ol>${pace.length ? `<p class="pace">${pace.map(p => `<span><b>${p.time}</b> ${p.text}</span>`).join('')}</p>` : ''}</div></section>`;
+function bindFoldedPaths(folded) {
+  for (const detail of $('view-overview').querySelectorAll('[data-path-more]')) {
+    const { kind, items } = folded[+detail.dataset.pathMore], box = detail.querySelector('.path-extra');
+    const draw = requested => {
+      const page = pagePathItems(items, requested);
+      box.innerHTML = page.rows.map(i => pathStop(kind, i)).join('') +
+        (page.count > 1 ? `<div class="row event-pager" role="group" aria-label="Browse remaining path stops"><button type="button" class="secondary small" data-path-step="-1" aria-label="Previous stops" ${page.index === 0 ? 'disabled' : ''}>← Previous</button><span class="muted small" role="status">${page.start + 1}–${page.end} of ${items.length.toLocaleString()}</span><button type="button" class="secondary small" data-path-step="1" aria-label="Next stops" ${page.index + 1 >= page.count ? 'disabled' : ''}>Next →</button></div>` : '');
+      box.onclick = e => {
+        const button = e.target.closest('[data-path-step]');
+        if (!button) return;
+        draw(page.index + Number(button.dataset.pathStep));
+        (box.querySelector(`[data-path-step="${button.dataset.pathStep}"]:not(:disabled)`) || box.querySelector('[data-path-step]:not(:disabled)'))?.focus({ preventScroll: true });
+      };
+    };
+    // Avoid rendering potentially thousands of extra stops while the panel is closed.
+    detail.addEventListener('toggle', () => { if (detail.open && !box.hasChildNodes()) draw(0); });
+  }
+}
 const replayBtn = (s, si) => storyClock(s) && attackSteps(s).length > 1 ? `<button class="secondary small" data-replay="${si}" aria-haspopup="dialog"><span aria-hidden="true">▶</span> Replay it</button>` : '';
 let replayed = 0;
 const replay = startReplay({
@@ -551,13 +570,14 @@ const loginRow = a => {
 const loginsHtml = all => all.length ? `<h2 class="section">Who logged in</h2><div class="panel list"><p class="muted small login-hint">Do you know them all?</p>${all.slice(0, LOGINS_SHOWN).map(loginRow).join('')}${all.length > LOGINS_SHOWN ? `<button class="ghost small" data-entity-type-filter="${esc(exactEntityQuery('type', 'Successful login'))}">See all logins</button>` : ''}</div>` : '';
 function renderSimpleOverview() {
   const { findings, storylines } = state;
+  const folded = [];
   const proof = ids => ids.length ? `<button class="link proof" data-finding="${esc(ids[0])}">Proof</button>` : '';
   const stories = storylines.slice(0, 3).map((s, si) => {
     const ordered = storyClock(s), steps = narrate(s).slice(1), plan = responsePlan(s), done = plan.filter((p, i) => state.plan[`${s.src}:${i}`]).length;
     const path = attackPath(s);
     const prevent = preventHtml(s, '<h2 class="section">Stop it next time</h2>', proof, ' panel');
     const missing = ['Persistence', 'Exfiltration'].filter(t => !stagesSeen(s).has(t)).map(t => ({ Persistence: 'leaving a way back in', Exfiltration: 'sending data out' })[t]);
-    return `${path.length ? pathHtml(path, attackPace(s), replayBtn(s, si)) : ''}<div class="grid-2 plain-story"><section data-col="0"><h2 class="section">${ordered ? 'What happened' : 'What was flagged'}</h2><div class="panel">
+    return `${path.length ? pathHtml(path, attackPace(s), replayBtn(s, si), folded) : ''}<div class="grid-2 plain-story"><section data-col="0"><h2 class="section">${ordered ? 'What happened' : 'What was flagged'}</h2><div class="panel">
         ${path.length ? '' : `<div class="who-row"><p class="who">${ordered ? 'All of this traces back to' : 'Related findings from'} <button class="link mono" data-entity="src:${esc(s.src)}">${esc(s.src)}</button>${s.also.length ? `${ordered ? ', then ' : ', also '}${s.also.map(x => `<button class="link mono" data-entity="src:${esc(x)}">${esc(x)}</button>`).join(', ')}` : ''}.</p>${replayBtn(s, si)}</div>
         <p class="stages">${s.stages.map(t => `<span title="${esc(t)}">${esc(STAGES[t] || t)}</span>`).join('')}</p>`}
         ${ordered ? '' : '<p class="muted small">Times cannot be put in one order.</p>'}
@@ -583,6 +603,7 @@ function renderSimpleOverview() {
       <section data-col="1"><h2 class="section">When it happened</h2><div class="panel" id="activityChart">${histogram()}</div>
         ${simpleNotes()}</section></div>`;
   bindSimpleNotes();
+  bindFoldedPaths(folded);
   answerParts = [...$('view-overview').querySelectorAll('.grid-2')].map(grid => [grid, [...grid.children]]);
   arrangeAnswer();
 }
