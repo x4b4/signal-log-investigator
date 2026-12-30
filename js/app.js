@@ -24,7 +24,7 @@ import { toNavigator, NAVIGATOR_URL } from './navigator.js';
 import { makeRedactor, redactDeep, extractIndicators, indicatorEvidenceSelection, resolveIndicatorEvidenceSelection, pageIndicators, checkCitations, copyRawLine, createEvidenceRequestGate, clipAiText } from './evidence.js';
 import { readBadList, badListCoverage } from './badlist.js';
 import { recognize, recognizedWords } from './recognize.js';
-import { upsertSavedCase, copySavedCase, savedCaseSnapshot, savedCaseConflict, savedCaseSummary, filterSavedCases, reviewProofs, recheckVerdicts, portableCaseFile, markCaseChanged, needsUnsavedWarning, currentExport } from './cases.js';
+import { upsertSavedCase, copySavedCase, savedCaseSnapshot, savedCaseConflict, savedCaseSummary, filterSavedCases, reviewProofs, recheckVerdicts, portableCaseFile, markCaseChanged, needsUnsavedWarning, savedCaseOpenNeedsWarning, currentExport } from './cases.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -2118,6 +2118,12 @@ function saveCase(copy = false) {
 function flash(btn, text) { const o = btn.textContent, had = document.activeElement === btn; btn.textContent = text; btn.disabled = true; setTimeout(() => { btn.textContent = o; btn.disabled = false; if (had && document.activeElement === document.body) btn.focus({ preventScroll: true }); }, 1400); }
 function openCase(c, fromImport = false) {
   if (!c) return;
+  // Back preserves the open case. Opening a stored or imported case replaces it.
+  if (savedCaseOpenNeedsWarning(state.routeId, state.triage, state.linked) &&
+      !confirm("This case isn't saved. Open another case anyway?")) {
+    if (fromImport) importNotes.push('Case not opened.');
+    return;
+  }
   const canceled = canceledNotice(Math.max(0, cancelImports() - (fromImport ? 1 : 0)));
   state.desk = false; state.own = c.own === true;
   logs.value = c.raw; $('baselineLogs').value = c.baseline || ''; updateBaselineCount(); setBadList(c.badList || ''); updateCount(); state.scenario = SCENARIOS.find(s => s.id === c.scenario) || null; $('caseName').value = c.name || 'Untitled case';

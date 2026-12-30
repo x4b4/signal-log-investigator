@@ -12,6 +12,10 @@ export function markCaseChanged(triage) {
 export const needsUnsavedWarning = (triage, linked) =>
   Boolean(triage && !triage.saved && (!linked || triage.revision > 0));
 
+/** The start page can still have an investigation available via Forward. */
+export const savedCaseOpenNeedsWarning = (routeId, triage, linked) =>
+  routeId != null && needsUnsavedWarning(triage, linked);
+
 export const currentExport = (triage, snapshot, analysis) =>
   Boolean(triage && triage === snapshot.triage && (triage.revision || 0) === snapshot.revision && analysis === snapshot.analysis);
 
