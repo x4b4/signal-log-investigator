@@ -310,3 +310,11 @@ export function explainCommands(events) {
   const all = [...new Set(events.map(commandOf).filter(Boolean))].map(command => ({ command, says: explainCommand(command) }));
   return { known: all.filter(c => c.says), unknown: all.filter(c => !c.says).length };
 }
+
+/** Browse every recognized explanation without changing its evidence or meaning. */
+export function commandExplanationPage(known, requested = 0) {
+  const size = 8, count = Math.max(1, Math.ceil(known.length / size));
+  const index = Math.max(0, Math.min(count - 1, Number.isInteger(requested) ? requested : 0));
+  const start = index * size, end = Math.min(known.length, start + size);
+  return { index, count, start, end, rows: known.slice(start, end) };
+}

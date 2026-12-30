@@ -12,7 +12,7 @@ import { lineParts } from './lineparts.js';
 import { drawPicture } from './picture.js';
 import { compileSigma, toSigma } from './sigma.js';
 import { attackPath, attackPace, shortName } from './path.js';
-import { commandOf, explainCommand, explainCommands } from './explain.js';
+import { commandOf, explainCommand, explainCommands, commandExplanationPage } from './explain.js';
 import { STAGES, URGENCY, GLOSSARY, QUICK_FILTERS, meaning, describeEvent, shortAnswer, groupFindings, flowGapCount } from './plain.js';
 import { unpack, MAX_BYTES, createImportBudget } from './archive.js';
 import { prepare, decodeFile, planImportedLogs, planBaselineLogs, createImportQueue, SYSTEMS, guessSystem } from './collect.js';
@@ -831,14 +831,34 @@ function renderFindings() {
 function findingScope() {
   return $('view-findings').hidden ? { filter: 'all', search: '' } : { filter: state.findingFilter, search: state.findingSearch };
 }
-const COMMANDS_SHOWN = 8;
-function summaryHtml(f) {
-  const { known, unknown } = explainCommands(f.evidence); if (!known.length) return `<p>${esc(f.summary)}</p>`;
-  const more = known.slice(COMMANDS_SHOWN).length + unknown;
-  // The summary of this rule is the same list, so it isn't said twice.
-  return `${f.rule.id === 'risky-sudo' && !more ? '' : `<p>${esc(f.summary)}</p>`}<div class="plain-box panel"><h3>What the commands do</h3><dl class="commands">${known.slice(0, COMMANDS_SHOWN).map(c => `<dt><code>${esc(c.command.length > 160 ? `${c.command.slice(0, 157)}…` : c.command)}</code></dt><dd>${esc(c.says)}</dd>`).join('')}</dl>${more ? `<p class="muted small">+${more} more not explained here.</p>` : ''}</div>`;
+function summaryHtml(f, { known, unknown }) {
+  if (!known.length && !unknown) return `<p>${esc(f.summary)}</p>`;
+  // The risky-command summary already lists commands, so avoid repeating it
+  // when every distinct explanation is visible on the first page.
+  return `${f.rule.id === 'risky-sudo' && !unknown && commandExplanationPage(known).count === 1 ? '' : `<p>${esc(f.summary)}</p>`}
+    <div class="plain-box panel"><h3>What the commands do</h3>
+    ${known.length ? '<div id="commandExplanations"></div>' : ''}
+    ${unknown ? `<p class="muted small">${unknown.toLocaleString()} distinct command${unknown === 1 ? '' : 's'} Signal could not explain.</p>` : ''}</div>`;
 }
-function openFinding(id, focusDirection = null) {
+function drawCommandExplanations(known, requested = 0) {
+  const box = $('commandExplanations');
+  if (!box) return;
+  const page = commandExplanationPage(known, requested);
+  box.dataset.page = String(page.index);
+  box.innerHTML = `<dl class="commands">${page.rows.map(c => `<dt><code>${esc(c.command.length > 160 ? c.command.slice(0, 157) + '…' : c.command)}</code></dt><dd>${esc(c.says)}</dd>`).join('')}</dl>
+    ${page.count > 1 ? `<div class="row event-pager" role="group" aria-label="Browse command explanations">
+      <button type="button" class="secondary small" data-command-page="-1" aria-label="Previous explanations" ${page.index === 0 ? 'disabled' : ''}>← Previous</button>
+      <span class="muted small" role="status">${page.start + 1}–${page.end} of ${known.length.toLocaleString()}</span>
+      <button type="button" class="secondary small" data-command-page="1" aria-label="Next explanations" ${page.index + 1 >= page.count ? 'disabled' : ''}>Next →</button></div>` : ''}`;
+  box.onclick = e => {
+    const button = e.target.closest('[data-command-page]');
+    if (!button) return;
+    const direction = Number(button.dataset.commandPage);
+    drawCommandExplanations(known, page.index + direction);
+    (box.querySelector(`[data-command-page="${direction}"]:not(:disabled)`) || box.querySelector('[data-command-page]:not(:disabled)'))?.focus({ preventScroll: true });
+  };
+}
+function openFinding(id, focusDirection = null, commandPage = 0) {
   const f = state.findings.find(x => x.id === id); if (!f) return;
   lineReturn = evidenceLineReturn(state.lines, lineReturn);
   state.openFinding = id;
@@ -847,7 +867,7 @@ function openFinding(id, focusDirection = null) {
   const { filter, search } = findingScope();
   const nav = findingNavigation(state.findings, state.verdicts, filter, id, search);
   const reviewNext = nextReviewFinding(state.findings, state.verdicts, filter, id, search);
-  const says = lookupText(f);
+  const says = lookupText(f), explanations = explainCommands(f.evidence);
   const contextRange = findingContextRange(f.evidence);
   const others = relatedFindingProof(state.findings, f);
   $('drawerBody').innerHTML = `
@@ -860,7 +880,7 @@ function openFinding(id, focusDirection = null) {
       <button type="button" class="secondary small" id="nextFinding" aria-label="Next finding">Next →</button>
     </div>` : ''}
     <div class="plain-box panel"><h3>In plain English</h3><p>${esc(meaning(f)[0])}</p><p><strong>Why it matters:</strong> ${esc(meaning(f)[1])}</p></div>
-    ${summaryHtml(f)}
+    ${summaryHtml(f, explanations)}
     ${says ? `<div class="plain-box panel"><h3>What the names say</h3><p><code>${esc(says)}</code></p></div>` : ''}
     ${f.context ? `<p class="note">ℹ ${esc(f.context)}</p>` : ''}${f.linkedVia ? `<p class="note">⛓ Linked into a storyline because it ${esc(f.linkedVia)}.</p>` : ''}
     ${simple ? '<details class="advanced rule-why"><summary>How Signal spotted this</summary>' : ''}<div class="why panel">
@@ -903,6 +923,7 @@ function openFinding(id, focusDirection = null) {
     const button = $(buttonId);
     if (button) { button.disabled = !target; button.onclick = () => openFinding(target, buttonId); }
   }
+  drawCommandExplanations(explanations.known, commandPage);
   const viewEvidence = $('showFindingEvidence');
   if (viewEvidence) viewEvidence.onclick = () => showFindingEvents(id);
   const viewContext = $('showFindingContext');
@@ -941,6 +962,7 @@ function setVerdict(val) {
   const activeId = drawer.contains(active) ? active.id : '';
   const activeVerdict = drawer.contains(active) && active.matches('[data-verdict]');
   const whyOpen = drawer.querySelector('details.rule-why')?.open;
+  const commandPage = Number($('commandExplanations')?.dataset.page || 0);
   const row = drawer.querySelector('.verdicts').getBoundingClientRect(), view = drawer.getBoundingClientRect();
   const anchor = row.top < view.bottom && row.bottom > view.top ? row.top : null;
   const previous = state.verdicts[state.openFinding] || '';
@@ -955,7 +977,7 @@ function setVerdict(val) {
     const checked = recheckPlanCompletions(state.storylines, state.plan, proofs);
     state.plan = checked.plan; state.planNotice = checked.cleared;
   }
-  const id = state.openFinding; renderAll(); openFinding(id);
+  const id = state.openFinding; renderAll(); openFinding(id, null, commandPage);
   if (whyOpen) drawer.querySelector('details.rule-why')?.setAttribute('open', '');
   drawer.scrollTop = top;
   // The safeguard text may have changed above the review controls.
