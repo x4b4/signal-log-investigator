@@ -63,6 +63,21 @@ test('MikroTik: new accounts are findings; ordinary changes, jobs and unnamed ac
   assert.deepEqual(made('user helper added by admin'), ['helper']);
   assert.deepEqual(made('ppp secret added by admin'), [], 'nobody is blamed when the router leaves the name out');
   assert.deepEqual(made('user helper removed by admin'), []);
+  for (const change of [
+    'user helper changed by admin',
+    'user helper changed by admin (*2 = /user set name=helper disabled=yes)',
+    'user helper changed by admin (*2 = /user set name=helper group=read)',
+    'user helper changed by admin (*2 = /user set name=helper group=full)',
+    'user helper changed by admin (*2 = /user set name=helper comment="Routine maintenance")',
+  ]) {
+    assert.deepEqual(made(change), [], change);
+    const e = one('Aug  3 00:16:19 rb1 system,info ' + change);
+    assert.equal(e.type, 'Router setting changed', change);
+    assert.equal(e.user, 'admin', change);
+    assert.match(e.fields.change, /^user helper changed/);
+  }
+  assert.deepEqual(made('user helper added by admin (*2 = /user add name=helper group=full)'), ['helper']);
+
   const job = one('2026-10-02 17:33:27 system,info static dns entry added by scheduler:add-nas-dns (*2 = /ip dns static add address=192.168.88.20 name=nas.lan)');
   assert.deepEqual([job.type, job.user], ['Router setting changed', undefined]);
   assert.deepEqual(see('system,info filter rule changed by ssh:admin@10.0.4.9').slice(2), ['Router setting changed', 'admin', '10.0.4.9']);

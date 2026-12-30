@@ -869,7 +869,10 @@ function mikrotik(raw, _, cfg) {
     // Newer versions write how it was done: "winbox:admin@10.0.4.10" or "scheduler:nightly", which is a job, not a person.
     const by = m[3].match(/^(?:([^@]{1,120}):)?([^:@/]{1,64})(?:@([\da-fA-F.:]{3,45}))?(?:\/\S*)?$/), job = /^(?:scheduler|script)$/.test(by?.[1] || '');
     const done = (m[4] || '').replace(/^\S{1,24} = /, ''), change = `${m[1]} ${m[2]}${done ? `: ${done}` : ''}`.slice(0, 500), who = job ? undefined : by?.[2], src = ip(by?.[3]);
-    const made = done.match(/^\/(user|ppp secret) add (?:.* )?name="?([^\s"]{1,64})/), target = made?.[2] || (m[2] === 'removed' ? undefined : m[1].match(/^user (\S{1,64})$/)?.[1]);
+    // RouterOS records ordinary edits (including disabled accounts) as changes,
+    // not proof of account creation or increased privileges.
+    const made = m[2] === 'added' ? done.match(/^\/(user|ppp secret) add (?:.* )?name="?([^\s"]{1,64})/) : null;
+    const target = made?.[2] || (m[2] === 'added' ? m[1].match(/^user (\S{1,64})$/)?.[1] : undefined);
     if (target) return event('Router account changed', 'account', null, who, src, { change, target, people: [target], path: made?.[1] || 'user', ...(made?.[1] === 'user' && /(?:^| )group="?full\b/.test(done) && { group: 'full admin' }) });
     return event('Router setting changed', 'system', null, who, src, { change });
   }
