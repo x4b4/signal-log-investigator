@@ -115,6 +115,19 @@ export function planImportedLogs(current, parts, replace = false) {
   return { text: replace ? incoming : joinLogInputs([current, incoming]), accepted: true };
 }
 
+// A separate baseline import never replaces current evidence. Its own limit
+// prevents an oversized comparison from stalling the browser.
+export function planBaselineLogs(current, parts) {
+  const incoming = joinLogInputs(parts);
+  if (!incoming.trim()) return { text: current, accepted: false };
+  if (!countLogLines(incoming, 100000)) return { text: current, accepted: false, problem: 'No log lines to compare. Your current baseline was kept.' };
+  // A pasted whole-file export must be prepared before adding the separator,
+  // otherwise its JSON/XML wrapper can obscure records during the comparison.
+  const text = joinLogInputs([prepare(current).text, incoming]);
+  if (countLogLines(text, 100000) > 100000) return { text: current, accepted: false, problem: 'Signal handles up to 100,000 baseline lines. Your current baseline was kept.' };
+  return { text, accepted: true };
+}
+
 /** Read a file's bytes as text. PowerShell often writes UTF-16. Windows .evtx files aren't text, so their events come back `ready`, as lines. */
 export function decodeFile(buffer) {
   const b = new Uint8Array(buffer);
