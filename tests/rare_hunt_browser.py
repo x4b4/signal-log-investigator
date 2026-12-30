@@ -32,16 +32,16 @@ def exercise(page, url, mobile):
 
     lines = []
     for i in range(1, 22):
-        lines.extend([web(f'TrainingAgent-{i}'), sudo(f'/opt/training-{i}')])
-    lines.extend([web('TrainingAgent-1'), web('TrainingAgent-1'), sudo('/opt/training-1 arg'), sudo('/opt/training-1 other')])
+        lines.extend([web(f'TrainingAgent-{i:02d}'), sudo(f'/opt/training-{i:02d}')])
+    lines.extend([web('TrainingAgent-01'), web('TrainingAgent-01'), sudo('/opt/training-01 arg'), sudo('/opt/training-01 other')])
     page.goto(url)
     page.locator("#logs").fill("\n".join(lines))
     activate(page.locator("#analyze"))
     activate(page.locator("[data-view=expert]"))
     activate(page.locator("#tab-hunt"))
     for hunt, label, evidence in (
-        ("rare-agents", "TrainingAgent-1", ["row-1", "row-43", "row-44"]),
-        ("rare-commands", "/opt/training-1", ["row-2", "row-45", "row-46"]),
+        ("rare-agents", "TrainingAgent-01", ["row-1", "row-43", "row-44"]),
+        ("rare-commands", "/opt/training-01", ["row-2", "row-45", "row-46"]),
     ):
         detail = page.locator(f"[data-hunt-id={hunt}]")
         if not detail.evaluate("(d) => d.open"):
@@ -62,6 +62,23 @@ def exercise(page, url, mobile):
         expect(proof).to_be_focused()
         activate(detail.get_by_role("button", name="Previous hunt page"))
         expect(detail.locator("tbody tr")).to_have_count(15)
+        query = detail.locator("[data-hunt-query]")
+        expect(query).to_have_value("")
+        query.fill("THREE-NOT-FOUND")
+        expect(detail.get_by_role("status")).to_have_text("0 of 21 leads")
+        expect(detail.locator("[data-hunt-rows]")).to_contain_text("No matching leads")
+        term = label.upper() + (" 3 request(s)" if hunt == "rare-agents" else " 3 run(s)")
+        query.fill(term)
+        expect(detail.get_by_role("status")).to_have_text("1 of 21 leads")
+        expect(detail.locator("tbody tr")).to_have_count(1)
+        activate(proof)
+        expect(page.locator("#queryCount")).to_have_text("3 of 3")
+        assert page.locator("#eventRows tr").evaluate_all("rows=>rows.map(r=>r.id)") == evidence
+        activate(page.locator("#returnToHunt"))
+        expect(query).to_have_value(term)
+        expect(proof).to_be_focused()
+        query.fill("")
+        expect(detail.get_by_role("status")).to_have_text("1–15 of 21")
     assert not errors, errors
     assert not outside, outside
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
