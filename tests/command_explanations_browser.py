@@ -66,6 +66,48 @@ def exercise(page, url, mobile):
     assert not outside, outside
 
 
+def long_command(page, url, mobile):
+    errors, outside = [], []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("request", lambda r: outside.append(r.url) if not r.url.startswith(url) else None)
+
+    def activate(loc):
+        if mobile:
+            loc.tap()
+        else:
+            loc.focus()
+            loc.press("Enter")
+
+    command = "/usr/bin/curl -H 'X-Training: " + "a" * 175 + "<b>exercise</b>&' https://example.test/training"
+    short = "/bin/cat /tmp/example"
+    lines = [f"Nov 30 08:22:41 h sudo: eve : 3 incorrect password attempts ; TTY=pts/0 ; PWD=/ ; USER=root ; COMMAND={c}" for c in [command, short, short]]
+    page.goto(url)
+    page.locator("#logs").fill("\n".join(lines))
+    activate(page.locator("#analyze"))
+    activate(page.locator("[data-view=expert]"))
+    activate(page.locator("#tab-findings"))
+    activate(page.locator('#view-findings [data-finding="priv-denied:eve"]'))
+    box = page.locator("#commandExplanations")
+    expect(box.locator("dt")).to_have_count(2)
+    expect(box.locator("dt").first.locator("code").first).to_have_text(command[:157] + "…")
+    details = box.locator("details.command-full")
+    expect(details).to_have_count(1)
+    expect(details).not_to_have_attribute("open", "")
+    expect(details.locator("code")).not_to_be_visible()
+    activate(details.locator("summary"))
+    expect(details.locator("code")).to_have_text(command)
+    expect(details.locator("code b")).to_have_count(0)
+    assert box.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+    activate(details.locator("summary"))
+    expect(details.locator("code")).not_to_be_visible()
+    activate(box.get_by_role("button", name="Show command evidence, line 1"))
+    expect(page.locator('#row-1 [data-inspect="1"]')).to_be_focused()
+    activate(page.locator('#row-1 [data-inspect="1"]'))
+    expect(page.locator("#drawerBody")).to_contain_text(lines[0])
+    assert not errors, errors
+    assert not outside, outside
+
+
 if __name__ == "__main__":
     root = Path(__file__).resolve().parents[1]
     with ThreadingHTTPServer(("127.0.0.1", 0), partial(Quiet, directory=root)) as server:
@@ -77,6 +119,7 @@ if __name__ == "__main__":
                 mobile = width == 320
                 with browser.new_context(viewport={"width":width,"height":height}, color_scheme=theme, is_mobile=mobile, has_touch=mobile, reduced_motion="reduce") as context:
                     exercise(context.new_page(), url, mobile)
+                    long_command(context.new_page(), url, mobile)
                 print(f"{width}px {theme}: distinct command explanations and raw evidence passed")
             browser.close()
         server.shutdown()

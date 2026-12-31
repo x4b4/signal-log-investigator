@@ -895,7 +895,7 @@ function drawCommandExplanations(known, requested = 0) {
   if (!box) return;
   const page = commandExplanationPage(known, requested);
   box.dataset.page = String(page.index);
-  box.innerHTML = `<dl class="commands">${page.rows.map(c => `<dt><code>${esc(c.command.length > 160 ? c.command.slice(0, 157) + '…' : c.command)}</code>${c.firstLine !== null ? ` <button type="button" class="link ln" data-line="${c.firstLine}" aria-label="Show command evidence, line ${c.firstLine}">L${c.firstLine}</button>` : ''}</dt><dd>${esc(c.says)}</dd>`).join('')}</dl>
+  box.innerHTML = `<dl class="commands">${page.rows.map(c => `<dt><code>${esc(c.command.length > 160 ? c.command.slice(0, 157) + '…' : c.command)}</code>${c.firstLine !== null ? ` <button type="button" class="link ln" data-line="${c.firstLine}" aria-label="Show command evidence, line ${c.firstLine}">L${c.firstLine}</button>` : ''}${c.command.length > 160 ? `<details class="command-full"><summary>Full command</summary><code>${esc(c.command)}</code></details>` : ''}</dt><dd>${esc(c.says)}</dd>`).join('')}</dl>
     ${page.count > 1 ? `<div class="row event-pager" role="group" aria-label="Browse command explanations">
       <button type="button" class="secondary small" data-command-page="-1" aria-label="Previous explanations" ${page.index === 0 ? 'disabled' : ''}>← Previous</button>
       <span class="muted small" role="status">${page.start + 1}–${page.end} of ${known.length.toLocaleString()}</span>
