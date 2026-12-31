@@ -115,6 +115,36 @@ def exercise(page, url, mobile):
     expect(count).to_have_attribute('data-entity-type-filter', pivot)
     expect(count).to_be_focused()
     assert ids(utc) == list(range(39, 0, -1))
+    # Opening a related name keeps the parent entity and its exact search page.
+    host = hosts.locator('[data-entity]').first
+    host_ref = host.get_attribute('data-entity')
+    host_name = host_ref.split(':', 1)[1]
+    activate(host)
+    expect(page.locator('#drawerBody h2')).to_have_text(host_name)
+    related_back = page.locator('#backToRelatedEntity')
+    expect(related_back).to_have_accessible_name('Back to svc_training')
+    # A linked entity can itself be followed, then return one step at a time.
+    user = page.locator('[data-related-group="user"] [data-entity="user:svc_training"]')
+    activate(user)
+    expect(page.locator('#drawerBody h2')).to_have_text('svc_training')
+    expect(related_back).to_have_accessible_name('Back to ' + host_name)
+    activate(related_back)
+    expect(page.locator('#drawerBody h2')).to_have_text(host_name)
+    expect(user).to_be_focused()
+    # The child's event pivot restores the same parent link as well.
+    activate(page.locator('#drawerBody > .row [data-filter]'))
+    activate(return_button)
+    expect(page.locator('#drawerBody h2')).to_have_text(host_name)
+    expect(related_back).to_have_accessible_name('Back to svc_training')
+    activate(related_back)
+    expect(page.locator('#drawerBody h2')).to_have_text('svc_training')
+    expect(search).to_have_value('TRAIN0')
+    expect(hosts.get_by_role('status')).to_contain_text('31–60')
+    expect(host).to_have_attribute('data-entity', host_ref)
+    expect(host).to_be_focused()
+    assert ids(utc) == list(range(39, 0, -1))
+    assert ids(local) == list(range(143, 105, -1))
+    expect(related_back).to_have_count(0)
     # Type count and all-events shortcuts also return to the entity.
     type_button = page.locator('#drawerBody > .chips > [data-entity-type-filter]').first
     activate(type_button)
