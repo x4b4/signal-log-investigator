@@ -21,7 +21,7 @@ import { startRoutes, addressFor } from './route.js';
 import { startPractice, LEVELS, KINDS, ofKind, isRight } from './practice.js';
 import { startReplay } from './replay.js';
 import { toNavigator, NAVIGATOR_URL } from './navigator.js';
-import { makeRedactor, redactDeep, extractIndicators, indicatorEvidenceSelection, resolveIndicatorEvidenceSelection, pageIndicators, checkCitations, copyRawLine, createEvidenceRequestGate, clipAiText, findingHighlightParts } from './evidence.js';
+import { makeRedactor, redactDeep, extractIndicators, indicatorEvidenceSelection, resolveIndicatorEvidenceSelection, filterIndicators, pageIndicators, checkCitations, copyRawLine, createEvidenceRequestGate, clipAiText, findingHighlightParts } from './evidence.js';
 import { readBadList, badListCoverage, filterBadListCoverage } from './badlist.js';
 import { recognize, recognizedWords } from './recognize.js';
 import { upsertSavedCase, copySavedCase, savedCaseSnapshot, savedCaseConflict, savedCaseSummary, filterSavedCases, reviewProofs, recheckVerdicts, portableCaseFile, markCaseChanged, needsUnsavedWarning, caseReplacementNeedsWarning, currentExport } from './cases.js';
@@ -33,7 +33,7 @@ const SETTINGS_KEY = 'signal.settings.v1';
 const state = {
   cfg: { ...DEFAULTS }, enabled: {}, anchorYear: null,
   events: [], unparsed: [], lines: [], inputGroups: [], inputCoveragePage: 0, findings: [], storylines: [], storyPage: 0,
-  verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, evidenceFinding: null, eventPage: 0, lastFirst: false, blindPage: 0, blindQuery: '', baselineUnreadPage: 0, baselineUnreadQuery: '', baselineUnreadOpen: false, baselineProofOpen: false, baselineProofKind: '', baselineProofQuery: '', baselineProofPage: 0, findingFilter: 'all', findingSearch: '', entitySearch: '', entityRiskOnly: false, entityPages: {}, indicatorPages: {}, badListPage: 0, badListQuery: '', badListMatchedOnly: false, badListOpen: false, huntLeadsOnly: false, huntPages: {}, huntQueries: {}, custom: [], caseId: null, caseSnapshot: null, caseSaveConflict: null
+  verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, evidenceFinding: null, eventPage: 0, lastFirst: false, blindPage: 0, blindQuery: '', baselineUnreadPage: 0, baselineUnreadQuery: '', baselineUnreadOpen: false, baselineProofOpen: false, baselineProofKind: '', baselineProofQuery: '', baselineProofPage: 0, findingFilter: 'all', findingSearch: '', entitySearch: '', entityRiskOnly: false, entityPages: {}, indicatorPages: {}, indicatorQueries: {}, badListPage: 0, badListQuery: '', badListMatchedOnly: false, badListOpen: false, huntLeadsOnly: false, huntPages: {}, huntQueries: {}, custom: [], caseId: null, caseSnapshot: null, caseSaveConflict: null
 };
 
 // Use the browser's native leave-page warning only while a case is unsaved.
@@ -370,7 +370,7 @@ function analyze({ keepView = false, stay = false, link = false, solo = false, i
   state.analysisInput = { raw: logs.value, baseline: $('baselineLogs').value, badList: $('badList').value,
     cfg: { ...state.cfg }, scenario: state.scenario?.id || null, own: Boolean(state.own) };
   state.ms = performance.now() - t0;
-  if (!keepView) { state.caseId = state.caseSnapshot = state.caseSaveConflict = null; state.triage = { seen: {}, saved: false, near: false, revision: 0 }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); state.chartClock = null; state.lastFirst = false; state.blindPage = 0; state.blindQuery = ''; state.inputCoveragePage = 0; Object.assign(state, emptyFindingFilters()); Object.assign(state, emptyEntityFilters()); state.indicatorPages = {}; state.badListPage = 0; state.badListOpen = false; state.huntLeadsOnly = false; state.huntPages = {}; state.huntQueries = {}; $('query').value = ''; }
+  if (!keepView) { state.caseId = state.caseSnapshot = state.caseSaveConflict = null; state.triage = { seen: {}, saved: false, near: false, revision: 0 }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); state.chartClock = null; state.lastFirst = false; state.blindPage = 0; state.blindQuery = ''; state.inputCoveragePage = 0; Object.assign(state, emptyFindingFilters()); Object.assign(state, emptyEntityFilters()); state.indicatorPages = {}; state.indicatorQueries = {}; state.badListPage = 0; state.badListOpen = false; state.huntLeadsOnly = false; state.huntPages = {}; state.huntQueries = {}; $('query').value = ''; }
   if (!keepView || !$('intake').hidden) {
     if (!$('intake').hidden) startScroll = scrollY;
     state.linked = link ? state.scenario.id : null; state.routeId = routes.opened(state.linked, !$('intake').hidden, state.solo);
@@ -1152,11 +1152,13 @@ function renderEvents() {
   if (indicator) $('returnToIndicator').onclick = () => {
     selectTab('entities');
     const values = indicators()[indicator.group];
-    const index = values.indexOf(indicator.value);
-    if (index >= 0) state.indicatorPages[indicator.group] = Math.floor(index / pageIndicators(values).rows.length);
+    const matches = filterIndicators(values, state.indicatorQueries[indicator.group]);
+    const index = matches.indexOf(indicator.value);
+    if (index >= 0) state.indicatorPages[indicator.group] = Math.floor(index / pageIndicators(matches).rows.length);
     renderEntities();
     const group = $('iocGroups').querySelector(`[data-ioc-group="${indicator.group}"]`);
-    (group?.querySelector(`[data-ioc-item="${index}"]`) || $('tab-entities')).focus();
+    (group?.querySelector(`[data-ioc-item="${values.indexOf(indicator.value)}"]`)
+      || group?.querySelector('input') || $('tab-entities')).focus();
   };
   if (hunt) $('returnToHunt').onclick = () => {
     selectTab('hunt');
@@ -1310,16 +1312,24 @@ function renderEntities() {
     <tr><td><button class="link" data-entity="${kind}:${esc(x.key)}">${esc(x.key)}</button></td><td><span class="riskbar"><i style="width:${(x.risk / maxRisk * 100).toFixed(0)}%"></i></span> ${x.risk}</td><td>${x.events.length}</td><td>${x.findings.size}</td>${kind === 'src' ? `<td class="muted">${ipContext(x.key)}</td>` : ''}</tr>`).join('')}</tbody></table>` : '<p class="muted">None found.</p>';
   };
   const ioc = indicators(); const labels = { addresses: 'External addresses', urls: 'URLs', files: 'Files', accounts: 'Accounts of interest', agents: 'User agents' };
-  const indicatorGroup = (key, values) => {
-    const page = pageIndicators(values, state.indicatorPages[key]);
+  const indicatorRows = (key, values) => {
+    const matches = filterIndicators(values, state.indicatorQueries[key]);
+    const page = pageIndicators(matches, state.indicatorPages[key]);
     state.indicatorPages[key] = page.index;
-    return `<h3>${labels[key]} <span class="pill">${values.length.toLocaleString()}</span></h3>
-      ${page.count > 1 ? `<div class="row event-pager ioc-pager" role="group" aria-label="Browse ${labels[key]}">
-        <button type="button" class="secondary small" data-ioc-step="-1" aria-label="Previous ${labels[key]} page" ${page.index === 0 ? 'disabled' : ''}>←</button>
-        <span class="muted small" role="status">${page.start + 1}–${page.end}</span>
-        <button type="button" class="secondary small" data-ioc-step="1" aria-label="Next ${labels[key]} page" ${page.index + 1 === page.count ? 'disabled' : ''}>→</button>
+    const status = matches.length ? `${page.start + 1}–${page.end} of ${matches.length.toLocaleString()}` : 'No matches';
+    const browse = page.count > 1;
+    return `${browse || matches.length !== values.length ? `<div class="row event-pager ioc-pager" role="group" aria-label="Browse ${labels[key]}">
+        ${browse ? `<button type="button" class="secondary small" data-ioc-step="-1" aria-label="Previous ${labels[key]} page" ${page.index === 0 ? 'disabled' : ''}>←</button>` : ''}
+        <span class="muted small" role="status">${status}</span>
+        ${browse ? `<button type="button" class="secondary small" data-ioc-step="1" aria-label="Next ${labels[key]} page" ${page.index + 1 === page.count ? 'disabled' : ''}>→</button>` : ''}
       </div>` : ''}
-      <ul>${page.rows.map((x, i) => `<li class="mono"><button type="button" class="link ioc-evidence" data-ioc-item="${page.start + i}" title="Show indicator evidence" aria-label="Show evidence for ${esc(x)}">${esc(x)}</button></li>`).join('')}</ul>`;
+      <ul>${page.rows.map(x => `<li class="mono"><button type="button" class="link ioc-evidence" data-ioc-item="${values.indexOf(x)}" title="Show indicator evidence" aria-label="Show evidence for ${esc(x)}">${esc(x)}</button></li>`).join('')}</ul>`;
+  };
+  const indicatorGroup = (key, values) => {
+    const query = state.indicatorQueries[key] || '';
+    return `<h3>${labels[key]} <span class="pill">${values.length.toLocaleString()}</span></h3>
+      ${pageIndicators(values).count > 1 || query ? `<div class="query-row ioc-search"><label class="sr-only" for="ioc-${key}">Find ${labels[key].toLowerCase()}</label><input type="search" id="ioc-${key}" placeholder="Find ${labels[key].toLowerCase()}" value="${esc(query)}" autocomplete="off" spellcheck="false"></div>` : ''}
+      <div class="ioc-results">${indicatorRows(key, values)}</div>`;
   };
   const iocHtml = Object.entries(ioc).filter(([, v]) => v.length).map(([k, v]) => `<div class="ioc" data-ioc-group="${k}">${indicatorGroup(k, v)}</div>`).join('');
   $('view-entities').innerHTML = `<h2 class="section">Indicators <span class="muted small" style="text-transform:none;letter-spacing:0">from findings not marked benign</span> ${iocHtml ? '<button class="ghost small" id="copyIoc">Copy all</button>' : ''}</h2>
@@ -1341,8 +1351,16 @@ function renderEntities() {
     if (!button) return;
     const group = button.closest('[data-ioc-group]'), key = group.dataset.iocGroup, step = Number(button.dataset.iocStep);
     state.indicatorPages[key] += step;
-    group.innerHTML = indicatorGroup(key, ioc[key]);
+    group.querySelector('.ioc-results').innerHTML = indicatorRows(key, ioc[key]);
     (group.querySelector(`[data-ioc-step="${step}"]:not(:disabled)`) || group.querySelector('[data-ioc-step]:not(:disabled)'))?.focus({ preventScroll: true });
+  };
+  $('iocGroups').oninput = e => {
+    const search = e.target.closest('.ioc-search input');
+    if (!search) return;
+    const group = search.closest('[data-ioc-group]'), key = group.dataset.iocGroup;
+    state.indicatorQueries[key] = search.value;
+    state.indicatorPages[key] = 0;
+    group.querySelector('.ioc-results').innerHTML = indicatorRows(key, ioc[key]);
   };
   const renderResults = () => {
     const matches = filterEntities(all, state.entitySearch, state.entityRiskOnly);

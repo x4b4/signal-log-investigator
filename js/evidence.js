@@ -198,6 +198,13 @@ export function resolveIndicatorEvidenceSelection(selection, findings, verdicts)
   return { title: selection.title, evidence };
 }
 
+// Search the displayed indicator strings only. Keep exact values and order
+// so a result still opens the same proof, not a raw-text query.
+export function filterIndicators(values, search = '') {
+  const term = String(search).trim().toLowerCase();
+  return term ? values.filter(value => value.toLowerCase().includes(term)) : values;
+}
+
 // Keep each indicator group compact without hiding the tail of long lists.
 export function pageIndicators(values, requested = 0) {
   const size = 50, count = Math.max(1, Math.ceil(values.length / size));

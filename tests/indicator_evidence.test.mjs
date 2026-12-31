@@ -4,7 +4,7 @@ import { parseLogs } from '../js/parse.js';
 import { DEFAULTS, runRules } from '../js/rules.js';
 import { SCENARIOS } from '../js/samples.js';
 import { selectEvents } from '../js/query.js';
-import { extractIndicators, indicatorEvidenceSelection, resolveIndicatorEvidenceSelection } from '../js/evidence.js';
+import { extractIndicators, indicatorEvidenceSelection, resolveIndicatorEvidenceSelection, filterIndicators, pageIndicators } from '../js/evidence.js';
 
 const analyze = text => { const p = parseLogs(text); return { ...p, findings: runRules(p.events, DEFAULTS) }; };
 
@@ -66,4 +66,14 @@ test('all indicators from authored scenarios have exact selectable proof; export
       }
     }
   }
+});
+
+
+test('indicator search finds the tail without changing exact values or order', () => {
+  const values = Array.from({ length: 121 }, (_, i) => 'https://example.invalid/Path-' + String(i).padStart(3, '0'));
+  assert.equal(filterIndicators(values, '  PATH-120  ')[0], values[120]);
+  assert.deepEqual(filterIndicators(values, 'path-01'), values.slice(10, 20));
+  assert.deepEqual(pageIndicators(filterIndicators(values, 'path-'), 2).rows, values.slice(100));
+  assert.deepEqual(filterIndicators(values, 'not found'), []);
+  assert.equal(filterIndicators(values, ' '), values);
 });
