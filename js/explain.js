@@ -307,7 +307,14 @@ export function commandOf(e) {
 
 /** Every different command in these events that can be explained, and how many can't. */
 export function explainCommands(events) {
-  const all = [...new Set(events.map(commandOf).filter(Boolean))].map(command => ({ command, says: explainCommand(command) }));
+  const byCommand = new Map();
+  for (const event of events) {
+    const command = commandOf(event); if (!command) continue;
+    if (!byCommand.has(command)) byCommand.set(command, null);
+    const n = event.n, previous = byCommand.get(command);
+    if (Number.isSafeInteger(n) && n > 0 && (previous === null || n < previous)) byCommand.set(command, n);
+  }
+  const all = [...byCommand].map(([command, firstLine]) => ({ command, says: explainCommand(command), firstLine }));
   return { known: all.filter(c => c.says), unknown: all.filter(c => !c.says).length };
 }
 
