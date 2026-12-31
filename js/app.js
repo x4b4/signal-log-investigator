@@ -2425,12 +2425,40 @@ function renderSaved(cases = loadCases()) {
   renderSavedMatches(focused);
 }
 $('savedSearch').addEventListener('input', () => renderSavedMatches());
+// Keyboard browsing follows only the visible, filtered case list. Opening a
+// single result uses the same replacement warning as its ordinary button.
+function savedCaseButtons() { return [...$('savedList').querySelectorAll('[data-open-case]')]; }
+$('savedSearch').addEventListener('keydown', e => {
+  if (e.isComposing || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+  const buttons = savedCaseButtons();
+  if (!buttons.length) return;
+  if (e.key === 'Enter' && buttons.length === 1) {
+    e.preventDefault(); buttons[0].click();
+  } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault(); buttons[e.key === 'ArrowDown' ? 0 : buttons.length - 1].focus();
+  }
+});
+$('savedList').addEventListener('keydown', e => {
+  if (e.isComposing || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || !e.target.matches('[data-open-case]')) return;
+  const buttons = savedCaseButtons(), i = buttons.indexOf(e.target);
+  if (i < 0) return;
+  if (e.key === 'Escape' && !$('savedSearchRow').hidden) {
+    e.preventDefault(); $('savedSearch').focus(); return;
+  }
+  const next = e.key === 'ArrowDown' ? Math.min(i + 1, buttons.length - 1)
+    : e.key === 'ArrowUp' ? Math.max(i - 1, 0)
+    : e.key === 'Home' ? 0 : e.key === 'End' ? buttons.length - 1 : -1;
+  if (next >= 0) { e.preventDefault(); buttons[next].focus(); }
+});
 $('savedReviewOnly').onclick = () => { savedReviewOnly = !savedReviewOnly; renderSavedMatches(); };
 $('saveCase').onclick = () => saveCase();
 $('saveCaseCopy').onclick = () => saveCase(true);
 $('savedCases').addEventListener('click', e => {
   const o = e.target.closest('[data-open-case]'), d = e.target.closest('[data-delete-case]');
-  if (o) openCase(loadCases().find(c => c.id === o.dataset.openCase));
+  if (o) {
+    openCase(loadCases().find(c => c.id === o.dataset.openCase));
+    if (e.detail === 0 && !$('workspace').hidden) $('tab-overview').focus({ preventScroll: true });
+  }
   if (d) {
     try {
       const c = readCases().find(x => x.id === d.dataset.deleteCase);
