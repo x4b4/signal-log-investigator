@@ -66,17 +66,23 @@ const SAFEGUARDS = [
   { rules: ['repo-public'], say: () => 'Stop members from making private code public.' }
 ];
 
-/** Up to three safeguards for a storyline, for its most serious steps, oldest step first.
- *  Findings marked harmless don't count. */
-export function prevention(story, verdicts = {}) {
+/** Three priority safeguards, followed by any other applicable curated guidance.
+ *  Each group is oldest first; findings marked harmless don't count. */
+export function preventionGroups(story, verdicts = {}) {
   const found = story.findings.filter(f => verdicts[f.id] !== 'benign'), has = id => found.some(f => f.rule.id === id);
-  return SAFEGUARDS.flatMap(({ rules, unless = [], say, run, evidence }) => {
+  const ranked = SAFEGUARDS.flatMap(({ rules, unless = [], say, run, evidence }) => {
     const f = found.filter(x => rules.includes(x.rule.id)).sort((a, b) => b.severity - a.severity || byTime(a, b))[0];
     if (!f || unless.some(has)) return [];
     const action = run?.(f);
     return [{ text: say(f), finding: f, commands: action ? commandsFor(action, null, evidence ? evidence(f) : f.evidence) : [] }];
-  }).sort((a, b) => b.finding.severity - a.finding.severity || byTime(a.finding, b.finding)).slice(0, LIMIT)
-    .sort((a, b) => byTime(a.finding, b.finding));
+  }).sort((a, b) => b.finding.severity - a.finding.severity || byTime(a.finding, b.finding));
+  const oldest = (a, b) => byTime(a.finding, b.finding);
+  return { top: ranked.slice(0, LIMIT).sort(oldest), more: ranked.slice(LIMIT).sort(oldest) };
+}
+
+// The short recommendations and exported reports keep their original limit.
+export function prevention(story, verdicts = {}) {
+  return preventionGroups(story, verdicts).top;
 }
 
 /** The matching safeguard for one finding, including those outside a storyline.

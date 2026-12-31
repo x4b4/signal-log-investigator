@@ -17,7 +17,7 @@ import { answerParts, toMarkdown, exportFindingScope, isCaseExport, toJSON, find
 import { SCENARIOS } from '../js/samples.js';
 import { says, attackSteps, stepTime, storyClock, storyFindingOrder } from '../js/narrative.js';
 import { replayFrames, pickLines, holdFor } from '../js/replay.js';
-import { prevention, findingSafeguard } from '../js/prevent.js';
+import { prevention, preventionGroups, findingSafeguard } from '../js/prevent.js';
 import { attackPath, attackPace, shortName } from '../js/path.js';
 import { whoLoggedIn, loginRowQuery, ownerQuestion, ownerQuestionDetails } from '../js/logins.js';
 import { lineParts } from '../js/lineparts.js';
@@ -3203,6 +3203,29 @@ test('stop it next time: safeguards fit the attack, name real findings and stay 
     const times = items.map(p => stepTime(p.finding)).filter(Number.isFinite);
     assert.deepEqual(times, times.slice().sort((a, b) => a - b), `${s.id}: oldest step first`);
   }
+});
+
+test('extra prevention guidance keeps the priority three, exact evidence and harmless exclusions', () => {
+  for (const sample of SCENARIOS) for (const story of analyze(sample.text).storylines) {
+    const { top, more } = preventionGroups(story);
+    assert.deepEqual(top, prevention(story));
+    const all = [...top, ...more];
+    assert.ok(all.every(p => story.findings.includes(p.finding)));
+    assert.equal(new Set(all.map(p => p.text)).size, all.length, sample.id);
+    for (const group of [top, more]) {
+      const times = group.map(p => stepTime(p.finding)).filter(Number.isFinite);
+      assert.deepEqual(times, times.slice().sort((a,b) => a-b), sample.id);
+    }
+    const benign = Object.fromEntries(story.findings.map(f => [f.id,'benign']));
+    assert.deepEqual(preventionGroups(story, benign), {top:[], more:[]});
+  }
+  const story = analyze(SCENARIOS.find(s => s.id === 'ransomware').text).storylines[0];
+  const { top, more } = preventionGroups(story);
+  assert.equal(top.length, 3);
+  assert.deepEqual(more.map(p => p.finding.id), ['defender-off:frontdesk']);
+  assert.equal(more[0].text, 'Turn on tamper protection in Microsoft Defender.');
+  assert.deepEqual(more[0].commands, []);
+  assert.deepEqual(preventionGroups(story, {'defender-off:frontdesk':'benign'}), {top, more:[]});
 });
 
 test('stop it next time: applicable safeguards offer read-only checks, and the rest show none', () => {

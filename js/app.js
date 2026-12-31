@@ -5,7 +5,7 @@ import { toMarkdown, summaryCopies, snapshotCase, exportFindingScope, isCaseExpo
 import { HUNTS, huntLeadMode, pageHuntRows, filterHuntRows, huntEvidenceSelection, resolveHuntEvidenceSelection } from './hunts.js';
 import { labData, labRow, labVerdict, labNeedsReview } from './lab.js';
 import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, baselineUnreadPage, unreadMatchNavigation, inputNumber, inputCoverage, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, nextReviewFinding, relatedFindingProof, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, eventTypePivot, findingActivityQuestions, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, pageRelatedEntities, relationshipEdges, entityStats, filterEntities, emptyEntityFilters, entityFiltersActive, pageEntities, adjacentLogLines, eventFieldFilter, eventFindingMarkers, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, nearMissEvidenceSelection, resolveNearMissEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidenceLineReturn, clockGroup, evidencePreview, findingEvidencePage } from './query.js';
-import { prevention, findingSafeguard } from './prevent.js';
+import { preventionGroups, findingSafeguard } from './prevent.js';
 import { says, narrate, untold, responsePlan, watchList, planProofFindings, PHASES, attackSteps, storyClock, storyFindingOrder, stagesSeen, planCompletionProofs, recheckPlanCompletions, storylinePage } from './narrative.js';
 import { whoLoggedIn, loginRowQuery, ownerQuestionDetails } from './logins.js';
 import { lineParts } from './lineparts.js';
@@ -500,7 +500,11 @@ function storyBrief(s, si) {
   </details>`;
 }
 
-const preventHtml = (s, heading, proof, cls = '') => { const items = prevention(s, state.verdicts); return items.length ? `${heading}<ul class="prevent${cls}">${items.map(p => `<li><span>${esc(p.text)}</span> ${proof([p.finding.id])}${commandHtml(p, 'Show checks')}</li>`).join('')}</ul>` : ''; };
+const preventHtml = (s, heading, proof, cls = '') => {
+  const { top, more } = preventionGroups(s, state.verdicts);
+  const list = items => `<ul class="prevent${cls}">${items.map(p => `<li><span>${esc(p.text)}</span> ${proof([p.finding.id])}${commandHtml(p, 'Show checks')}</li>`).join('')}</ul>`;
+  return top.length ? `${heading}${list(top)}${more.length ? `<details class="more-safeguards"><summary>Show ${more.length} more safeguard${more.length === 1 ? '' : 's'}</summary>${list(more)}</details>` : ''}` : '';
+};
 const planProofHtml = (step, findings) => {
   const cited = planProofFindings(step, findings);
   if (!cited.length) return '';
