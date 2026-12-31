@@ -1122,6 +1122,7 @@ function renderEvents() {
   const near = state.evidenceFinding?.kind === 'near-miss-selection' ? state.evidenceFinding : null;
   const origin = state.findings.includes(eventLineReturn?.finding) ? eventLineReturn : null;
   const entityOrigin = eventLineReturn?.entityRef && eventLineReturn.events === state.events ? eventLineReturn : null;
+  const entityListOrigin = eventLineReturn?.entityListRef && eventLineReturn.events === state.events ? eventLineReturn : null;
   const source = selection || indicator || hunt || near ? null : eventSourceFinding(state.findings, state.evidenceFinding, tr) || origin?.finding;
   const returnOrigin = source && source === origin?.finding ? origin : null;
   const entity = scopedEventEntity(rows, q.terms, tr, state.evidenceFinding);
@@ -1133,6 +1134,7 @@ function renderEvents() {
       : finding ? `<span class="chip" title="${esc(plainName(finding))}">${hunt ? 'Hunt evidence' + (hunt.clock ? ' · ' + CLOCK_NAMES[hunt.clock] : '') : allEvidence ? 'All finding evidence' : selection ? 'Selected evidence' : 'Finding evidence'} · ${scoped.length.toLocaleString()} lines <button class="link" id="clearFindingEvidence" aria-label="Clear ${hunt ? 'hunt' : 'finding'} evidence filter">✕</button></span>` : '')
     + (source ? `<button type="button" class="secondary small" id="returnToFinding" title="${esc(plainName(source))}" aria-label="Back to finding: ${esc(plainName(source))}">← Back to finding</button>` : '')
     + (entityOrigin ? `<button type="button" class="secondary small" id="returnToEntityTimeline" aria-label="Back to ${entityOrigin.n ? 'timeline' : 'entity'} for ${esc(entityOrigin.key)}">← Back to ${entityOrigin.n ? 'timeline' : 'entity'}</button>` : '')
+    + (entityListOrigin ? '<button type="button" class="secondary small" id="returnToEntityList">← Back to entities</button>' : '')
     + (selection ? '<button type="button" class="secondary small" id="returnToFindingSelection">← Back to findings</button>' : '')
     + (indicator ? '<button type="button" class="secondary small" id="returnToIndicator">← Back to indicators</button>' : '')
     + (hunt ? '<button type="button" class="secondary small" id="returnToHunt">← Back to hunt</button>' : '')
@@ -1153,6 +1155,15 @@ function renderEvents() {
       : [...$('drawerBody').querySelectorAll('[data-entity-type-filter], [data-filter]')].find(b =>
           (b.dataset.entityTypeFilter ?? b.dataset.filter) === entityOrigin.pivot);
     button?.focus({ preventScroll: true }); button?.scrollIntoView({ block: 'nearest' });
+  };
+  if (entityListOrigin) $('returnToEntityList').onclick = () => {
+    if (eventLineReturn !== entityListOrigin || state.events !== entityListOrigin.events) return;
+    const { search, riskOnly, pages, sorts, entityListRef } = entityListOrigin;
+    Object.assign(state, { entitySearch: search, entityRiskOnly: riskOnly, entityPages: { ...pages }, entitySorts: { ...sorts } });
+    selectTab('entities'); renderEntities();
+    const button = [...$('entityResults').querySelectorAll('[data-entity-events]')].find(b => b.dataset.entityEvents === entityListRef);
+    (button || $('entitySearch') || $('tab-entities')).focus({ preventScroll: true });
+    button?.scrollIntoView({ block: 'nearest' });
   };
   if (selection) $('returnToFindingSelection').onclick = () => {
     state.findingFilter = selection.filter; state.findingSearch = selection.search;
@@ -1314,6 +1325,7 @@ function jumpToLine(n, preserveSelection = false, origin = null) {
 
 // ---------- entities ----------
 function renderEntities() {
+  const recordedEvents = state.events;
   const all = entityStats(state.events, state.findings, state.verdicts); const maxRisk = Math.max(1, maxOf(all.map(x => x.risk)));
   const mixedRisk = all.some(x => x.risk > 0) && all.some(x => x.risk === 0);
   const table = (kind, matches) => {
@@ -1332,7 +1344,7 @@ function renderEntities() {
       <button type="button" class="secondary small" data-entity-page="${kind}" data-step="1" aria-label="Next ${label} page" ${page.index + 1 === page.count ? 'disabled' : ''}>Next →</button>
     </div>` : '';
     return page.rows.length ? pager + `<table class="ents"><thead><tr>${head('name', { src: 'Source', user: 'Account', host: 'Host' }[kind])}${head('risk', 'Risk')}${head('events', 'Events')}${head('findings', 'Findings')}${kind === 'src' ? '<th>Range</th>' : ''}</tr></thead><tbody>${page.rows.map(x => `
-    <tr><td><button class="link" data-entity="${kind}:${esc(x.key)}">${esc(x.key)}</button></td><td><span class="riskbar"><i style="width:${(x.risk / maxRisk * 100).toFixed(0)}%"></i></span> ${x.risk}</td><td>${x.events.length}</td><td>${x.findings.size}</td>${kind === 'src' ? `<td class="muted">${ipContext(x.key)}</td>` : ''}</tr>`).join('')}</tbody></table>` : '<p class="muted">None found.</p>';
+    <tr><td><button class="link" data-entity="${kind}:${esc(x.key)}">${esc(x.key)}</button></td><td><span class="riskbar"><i style="width:${(x.risk / maxRisk * 100).toFixed(0)}%"></i></span> ${x.risk}</td><td><button type="button" class="link entity-event-count" data-entity-events="${kind}:${esc(x.key)}" aria-label="Show ${x.events.length.toLocaleString()} events for ${esc(x.key)}" title="Show these events">${x.events.length.toLocaleString()}</button></td><td>${x.findings.size}</td>${kind === 'src' ? `<td class="muted">${ipContext(x.key)}</td>` : ''}</tr>`).join('')}</tbody></table>` : '<p class="muted">None found.</p>';
   };
   const ioc = indicators(); const labels = { addresses: 'External addresses', urls: 'URLs', files: 'Files', accounts: 'Accounts of interest', agents: 'User agents' };
   const indicatorRows = (key, values) => {
@@ -1416,6 +1428,20 @@ function renderEntities() {
     renderResults(); search.focus();
   };
   $('entityResults').onclick = e => {
+    const eventButton = e.target.closest('[data-entity-events]');
+    if (eventButton) {
+      if (recordedEvents !== state.events) { renderEntities(); return; }
+      const entityListRef = eventButton.dataset.entityEvents;
+      const [kind, ...parts] = entityListRef.split(':');
+      const key = parts.join(':');
+      if (!all.some(x => x.kind === kind && x.key === key)) return;
+      const origin = { entityListRef, events: recordedEvents, search: state.entitySearch, riskOnly: state.entityRiskOnly,
+        pages: { ...state.entityPages }, sorts: { ...state.entitySorts } };
+      state.timeRange = null;
+      filterEvents(recordedValueQuery(kind, key), false, origin);
+      $('tab-events').focus({ preventScroll: true });
+      return;
+    }
     const sortButton = e.target.closest('[data-entity-sort]');
     if (sortButton) {
       const kind = sortButton.dataset.sortKind, sort = sortButton.dataset.entitySort;

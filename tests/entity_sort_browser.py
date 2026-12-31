@@ -72,6 +72,29 @@ def exercise(page, url, mobile):
     search = page.locator("#entitySearch")
     search.fill("192.0.2.")
     assert names(source) == ["192.0.2.10", "192.0.2.20", "192.0.2.30"]
+    # An exact count pivots directly, keeping the search and independent orders.
+    activate(source.get_by_role("button", name="Sort sources by events"))
+    count = source.get_by_role("button", name="Show 15 events for 192.0.2.20")
+    activate(count)
+    expect(page.locator("#queryCount")).to_have_text("15 of 26")
+    assert page.locator("#eventRows tr").evaluate_all("rows => rows.map(r => r.id)") == [f"row-{i}" for i in range(10, 25)]
+    activate(page.locator("#returnToEntityList"))
+    expect(count).to_be_focused()
+    expect(search).to_have_value("192.0.2.")
+    assert names(source) == ["192.0.2.20", "192.0.2.10", "192.0.2.30"]
+    search.fill("")
+    assert names(hosts) == ["lab-b", "lab-a", "lab-c"]
+    host_count = hosts.get_by_role("button", name="Show 9 events for lab-a")
+    activate(host_count)
+    expect(page.locator("#queryCount")).to_have_text("9 of 26")
+    activate(page.locator("#returnToEntityList"))
+    expect(host_count).to_be_focused()
+    account_count = accounts.get_by_role("button", name="Show 2 events for carol")
+    activate(account_count)
+    expect(page.locator("#queryCount")).to_have_text("2 of 26")
+    activate(page.locator("#clearEventFilters"))
+    expect(page.locator("#returnToEntityList")).to_have_count(0)
+    expect(page.locator("#queryCount")).to_have_text("26 of 26")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert not errors, errors
 
