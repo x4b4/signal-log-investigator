@@ -334,9 +334,12 @@ export function filterEntities(entities, search = '', riskOnly = false) {
 export const emptyEntityFilters = () => ({ entitySearch: '', entityRiskOnly: false, entityPages: {} });
 export const entityFiltersActive = (search, riskOnly) => Boolean(String(search).trim() || riskOnly);
 
-/** Page a single entity group without changing its existing risk ranking. */
-export function pageEntities(entities, kind, requested = 0) {
+/** Sort the whole filtered group before paging; ties keep its risk ranking. */
+export function pageEntities(entities, kind, requested = 0, sort = 'risk') {
   const list = entities.filter(x => x.kind === kind), size = 200;
+  if (sort === 'name') list.sort((a, b) => a.key.localeCompare(b.key, undefined, { numeric: true, sensitivity: 'base' }));
+  if (sort === 'events') list.sort((a, b) => b.events.length - a.events.length);
+  if (sort === 'findings') list.sort((a, b) => b.findings.size - a.findings.size);
   const count = Math.max(1, Math.ceil(list.length / size));
   const index = Math.max(0, Math.min(count - 1, Number.isInteger(requested) ? requested : 0));
   const start = index * size, end = Math.min(list.length, start + size);
