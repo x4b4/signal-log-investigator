@@ -60,6 +60,11 @@ def exercise(page, url, mobile):
     expect(page.locator("#drawer")).to_have_attribute("aria-hidden", "true")
     expect(page.locator("#view-events")).to_be_visible()
     expect(page.locator('#row-19 [data-inspect="19"]')).to_be_focused()
+    activate(page.locator('#returnToFinding'))
+    expect(box.get_by_role("status")).to_have_text("17–19 of 19")
+    expect(box.get_by_role("button", name="Show command evidence, line 19")).to_be_focused()
+    activate(box.get_by_role("button", name="Show command evidence, line 19"))
+    expect(page.locator('#row-19 [data-inspect="19"]')).to_be_focused()
     activate(page.locator('#row-19 [data-inspect="19"]'))
     expect(page.locator("#drawerBody")).to_contain_text(lines[18])
     assert not errors, errors

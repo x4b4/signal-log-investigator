@@ -57,6 +57,16 @@ def exercise(page, url, mobile):
     expect(page.locator("#drawer")).to_have_attribute("aria-hidden", "true")
     expect(page.locator("#view-events")).to_be_visible()
     expect(page.locator('#row-85 [data-inspect="85"]')).to_be_focused()
+    activate(page.locator('#returnToFinding'))
+    verify(80, 85)
+    expect(box.locator('[data-line="85"]')).to_be_focused()
+    activate(box.locator('[data-line="85"]'))
+    expect(page.locator('#row-85 [data-inspect="85"]')).to_be_focused()
+    # An intentional new line jump must not carry a stale return link.
+    page.locator('#lineJumpInput').fill('1')
+    activate(page.locator('#lineJump button'))
+    expect(page.locator('#row-1 [data-inspect="1"]')).to_be_focused()
+    expect(page.locator('#returnToFinding')).to_have_count(0)
     assert not errors, errors
     assert not outside, outside
 
