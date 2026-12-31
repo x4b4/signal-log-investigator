@@ -586,6 +586,8 @@ code { font-family: var(--mono); font-size: .92em; }
 /* Entity tables must not widen the page (or move the drawer off a phone). */
 #view-entities .panel:has(> .ents) { overflow-x: auto; }
 #view-entities .ents td:first-child { overflow-wrap: anywhere; }
+#view-entities .entity-sort { white-space: nowrap; font-weight: inherit; }
+@media (pointer: coarse), (max-width: 600px) { #view-entities .entity-sort { min-height: 32px; } }
 @media (max-width: 600px) {
   #view-entities .ents th, #view-entities .ents td { padding: 6px 4px; }
   #view-entities .ents .riskbar { display: none; }

@@ -33,7 +33,7 @@ const SETTINGS_KEY = 'signal.settings.v1';
 const state = {
   cfg: { ...DEFAULTS }, enabled: {}, anchorYear: null,
   events: [], unparsed: [], lines: [], inputGroups: [], inputCoveragePage: 0, findings: [], storylines: [], storyPage: 0,
-  verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, evidenceFinding: null, eventPage: 0, lastFirst: false, blindPage: 0, blindQuery: '', baselineUnreadPage: 0, baselineUnreadQuery: '', baselineUnreadOpen: false, baselineProofOpen: false, baselineProofKind: '', baselineProofQuery: '', baselineProofPage: 0, findingFilter: 'all', findingSearch: '', entitySearch: '', entityRiskOnly: false, entityPages: {}, indicatorPages: {}, indicatorQueries: {}, badListPage: 0, badListQuery: '', badListMatchedOnly: false, badListOpen: false, huntLeadsOnly: false, huntPages: {}, huntQueries: {}, custom: [], caseId: null, caseSnapshot: null, caseSaveConflict: null
+  verdicts: {}, notes: {}, plan: {}, caseNotes: '', scenario: null, openFinding: null, query: '', timeRange: null, evidenceFinding: null, eventPage: 0, lastFirst: false, blindPage: 0, blindQuery: '', baselineUnreadPage: 0, baselineUnreadQuery: '', baselineUnreadOpen: false, baselineProofOpen: false, baselineProofKind: '', baselineProofQuery: '', baselineProofPage: 0, findingFilter: 'all', findingSearch: '', entitySearch: '', entityRiskOnly: false, entityPages: {}, entitySorts: {}, indicatorPages: {}, indicatorQueries: {}, badListPage: 0, badListQuery: '', badListMatchedOnly: false, badListOpen: false, huntLeadsOnly: false, huntPages: {}, huntQueries: {}, custom: [], caseId: null, caseSnapshot: null, caseSaveConflict: null
 };
 
 // Use the browser's native leave-page warning only while a case is unsaved.
@@ -371,7 +371,7 @@ function analyze({ keepView = false, stay = false, link = false, solo = false, i
   state.analysisInput = { raw: logs.value, baseline: $('baselineLogs').value, badList: $('badList').value,
     cfg: { ...state.cfg }, scenario: state.scenario?.id || null, own: Boolean(state.own) };
   state.ms = performance.now() - t0;
-  if (!keepView) { state.caseId = state.caseSnapshot = state.caseSaveConflict = null; state.triage = { seen: {}, saved: false, near: false, revision: 0 }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); state.chartClock = null; state.lastFirst = false; state.blindPage = 0; state.blindQuery = ''; state.inputCoveragePage = 0; Object.assign(state, emptyFindingFilters()); Object.assign(state, emptyEntityFilters()); state.indicatorPages = {}; state.indicatorQueries = {}; state.badListPage = 0; state.badListOpen = false; state.huntLeadsOnly = false; state.huntPages = {}; state.huntQueries = {}; $('query').value = ''; }
+  if (!keepView) { state.caseId = state.caseSnapshot = state.caseSaveConflict = null; state.triage = { seen: {}, saved: false, near: false, revision: 0 }; state.ai = null; state.verdicts = {}; state.notes = {}; state.plan = {}; state.caseNotes = ''; clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); state.chartClock = null; state.lastFirst = false; state.blindPage = 0; state.blindQuery = ''; state.inputCoveragePage = 0; Object.assign(state, emptyFindingFilters()); Object.assign(state, emptyEntityFilters()); state.entitySorts = {}; state.indicatorPages = {}; state.indicatorQueries = {}; state.badListPage = 0; state.badListOpen = false; state.huntLeadsOnly = false; state.huntPages = {}; state.huntQueries = {}; $('query').value = ''; }
   if (!keepView || !$('intake').hidden) {
     if (!$('intake').hidden) startScroll = scrollY;
     state.linked = link ? state.scenario.id : null; state.routeId = routes.opened(state.linked, !$('intake').hidden, state.solo);
@@ -1317,15 +1317,21 @@ function renderEntities() {
   const all = entityStats(state.events, state.findings, state.verdicts); const maxRisk = Math.max(1, maxOf(all.map(x => x.risk)));
   const mixedRisk = all.some(x => x.risk > 0) && all.some(x => x.risk === 0);
   const table = (kind, matches) => {
-    const page = pageEntities(matches, kind, state.entityPages[kind]);
+    const sort = state.entitySorts[kind] || 'risk';
+    const page = pageEntities(matches, kind, state.entityPages[kind], sort);
     state.entityPages[kind] = page.index;
     const label = { src: 'sources', user: 'accounts', host: 'hosts' }[kind];
+    const head = (key, name) => {
+      const active = sort === key;
+      const dir = key === 'name' ? 'ascending' : 'descending';
+      return `<th${active ? ' aria-sort="' + dir + '"' : ''}>${page.total > 1 ? `<button type="button" class="link entity-sort" data-entity-sort="${key}" data-sort-kind="${kind}" aria-label="Sort ${label} by ${key}" title="${key === 'name' ? 'A–Z' : 'Highest first'}">${name}${active ? ` <span aria-hidden="true">${dir === 'ascending' ? '↑' : '↓'}</span>` : ''}</button>` : name}</th>`;
+    };
     const pager = page.count > 1 ? `<div class="row event-pager" role="group" aria-label="Browse ${label}">
       <button type="button" class="secondary small" data-entity-page="${kind}" data-step="-1" aria-label="Previous ${label} page" ${page.index === 0 ? 'disabled' : ''}>← Previous</button>
       <span class="muted small" role="status">${(page.start + 1).toLocaleString()}–${page.end.toLocaleString()} of ${page.total.toLocaleString()}</span>
       <button type="button" class="secondary small" data-entity-page="${kind}" data-step="1" aria-label="Next ${label} page" ${page.index + 1 === page.count ? 'disabled' : ''}>Next →</button>
     </div>` : '';
-    return page.rows.length ? pager + `<table class="ents"><thead><tr><th>${{ src: 'Source', user: 'Account', host: 'Host' }[kind]}</th><th>Risk</th><th>Events</th><th>Findings</th>${kind === 'src' ? '<th>Range</th>' : ''}</tr></thead><tbody>${page.rows.map(x => `
+    return page.rows.length ? pager + `<table class="ents"><thead><tr>${head('name', { src: 'Source', user: 'Account', host: 'Host' }[kind])}${head('risk', 'Risk')}${head('events', 'Events')}${head('findings', 'Findings')}${kind === 'src' ? '<th>Range</th>' : ''}</tr></thead><tbody>${page.rows.map(x => `
     <tr><td><button class="link" data-entity="${kind}:${esc(x.key)}">${esc(x.key)}</button></td><td><span class="riskbar"><i style="width:${(x.risk / maxRisk * 100).toFixed(0)}%"></i></span> ${x.risk}</td><td>${x.events.length}</td><td>${x.findings.size}</td>${kind === 'src' ? `<td class="muted">${ipContext(x.key)}</td>` : ''}</tr>`).join('')}</tbody></table>` : '<p class="muted">None found.</p>';
   };
   const ioc = indicators(); const labels = { addresses: 'External addresses', urls: 'URLs', files: 'Files', accounts: 'Accounts of interest', agents: 'User agents' };
@@ -1410,6 +1416,14 @@ function renderEntities() {
     renderResults(); search.focus();
   };
   $('entityResults').onclick = e => {
+    const sortButton = e.target.closest('[data-entity-sort]');
+    if (sortButton) {
+      const kind = sortButton.dataset.sortKind, sort = sortButton.dataset.entitySort;
+      state.entitySorts[kind] = sort; state.entityPages[kind] = 0;
+      renderResults();
+      $('entityResults').querySelector(`[data-sort-kind="${kind}"][data-entity-sort="${sort}"]`)?.focus({ preventScroll: true });
+      return;
+    }
     const button = e.target.closest('[data-entity-page]');
     if (!button) return;
     const kind = button.dataset.entityPage, step = Number(button.dataset.step);
