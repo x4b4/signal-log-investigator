@@ -49,6 +49,7 @@ function syncExitWarning() {
 let lineReturn = null; // transient drawer navigation; never part of a saved case
 let eventLineReturn = null; // return from Events to its originating proof or entity view
 let replayProofOrigin = null; // exact replay step that opened full proof, never saved
+let entityFindingOrigin = null; // exact entity view that opened a finding, never saved
 const aiGate = createEvidenceRequestGate();
 function caseChanged() { markCaseChanged(state.triage); renderTriage(); }
 // The name is part of a saved case and any exported report.
@@ -68,7 +69,7 @@ function setView(v, rerender = true) {
   simple = v === 'simple'; try { localStorage.setItem(VIEW_KEY, v); } catch {}
   applyView();
   if ($('workspace').hidden || !rerender) return;
-  const id = state.openFinding; renderAll(); if (id) openFinding(id, null, 0, 0, replayProofOrigin);
+  const id = state.openFinding; renderAll(); if (id) openFinding(id, null, 0, 0, replayProofOrigin, entityFindingOrigin);
   if (simple && EXPERT_TABS.some(t => !$('view-' + t).hidden)) selectTab('overview');
 }
 
@@ -335,7 +336,7 @@ function analyze({ keepView = false, stay = false, link = false, solo = false, i
   if (!keepView) { state.storyPage = 0; state.solo = solo; state.inputNotice = inputNotice; decided = null; }
   state.aiDirty = false;
   invalidateAi(keepView ? 'Logs or checks changed. Ask again for a current opinion.' : '');
-  lineReturn = eventLineReturn = null;
+  lineReturn = eventLineReturn = entityFindingOrigin = null;
   Object.assign(state, { events, unparsed, lines, inputGroups: inputCoverage(events, unparsed) });
   $('lineJump').reset(); clearLineJumpStatus();
   // A new baseline has its own physical lines, even during a kept view.
@@ -928,9 +929,10 @@ function drawFindingEvidence(f, requested = 0) {
     (box.querySelector(`[data-proof-page="${direction}"]:not(:disabled)`) || box.querySelector('[data-proof-page]:not(:disabled)'))?.focus({ preventScroll: true });
   };
 }
-function openFinding(id, focusDirection = null, commandPage = 0, proofPage = 0, replayOrigin = null) {
+function openFinding(id, focusDirection = null, commandPage = 0, proofPage = 0, replayOrigin = null, entityOrigin = null) {
   const f = state.findings.find(x => x.id === id); if (!f) return;
   lineReturn = evidenceLineReturn(state.lines, lineReturn);
+  entityFindingOrigin = entityOrigin?.findingId === id && entityOrigin.events === state.events ? entityOrigin : null;
   replayProofOrigin = replayOrigin?.id === id && state.storylines.includes(replayOrigin.story) ? replayOrigin : null;
   state.openFinding = id;
   const v = state.verdicts[id] || '';
@@ -946,6 +948,7 @@ function openFinding(id, focusDirection = null, commandPage = 0, proofPage = 0, 
     <h2>${simple && f.says ? code(f.says) : esc(f.title)}</h2>
     ${lineReturn ? `<div class="row"><button type="button" class="secondary small" id="backToInspectedLine">← Back to line ${lineReturn.line.n}</button></div>` : ''}
     ${replayProofOrigin ? '<div class="row"><button type="button" class="secondary small" id="backToReplay">← Back to replay</button></div>' : ''}
+    ${entityFindingOrigin ? `<div class="row"><button type="button" class="secondary small" id="backToFindingEntity" aria-label="Back to ${esc(entityFindingOrigin.key)}">← Back to entity</button></div>` : ''}
     ${nav.previous || nav.next ? `<div class="row finding-nav" role="group" aria-label="Browse findings">
       <button type="button" class="secondary small" id="prevFinding" aria-label="Previous finding">← Previous</button>
       <span class="muted small">${nav.position ? `${nav.position} of ${nav.count}` : `${nav.count} matching`}</span>
@@ -978,6 +981,14 @@ function openFinding(id, focusDirection = null, commandPage = 0, proofPage = 0, 
     <label class="small" for="fnote">Reasoning</label>
     <textarea id="fnote" class="notes" placeholder="What did you check? Why do you think so?">${esc(state.notes[id] || '')}</textarea>
     ${reviewNext ? '<div class="row"><button type="button" class="secondary" id="nextReview" title="Open next matching unreviewed finding">Next to review →</button></div>' : ''}`;
+  const entityBack = $('backToFindingEntity'), entityContext = entityFindingOrigin;
+  if (entityBack) entityBack.onclick = () => {
+    if (entityFindingOrigin !== entityContext || entityContext.events !== state.events || state.openFinding !== id) return;
+    openEntity(entityContext.entityRef, entityContext);
+    const target = [...$('entityFindingList')?.querySelectorAll('[data-finding]') || []].find(b => b.dataset.finding === id);
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: 'nearest' });
+  };
   const back = $('backToInspectedLine'), origin = lineReturn;
   if (back) back.onclick = () => {
     // The originating line and its match context belong to this analysis,
@@ -1058,7 +1069,7 @@ function setVerdict(val) {
     const checked = recheckPlanCompletions(state.storylines, state.plan, proofs);
     state.plan = checked.plan; state.planNotice = checked.cleared;
   }
-  const id = state.openFinding; renderAll(); openFinding(id, null, commandPage, proofPage, replayProofOrigin);
+  const id = state.openFinding; renderAll(); openFinding(id, null, commandPage, proofPage, replayProofOrigin, entityFindingOrigin);
   if (whyOpen) drawer.querySelector('details.rule-why')?.setAttribute('open', '');
   drawer.scrollTop = top;
   // The safeguard text may have changed above the review controls.
@@ -1130,8 +1141,8 @@ function renderEvents() {
   if (source) $('returnToFinding').onclick = () => {
     if (!returnOrigin) { openFinding(source.id); return; }
     if (eventLineReturn !== returnOrigin || !state.findings.includes(returnOrigin.finding)) return;
-    openFinding(source.id, null, returnOrigin.commandPage, returnOrigin.proofPage);
-    const button = $(returnOrigin.section)?.querySelector(`[data-line="${returnOrigin.n}"]`);
+    openFinding(source.id, null, returnOrigin.commandPage, returnOrigin.proofPage, null, returnOrigin.entityFindingOrigin);
+    const button = returnOrigin.controlId ? $(returnOrigin.controlId) : $(returnOrigin.section)?.querySelector(`[data-line="${returnOrigin.n}"]`);
     button?.focus({ preventScroll: true }); button?.scrollIntoView({ block: 'nearest' });
   };
   if (entityOrigin) $('returnToEntityTimeline').onclick = () => {
@@ -1266,14 +1277,20 @@ $('clearEventFilters').onclick = () => {
   renderEvents(); resetTableScroll(); $('query').focus({ preventScroll: true });
 };
 function filterEvents(q, keepEvidence = false, origin = null) { clearTimeout(qTimer); if (!keepEvidence) { state.evidenceFinding = null; eventLineReturn = origin; } state.query = q; state.eventPage = 0; $('query').value = q; selectTab('events'); renderEvents(); resetTableScroll(); }
-function showFindingEvents(id) { showEvidenceScope(id); }
-function showEvidenceScope(scope) {
-  eventLineReturn = null; closeDrawer(); clearTimeout(qTimer); state.evidenceFinding = scope;
+function entityFindingReturn(id, controlId) {
+  const finding = entityFindingOrigin?.events === state.events && entityFindingOrigin.findingId === id
+    ? state.findings.find(f => f.id === id) : null;
+  return finding ? { finding, entityFindingOrigin, controlId, commandPage: Number($('commandExplanations')?.dataset.page || 0),
+    proofPage: Number($('findingEvidencePage')?.dataset.page || 0) } : null;
+}
+function showFindingEvents(id) { showEvidenceScope(id, entityFindingReturn(id, 'showFindingEvidence')); }
+function showEvidenceScope(scope, origin = null) {
+  eventLineReturn = origin; closeDrawer(); clearTimeout(qTimer); state.evidenceFinding = scope;
   state.query = ''; state.timeRange = null; state.eventPage = 0; $('query').value = '';
   selectTab('events'); renderEvents(); resetTableScroll(); $('tab-events').focus({ preventScroll: true });
 }
 function showFindingContext(id, range) {
-  eventLineReturn = null; closeDrawer(); clearTimeout(qTimer); state.evidenceFinding = null;
+  eventLineReturn = entityFindingReturn(id, 'showFindingContext'); closeDrawer(); clearTimeout(qTimer); state.evidenceFinding = null;
   state.query = ''; state.timeRange = { ...range, findingId: id }; state.eventPage = 0; $('query').value = '';
   selectTab('events'); renderEvents(); resetTableScroll(); $('tab-events').focus({ preventScroll: true });
 }
@@ -1405,7 +1422,7 @@ function renderEntities() {
   renderResults();
 }
 function openEntity(ref, restored = null, from = null) {
-  lineReturn = null;
+  lineReturn = entityFindingOrigin = null;
   const [kind, ...rest] = ref.split(':'); const key = rest.join(':');
   const x = entityStats(state.events, state.findings, state.verdicts).find(e => e.kind === kind && e.key === key); if (!x) return;
   state.openFinding = null;
@@ -1432,7 +1449,7 @@ function openEntity(ref, restored = null, from = null) {
           <button type="button" class="secondary small" data-related-step="1" aria-label="Next related ${labels[g.kind].toLowerCase()} page">Next →</button>
         </div>` : ''}
       <div class="chips related-results"></div></section>`).join('')}
-    ${state.solo ? '' : `<h3>Findings</h3><div class="list">${[...x.findings].map(f => findingRow(f)).join('') || '<p class="muted">No findings involve this entity.</p>'}</div>`}
+    ${state.solo ? '' : `<h3>Findings</h3><div class="list" id="entityFindingList">${[...x.findings].map(f => findingRow(f)).join('') || '<p class="muted">No findings involve this entity.</p>'}</div>`}
     <h3>Timeline</h3><div class="row"><button class="secondary" data-filter="${kind}:${esc(key)}">Show in event table</button>
     ${timeline.some(g => g.count > 1) ? '<button class="secondary order-toggle" id="entityReverse" type="button" aria-pressed="' + reverse + '" title="Reverse each clock separately; untimed events follow line order">Last first</button>' : ''}</div>
     <div id="entityTimeline"></div>`;
@@ -1445,6 +1462,14 @@ function openEntity(ref, restored = null, from = null) {
     return false;
   };
   const entityView = () => ({ entityRef: ref, key, events: recordedEvents, reverse, pages: { ...pages }, relatedView: { ...relatedView }, parent });
+  const findingList = $('entityFindingList');
+  if (findingList) findingList.onclick = e => {
+    const button = e.target.closest('[data-finding]');
+    if (!button) return;
+    e.stopPropagation();
+    if (!stillCurrent()) return;
+    openFinding(button.dataset.finding, null, 0, 0, null, { ...entityView(), findingId: button.dataset.finding });
+  };
   const back = $('backToRelatedEntity');
   if (back) back.onclick = () => {
     if (!stillCurrent() || parent.events !== state.events) return;
@@ -2058,7 +2083,7 @@ $('quiz').addEventListener('click', e => { const b = e.target.closest('[data-nex
 // ---------- drawer, tabs, delegation ----------
 let lastFocus = null;
 function showDrawer() { if ($('drawer').getAttribute('aria-hidden') === 'true') lastFocus = document.activeElement; $('drawer').setAttribute('aria-hidden', 'false'); $('drawer').inert = false; document.body.classList.add('drawer-open'); $('drawer').scrollTop = 0; $('drawer').focus({ preventScroll: true }); }
-function closeDrawer() { $('drawer').setAttribute('aria-hidden', 'true'); $('drawer').inert = true; document.body.classList.remove('drawer-open'); state.openFinding = null; lineReturn = null; replayProofOrigin = null; if (lastFocus?.isConnected) lastFocus.focus(); else if (!$('view-findings').hidden) $('view-findings').querySelector('[data-find-filter][aria-pressed="true"]')?.focus();
+function closeDrawer() { $('drawer').setAttribute('aria-hidden', 'true'); $('drawer').inert = true; document.body.classList.remove('drawer-open'); state.openFinding = null; lineReturn = null; replayProofOrigin = null; entityFindingOrigin = null; if (lastFocus?.isConnected) lastFocus.focus(); else if (!$('view-findings').hidden) $('view-findings').querySelector('[data-find-filter][aria-pressed="true"]')?.focus();
   else if (!$('view-events').hidden && lastFocus?.classList.contains('event-finding-marker')) {
     // A verdict rerenders the table and can change which finding the marker opens.
     const row = $(lastFocus.closest('tr')?.id);
@@ -2130,7 +2155,7 @@ document.addEventListener('click', e => {
     const finding = t.closest('#drawerBody') && state.findings.find(f => f.id === state.openFinding);
     const origin = finding ? { finding, n, commandPage: Number($('commandExplanations')?.dataset.page || 0),
       proofPage: Number($('findingEvidencePage')?.dataset.page || 0),
-      section: t.closest('#commandExplanations, #findingEvidencePage')?.id || 'drawerBody' } : null;
+      section: t.closest('#commandExplanations, #findingEvidencePage')?.id || 'drawerBody', entityFindingOrigin } : null;
     closeDrawer(); jumpToLine(n, t.hasAttribute('data-show-match'), origin);
   }
   else if (t.dataset.verdict !== undefined) setVerdict(t.dataset.verdict);
