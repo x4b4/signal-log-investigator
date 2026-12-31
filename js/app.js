@@ -48,6 +48,7 @@ function syncExitWarning() {
 }
 let lineReturn = null; // transient drawer navigation; never part of a saved case
 let eventLineReturn = null; // return from Events to its originating proof or entity view
+let replayProofOrigin = null; // exact replay step that opened full proof, never saved
 const aiGate = createEvidenceRequestGate();
 function caseChanged() { markCaseChanged(state.triage); renderTriage(); }
 // The name is part of a saved case and any exported report.
@@ -67,7 +68,7 @@ function setView(v, rerender = true) {
   simple = v === 'simple'; try { localStorage.setItem(VIEW_KEY, v); } catch {}
   applyView();
   if ($('workspace').hidden || !rerender) return;
-  const id = state.openFinding; renderAll(); if (id) openFinding(id);
+  const id = state.openFinding; renderAll(); if (id) openFinding(id, null, 0, 0, replayProofOrigin);
   if (simple && EXPERT_TABS.some(t => !$('view-' + t).hidden)) selectTab('overview');
 }
 
@@ -558,7 +559,8 @@ function bindFoldedPaths(folded) {
 const replayBtn = (s, si) => storyClock(s) && attackSteps(s).length > 1 ? `<button class="secondary small" data-replay="${si}" aria-haspopup="dialog"><span aria-hidden="true">▶</span> Replay it</button>` : '';
 let replayed = 0;
 const replay = startReplay({
-  dialog: $('replay'), esc, code, line: (e, id) => highlight(e.raw, state.findings.find(f => f.id === id)), onProof: openFinding,
+  dialog: $('replay'), esc, code, line: (e, id) => highlight(e.raw, state.findings.find(f => f.id === id)),
+  onProof: id => { lineReturn = null; openFinding(id, null, 0, 0, { story: state.storylines[replayed], id }); },
   onPlan: () => { const p = $('plan-' + replayed); if (!p) return; if (p.tagName === 'DETAILS') p.open = true; p.scrollIntoView({ block: 'start' }); (p.querySelector('summary') || p).focus({ preventScroll: true }); },
   canShare: id => Boolean(state.linked) && !deskKey && !id.startsWith('custom-'), // your own rules aren't in anyone else's copy
   onShare: (id, button) => copyLink(button, id)
@@ -926,9 +928,10 @@ function drawFindingEvidence(f, requested = 0) {
     (box.querySelector(`[data-proof-page="${direction}"]:not(:disabled)`) || box.querySelector('[data-proof-page]:not(:disabled)'))?.focus({ preventScroll: true });
   };
 }
-function openFinding(id, focusDirection = null, commandPage = 0, proofPage = 0) {
+function openFinding(id, focusDirection = null, commandPage = 0, proofPage = 0, replayOrigin = null) {
   const f = state.findings.find(x => x.id === id); if (!f) return;
   lineReturn = evidenceLineReturn(state.lines, lineReturn);
+  replayProofOrigin = replayOrigin?.id === id && state.storylines.includes(replayOrigin.story) ? replayOrigin : null;
   state.openFinding = id;
   const v = state.verdicts[id] || '';
   const safeguard = findingSafeguard(f, v);
@@ -942,6 +945,7 @@ function openFinding(id, focusDirection = null, commandPage = 0, proofPage = 0) 
     <p class="eyebrow">${sevBadge(f.severity)} <span>confidence: ${f.confidence}</span></p>
     <h2>${simple && f.says ? code(f.says) : esc(f.title)}</h2>
     ${lineReturn ? `<div class="row"><button type="button" class="secondary small" id="backToInspectedLine">← Back to line ${lineReturn.line.n}</button></div>` : ''}
+    ${replayProofOrigin ? '<div class="row"><button type="button" class="secondary small" id="backToReplay">← Back to replay</button></div>' : ''}
     ${nav.previous || nav.next ? `<div class="row finding-nav" role="group" aria-label="Browse findings">
       <button type="button" class="secondary small" id="prevFinding" aria-label="Previous finding">← Previous</button>
       <span class="muted small">${nav.position ? `${nav.position} of ${nav.count}` : `${nav.count} matching`}</span>
@@ -984,6 +988,13 @@ function openFinding(id, focusDirection = null, commandPage = 0, proofPage = 0) 
       .find(button => button.dataset.finding === origin.findingId);
     target?.focus({ preventScroll: true });
     target?.scrollIntoView({ block: 'nearest' });
+  };
+  const replayBack = $('backToReplay'), replayContext = replayProofOrigin;
+  if (replayBack) replayBack.onclick = () => {
+    if (replayProofOrigin !== replayContext || state.openFinding !== replayContext.id) return;
+    const index = state.storylines.indexOf(replayContext.story);
+    if (index < 0) return;
+    closeDrawer(); replayed = index; replay.open(replayContext.story, replayContext.id);
   };
   if (reviewNext) $('nextReview').onclick = () => openFinding(reviewNext);
   $('fnote').oninput = e => { if ((state.notes[id] || '') !== e.target.value) { state.notes[id] = e.target.value; caseChanged(); } };
@@ -1047,7 +1058,7 @@ function setVerdict(val) {
     const checked = recheckPlanCompletions(state.storylines, state.plan, proofs);
     state.plan = checked.plan; state.planNotice = checked.cleared;
   }
-  const id = state.openFinding; renderAll(); openFinding(id, null, commandPage, proofPage);
+  const id = state.openFinding; renderAll(); openFinding(id, null, commandPage, proofPage, replayProofOrigin);
   if (whyOpen) drawer.querySelector('details.rule-why')?.setAttribute('open', '');
   drawer.scrollTop = top;
   // The safeguard text may have changed above the review controls.
@@ -2012,7 +2023,7 @@ $('quiz').addEventListener('click', e => { const b = e.target.closest('[data-nex
 // ---------- drawer, tabs, delegation ----------
 let lastFocus = null;
 function showDrawer() { if ($('drawer').getAttribute('aria-hidden') === 'true') lastFocus = document.activeElement; $('drawer').setAttribute('aria-hidden', 'false'); $('drawer').inert = false; document.body.classList.add('drawer-open'); $('drawer').scrollTop = 0; $('drawer').focus({ preventScroll: true }); }
-function closeDrawer() { $('drawer').setAttribute('aria-hidden', 'true'); $('drawer').inert = true; document.body.classList.remove('drawer-open'); state.openFinding = null; lineReturn = null; if (lastFocus?.isConnected) lastFocus.focus(); else if (!$('view-findings').hidden) $('view-findings').querySelector('[data-find-filter][aria-pressed="true"]')?.focus();
+function closeDrawer() { $('drawer').setAttribute('aria-hidden', 'true'); $('drawer').inert = true; document.body.classList.remove('drawer-open'); state.openFinding = null; lineReturn = null; replayProofOrigin = null; if (lastFocus?.isConnected) lastFocus.focus(); else if (!$('view-findings').hidden) $('view-findings').querySelector('[data-find-filter][aria-pressed="true"]')?.focus();
   else if (!$('view-events').hidden && lastFocus?.classList.contains('event-finding-marker')) {
     // A verdict rerenders the table and can change which finding the marker opens.
     const row = $(lastFocus.closest('tr')?.id);
