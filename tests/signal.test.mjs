@@ -4873,7 +4873,7 @@ test('a command with any part Signal does not know gets no explanation', () => {
 
 test('only recorded commands are explained, once each, with the rest counted', () => {
   const { events } = parseLogs(['/usr/bin/id', '/usr/bin/id', '/opt/tool --go'].map(c => `2026-11-30T08:15:00Z web-01 sudo: ann : TTY=pts/0 ; PWD=/ ; USER=root ; COMMAND=${c}`).join('\n'));
-  assert.deepEqual(explainCommands(events), { known: [{ command: '/usr/bin/id', says: 'Shows which account this is.' }], unknown: 1 });
+  assert.deepEqual(explainCommands(events), { known: [{ command: '/usr/bin/id', says: 'Shows which account this is.', firstLine: 1 }], unknown: 1 });
   const web = path => commandOf({ type: 'Web request', category: 'web', fields: { path } });
   assert.equal(web('/uploads/a.php?cmd=cat+/etc/passwd'), 'cat /etc/passwd');
   assert.equal(web('/search?q=id'), ''); assert.equal(web('/a.php?cmd=%E0%A4%A'), '');

@@ -34,6 +34,7 @@ def exercise(page, url, mobile):
     activate(page.locator('#view-findings [data-finding="priv-denied:eve"]'))
     box = page.locator("#commandExplanations")
     expect(box.locator("dt")).to_have_count(8)
+    expect(box.locator("dt button")).to_have_text([f"L{i}" for i in range(1,9)])
     expect(box.get_by_role("status")).to_have_text("1–8 of 19")
     expect(page.locator("#drawerBody")).to_contain_text("1 distinct command Signal could not explain.")
     prev = box.get_by_role("button",name="Previous explanations")
@@ -44,7 +45,8 @@ def exercise(page, url, mobile):
     activate(nex)
     expect(box.get_by_role("status")).to_have_text("17–19 of 19")
     expect(box.locator("dt")).to_have_count(3)
-    expect(box.locator("dt").last).to_have_text(commands[-1])
+    expect(box.locator("dt code").last).to_have_text(commands[-1])
+    expect(box.locator("dt button")).to_have_text(["L17", "L18", "L19"])
     expect(nex).to_be_disabled()
     expect(prev).to_be_focused()
     assert box.evaluate("(el) => el.scrollWidth <= el.clientWidth + 1")
@@ -53,6 +55,13 @@ def exercise(page, url, mobile):
     activate(page.locator("#drawerBody [data-verdict=benign]"))
     expect(box.get_by_role("status")).to_have_text("9–16 of 19")
     expect(page.locator("#drawerBody .evidence .ev")).to_have_count(21)
+    activate(nex)
+    activate(box.get_by_role("button", name="Show command evidence, line 19"))
+    expect(page.locator("#drawer")).to_have_attribute("aria-hidden", "true")
+    expect(page.locator("#view-events")).to_be_visible()
+    expect(page.locator('#row-19 [data-inspect="19"]')).to_be_focused()
+    activate(page.locator('#row-19 [data-inspect="19"]'))
+    expect(page.locator("#drawerBody")).to_contain_text(lines[18])
     assert not errors, errors
     assert not outside, outside
 
