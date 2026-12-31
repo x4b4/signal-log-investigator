@@ -663,6 +663,14 @@ export function filterFindings(findings, verdicts, filter = 'all', search = '') 
       f.evidence?.some(e => [e.src, e.user, e.host].some(value => String(value ?? '').toLowerCase().includes(word))));
   });
 }
+// Keep long entity finding lists compact without dropping any of their proof.
+export function entityFindingPage(findings, verdicts, search = '', requested = 0, size = 12) {
+  const matches = filterFindings(findings, verdicts, 'all', search);
+  const count = Math.max(1, Math.ceil(matches.length / size));
+  const index = Math.min(Math.max(0, Math.trunc(Number(requested) || 0)), count - 1);
+  const start = index * size;
+  return { rows: matches.slice(start, start + size), index, count, start, end: Math.min(start + size, matches.length), matched: matches.length, total: findings.length };
+}
 export function stepFinding(findings, verdicts, filter, currentId, direction, search = '') {
   const visible = filterFindings(findings, verdicts, filter, search);
   if (!visible.length) return null;

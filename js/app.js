@@ -4,7 +4,7 @@ import { SCENARIOS } from './samples.js';
 import { toMarkdown, summaryCopies, snapshotCase, exportFindingScope, isCaseExport, toJSON, download, toHTML, toCSV, reviewEvidenceFile, numberedLogText, exportCaseName, redactInputLog } from './report.js';
 import { HUNTS, huntLeadMode, pageHuntRows, filterHuntRows, huntEvidenceSelection, resolveHuntEvidenceSelection } from './hunts.js';
 import { labData, labRow, labVerdict, labNeedsReview } from './lab.js';
-import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, baselineUnreadPage, unreadMatchNavigation, inputNumber, inputCoverage, filterFindings, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, nextReviewFinding, relatedFindingProof, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, eventTypePivot, findingActivityQuestions, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, pageRelatedEntities, relationshipEdges, entityStats, filterEntities, emptyEntityFilters, entityFiltersActive, pageEntities, adjacentLogLines, eventFieldFilter, eventFindingMarkers, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, nearMissEvidenceSelection, resolveNearMissEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidenceLineReturn, clockGroup, evidencePreview, findingEvidencePage } from './query.js';
+import { compile, splitMatches, orderEventRows, eventTableHostColumn, pageEvents, pageForLine, resolveLogLine, filterBlindSpots, baselineUnreadPage, unreadMatchNavigation, inputNumber, inputCoverage, filterFindings, entityFindingPage, findingFiltersActive, emptyFindingFilters, stepFinding, findingNavigation, nextReviewFinding, relatedFindingProof, selectEvents, eventFiltersActive, emptyEventFilters, entityTimeline, exactEntityQuery, recordedValueQuery, narrowEventQuery, eventTypePivot, findingActivityQuestions, entityTypeQuery, entityClockQuery, scopedEventEntity, entityRelatedGroups, relatedEntityQuery, pageRelatedEntities, relationshipEdges, entityStats, filterEntities, emptyEntityFilters, entityFiltersActive, pageEntities, adjacentLogLines, eventFieldFilter, eventFindingMarkers, allFindingEvidence, findingEvidenceSelection, resolveFindingEvidenceSelection, nearMissEvidenceSelection, resolveNearMissEvidenceSelection, findingContextRange, eventSourceFinding, nextEvidenceEvent, activityClocks, activityHistogram, activityBinRange, eventMatchNavigation, evidenceLineReturn, clockGroup, evidencePreview, findingEvidencePage } from './query.js';
 import { preventionGroups, findingSafeguard } from './prevent.js';
 import { says, narrate, untold, responsePlan, watchList, planProofFindings, PHASES, attackSteps, storyClock, storyFindingOrder, stagesSeen, planCompletionProofs, recheckPlanCompletions, storylinePage } from './narrative.js';
 import { whoLoggedIn, loginRowQuery, ownerQuestionDetails } from './logins.js';
@@ -1431,6 +1431,8 @@ function openEntity(ref, restored = null, from = null) {
   const parent = resume?.parent ?? (from?.events === state.events ? from : null);
   let reverse = Boolean(resume?.reverse), pages = { ...resume?.pages };
   const relatedView = { ...resume?.relatedView };
+  const entityFindings = [...x.findings];
+  let findingSearch = entityFindings.length > 12 ? (resume?.findingSearch ?? '') : '', findingPage = resume?.findingPage ?? 0;
   const timeline = entityTimeline(evs, 200, reverse, pages);
   const displayTime = e => e?.time ? new Date(e.time.time).toISOString().replace('T', ' ').slice(e.time.label?.includes('no year') ? 5 : 0, 19) : '—';
   const types = Object.entries(evs.reduce((m, e) => (m[e.type] = (m[e.type] || 0) + 1, m), Object.create(null))).sort((a, b) => b[1] - a[1]);
@@ -1449,7 +1451,7 @@ function openEntity(ref, restored = null, from = null) {
           <button type="button" class="secondary small" data-related-step="1" aria-label="Next related ${labels[g.kind].toLowerCase()} page">Next →</button>
         </div>` : ''}
       <div class="chips related-results"></div></section>`).join('')}
-    ${state.solo ? '' : `<h3>Findings</h3><div class="list" id="entityFindingList">${[...x.findings].map(f => findingRow(f)).join('') || '<p class="muted">No findings involve this entity.</p>'}</div>`}
+    ${state.solo ? '' : `<h3>Findings</h3>${entityFindings.length > 12 ? `<div class="query-row"><label class="sr-only" for="entityFindingSearch">Search this entity's findings</label><input type="search" id="entityFindingSearch" placeholder="Search findings" autocomplete="off" spellcheck="false"><span class="muted small" id="entityFindingCount" role="status"></span></div><div class="row event-pager" id="entityFindingPager" role="group" aria-label="Browse entity findings"><button type="button" class="secondary small" data-entity-finding-step="-1" aria-label="Previous entity findings page">← Previous</button><button type="button" class="secondary small" data-entity-finding-step="1" aria-label="Next entity findings page">Next →</button></div>` : ''}<div class="list" id="entityFindingList"></div>`}
     <h3>Timeline</h3><div class="row"><button class="secondary" data-filter="${kind}:${esc(key)}">Show in event table</button>
     ${timeline.some(g => g.count > 1) ? '<button class="secondary order-toggle" id="entityReverse" type="button" aria-pressed="' + reverse + '" title="Reverse each clock separately; untimed events follow line order">Last first</button>' : ''}</div>
     <div id="entityTimeline"></div>`;
@@ -1461,15 +1463,43 @@ function openEntity(ref, restored = null, from = null) {
     if (state.events.some(e => e[kind] === key)) openEntity(ref); else closeDrawer();
     return false;
   };
-  const entityView = () => ({ entityRef: ref, key, events: recordedEvents, reverse, pages: { ...pages }, relatedView: { ...relatedView }, parent });
+  const entityView = () => ({ entityRef: ref, key, events: recordedEvents, reverse, pages: { ...pages }, relatedView: { ...relatedView }, findingSearch, findingPage, parent });
   const findingList = $('entityFindingList');
-  if (findingList) findingList.onclick = e => {
-    const button = e.target.closest('[data-finding]');
-    if (!button) return;
-    e.stopPropagation();
-    if (!stillCurrent()) return;
-    openFinding(button.dataset.finding, null, 0, 0, null, { ...entityView(), findingId: button.dataset.finding });
-  };
+  if (findingList) {
+    const search = $('entityFindingSearch'), pager = $('entityFindingPager');
+    const prev = pager?.querySelector('[data-entity-finding-step="-1"]'), next = pager?.querySelector('[data-entity-finding-step="1"]');
+    if (search) search.value = findingSearch;
+    const drawFindings = () => {
+      const page = entityFindingPage(entityFindings, state.verdicts, findingSearch, findingPage);
+      findingPage = page.index;
+      if (search) {
+        $('entityFindingCount').textContent = page.matched ? `${page.start + 1 === page.end ? page.end : (page.start + 1) + "–" + page.end} of ${page.matched}${page.matched !== page.total ? ' · ' + page.total + ' total' : ''}` : `0 of ${page.total}`;
+        pager.hidden = page.count === 1;
+        prev.disabled = page.index === 0; next.disabled = page.index + 1 >= page.count;
+      }
+      findingList.innerHTML = page.rows.map(f => findingRow(f)).join('') || `<p class="muted">${entityFindings.length ? 'No matching findings.' : 'No findings involve this entity.'}</p>`;
+    };
+    if (search) {
+      search.oninput = () => {
+        if (!stillCurrent()) return;
+        findingSearch = search.value; findingPage = 0; drawFindings();
+      };
+      pager.onclick = e => {
+        const button = e.target.closest('[data-entity-finding-step]');
+        if (!button || button.disabled || !stillCurrent()) return;
+        findingPage += Number(button.dataset.entityFindingStep); drawFindings();
+        if (button.disabled) (button === prev ? next : prev).focus({ preventScroll: true });
+      };
+    }
+    findingList.onclick = e => {
+      const button = e.target.closest('[data-finding]');
+      if (!button) return;
+      e.stopPropagation();
+      if (!stillCurrent()) return;
+      openFinding(button.dataset.finding, null, 0, 0, null, { ...entityView(), findingId: button.dataset.finding });
+    };
+    drawFindings();
+  }
   const back = $('backToRelatedEntity');
   if (back) back.onclick = () => {
     if (!stillCurrent() || parent.events !== state.events) return;
