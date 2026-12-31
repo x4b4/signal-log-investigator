@@ -47,7 +47,7 @@ function syncExitWarning() {
   else window.removeEventListener('beforeunload', warnBeforeLeaving);
 }
 let lineReturn = null; // transient drawer navigation; never part of a saved case
-let eventLineReturn = null; // return from an exact Events line to its originating proof or entity timeline
+let eventLineReturn = null; // return from Events to its originating proof or entity view
 const aiGate = createEvidenceRequestGate();
 function caseChanged() { markCaseChanged(state.triage); renderTriage(); }
 // The name is part of a saved case and any exported report.
@@ -1110,7 +1110,7 @@ function renderEvents() {
       : near ? `<span class="chip" title="${esc(finding.title)}">${finding.available ? 'Near miss · not a finding' : 'Near miss no longer available'} · ${scoped.length.toLocaleString()} lines <button class="link" id="clearFindingEvidence" aria-label="Clear near-miss evidence filter">✕</button></span>`
       : finding ? `<span class="chip" title="${esc(plainName(finding))}">${hunt ? 'Hunt evidence' + (hunt.clock ? ' · ' + CLOCK_NAMES[hunt.clock] : '') : allEvidence ? 'All finding evidence' : selection ? 'Selected evidence' : 'Finding evidence'} · ${scoped.length.toLocaleString()} lines <button class="link" id="clearFindingEvidence" aria-label="Clear ${hunt ? 'hunt' : 'finding'} evidence filter">✕</button></span>` : '')
     + (source ? `<button type="button" class="secondary small" id="returnToFinding" title="${esc(plainName(source))}" aria-label="Back to finding: ${esc(plainName(source))}">← Back to finding</button>` : '')
-    + (entityOrigin ? `<button type="button" class="secondary small" id="returnToEntityTimeline" aria-label="Back to timeline for ${esc(entityOrigin.key)}">← Back to timeline</button>` : '')
+    + (entityOrigin ? `<button type="button" class="secondary small" id="returnToEntityTimeline" aria-label="Back to ${entityOrigin.n ? 'timeline' : 'entity'} for ${esc(entityOrigin.key)}">← Back to ${entityOrigin.n ? 'timeline' : 'entity'}</button>` : '')
     + (selection ? '<button type="button" class="secondary small" id="returnToFindingSelection">← Back to findings</button>' : '')
     + (indicator ? '<button type="button" class="secondary small" id="returnToIndicator">← Back to indicators</button>' : '')
     + (hunt ? '<button type="button" class="secondary small" id="returnToHunt">← Back to hunt</button>' : '')
@@ -1126,7 +1126,10 @@ function renderEvents() {
   if (entityOrigin) $('returnToEntityTimeline').onclick = () => {
     if (eventLineReturn !== entityOrigin || state.events !== entityOrigin.events) return;
     openEntity(entityOrigin.entityRef, entityOrigin);
-    const button = $('entityTimeline')?.querySelector(`[data-line="${entityOrigin.n}"]`);
+    const button = entityOrigin.n
+      ? $('entityTimeline')?.querySelector(`[data-line="${entityOrigin.n}"]`)
+      : [...$('drawerBody').querySelectorAll('[data-entity-type-filter], [data-filter]')].find(b =>
+          (b.dataset.entityTypeFilter ?? b.dataset.filter) === entityOrigin.pivot);
     button?.focus({ preventScroll: true }); button?.scrollIntoView({ block: 'nearest' });
   };
   if (selection) $('returnToFindingSelection').onclick = () => {
@@ -1249,7 +1252,7 @@ $('clearEventFilters').onclick = () => {
   eventLineReturn = null; clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); $('query').value = '';
   renderEvents(); resetTableScroll(); $('query').focus({ preventScroll: true });
 };
-function filterEvents(q, keepEvidence = false) { clearTimeout(qTimer); if (!keepEvidence) { state.evidenceFinding = null; eventLineReturn = null; } state.query = q; state.eventPage = 0; $('query').value = q; selectTab('events'); renderEvents(); resetTableScroll(); }
+function filterEvents(q, keepEvidence = false, origin = null) { clearTimeout(qTimer); if (!keepEvidence) { state.evidenceFinding = null; eventLineReturn = origin; } state.query = q; state.eventPage = 0; $('query').value = q; selectTab('events'); renderEvents(); resetTableScroll(); }
 function showFindingEvents(id) { showEvidenceScope(id); }
 function showEvidenceScope(scope) {
   eventLineReturn = null; closeDrawer(); clearTimeout(qTimer); state.evidenceFinding = scope;
@@ -1380,6 +1383,7 @@ function openEntity(ref, restored = null) {
   const evs = x.events;
   const resume = restored?.events === state.events && restored.entityRef === ref ? restored : null;
   let reverse = Boolean(resume?.reverse), pages = { ...resume?.pages };
+  const relatedView = { ...resume?.relatedView };
   const timeline = entityTimeline(evs, 200, reverse, pages);
   const displayTime = e => e?.time ? new Date(e.time.time).toISOString().replace('T', ' ').slice(e.time.label?.includes('no year') ? 5 : 0, 19) : '—';
   const types = Object.entries(evs.reduce((m, e) => (m[e.type] = (m[e.type] || 0) + 1, m), Object.create(null))).sort((a, b) => b[1] - a[1]);
@@ -1409,16 +1413,28 @@ function openEntity(ref, restored = null) {
     if (state.events.some(e => e[kind] === key)) openEntity(ref); else closeDrawer();
     return false;
   };
+  const entityView = () => ({ entityRef: ref, key, events: recordedEvents, reverse, pages: { ...pages }, relatedView: { ...relatedView } });
+  const pivotEvents = (event, button) => {
+    event.stopPropagation();
+    if (!stillCurrent()) return;
+    const pivot = button.dataset.entityTypeFilter ?? button.dataset.filter;
+    const origin = { ...entityView(), pivot };
+    closeDrawer(); state.timeRange = null;
+    filterEvents(button.dataset.entityTypeFilter ?? recordedValueQuery(kind, key), false, origin);
+    $('tab-events').focus({ preventScroll: true });
+  };
   for (const g of related) {
     const group = $('drawerBody').querySelector(`[data-related-group="${g.kind}"]`);
     const search = group.querySelector('input'), results = group.querySelector('.related-results');
     const label = labels[g.kind].toLowerCase();
     const prev = group.querySelector('[data-related-step="-1"]'), next = group.querySelector('[data-related-step="1"]');
     const status = group.querySelector('[role="status"]');
-    let pageIndex = 0;
+    let pageIndex = relatedView[g.kind]?.page ?? 0;
+    if (search) search.value = relatedView[g.kind]?.query ?? '';
     const renderRelated = () => {
       const page = pageRelatedEntities(g.values, search?.value, pageIndex);
       pageIndex = page.index;
+      relatedView[g.kind] = { page: pageIndex, query: search?.value ?? '' };
       if (search) {
         prev.hidden = next.hidden = page.count === 1;
         prev.disabled = page.index === 0; next.disabled = page.index + 1 === page.count;
@@ -1435,6 +1451,8 @@ function openEntity(ref, restored = null) {
       // A desktop watch can replace the analysis while the drawer is open.
       // Refresh instead of applying a relationship/count from the old import.
       if (!stillCurrent()) { e.stopPropagation(); return; }
+      const pivot = e.target.closest('[data-entity-type-filter]');
+      if (pivot) { pivotEvents(e, pivot); return; }
       const button = e.target.closest('[data-related-step]');
       if (!button || button.disabled) return;
       const step = Number(button.dataset.relatedStep);
@@ -1461,10 +1479,12 @@ function openEntity(ref, restored = null) {
       event.stopPropagation();
       if (!stillCurrent()) return;
       const n = Number(line.dataset.line);
-      const origin = { entityRef: ref, key, events: recordedEvents, n, reverse, pages: { ...pages } };
+      const origin = { ...entityView(), n };
       closeDrawer(); jumpToLine(n, false, origin);
       return;
     }
+    const pivot = event.target.closest('[data-entity-type-filter]');
+    if (pivot) { pivotEvents(event, pivot); return; }
     const button = event.target.closest('[data-clock-step]');
     if (!button) return;
     if (!stillCurrent()) { event.stopPropagation(); return; }
@@ -1474,6 +1494,7 @@ function openEntity(ref, restored = null) {
     const section = $('entityTimeline').querySelector(`[data-clock-id="${id}"]`);
     (section.querySelector(`[data-clock-step="${step}"]:not(:disabled)`) || section.querySelector('[data-clock-step]:not(:disabled)'))?.focus({ preventScroll: true });
   };
+  for (const button of $('drawerBody').querySelectorAll(':scope > .chips > [data-entity-type-filter], :scope > .row > [data-filter]')) button.onclick = e => pivotEvents(e, button);
   const order = $('entityReverse');
   if (order) order.onclick = () => {
     if (!stillCurrent()) return;

@@ -25,7 +25,7 @@ def exercise(page, url, mobile):
             locator.press('Enter')
 
     lines = [
-        f'2026-12-30T02:{i//60:02d}:{i%60:02d}+00:00 TRAIN01 EventID=4624 LogonType=3 TargetUserName=svc_training IpAddress=10.0.2.15'
+        f'2026-12-30T02:{i//60:02d}:{i%60:02d}+00:00 TRAIN{i:03d} EventID=4624 LogonType=3 TargetUserName=svc_training IpAddress=10.0.2.15'
         for i in range(105)
     ] + [
         f'2026-12-30T03:{i//60:02d}:{i%60:02d} TRAIN01 EventID=4624 LogonType=3 TargetUserName=svc_training IpAddress=10.0.2.15'
@@ -89,6 +89,44 @@ def exercise(page, url, mobile):
     assert ids(utc) == list(range(39, 0, -1))
     assert ids(local) == list(range(143, 105, -1))
     expect(local.locator('[data-line="106"]')).to_be_focused()
+    # Opening a clock's event count is a filtered view, not a new entity.
+    clock_button = utc.locator('.clock-count')
+    activate(clock_button)
+    expect(page.locator('#queryCount')).to_have_text('105 of 217')
+    expect(return_button).to_have_text('← Back to entity')
+    activate(return_button)
+    expect(clock_button).to_be_focused()
+    assert ids(utc) == list(range(39, 0, -1))
+    assert ids(local) == list(range(143, 105, -1))
+    # A related-entity count returns to the same search and later page.
+    hosts = page.locator('[data-related-group="host"]')
+    search = hosts.locator('input')
+    search.fill('TRAIN0')
+    activate(hosts.get_by_role('button', name='Next related hosts page'))
+    expect(hosts.get_by_role('status')).to_contain_text('31–60')
+    count = hosts.locator('.related-count').first
+    pivot = count.get_attribute('data-entity-type-filter')
+    activate(count)
+    expect(page.locator('#query')).to_have_value(pivot)
+    expect(return_button).to_have_text('← Back to entity')
+    activate(return_button)
+    expect(search).to_have_value('TRAIN0')
+    expect(hosts.get_by_role('status')).to_contain_text('31–60')
+    expect(count).to_have_attribute('data-entity-type-filter', pivot)
+    expect(count).to_be_focused()
+    assert ids(utc) == list(range(39, 0, -1))
+    # Type count and all-events shortcuts also return to the entity.
+    type_button = page.locator('#drawerBody > .chips > [data-entity-type-filter]').first
+    activate(type_button)
+    activate(return_button)
+    expect(type_button).to_be_focused()
+    all_button = page.locator('#drawerBody > .row > [data-filter]')
+    activate(all_button)
+    expect(page.locator('#queryCount')).to_have_text('216 of 217')
+    activate(return_button)
+    expect(all_button).to_be_focused()
+    expect(search).to_have_value('TRAIN0')
+    expect(hosts.get_by_role('status')).to_contain_text('31–60')
     # New explicit jump replaces the timeline breadcrumb rather than
     # returning to a stale prior entity line.
     activate(local.locator('[data-line="106"]'))
