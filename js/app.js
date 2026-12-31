@@ -1433,18 +1433,35 @@ function openEntity(ref) {
     };
     renderRelated();
   }
-  let reverse = false;
+  let reverse = false, pages = {};
   const renderTimeline = groups => {
-    $('entityTimeline').innerHTML = groups.map(g => `<section class="entity-clock"><h3>${g.label} <span class="muted small">${g.rows.length < g.count ? g.rows.length + ' of ' : ''}<button type="button" class="link clock-count" data-entity-type-filter="${esc(entityClockQuery(kind, key, g.id))}" aria-label="Show all ${g.count.toLocaleString()} ${g.label} events for ${esc(key)}" title="Show all events in this clock">${g.count.toLocaleString()} events</button></span></h3>
-      ${g.first && g.rows.length < g.count ? `<p class="muted small">${reverse ? 'First: ' + displayTime(g.first) : 'Last: ' + displayTime(g.last)}</p>` : ''}
+    $('entityTimeline').innerHTML = groups.map(g => `<section class="entity-clock" data-clock-id="${g.id}"><h3>${g.label} <span class="muted small"><button type="button" class="link clock-count" data-entity-type-filter="${esc(entityClockQuery(kind, key, g.id))}" aria-label="Show all ${g.count.toLocaleString()} ${g.label} events for ${esc(key)}" title="Show all events in this clock">${g.count.toLocaleString()} events</button></span></h3>
+      ${g.first && g.pageCount > 1 ? `<p class="muted small">${reverse ? 'First: ' + displayTime(g.first) : 'Last: ' + displayTime(g.last)}</p>` : ''}
+      ${g.pageCount > 1 ? `<div class="row event-pager" role="group" aria-label="Browse ${g.label} timeline">
+        <button type="button" class="secondary small" data-clock-step="-1" aria-label="Previous timeline page" ${g.pageIndex === 0 ? 'disabled' : ''}>← Previous</button>
+        <span class="muted small" role="status">${(g.start + 1).toLocaleString()}–${g.end.toLocaleString()} of ${g.count.toLocaleString()}</span>
+        <button type="button" class="secondary small" data-clock-step="1" aria-label="Next timeline page" ${g.pageIndex + 1 === g.pageCount ? 'disabled' : ''}>Next →</button>
+      </div>` : ''}
       <div class="timeline">${g.rows.map(e => `<div class="tl"><span class="mono small">${g.first ? displayTime(e) : '—'}</span><strong>${esc(e.type)}</strong><button class="link ln" data-line="${e.n}">L${e.n}</button><code>${esc(e.raw)}</code></div>`).join('')}</div></section>`).join('');
+    for (const g of groups) pages[g.id] = g.pageIndex;
   };
   renderTimeline(timeline);
+  $('entityTimeline').onclick = event => {
+    const button = event.target.closest('[data-clock-step]');
+    if (!button) return;
+    if (!stillCurrent()) { event.stopPropagation(); return; }
+    const id = button.closest('[data-clock-id]').dataset.clockId, step = Number(button.dataset.clockStep);
+    pages[id] += step;
+    renderTimeline(entityTimeline(evs, 200, reverse, pages));
+    const section = $('entityTimeline').querySelector(`[data-clock-id="${id}"]`);
+    (section.querySelector(`[data-clock-step="${step}"]:not(:disabled)`) || section.querySelector('[data-clock-step]:not(:disabled)'))?.focus({ preventScroll: true });
+  };
   const order = $('entityReverse');
   if (order) order.onclick = () => {
-    reverse = !reverse;
+    if (!stillCurrent()) return;
+    reverse = !reverse; pages = {};
     order.setAttribute('aria-pressed', String(reverse));
-    renderTimeline(entityTimeline(evs, 200, reverse));
+    renderTimeline(entityTimeline(evs, 200, reverse, pages));
   };
   showDrawer();
 }

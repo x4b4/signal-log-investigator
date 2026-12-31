@@ -1,0 +1,93 @@
+"""Browse all recorded entity events without mixing separate clocks."""
+import os
+import threading
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from playwright.sync_api import expect, sync_playwright
+
+
+class Quiet(SimpleHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+
+def exercise(page, url, mobile):
+    errors, outside = [], []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.on('request', lambda r: outside.append(r.url) if not r.url.startswith(url) else None)
+
+    def activate(locator):
+        if mobile:
+            locator.tap()
+        else:
+            locator.focus()
+            locator.press('Enter')
+
+    lines = [
+        f'2026-12-30T02:{i//60:02d}:{i%60:02d}+00:00 TRAIN01 EventID=4624 LogonType=3 TargetUserName=svc_training IpAddress=10.0.2.15'
+        for i in range(105)
+    ] + [
+        f'2026-12-30T03:{i//60:02d}:{i%60:02d} TRAIN01 EventID=4624 LogonType=3 TargetUserName=svc_training IpAddress=10.0.2.15'
+        for i in range(104)
+    ] + [
+        f'Dec 30 04:00:{i:02d} TRAIN01 sshd[123]: Accepted password for svc_training from 10.0.2.15 port 2222 ssh2'
+        for i in range(7)
+    ] + ['2026-12-30T02:00:00+00:00 TRAIN02 EventID=4624 LogonType=3 TargetUserName=other_training IpAddress=10.0.2.16']
+    page.goto(url)
+    page.locator('#logs').fill('\n'.join(lines))
+    activate(page.locator('#analyze'))
+    activate(page.locator('[data-view="expert"]'))
+    activate(page.locator('#tab-entities'))
+    activate(page.locator('#entityResults [data-entity="user:svc_training"]'))
+    expect(page.locator('#drawerBody h2')).to_have_text('svc_training')
+    utc = page.locator('[data-clock-id="abs"]')
+    local = page.locator('[data-clock-id="dated-local"]')
+    yearless = page.locator('[data-clock-id="yearless"]')
+
+    def ids(group):
+        return [int(v[1:]) for v in group.locator('.timeline [data-line]').all_inner_texts()]
+
+    assert ids(utc) == list(range(1, 67))
+    assert ids(local) == list(range(106, 172))
+    assert ids(yearless) == list(range(210, 217))
+    expect(yearless.get_by_role('group')).to_have_count(0)
+    activate(utc.get_by_role('button', name='Next timeline page'))
+    expect(utc.get_by_role('status')).to_have_text('67–105 of 105')
+    expect(utc.get_by_role('button',name='Previous timeline page')).to_be_focused()
+    assert ids(utc) == list(range(67, 106))
+    assert ids(local) == list(range(106, 172))
+    activate(local.get_by_role('button',name='Next timeline page'))
+    expect(local.get_by_role('status')).to_have_text('67–104 of 104')
+    assert ids(local) == list(range(172, 210))
+    assert ids(utc) == list(range(67, 106))
+    activate(page.locator('#entityReverse'))
+    assert ids(utc) == list(range(105, 39, -1))
+    assert ids(local) == list(range(209, 143, -1))
+    assert ids(yearless) == list(range(216, 209, -1))
+    activate(utc.get_by_role('button',name='Next timeline page'))
+    assert ids(utc) == list(range(39, 0, -1))
+    assert ids(local) == list(range(209, 143, -1))
+    assert page.locator('#drawer').evaluate('e => e.scrollWidth <= e.clientWidth + 1')
+    activate(utc.locator('[data-line="1"]'))
+    expect(page.locator('#row-1')).to_be_visible()
+    expect(page.locator('#row-1 [data-inspect]')).to_be_focused()
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
+    assert not errors, errors
+    assert not outside, outside
+
+
+if __name__ == '__main__':
+    root = Path(__file__).resolve().parents[1]
+    with ThreadingHTTPServer(('127.0.0.1', 0), partial(Quiet, directory=root)) as server:
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+        url=f'http://127.0.0.1:{server.server_port}/'
+        with sync_playwright() as p:
+            browser=p.chromium.launch(executable_path=os.getenv('SIGNAL_CHROMIUM') or None)
+            for width,height,theme in ((1440,1000,'light'),(320,720,'dark')):
+                mobile=width==320
+                with browser.new_context(viewport={'width':width,'height':height},color_scheme=theme,is_mobile=mobile,has_touch=mobile,reduced_motion='reduce') as context:
+                    exercise(context.new_page(),url,mobile)
+                print(f'{width}px {theme}: independent timeline pages and exact line passed')
+            browser.close()
+        server.shutdown()
