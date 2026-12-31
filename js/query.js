@@ -344,8 +344,8 @@ export function pageEntities(entities, kind, requested = 0) {
 }
 
 // Separate uncertain clocks; never claim a single first/last across them.
-// Cap the preview while showing every available clock group.
-export function entityTimeline(events, limit = 200, reverse = false) {
+// Bound each independent clock page while showing every available group.
+export function entityTimeline(events, limit = 200, reverse = false, pages = {}) {
   const ids = ['abs', 'dated-local', 'yearless', 'untimed'];
   const groups = [[], [], [], []];
   for (const e of events) groups[ids.indexOf(clockGroup(e.time) || 'untimed')].push(e);
@@ -354,11 +354,15 @@ export function entityTimeline(events, limit = 200, reverse = false) {
   return groups.flatMap((rows, i) => {
     if (!rows.length) return [];
     rows.sort((a, b) => i === 3 ? a.n - b.n : a.time.time - b.time.time || a.n - b.n);
-    // Take the other end of each clock independently, not just the
-    // reverse of the already truncated oldest-first preview.
-    const preview = reverse ? rows.slice(-cap).reverse() : rows.slice(0, cap);
-    return [{ id: ids[i], label: labels[i], count: rows.length, rows: preview,
-      first: i === 3 ? null : rows[0], last: i === 3 ? null : rows.at(-1) }];
+    const first = i === 3 ? null : rows[0], last = i === 3 ? null : rows.at(-1);
+    // Reverse the whole clock group before slicing, not an existing page.
+    if (reverse) rows.reverse();
+    const pageCount = Math.ceil(rows.length / cap);
+    const requested = pages[ids[i]];
+    const pageIndex = Math.max(0, Math.min(pageCount - 1, Number.isInteger(requested) ? requested : 0));
+    const start = pageIndex * cap, end = Math.min(rows.length, start + cap);
+    return [{ id: ids[i], label: labels[i], count: rows.length, rows: rows.slice(start, end),
+      first, last, pageCount, pageIndex, start, end }];
   });
 }
 
