@@ -47,6 +47,7 @@ function syncExitWarning() {
   else window.removeEventListener('beforeunload', warnBeforeLeaving);
 }
 let lineReturn = null; // transient drawer navigation; never part of a saved case
+let findingLineReturn = null; // return from an exact Events line to its proof page in this analysis
 const aiGate = createEvidenceRequestGate();
 function caseChanged() { markCaseChanged(state.triage); renderTriage(); }
 // The name is part of a saved case and any exported report.
@@ -290,7 +291,7 @@ function setSolo(on) {
   // Starting a hidden-answer practice session deliberately opens the original logs;
   // a selected finding, indicator or near-miss scope cannot remain active when findings are hidden.
   if (on && ['finding-selection', 'indicator-selection', 'near-miss-selection'].includes(state.evidenceFinding?.kind)) {
-    clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); $('query').value = '';
+    findingLineReturn = null; clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); $('query').value = '';
   }
   state.solo = on; if (analyze({ keepView: true })) routes.updatePractice(state.linked, on);
   if (!on && decided) {
@@ -333,7 +334,7 @@ function analyze({ keepView = false, stay = false, link = false, solo = false, i
   if (!keepView) { state.storyPage = 0; state.solo = solo; state.inputNotice = inputNotice; decided = null; }
   state.aiDirty = false;
   invalidateAi(keepView ? 'Logs or checks changed. Ask again for a current opinion.' : '');
-  lineReturn = null;
+  lineReturn = findingLineReturn = null;
   Object.assign(state, { events, unparsed, lines, inputGroups: inputCoverage(events, unparsed) });
   $('lineJump').reset(); clearLineJumpStatus();
   // A new baseline has its own physical lines, even during a kept view.
@@ -1097,7 +1098,9 @@ function renderEvents() {
   const indicator = state.evidenceFinding?.kind === 'indicator-selection' ? state.evidenceFinding : null;
   const hunt = state.evidenceFinding?.kind === 'hunt-selection' ? state.evidenceFinding : null;
   const near = state.evidenceFinding?.kind === 'near-miss-selection' ? state.evidenceFinding : null;
-  const source = selection || indicator || hunt || near ? null : eventSourceFinding(state.findings, state.evidenceFinding, tr);
+  const origin = state.findings.includes(findingLineReturn?.finding) ? findingLineReturn : null;
+  const source = selection || indicator || hunt || near ? null : eventSourceFinding(state.findings, state.evidenceFinding, tr) || origin?.finding;
+  const returnOrigin = source && source === origin?.finding ? origin : null;
   const entity = scopedEventEntity(rows, q.terms, tr, state.evidenceFinding);
   const entityLabel = entity && ({ src: 'source', user: 'account', host: 'host' })[entity.kind];
   $('queryHint').innerHTML = (q.unknownFields.length ? `Unknown field${q.unknownFields.length > 1 ? 's' : ''}: ${esc(q.unknownFields.join(', '))} (matched as text). ` : '')
@@ -1111,7 +1114,13 @@ function renderEvents() {
     + (hunt ? '<button type="button" class="secondary small" id="returnToHunt">← Back to hunt</button>' : '')
     + (near ? '<button type="button" class="secondary small" id="returnToNearMiss">← Back to near misses</button>' : '')
     + (entity ? `<button type="button" class="secondary small" id="openEventEntity" data-entity="${entity.kind}:${esc(entity.key)}" aria-label="Open ${entityLabel}: ${esc(entity.key)}">Open ${entityLabel}</button>` : '');
-  if (source) $('returnToFinding').onclick = () => openFinding(source.id);
+  if (source) $('returnToFinding').onclick = () => {
+    if (!returnOrigin) { openFinding(source.id); return; }
+    if (findingLineReturn !== returnOrigin || !state.findings.includes(returnOrigin.finding)) return;
+    openFinding(source.id, null, returnOrigin.commandPage, returnOrigin.proofPage);
+    const button = $(returnOrigin.section)?.querySelector(`[data-line="${returnOrigin.n}"]`);
+    button?.focus({ preventScroll: true }); button?.scrollIntoView({ block: 'nearest' });
+  };
   if (selection) $('returnToFindingSelection').onclick = () => {
     state.findingFilter = selection.filter; state.findingSearch = selection.search;
     selectTab('findings'); renderFindings();
@@ -1229,29 +1238,30 @@ let qTimer; $('query').addEventListener('input', e => {
   qTimer = setTimeout(() => { state.query = e.target.value; state.eventPage = 0; renderEvents(); resetTableScroll(); }, 120);
 });
 $('clearEventFilters').onclick = () => {
-  clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); $('query').value = '';
+  findingLineReturn = null; clearTimeout(qTimer); Object.assign(state, emptyEventFilters()); $('query').value = '';
   renderEvents(); resetTableScroll(); $('query').focus({ preventScroll: true });
 };
-function filterEvents(q, keepEvidence = false) { clearTimeout(qTimer); if (!keepEvidence) state.evidenceFinding = null; state.query = q; state.eventPage = 0; $('query').value = q; selectTab('events'); renderEvents(); resetTableScroll(); }
+function filterEvents(q, keepEvidence = false) { clearTimeout(qTimer); if (!keepEvidence) { state.evidenceFinding = null; findingLineReturn = null; } state.query = q; state.eventPage = 0; $('query').value = q; selectTab('events'); renderEvents(); resetTableScroll(); }
 function showFindingEvents(id) { showEvidenceScope(id); }
 function showEvidenceScope(scope) {
-  closeDrawer(); clearTimeout(qTimer); state.evidenceFinding = scope;
+  findingLineReturn = null; closeDrawer(); clearTimeout(qTimer); state.evidenceFinding = scope;
   state.query = ''; state.timeRange = null; state.eventPage = 0; $('query').value = '';
   selectTab('events'); renderEvents(); resetTableScroll(); $('tab-events').focus({ preventScroll: true });
 }
 function showFindingContext(id, range) {
-  closeDrawer(); clearTimeout(qTimer); state.evidenceFinding = null;
+  findingLineReturn = null; closeDrawer(); clearTimeout(qTimer); state.evidenceFinding = null;
   state.query = ''; state.timeRange = { ...range, findingId: id }; state.eventPage = 0; $('query').value = '';
   selectTab('events'); renderEvents(); resetTableScroll(); $('tab-events').focus({ preventScroll: true });
 }
-function jumpToLine(n, preserveSelection = false) {
+function jumpToLine(n, preserveSelection = false, origin = null) {
+  findingLineReturn = null;
   // Evidence is a physical log line, not its filtered-table index. Bring it
   // into view even if it was past the first page or outside a time slice.
   const page = pageForLine(orderEventRows(preserveSelection ? eventSelection().rows : state.events, state.lastFirst), n);
   if (page === null) { if (state.lines.some(l => l.n === n)) inspectLine(n); return; }
   clearTimeout(qTimer);
   if (!preserveSelection) { Object.assign(state, emptyEventFilters()); $('query').value = ''; }
-  state.eventPage = page;
+  state.eventPage = page; findingLineReturn = origin;
   selectTab('events'); renderEvents(); resetTableScroll();
   requestAnimationFrame(() => {
     const r = $('row-' + n); if (!r) return;
@@ -1978,7 +1988,7 @@ document.addEventListener('click', e => {
   if (bin || e.target.closest('#untimedEvents')) {
     const range = bin ? activityBinRange(state.hist, Number(bin.dataset.bin)) : { group: 'untimed' };
     if (!range) return;
-    state.timeRange = range; clearTimeout(qTimer); state.query = ''; state.evidenceFinding = null; state.eventPage = 0; $('query').value = '';
+    findingLineReturn = null; state.timeRange = range; clearTimeout(qTimer); state.query = ''; state.evidenceFinding = null; state.eventPage = 0; $('query').value = '';
     selectTab('events'); renderEvents(); resetTableScroll(); $('tab-events').focus({ preventScroll: true }); return;
   }
   const some = e.target.closest('[data-technique], [data-rule-findings]');
@@ -2013,7 +2023,14 @@ document.addEventListener('click', e => {
   if (t.dataset.inspect) inspectLine(Number(t.dataset.inspect), t.dataset.matchNeighbor ? 'match-' + t.dataset.matchNeighbor : t.dataset.logNeighbor, t.hasAttribute('data-match-inspect'), t.hasAttribute('data-unread-inspect'));
   else if (t.dataset.finding) { if (!t.closest('#drawerBody')) lineReturn = null; openFinding(t.dataset.finding); }
   else if (t.dataset.entity) openEntity(t.dataset.entity);
-  else if (t.dataset.line || t.dataset.raw) { closeDrawer(); jumpToLine(Number(t.dataset.line || t.dataset.raw), t.hasAttribute('data-show-match')); }
+  else if (t.dataset.line || t.dataset.raw) {
+    const n = Number(t.dataset.line || t.dataset.raw);
+    const finding = t.closest('#drawerBody') && state.findings.find(f => f.id === state.openFinding);
+    const origin = finding ? { finding, n, commandPage: Number($('commandExplanations')?.dataset.page || 0),
+      proofPage: Number($('findingEvidencePage')?.dataset.page || 0),
+      section: t.closest('#commandExplanations, #findingEvidencePage')?.id || 'drawerBody' } : null;
+    closeDrawer(); jumpToLine(n, t.hasAttribute('data-show-match'), origin);
+  }
   else if (t.dataset.verdict !== undefined) setVerdict(t.dataset.verdict);
   else if (t.dataset.entityTypeFilter !== undefined) { closeDrawer(); state.timeRange = null; filterEvents(t.dataset.entityTypeFilter); $('tab-events').focus({ preventScroll: true }); }
   else if (t.dataset.narrowFilter !== undefined) {
