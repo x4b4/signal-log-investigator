@@ -1404,13 +1404,14 @@ function renderEntities() {
   };
   renderResults();
 }
-function openEntity(ref, restored = null) {
+function openEntity(ref, restored = null, from = null) {
   lineReturn = null;
   const [kind, ...rest] = ref.split(':'); const key = rest.join(':');
   const x = entityStats(state.events, state.findings, state.verdicts).find(e => e.kind === kind && e.key === key); if (!x) return;
   state.openFinding = null;
   const evs = x.events;
   const resume = restored?.events === state.events && restored.entityRef === ref ? restored : null;
+  const parent = resume?.parent ?? (from?.events === state.events ? from : null);
   let reverse = Boolean(resume?.reverse), pages = { ...resume?.pages };
   const relatedView = { ...resume?.relatedView };
   const timeline = entityTimeline(evs, 200, reverse, pages);
@@ -1420,6 +1421,7 @@ function openEntity(ref, restored = null) {
   const labels = { src: 'Sources', user: 'Accounts', host: 'Hosts' };
   $('drawerBody').innerHTML = `
     <p class="eyebrow">${kind === 'src' ? `Source · ${ipContext(key)} address` : kind === 'host' ? 'Host' : 'Account'}</p><h2 class="mono">${esc(key)}</h2>
+    ${parent ? `<div class="row"><button type="button" class="secondary small" id="backToRelatedEntity" aria-label="Back to ${esc(parent.key)}">← Back to entity</button></div>` : ''}
     <p>${evs.length} events${state.solo ? '' : ` · risk ${x.risk}`}</p>
     <div class="chips">${types.map(([t, n]) => `<button type="button" class="chip link" data-entity-type-filter="${esc(entityTypeQuery(kind, key, t))}" title="Show these events in the event table" aria-label="Show ${esc(t)} events for ${esc(key)}">${esc(t)} <b>${n}</b></button>`).join('')}</div>
     ${related.map(g => `<section data-related-group="${g.kind}"><h3>${labels[g.kind]}</h3>
@@ -1442,7 +1444,16 @@ function openEntity(ref, restored = null) {
     if (state.events.some(e => e[kind] === key)) openEntity(ref); else closeDrawer();
     return false;
   };
-  const entityView = () => ({ entityRef: ref, key, events: recordedEvents, reverse, pages: { ...pages }, relatedView: { ...relatedView } });
+  const entityView = () => ({ entityRef: ref, key, events: recordedEvents, reverse, pages: { ...pages }, relatedView: { ...relatedView }, parent });
+  const back = $('backToRelatedEntity');
+  if (back) back.onclick = () => {
+    if (!stillCurrent() || parent.events !== state.events) return;
+    openEntity(parent.entityRef, parent);
+    const target = [...$('drawerBody').querySelectorAll('[data-related-group] [data-entity]')]
+      .find(button => button.dataset.entity === parent.returnRef);
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: 'nearest' });
+  };
   const pivotEvents = (event, button) => {
     event.stopPropagation();
     if (!stillCurrent()) return;
@@ -1482,6 +1493,12 @@ function openEntity(ref, restored = null) {
       if (!stillCurrent()) { e.stopPropagation(); return; }
       const pivot = e.target.closest('[data-entity-type-filter]');
       if (pivot) { pivotEvents(e, pivot); return; }
+      const entity = e.target.closest('[data-entity]');
+      if (entity) {
+        e.stopPropagation();
+        openEntity(entity.dataset.entity, null, { ...entityView(), returnRef: entity.dataset.entity });
+        return;
+      }
       const button = e.target.closest('[data-related-step]');
       if (!button || button.disabled) return;
       const step = Number(button.dataset.relatedStep);
