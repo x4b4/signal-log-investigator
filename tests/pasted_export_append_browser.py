@@ -1,0 +1,75 @@
+"""Keep every event when a whole-file paste is followed by file selections."""
+import json
+import os
+import re
+import threading
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from playwright.sync_api import expect, sync_playwright
+
+
+class Quiet(SimpleHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+
+def exercise(page, url, mobile):
+    errors, outside = [], []
+    page.on('pageerror', lambda error: errors.append(str(error)))
+    page.on('request', lambda request: outside.append(request.url) if not request.url.startswith(url) else None)
+
+    def activate(selector):
+        button = page.locator(selector)
+        if mobile:
+            button.tap()
+        else:
+            button.focus()
+            button.press('Enter')
+
+    record = {'eventTime': '2026-12-30T12:00:00Z', 'eventSource': 'signin.amazonaws.com',
+              'eventName': 'ConsoleLogin', 'sourceIPAddress': '192.0.2.10',
+              'userIdentity': {'type': 'IAMUser', 'userName': 'student'},
+              'responseElements': {'ConsoleLogin': 'Success'}}
+    other_record = {**record, 'sourceIPAddress': '192.0.2.11'}
+    pasted = json.dumps({'Records': [record, other_record]}, indent=2)
+    line = 'Dec 30 02:00:00 training sshd[10]: Accepted publickey for student from 192.0.2.1 port 1234 ssh2'
+    next_line = line.replace('192.0.2.1', '192.0.2.2')
+    baseline = line.replace('192.0.2.1', '192.0.2.3')
+    page.goto(url)
+    page.locator('#logs').fill(pasted)
+    activate('#baselineBox summary')
+    page.locator('#baselineLogs').fill(baseline)
+    for name, text in [('first.log', line), ('second.log', next_line)]:
+        page.locator('#file').set_input_files({'name': name, 'mimeType': 'text/plain', 'buffer': text.encode()})
+        expect(page.locator('#logs')).to_have_value(re.compile(re.escape(text)))
+    assert page.locator('#baselineLogs').input_value() == baseline
+    activate('#analyze')
+    expect(page.locator('#workspace')).to_be_visible()
+    activate('[data-view=expert]')
+    activate('#tab-coverage')
+    expect(page.locator('#inputCoverage tbody tr')).to_have_count(3)
+    assert page.locator('#inputCoverage tbody tr').all_inner_texts() == ['1\t2\t0', '2\t1\t0', '3\t1\t0']
+    activate('#inputCoverage [aria-label="Show 2 read lines from input 1"]')
+    expect(page.locator('#row-1')).to_contain_text('192.0.2.10')
+    expect(page.locator('#row-2')).to_contain_text('192.0.2.11')
+    expect(page.locator('#row-4')).to_have_count(0)
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    assert not errors and not outside, (errors, outside)
+
+
+if __name__ == '__main__':
+    root = Path(__file__).resolve().parents[1]
+    with ThreadingHTTPServer(('127.0.0.1', 0), partial(Quiet, directory=root)) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        with sync_playwright() as p:
+            browser = p.chromium.launch(executable_path=os.getenv('SIGNAL_CHROMIUM') or None)
+            for width, height, theme in ((1440, 1000, 'light'), (320, 720, 'dark')):
+                mobile = width == 320
+                page = browser.new_page(viewport={'width': width, 'height': height}, color_scheme=theme,
+                                        is_mobile=mobile, has_touch=mobile, reduced_motion='reduce')
+                exercise(page, f'http://127.0.0.1:{server.server_port}/', mobile)
+                page.close()
+                print(f'{width}px {theme}: every pasted and appended event retained')
+            browser.close()
+        server.shutdown()
