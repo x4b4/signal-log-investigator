@@ -28,3 +28,25 @@ test('empty, malformed or ambiguous audit columns are not replaced with a neighb
   const duplicate = 'AuditData,AuditData\n' + cell(encoded) + ',' + cell(other);
   assert.equal(prepare(duplicate).text, duplicate);
 });
+
+test('multiline quoted audit records and metadata stay within their own CSV record', () => {
+  const pretty = JSON.stringify(log, null, 2).replaceAll('\n', '\r\n');
+  const next = JSON.stringify({...log, ClientIP: '192.0.2.11'});
+  const row = ['1', cell(pretty), cell('first line\r\nsecond line, with "quotes"')].join(',');
+  const result = prepare('RecordId,AuditData,Metadata\r\n' + row + '\r\n2,' + cell(next) + ',');
+  assert.equal(result.converted, 2);
+  assert.equal(result.text.split('\n').length, 2);
+  const events = parseLogs(result.text);
+  assert.equal(events.unparsed.length, 0);
+  assert.deepEqual(events.events.map(e => e.src), ['192.0.2.10', '192.0.2.11']);
+  assert.deepEqual(JSON.parse(result.text.split('\n')[0]), log);
+  const appended = planImportedLogs('RecordId,AuditData,Metadata\r\n' + row, [next]);
+  assert.deepEqual(parseLogs(appended.text).events.map(e => e.src), ['192.0.2.10', '192.0.2.11']);
+});
+
+test('multiline neighboring metadata cannot supply a missing audit record', () => {
+  const raw = ['1', '', cell('notes\n' + other + '\nend')].join(',');
+  const result = prepare('RecordId,AuditData,Metadata\n' + raw + '\n2,' + cell(encoded) + ',');
+  assert.equal(result.text, raw + '\n' + encoded);
+  assert.deepEqual(parseLogs(result.text).events.map(e => e.src), ['192.0.2.10']);
+});

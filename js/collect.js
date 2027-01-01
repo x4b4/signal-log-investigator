@@ -47,7 +47,7 @@ function jsonRecords(text) {
 /** Google Workspace can put several events in one record. Each gets its own line. */
 const splitActivity = r => r.id?.applicationName && Array.isArray(r.events) && r.events.length > 1 ? r.events.map(e => ({ ...r, events: [e] })) : [r];
 
-// Read a physical CSV row without treating commas or doubled quotes inside a cell as separators.
+// Read a CSV record without treating commas or doubled quotes inside a cell as separators.
 function csvFields(row) {
   const fields = [];
   let at = 0;
@@ -74,19 +74,58 @@ function csvFields(row) {
   }
 }
 
+// Split a well-formed CSV body at record boundaries, not at newlines inside
+// quoted cells. If quoting is malformed, keep the existing physical-row
+// recovery rather than guessing where a damaged record ends.
+function csvRows(text) {
+  const rows = [];
+  let start = 0, quoted = false, atStart = true, closed = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === '"') {
+        if (text[i + 1] === '"') i++;
+        else { quoted = false; closed = true; }
+      }
+      continue;
+    }
+    if (c === '\n' || (c === '\r' && text[i + 1] === '\n')) {
+      rows.push(text.slice(start, i));
+      if (c === '\r') i++;
+      start = i + 1; atStart = true; closed = false;
+    } else if (c === ',') {
+      atStart = true; closed = false;
+    } else if (c === '"') {
+      if (!atStart || closed) return null;
+      quoted = true; atStart = false;
+    } else {
+      if (closed) return null;
+      atStart = false;
+    }
+  }
+  if (quoted) return null;
+  rows.push(text.slice(start));
+  return rows;
+}
+
 /** A Microsoft 365 audit CSV keeps each record as JSON in its AuditData column. A row without one is left as it was. */
 function auditCsv(text) {
-  const [head, ...rows] = text.split(/\r?\n/);
+  const newline = text.indexOf('\n');
+  const head = newline < 0 ? text : text.slice(0, newline).replace(/\r$/, '');
   const columns = csvFields(head.replace(/^\uFEFF/, ''));
   const index = columns?.indexOf('AuditData') ?? -1;
   if (index < 0 || columns.lastIndexOf('AuditData') !== index) return null;
+  const body = newline < 0 ? '' : text.slice(newline + 1);
+  const rows = csvRows(body) ?? body.split(/\r?\n/);
   return rows.filter(r => r.trim()).map(r => {
     const fields = csvFields(r);
     if (!fields || fields.length !== columns.length) return r;
     const value = fields[index];
     try {
       const record = JSON.parse(value);
-      return record && typeof record === 'object' && !Array.isArray(record) ? value.trim() : r;
+      // Valid JSON cannot contain a literal newline inside a string. Keep
+      // its original tokens, replacing only record-formatting line breaks.
+      return record && typeof record === 'object' && !Array.isArray(record) ? value.trim().replace(/\r?\n/g, ' ') : r;
     } catch { return r; }
   });
 }
