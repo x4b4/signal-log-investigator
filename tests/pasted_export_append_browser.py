@@ -16,7 +16,7 @@ class Quiet(SimpleHTTPRequestHandler):
         pass
 
 
-def exercise(page, url, mobile, graph=False, audit=False, multiline=False):
+def exercise(page, url, mobile, graph=False, audit=False, multiline=False, unread=False):
     errors, outside = [], []
     page.on('pageerror', lambda error: errors.append(str(error)))
     page.on('request', lambda request: outside.append(request.url) if not request.url.startswith(url) else None)
@@ -52,6 +52,8 @@ def exercise(page, url, mobile, graph=False, audit=False, multiline=False):
         for ip in ('192.0.2.10', '192.0.2.11'):
             writer.writerow(['a "quoted", ID', json.dumps({**audit_record, 'ClientIP': ip}, indent=2 if multiline else None),
                              json.dumps({**audit_record, 'ClientIP': '192.0.2.99'}, indent=2 if multiline else None)])
+        if unread:
+            writer.writerow(['3', '', 'notes\n2027-01-01T12:00:00Z training sshd[1]: Accepted password for trainee from 192.0.2.99 port 1234 ssh2\n# Signal: separate log input'])
         pasted = buffer.getvalue()
     line = 'Dec 30 02:00:00 training sshd[10]: Accepted publickey for student from 192.0.2.1 port 1234 ssh2'
     next_line = line.replace('192.0.2.1', '192.0.2.2')
@@ -69,7 +71,7 @@ def exercise(page, url, mobile, graph=False, audit=False, multiline=False):
     activate('[data-view=expert]')
     activate('#tab-coverage')
     expect(page.locator('#inputCoverage tbody tr')).to_have_count(3)
-    assert page.locator('#inputCoverage tbody tr').all_inner_texts() == ['1\t2\t0', '2\t1\t0', '3\t1\t0']
+    assert page.locator('#inputCoverage tbody tr').all_inner_texts() == ['1\t2\t1' if unread else '1\t2\t0', '2\t1\t0', '3\t1\t0']
     activate('#inputCoverage [aria-label="Show 2 read lines from input 1"]')
     expect(page.locator('#row-1')).to_contain_text('192.0.2.10')
     expect(page.locator('#row-2')).to_contain_text('192.0.2.11')
@@ -104,6 +106,10 @@ if __name__ == '__main__':
                 page = browser.new_page(viewport={'width': width, 'height': height}, color_scheme=theme,
                                         is_mobile=mobile, has_touch=mobile, reduced_motion='reduce')
                 exercise(page, f'http://127.0.0.1:{server.server_port}/', mobile, audit=True, multiline=True)
+                page.close()
+                page = browser.new_page(viewport={'width': width, 'height': height}, color_scheme=theme,
+                                        is_mobile=mobile, has_touch=mobile, reduced_motion='reduce')
+                exercise(page, f'http://127.0.0.1:{server.server_port}/', mobile, audit=True, multiline=True, unread=True)
                 page.close()
                 print(f'{width}px {theme}: every pasted and appended event retained')
             browser.close()

@@ -1884,7 +1884,10 @@ test('Microsoft 365 audit CSV: records are unpacked and odd rows are kept', () =
   const json = rule({ Name: 'a "quoted", rule', ForwardTo: 'x@evil.example' }), cell = `"${json.replaceAll('"', '""')}"`;
   for (const [head, row] of [['CreationDate,UserIds,Operations,AuditData', `12/16/2026,pat,New-InboxRule,${cell}`], ['"RecordId","AuditData","AssociatedAdminUnits"', `"1",${cell},""`]]) {
     const out = prepare(`${head}\r\n${row}\r\nbroken row\r\n`);
-    assert.deepEqual(out.text.split('\n'), [json, 'broken row']); assert.match(out.note, /2 records/);
+    assert.equal(out.text.split('\n')[0], json);
+    const parsed = parseLogs(out.text);
+    assert.equal(parsed.events.length, 1); assert.equal(parsed.unparsed.length, 1);
+    assert.match(parsed.unparsed[0].raw, /unread audit CSV record "broken row"$/); assert.match(out.note, /2 records/);
   }
   const plain = 'time,AuditDataset\n1,2'; assert.equal(prepare(plain).text, plain);
 });
