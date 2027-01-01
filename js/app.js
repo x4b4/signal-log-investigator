@@ -15,7 +15,7 @@ import { attackPath, attackPace, shortName, pathStopPreview, pagePathItems } fro
 import { commandOf, explainCommand, explainCommands, commandExplanationPage } from './explain.js';
 import { STAGES, URGENCY, GLOSSARY, QUICK_FILTERS, meaning, describeEvent, shortAnswer, groupFindings, flowGapCount } from './plain.js';
 import { unpack, MAX_BYTES, createImportBudget } from './archive.js';
-import { prepare, decodeFile, planImportedLogs, planBaselineLogs, createImportQueue, SYSTEMS, guessSystem } from './collect.js';
+import { prepare, prepareAnalysisInputs, decodeFile, planImportedLogs, planBaselineLogs, createImportQueue, SYSTEMS, guessSystem } from './collect.js';
 import { desktopKey, startDesktop } from './desktop.js';
 import { startRoutes, addressFor } from './route.js';
 import { startPractice, LEVELS, KINDS, ofKind, isRight } from './practice.js';
@@ -323,7 +323,20 @@ const enabledNow = () => state.own ? { 'off-hours': false, ...state.enabled } : 
 function analyze({ keepView = false, stay = false, link = false, solo = false, inputNotice = '', confirmReplacement = false } = {}) {
   if (importQueue.pending()) { intakeNote('Files are still loading. Wait before investigating.'); return false; }
   if (!logs.value.trim()) { logs.focus(); logs.placeholder = 'Paste some log lines here first, or press "Show me an example".'; return false; }
-  const ready = prepare(logs.value); if (ready.text !== logs.value) { logs.value = ready.text; updateCount(); } if (ready.note) intakeNote(ready.note);
+  const { ready, baseRaw, problem } = prepareAnalysisInputs(logs.value, $('baselineLogs').value);
+  if (problem) {
+    const baseline = problem === 'baseline';
+    const message = baseline ? 'Signal handles up to 100,000 baseline lines.' : 'Signal handles up to 100,000 lines per case in the browser.';
+    alert(message);
+    // A previous analysis may still be visible (for example on a settings
+    // rerun). Only focus the editable draft when its intake is showing.
+    if (!$('intake').hidden) {
+      if (baseline) $('baselineBox').open = true;
+      (baseline ? $('baselineLogs') : logs).focus();
+    }
+    return false;
+  }
+  if (ready.text !== logs.value) { logs.value = ready.text; updateCount(); } if (ready.note) intakeNote(ready.note);
   const t0 = performance.now();
   const prior = keepView ? reviewProofs(state.findings, state.verdicts, true) : null;
   const priorPlan = keepView ? planCompletionProofs(state.storylines, state.plan) : null;
@@ -344,7 +357,6 @@ function analyze({ keepView = false, stay = false, link = false, solo = false, i
     state.baselineUnreadPage = 0; state.baselineUnreadQuery = ''; state.baselineUnreadOpen = false;
     state.baselineProofOpen = false; state.baselineProofKind = ''; state.baselineProofQuery = ''; state.baselineProofPage = 0;
   }
-  const baseRaw = prepare($('baselineLogs').value).text.trim();
   state.baselineParsed = baseRaw ? parseLogs(baseRaw, { syslogYear: state.anchorYear ?? undefined }) : null;
   state.baseline = state.baselineParsed ? buildBaseline(state.baselineParsed.events) : null;
   const badList = readBadList($('badList').value); state.badListEntered = badList; state.badList = badList.size && enabledNow()['on-list'] !== false && !state.solo ? badList : null;
