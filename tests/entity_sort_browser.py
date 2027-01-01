@@ -65,6 +65,47 @@ def exercise(page, url, mobile):
     assert names(source) == ["192.0.2.20", "192.0.2.10", "192.0.2.30"]
     activate(source.get_by_role("button", name="Sort sources by findings"))
     assert names(source) == ["192.0.2.10", "192.0.2.20", "192.0.2.30"]
+    # A nonzero count opens the exact entity findings at the top of the
+    # existing drawer; zero is plain text. Close restores the count even
+    # after a review redraws the source table.
+    ref = 'src:192.0.2.10'
+    original = source.locator(f'[data-entity="{ref}"]')
+    activate(original)
+    findings = drawer.locator('#entityFindingList [data-finding]')
+    expected_ids = findings.evaluate_all("buttons => buttons.map(b => b.dataset.finding)")
+    assert expected_ids
+    activate(page.locator('#drawerClose'))
+    finding_count = source.locator(f'[data-entity-findings="{ref}"]')
+    expect(finding_count).to_have_text(str(len(expected_ids)))
+    expect(source.locator('[data-entity-findings="src:192.0.2.30"]')).to_have_count(0)
+    activate(finding_count)
+    heading = drawer.locator('#entityFindingHeading')
+    expect(heading).to_be_focused()
+    assert heading.evaluate("(h) => h.compareDocumentPosition(document.querySelector('[data-related-group]')) & Node.DOCUMENT_POSITION_FOLLOWING")
+    assert findings.evaluate_all("buttons => buttons.map(b => b.dataset.finding)") == expected_ids
+    activate(findings.first)
+    activate(drawer.locator('[data-verdict="benign"]'))
+    activate(drawer.locator('#backToFindingEntity'))
+    expect(findings.first).to_be_focused()
+    expect(findings.first).to_contain_text('benign')
+    assert findings.evaluate_all("buttons => buttons.map(b => b.dataset.finding)") == expected_ids
+    assert heading.evaluate("(h) => h.compareDocumentPosition(document.querySelector('[data-related-group]')) & Node.DOCUMENT_POSITION_FOLLOWING")
+    activate(page.locator('#drawerClose'))
+    expect(finding_count).to_be_focused()
+    for section, ref in [(accounts, 'user:alice'), (hosts, 'host:lab-a')]:
+        count = section.locator(f'[data-entity-findings="{ref}"]')
+        activate(count)
+        expect(heading).to_be_focused()
+        assert findings.count() == int(count.inner_text())
+        activate(page.locator('#drawerClose'))
+        expect(count).to_be_focused()
+    # Restore the original review state before checking risk-only behavior.
+    activate(finding_count)
+    activate(findings.first)
+    activate(drawer.locator('[data-verdict=""]'))
+    activate(drawer.locator('#backToFindingEntity'))
+    activate(page.locator('#drawerClose'))
+    expect(finding_count).to_be_focused()
     name_button = source.get_by_role("button", name="Sort sources by name")
     activate(name_button)
     expect(name_button.locator("..")).to_have_attribute("aria-sort", "ascending")

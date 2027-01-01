@@ -1344,7 +1344,7 @@ function renderEntities() {
       <button type="button" class="secondary small" data-entity-page="${kind}" data-step="1" aria-label="Next ${label} page" ${page.index + 1 === page.count ? 'disabled' : ''}>Next →</button>
     </div>` : '';
     return page.rows.length ? pager + `<table class="ents"><thead><tr>${head('name', { src: 'Source', user: 'Account', host: 'Host' }[kind])}${head('risk', 'Risk')}${head('events', 'Events')}${head('findings', 'Findings')}${kind === 'src' ? '<th>Range</th>' : ''}</tr></thead><tbody>${page.rows.map(x => `
-    <tr><td><button class="link" data-entity="${kind}:${esc(x.key)}">${esc(x.key)}</button></td><td><span class="riskbar"><i style="width:${(x.risk / maxRisk * 100).toFixed(0)}%"></i></span> ${x.risk}</td><td><button type="button" class="link entity-event-count" data-entity-events="${kind}:${esc(x.key)}" aria-label="Show ${x.events.length.toLocaleString()} events for ${esc(x.key)}" title="Show these events">${x.events.length.toLocaleString()}</button></td><td>${x.findings.size}</td>${kind === 'src' ? `<td class="muted">${ipContext(x.key)}</td>` : ''}</tr>`).join('')}</tbody></table>` : '<p class="muted">None found.</p>';
+    <tr><td><button class="link" data-entity="${kind}:${esc(x.key)}">${esc(x.key)}</button></td><td><span class="riskbar"><i style="width:${(x.risk / maxRisk * 100).toFixed(0)}%"></i></span> ${x.risk}</td><td><button type="button" class="link entity-event-count" data-entity-events="${kind}:${esc(x.key)}" aria-label="Show ${x.events.length.toLocaleString()} events for ${esc(x.key)}" title="Show these events">${x.events.length.toLocaleString()}</button></td><td>${x.findings.size ? `<button type="button" class="link entity-finding-count" data-entity-findings="${kind}:${esc(x.key)}" aria-label="Show ${x.findings.size.toLocaleString()} finding${x.findings.size === 1 ? '' : 's'} for ${esc(x.key)}" title="Show these findings">${x.findings.size.toLocaleString()}</button>` : '0'}</td>${kind === 'src' ? `<td class="muted">${ipContext(x.key)}</td>` : ''}</tr>`).join('')}</tbody></table>` : '<p class="muted">None found.</p>';
   };
   const ioc = indicators(); const labels = { addresses: 'External addresses', urls: 'URLs', files: 'Files', accounts: 'Accounts of interest', agents: 'User agents' };
   const indicatorRows = (key, values) => {
@@ -1428,6 +1428,14 @@ function renderEntities() {
     renderResults(); search.focus();
   };
   $('entityResults').onclick = e => {
+    const findingButton = e.target.closest('[data-entity-findings]');
+    if (findingButton) {
+      if (recordedEvents !== state.events) { renderEntities(); return; }
+      const ref = findingButton.dataset.entityFindings;
+      if (!all.some(x => x.kind + ':' + x.key === ref && x.findings.size)) return;
+      openEntity(ref, null, null, true);
+      return;
+    }
     const eventButton = e.target.closest('[data-entity-events]');
     if (eventButton) {
       if (recordedEvents !== state.events) { renderEntities(); return; }
@@ -1461,7 +1469,7 @@ function renderEntities() {
   };
   renderResults();
 }
-function openEntity(ref, restored = null, from = null) {
+function openEntity(ref, restored = null, from = null, focusFindings = false) {
   lineReturn = entityFindingOrigin = null;
   const [kind, ...rest] = ref.split(':'); const key = rest.join(':');
   const x = entityStats(state.events, state.findings, state.verdicts).find(e => e.kind === kind && e.key === key); if (!x) return;
@@ -1478,11 +1486,14 @@ function openEntity(ref, restored = null, from = null) {
   const types = Object.entries(evs.reduce((m, e) => (m[e.type] = (m[e.type] || 0) + 1, m), Object.create(null))).sort((a, b) => b[1] - a[1]);
   const related = entityRelatedGroups(evs, kind, key);
   const labels = { src: 'Sources', user: 'Accounts', host: 'Hosts' };
+  const findingsFirst = Boolean(resume?.findingsFirst || focusFindings);
+  const findingsSection = state.solo ? '' : `<h3 id="entityFindingHeading" tabindex="-1">Findings</h3>${entityFindings.length > 12 ? `<div class="query-row"><label class="sr-only" for="entityFindingSearch">Search this entity's findings</label><input type="search" id="entityFindingSearch" placeholder="Search findings" autocomplete="off" spellcheck="false"><span class="muted small" id="entityFindingCount" role="status"></span></div><div class="row event-pager" id="entityFindingPager" role="group" aria-label="Browse entity findings"><button type="button" class="secondary small" data-entity-finding-step="-1" aria-label="Previous entity findings page">← Previous</button><button type="button" class="secondary small" data-entity-finding-step="1" aria-label="Next entity findings page">Next →</button></div>` : ''}<div class="list" id="entityFindingList"></div>`;
   $('drawerBody').innerHTML = `
     <p class="eyebrow">${kind === 'src' ? `Source · ${ipContext(key)} address` : kind === 'host' ? 'Host' : 'Account'}</p><h2 class="mono">${esc(key)}</h2>
     ${parent ? `<div class="row"><button type="button" class="secondary small" id="backToRelatedEntity" aria-label="Back to ${esc(parent.key)}">← Back to entity</button></div>` : ''}
     <p>${evs.length} events${state.solo ? '' : ` · risk ${x.risk}`}</p>
     <div class="chips">${types.map(([t, n]) => `<button type="button" class="chip link" data-entity-type-filter="${esc(entityTypeQuery(kind, key, t))}" title="Show these events in the event table" aria-label="Show ${esc(t)} events for ${esc(key)}">${esc(t)} <b>${n}</b></button>`).join('')}</div>
+    ${findingsFirst ? findingsSection : ''}
     ${related.map(g => `<section data-related-group="${g.kind}"><h3>${labels[g.kind]}</h3>
       ${pageRelatedEntities(g.values).count > 1 ? `<div class="query-row related-search"><label class="sr-only" for="related-${g.kind}">Find related ${labels[g.kind].toLowerCase()}</label><input type="search" id="related-${g.kind}" placeholder="Find related ${labels[g.kind].toLowerCase()}" autocomplete="off" spellcheck="false"></div>
         <div class="row event-pager related-pager" role="group" aria-label="Browse related ${labels[g.kind].toLowerCase()}">
@@ -1491,7 +1502,7 @@ function openEntity(ref, restored = null, from = null) {
           <button type="button" class="secondary small" data-related-step="1" aria-label="Next related ${labels[g.kind].toLowerCase()} page">Next →</button>
         </div>` : ''}
       <div class="chips related-results"></div></section>`).join('')}
-    ${state.solo ? '' : `<h3>Findings</h3>${entityFindings.length > 12 ? `<div class="query-row"><label class="sr-only" for="entityFindingSearch">Search this entity's findings</label><input type="search" id="entityFindingSearch" placeholder="Search findings" autocomplete="off" spellcheck="false"><span class="muted small" id="entityFindingCount" role="status"></span></div><div class="row event-pager" id="entityFindingPager" role="group" aria-label="Browse entity findings"><button type="button" class="secondary small" data-entity-finding-step="-1" aria-label="Previous entity findings page">← Previous</button><button type="button" class="secondary small" data-entity-finding-step="1" aria-label="Next entity findings page">Next →</button></div>` : ''}<div class="list" id="entityFindingList"></div>`}
+    ${findingsFirst ? '' : findingsSection}
     <h3>Timeline</h3><div class="row"><button class="secondary" data-filter="${kind}:${esc(key)}">Show in event table</button>
     ${timeline.some(g => g.count > 1) ? '<button class="secondary order-toggle" id="entityReverse" type="button" aria-pressed="' + reverse + '" title="Reverse each clock separately; untimed events follow line order">Last first</button>' : ''}</div>
     <div id="entityTimeline"></div>`;
@@ -1503,7 +1514,7 @@ function openEntity(ref, restored = null, from = null) {
     if (state.events.some(e => e[kind] === key)) openEntity(ref); else closeDrawer();
     return false;
   };
-  const entityView = () => ({ entityRef: ref, key, events: recordedEvents, reverse, pages: { ...pages }, relatedView: { ...relatedView }, findingSearch, findingPage, parent });
+  const entityView = () => ({ entityRef: ref, key, events: recordedEvents, reverse, pages: { ...pages }, relatedView: { ...relatedView }, findingSearch, findingPage, findingsFirst, parent });
   const findingList = $('entityFindingList');
   if (findingList) {
     const search = $('entityFindingSearch'), pager = $('entityFindingPager');
@@ -1644,6 +1655,7 @@ function openEntity(ref, restored = null, from = null) {
     renderTimeline(entityTimeline(evs, 200, reverse, pages));
   };
   showDrawer();
+  if (focusFindings) $('entityFindingHeading')?.focus();
 }
 
 function relationMap(all) {
@@ -2154,6 +2166,11 @@ $('quiz').addEventListener('click', e => { const b = e.target.closest('[data-nex
 let lastFocus = null;
 function showDrawer() { if ($('drawer').getAttribute('aria-hidden') === 'true') lastFocus = document.activeElement; $('drawer').setAttribute('aria-hidden', 'false'); $('drawer').inert = false; document.body.classList.add('drawer-open'); $('drawer').scrollTop = 0; $('drawer').focus({ preventScroll: true }); }
 function closeDrawer() { $('drawer').setAttribute('aria-hidden', 'true'); $('drawer').inert = true; document.body.classList.remove('drawer-open'); state.openFinding = null; lineReturn = null; replayProofOrigin = null; entityFindingOrigin = null; if (lastFocus?.isConnected) lastFocus.focus(); else if (!$('view-findings').hidden) $('view-findings').querySelector('[data-find-filter][aria-pressed="true"]')?.focus();
+  else if (!$('view-entities').hidden && lastFocus?.classList.contains('entity-finding-count')) {
+    const ref = lastFocus.dataset.entityFindings;
+    const count = [...$('entityResults').querySelectorAll('[data-entity-findings]')].find(b => b.dataset.entityFindings === ref);
+    (count || $('entitySearch') || $('tab-entities')).focus({ preventScroll: true });
+  }
   else if (!$('view-events').hidden && lastFocus?.classList.contains('event-finding-marker')) {
     // A verdict rerenders the table and can change which finding the marker opens.
     const row = $(lastFocus.closest('tr')?.id);
