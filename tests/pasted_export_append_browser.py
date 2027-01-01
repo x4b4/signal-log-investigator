@@ -1,4 +1,6 @@
 """Keep every event when a whole-file paste is followed by file selections."""
+import csv
+import io
 import json
 import os
 import re
@@ -14,7 +16,7 @@ class Quiet(SimpleHTTPRequestHandler):
         pass
 
 
-def exercise(page, url, mobile, graph=False):
+def exercise(page, url, mobile, graph=False, audit=False):
     errors, outside = [], []
     page.on('pageerror', lambda error: errors.append(str(error)))
     page.on('request', lambda request: outside.append(request.url) if not request.url.startswith(url) else None)
@@ -40,6 +42,17 @@ def exercise(page, url, mobile, graph=False):
         pasted = '\ufeff' + json.dumps({'@odata.context': 'https://graph.example/x',
                                          '@odata.nextLink': 'https://graph.example/x?token="quoted"',
                                          'value': [sign, {**sign, 'ipAddress': '192.0.2.11'}]}, indent=2)
+    if audit:
+        audit_record = {'Operation': 'UserLoggedIn', 'CreationTime': '2026-12-30T12:00:00Z',
+                        'UserId': 'student@example.invalid', 'ClientIP': '192.0.2.10',
+                        'Workload': 'AzureActiveDirectory', 'ResultStatus': 'Success'}
+        buffer = io.StringIO()
+        writer = csv.writer(buffer)
+        writer.writerow(['RecordId', 'AuditData', 'Metadata'])
+        for ip in ('192.0.2.10', '192.0.2.11'):
+            writer.writerow(['a "quoted", ID', json.dumps({**audit_record, 'ClientIP': ip}),
+                             json.dumps({**audit_record, 'ClientIP': '192.0.2.99'})])
+        pasted = buffer.getvalue()
     line = 'Dec 30 02:00:00 training sshd[10]: Accepted publickey for student from 192.0.2.1 port 1234 ssh2'
     next_line = line.replace('192.0.2.1', '192.0.2.2')
     baseline = line.replace('192.0.2.1', '192.0.2.3')
@@ -61,6 +74,9 @@ def exercise(page, url, mobile, graph=False):
     expect(page.locator('#row-1')).to_contain_text('192.0.2.10')
     expect(page.locator('#row-2')).to_contain_text('192.0.2.11')
     expect(page.locator('#row-4')).to_have_count(0)
+    if audit:
+        expect(page.locator('#row-1')).not_to_contain_text('192.0.2.99')
+        expect(page.locator('#row-2')).not_to_contain_text('192.0.2.99')
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     assert not errors and not outside, (errors, outside)
 
@@ -80,6 +96,10 @@ if __name__ == '__main__':
                 page = browser.new_page(viewport={'width': width, 'height': height}, color_scheme=theme,
                                         is_mobile=mobile, has_touch=mobile, reduced_motion='reduce')
                 exercise(page, f'http://127.0.0.1:{server.server_port}/', mobile, graph=True)
+                page.close()
+                page = browser.new_page(viewport={'width': width, 'height': height}, color_scheme=theme,
+                                        is_mobile=mobile, has_touch=mobile, reduced_motion='reduce')
+                exercise(page, f'http://127.0.0.1:{server.server_port}/', mobile, audit=True)
                 page.close()
                 print(f'{width}px {theme}: every pasted and appended event retained')
             browser.close()
