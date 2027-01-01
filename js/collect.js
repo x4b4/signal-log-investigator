@@ -36,8 +36,10 @@ function eventLine(xml) {
  * {"Records":[...]}, Microsoft Graph as {"value":[...]}, Google Workspace as {"items":[...]}; other tools save a plain list. Read as it is, the file would count as one event.
  */
 function jsonRecords(text) {
-  if (!/^\s*(?:\{\s*(?:"@odata\.\w+"\s*:\s*(?:"[^"]*"|\d+)\s*,\s*)*"(?:Records|value)"\s*:\s*\[|\{\s*(?:"(?:kind|etag|nextPageToken)"\s*:\s*"(?:[^"\\]|\\.)*"\s*,\s*)*"items"\s*:\s*\[|\[\s*\{)/.test(text)) return null;
-  let data; try { data = JSON.parse(text); } catch { return null; }
+  if (!/^\s*(?:\{\s*(?:"@odata\.\w+"\s*:\s*(?:"(?:[^"\\]|\\.)*"|\d+)\s*,\s*)*"(?:Records|value)"\s*:\s*\[|\{\s*(?:"(?:kind|etag|nextPageToken)"\s*:\s*"(?:[^"\\]|\\.)*"\s*,\s*)*"items"\s*:\s*\[|\[\s*\{)/.test(text)) return null;
+  // A pasted export may retain a byte-order mark that JSON.parse rejects.
+  // Trim only for this attempt; unrecognized inputs keep their original text.
+  let data; try { data = JSON.parse(text.trim()); } catch { return null; }
   const list = Array.isArray(data) ? data : data.Records ?? data.value ?? data.items;
   if (!Array.isArray(list) || !list.length || !list.every(r => r && typeof r === 'object' && !Array.isArray(r))) return null;
   return list.flatMap(splitActivity).map(r => JSON.stringify(r));

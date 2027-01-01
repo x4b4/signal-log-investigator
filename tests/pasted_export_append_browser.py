@@ -14,7 +14,7 @@ class Quiet(SimpleHTTPRequestHandler):
         pass
 
 
-def exercise(page, url, mobile):
+def exercise(page, url, mobile, graph=False):
     errors, outside = [], []
     page.on('pageerror', lambda error: errors.append(str(error)))
     page.on('request', lambda request: outside.append(request.url) if not request.url.startswith(url) else None)
@@ -33,6 +33,13 @@ def exercise(page, url, mobile):
               'responseElements': {'ConsoleLogin': 'Success'}}
     other_record = {**record, 'sourceIPAddress': '192.0.2.11'}
     pasted = json.dumps({'Records': [record, other_record]}, indent=2)
+    if graph:
+        sign = {'createdDateTime': '2026-12-30T12:00:00Z', 'userDisplayName': 'Student',
+                'userPrincipalName': 'student@example.invalid', 'appDisplayName': 'Office',
+                'ipAddress': '192.0.2.10', 'status': {'errorCode': 0}}
+        pasted = '\ufeff' + json.dumps({'@odata.context': 'https://graph.example/x',
+                                         '@odata.nextLink': 'https://graph.example/x?token="quoted"',
+                                         'value': [sign, {**sign, 'ipAddress': '192.0.2.11'}]}, indent=2)
     line = 'Dec 30 02:00:00 training sshd[10]: Accepted publickey for student from 192.0.2.1 port 1234 ssh2'
     next_line = line.replace('192.0.2.1', '192.0.2.2')
     baseline = line.replace('192.0.2.1', '192.0.2.3')
@@ -69,6 +76,10 @@ if __name__ == '__main__':
                 page = browser.new_page(viewport={'width': width, 'height': height}, color_scheme=theme,
                                         is_mobile=mobile, has_touch=mobile, reduced_motion='reduce')
                 exercise(page, f'http://127.0.0.1:{server.server_port}/', mobile)
+                page.close()
+                page = browser.new_page(viewport={'width': width, 'height': height}, color_scheme=theme,
+                                        is_mobile=mobile, has_touch=mobile, reduced_motion='reduce')
+                exercise(page, f'http://127.0.0.1:{server.server_port}/', mobile, graph=True)
                 page.close()
                 print(f'{width}px {theme}: every pasted and appended event retained')
             browser.close()
