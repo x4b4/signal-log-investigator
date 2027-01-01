@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { planBaselineLogs, planImportedLogs, prepare } from '../js/collect.js';
+import { planBaselineLogs, planImportedLogs, prepare, prepareAnalysisInputs } from '../js/collect.js';
 import { parseLogs, countLogLines, INPUT_BOUNDARY } from '../js/parse.js';
 import { baselineUnreadPage, inputNumber } from '../js/query.js';
 import { runRules, buildBaseline, baselineComparisonRows, baselineComparisonStatus, DEFAULTS } from '../js/rules.js';
@@ -36,6 +36,23 @@ test('empty, headings-only, and oversized baseline selections keep previous comp
   assert.equal(large.text,first);assert.equal(large.accepted,false);assert.match(large.problem,/100,000 baseline lines/);
 });
 
+test('pasted current and baseline logs are separately checked before parsing, at the exact prepared line limit', () => {
+  const edge = 'fictional\n'.repeat(100000);
+  const withHeading = INPUT_BOUNDARY + '\n' + edge;
+  const over = edge + 'extra';
+  const valid = prepareAnalysisInputs(withHeading, edge);
+  assert.equal(valid.problem, undefined);
+  assert.equal(countLogLines(valid.ready.text), 100000);
+  assert.equal(countLogLines(valid.baseRaw), 100000);
+  assert.deepEqual(prepareAnalysisInputs(over, first), {problem:'current'});
+  assert.deepEqual(prepareAnalysisInputs(current, over), {problem:'baseline'});
+  assert.deepEqual(prepareAnalysisInputs(over, over), {problem:'current'});
+  const exportText = JSON.stringify([{message:'fictional one'},{message:'fictional two'}], null, 2);
+  const prepared = prepareAnalysisInputs(exportText, exportText);
+  assert.equal(prepared.ready.converted, 2);
+  assert.equal(countLogLines(prepared.ready.text), 2);
+  assert.equal(countLogLines(prepared.baseRaw), 2);
+});
 test('the baseline reader counts prepared records, not multiline export formatting or separators', () => {
   const exportText = JSON.stringify([{message:'fictional one'},{message:'fictional two'}],null,2);
   const prepared = prepare(exportText);

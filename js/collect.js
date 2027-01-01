@@ -77,6 +77,17 @@ export function prepare(text) {
   return { text, converted, note };
 }
 
+/** Apply the same per-input limit to pasted and imported logs before analysis.
+ * Preparation converts exported records to the lines the parser will count;
+ * the drafts themselves stay untouched if either input is too large. */
+export function prepareAnalysisInputs(current, baseline) {
+  const ready = prepare(current);
+  if (countLogLines(ready.text, 100000) > 100000) return { problem: 'current' };
+  const baseRaw = prepare(baseline).text.trim();
+  if (countLogLines(baseRaw, 100000) > 100000) return { problem: 'baseline' };
+  return { ready, baseRaw };
+}
+
 // Keep file selections in order. Clearing or replacing the intake starts a
 // new queue immediately: an older read may finish, but it cannot publish.
 export function createImportQueue(onPending = () => {}) {
