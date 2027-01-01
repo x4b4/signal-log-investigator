@@ -1660,6 +1660,7 @@ function paloVpnProof(events) {
 
 // App-created metadata between separately imported inputs. It contains no file name and is never log evidence.
 export const INPUT_BOUNDARY = '# Signal: separate log input';
+export const UNREAD_AUDIT = '# Signal: unread audit CSV record ';
 export const joinLogInputs = parts => parts.map(text => text.trimEnd()).filter(Boolean).join(`\n${INPUT_BOUNDARY}\n`);
 
 // Same nonblank, non-heading line limit as parseLogs, without parsing a large scan.
@@ -1721,6 +1722,8 @@ export function parseLogs(text, cfg = {}) {
     if (flowHeading(l.raw)) { headings.add(l); ctx.flow = l.raw.trim().split(' '); continue; }
     // Keep the anonymous input ordinal on unread lines and physical evidence too.
     if (inputPart) l.inputPart = inputPart;
+    // Invalid audit CSV records are evidence of a gap, never standalone logs.
+    if (l.raw.startsWith(UNREAD_AUDIT)) { unparsed.push(l); continue; }
     let prepared = repeat?.get(l.raw);
     let inside, text, ts;
     if (prepared) ({ inside, text, ts } = prepared);

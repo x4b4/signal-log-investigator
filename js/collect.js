@@ -2,7 +2,7 @@
 // turning what people actually end up with (Event Viewer XML, UTF-16 files,
 // .evtx files, AWS exports) into the one-event-per-line text the parsers read.
 import { isEvtx, readEvtx } from './evtx.js';
-import { joinLogInputs, countLogLines } from './parse.js';
+import { joinLogInputs, countLogLines, UNREAD_AUDIT } from './parse.js';
 
 const entity = s => s.replace(/&(lt|gt|quot|apos|amp|#\d+|#x[0-9a-f]+);/gi, (m, e) => {
   const named = { lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' }[e.toLowerCase()]; if (named) return named;
@@ -75,11 +75,12 @@ function csvFields(row) {
 }
 
 // Split a well-formed CSV body at record boundaries, not at newlines inside
-// quoted cells. If quoting is malformed, keep the existing physical-row
-// recovery rather than guessing where a damaged record ends.
+// quoted cells. If quoting is malformed, keep complete records before the
+// damage and mark the remaining physical lines unread rather than guessing.
 function csvRows(text) {
   const rows = [];
   let start = 0, quoted = false, atStart = true, closed = false;
+  const damaged = () => ({ rows, tail: text.slice(start) });
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
     if (quoted) {
@@ -96,38 +97,44 @@ function csvRows(text) {
     } else if (c === ',') {
       atStart = true; closed = false;
     } else if (c === '"') {
-      if (!atStart || closed) return null;
+      if (!atStart || closed) return damaged();
       quoted = true; atStart = false;
     } else {
-      if (closed) return null;
+      if (closed) return damaged();
       atStart = false;
     }
   }
-  if (quoted) return null;
+  if (quoted) return damaged();
   rows.push(text.slice(start));
-  return rows;
+  return { rows, tail: '' };
 }
 
-/** A Microsoft 365 audit CSV keeps each record as JSON in its AuditData column. A row without one is left as it was. */
+// A CSV field can contain text that looks like a standalone log. Preserve
+// unread records losslessly on a single line so they never become findings.
+const unreadAudit = row => UNREAD_AUDIT + JSON.stringify(row).replaceAll('<', '\\u003c');
+/** A Microsoft 365 audit CSV keeps each record as JSON in its AuditData column. */
 function auditCsv(text) {
   const newline = text.indexOf('\n');
   const head = newline < 0 ? text : text.slice(0, newline).replace(/\r$/, '');
   const columns = csvFields(head.replace(/^\uFEFF/, ''));
   const index = columns?.indexOf('AuditData') ?? -1;
-  if (index < 0 || columns.lastIndexOf('AuditData') !== index) return null;
+  if (index < 0) return null;
   const body = newline < 0 ? '' : text.slice(newline + 1);
-  const rows = csvRows(body) ?? body.split(/\r?\n/);
-  return rows.filter(r => r.trim()).map(r => {
+  const { rows, tail } = csvRows(body);
+  const ambiguous = columns.lastIndexOf('AuditData') !== index;
+  const records = rows.filter(r => r.trim()).map(r => {
+    if (ambiguous) return unreadAudit(r);
     const fields = csvFields(r);
-    if (!fields || fields.length !== columns.length) return r;
+    if (!fields || fields.length !== columns.length) return unreadAudit(r);
     const value = fields[index];
     try {
       const record = JSON.parse(value);
       // Valid JSON cannot contain a literal newline inside a string. Keep
       // its original tokens, replacing only record-formatting line breaks.
-      return record && typeof record === 'object' && !Array.isArray(record) ? value.trim().replace(/\r?\n/g, ' ') : r;
-    } catch { return r; }
+      return record && typeof record === 'object' && !Array.isArray(record) ? value.trim().replace(/\r?\n/g, ' ') : unreadAudit(r);
+    } catch { return unreadAudit(r); }
   });
+  return records.concat(tail.split(/\r?\n/).filter(r => r.trim()).map(unreadAudit));
 }
 
 const EVENT_VIEWER = /^\uFEFF?"?(?:Level|Keywords)"?[,\t]"?Date and Time"?[,\t]"?Source"?[,\t]"?Event ID/im;

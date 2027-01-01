@@ -1,11 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { prepare, planImportedLogs } from '../js/collect.js';
-import { parseLogs } from '../js/parse.js';
+import { parseLogs, UNREAD_AUDIT } from '../js/parse.js';
 
 const log = { Operation: 'UserLoggedIn', CreationTime: '2027-01-01T12:00:00Z', UserId: 'student@example.invalid', ClientIP: '192.0.2.10', Workload: 'AzureActiveDirectory', ResultStatus: 'Success' };
 const encoded = JSON.stringify(log);
 const cell = s => '"' + s.replaceAll('"', '""') + '"';
+const decodedUnread = result => parseLogs(result.text).unparsed.map(row => {
+  assert.ok(row.raw.startsWith(UNREAD_AUDIT));
+  return JSON.parse(row.raw.slice(UNREAD_AUDIT.length));
+});
 const other = JSON.stringify({ ...log, ClientIP: '192.0.2.99' });
 
 test('audit CSV uses the exact named column, including quoted commas and neighboring JSON', () => {
@@ -23,10 +27,11 @@ test('empty, malformed or ambiguous audit columns are not replaced with a neighb
   const rows = ['1,,' + cell(other), '2,' + cell('{"broken":') + ',' + cell(other),
     '3,' + cell(encoded) + ',"unclosed', '4,' + cell(encoded), '5,' + cell(encoded) + ',,extra'];
   const result = prepare('RecordId,AuditData,Metadata\n' + rows.join('\n'));
-  assert.equal(result.text, rows.join('\n'));
+  assert.deepEqual(decodedUnread(result), rows);
   assert.equal(parseLogs(result.text).events.length, 0);
   const duplicate = 'AuditData,AuditData\n' + cell(encoded) + ',' + cell(other);
-  assert.equal(prepare(duplicate).text, duplicate);
+  assert.deepEqual(decodedUnread(prepare(duplicate)), [cell(encoded) + ',' + cell(other)]);
+  assert.equal(parseLogs(prepare(duplicate).text).events.length, 0);
 });
 
 test('multiline quoted audit records and metadata stay within their own CSV record', () => {
@@ -47,6 +52,29 @@ test('multiline quoted audit records and metadata stay within their own CSV reco
 test('multiline neighboring metadata cannot supply a missing audit record', () => {
   const raw = ['1', '', cell('notes\n' + other + '\nend')].join(',');
   const result = prepare('RecordId,AuditData,Metadata\n' + raw + '\n2,' + cell(encoded) + ',');
-  assert.equal(result.text, raw + '\n' + encoded);
+  assert.deepEqual(decodedUnread(result), [raw]);
+  assert.deepEqual(parseLogs(result.text).events.map(e => e.src), ['192.0.2.10']);
+});
+
+test('unread audit metadata cannot become unrelated log evidence or reset input context', () => {
+  const ssh = '2027-01-01T12:00:00Z synthetic-host sshd[1]: Accepted password for trainee from 192.0.2.23 port 1234 ssh2';
+  const xml = "<Event><EventID>4624</EventID><TimeCreated SystemTime='2027-01-01T12:00:00Z'/></Event>";
+  const raw = ['1', '', cell(['notes', ssh, '# Signal: separate log input', xml].join('\n'))].join(',');
+  const pasted = 'RecordId,AuditData,Metadata\n' + raw + '\n2,' + cell(encoded) + ',';
+  const result = prepare(pasted);
+  assert.equal(result.converted, 2);
+  assert.deepEqual(decodedUnread(result), [raw]);
+  assert.deepEqual(parseLogs(result.text).events.map(e => e.src), ['192.0.2.10']);
+  const appended = planImportedLogs(pasted, [ssh.replace('192.0.2.23', '192.0.2.24')]);
+  const parsed = parseLogs(prepare(appended.text).text);
+  assert.deepEqual(parsed.events.map(e => [e.src, e.inputPart ?? 0]), [['192.0.2.10', 0], ['192.0.2.24', 1]]);
+  assert.equal(parsed.unparsed.length, 1);
+});
+
+test('broken CSV quoting keeps complete records before damage and leaves the uncertain tail unread', () => {
+  const before = '1,' + cell(encoded) + ',';
+  const tail = ['2,,"unterminated', '3,' + cell(other) + ',', '2027-01-01T12:00:01Z training sshd[1]: Accepted password for trainee from 192.0.2.9 port 1234 ssh2'];
+  const result = prepare('RecordId,AuditData,Metadata\n' + [before, ...tail].join('\n'));
+  assert.deepEqual(decodedUnread(result), tail);
   assert.deepEqual(parseLogs(result.text).events.map(e => e.src), ['192.0.2.10']);
 });
