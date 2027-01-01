@@ -47,11 +47,48 @@ function jsonRecords(text) {
 /** Google Workspace can put several events in one record. Each gets its own line. */
 const splitActivity = r => r.id?.applicationName && Array.isArray(r.events) && r.events.length > 1 ? r.events.map(e => ({ ...r, events: [e] })) : [r];
 
+// Read a physical CSV row without treating commas or doubled quotes inside a cell as separators.
+function csvFields(row) {
+  const fields = [];
+  let at = 0;
+  while (true) {
+    if (row[at] === '"') {
+      const start = ++at;
+      while (true) {
+        at = row.indexOf('"', at);
+        if (at < 0) return null;
+        if (row[at + 1] !== '"') break;
+        at += 2;
+      }
+      fields.push(row.slice(start, at++).replaceAll('""', '"'));
+    } else {
+      const start = at;
+      while (at < row.length && row[at] !== ',') {
+        if (row[at] === '"') return null;
+        at++;
+      }
+      fields.push(row.slice(start, at));
+    }
+    if (at === row.length) return fields;
+    if (row[at++] !== ',') return null;
+  }
+}
+
 /** A Microsoft 365 audit CSV keeps each record as JSON in its AuditData column. A row without one is left as it was. */
 function auditCsv(text) {
   const [head, ...rows] = text.split(/\r?\n/);
-  if (!/(^|,)"?AuditData"?(,|$)/.test(head)) return null;
-  return rows.filter(r => r.trim()).map(r => r.match(/(?:^|,)"(\{"".*\})"(?=,|$)/)?.[1].replaceAll('""', '"') ?? r);
+  const columns = csvFields(head.replace(/^\uFEFF/, ''));
+  const index = columns?.indexOf('AuditData') ?? -1;
+  if (index < 0 || columns.lastIndexOf('AuditData') !== index) return null;
+  return rows.filter(r => r.trim()).map(r => {
+    const fields = csvFields(r);
+    if (!fields || fields.length !== columns.length) return r;
+    const value = fields[index];
+    try {
+      const record = JSON.parse(value);
+      return record && typeof record === 'object' && !Array.isArray(record) ? value.trim() : r;
+    } catch { return r; }
+  });
 }
 
 const EVENT_VIEWER = /^\uFEFF?"?(?:Level|Keywords)"?[,\t]"?Date and Time"?[,\t]"?Source"?[,\t]"?Event ID/im;

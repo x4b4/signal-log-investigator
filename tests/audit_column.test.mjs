@@ -1,0 +1,30 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { prepare, planImportedLogs } from '../js/collect.js';
+import { parseLogs } from '../js/parse.js';
+
+const log = { Operation: 'UserLoggedIn', CreationTime: '2027-01-01T12:00:00Z', UserId: 'student@example.invalid', ClientIP: '192.0.2.10', Workload: 'AzureActiveDirectory', ResultStatus: 'Success' };
+const encoded = JSON.stringify(log);
+const cell = s => '"' + s.replaceAll('"', '""') + '"';
+const other = JSON.stringify({ ...log, ClientIP: '192.0.2.99' });
+
+test('audit CSV uses the exact named column, including quoted commas and neighboring JSON', () => {
+  const row = [cell('a "quoted", ID'), cell(encoded), cell(other)].join(',');
+  const result = prepare('\uFEFF"RecordId","AuditData","Metadata"\r\n' + row);
+  assert.equal(result.text, encoded);
+  assert.equal(result.converted, 1);
+  assert.equal(parseLogs(result.text).events.length, 1);
+  assert.doesNotMatch(result.text, /192\.0\.2\.99/);
+  const appended = planImportedLogs('RecordId,AuditData,Metadata\n' + row, ['unrecognized training line']);
+  assert.equal(parseLogs(appended.text).events.length, 1);
+});
+
+test('empty, malformed or ambiguous audit columns are not replaced with a neighboring record', () => {
+  const rows = ['1,,' + cell(other), '2,' + cell('{"broken":') + ',' + cell(other),
+    '3,' + cell(encoded) + ',"unclosed', '4,' + cell(encoded), '5,' + cell(encoded) + ',,extra'];
+  const result = prepare('RecordId,AuditData,Metadata\n' + rows.join('\n'));
+  assert.equal(result.text, rows.join('\n'));
+  assert.equal(parseLogs(result.text).events.length, 0);
+  const duplicate = 'AuditData,AuditData\n' + cell(encoded) + ',' + cell(other);
+  assert.equal(prepare(duplicate).text, duplicate);
+});
