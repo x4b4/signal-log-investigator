@@ -123,7 +123,11 @@ export function planImportedLogs(current, parts, replace = false) {
     if (!count) return { text: current, accepted: false, problem: 'No log lines to investigate. Your current logs were kept.' };
     if (count > 100000) return { text: current, accepted: false, problem: 'Signal handles up to 100,000 lines per case. Your current logs were kept.' };
   }
-  return { text: replace ? incoming : joinLogInputs([current, incoming]), accepted: true };
+  if (replace) return { text: incoming, accepted: true };
+  // Convert a pasted whole-file export before appending a separate input.
+  // Once joined, the JSON/CSV wrapper is no longer a standalone export.
+  const prepared = prepare(current);
+  return { text: joinLogInputs([prepared.converted ? prepared.text : current, incoming]), accepted: true };
 }
 
 // A separate baseline import never replaces current evidence. Its own limit
