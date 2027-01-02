@@ -320,13 +320,14 @@ function openExample(id, step = null, solo = step === null && $('soloPick').chec
 // ---------- analysis ----------
 // Evenings and weekends are normal on your own computer, so the work-hours check stays off there.
 const enabledNow = () => state.own ? { 'off-hours': false, ...state.enabled } : state.enabled;
-function analyze({ keepView = false, stay = false, link = false, solo = false, inputNotice = '', confirmReplacement = false } = {}) {
+const inputLimitMessage = problem => problem === 'baseline' ? 'Signal handles up to 100,000 baseline lines.' : 'Signal handles up to 100,000 lines per case in the browser.';
+function analyze({ keepView = false, stay = false, link = false, solo = false, inputNotice = '', confirmReplacement = false, preparedInputs = null } = {}) {
   if (importQueue.pending()) { intakeNote('Files are still loading. Wait before investigating.'); return false; }
   if (!logs.value.trim()) { logs.focus(); logs.placeholder = 'Paste some log lines here first, or press "Show me an example".'; return false; }
-  const { ready, baseRaw, problem } = prepareAnalysisInputs(logs.value, $('baselineLogs').value);
+  const { ready, baseRaw, problem } = preparedInputs ?? prepareAnalysisInputs(logs.value, $('baselineLogs').value);
   if (problem) {
     const baseline = problem === 'baseline';
-    const message = baseline ? 'Signal handles up to 100,000 baseline lines.' : 'Signal handles up to 100,000 lines per case in the browser.';
+    const message = inputLimitMessage(problem);
     alert(message);
     // A previous analysis may still be visible (for example on a settings
     // rerun). Only focus the editable draft when its intake is showing.
@@ -2525,6 +2526,19 @@ function saveCase(copy = false) {
 function flash(btn, text) { const o = btn.textContent, had = document.activeElement === btn; btn.textContent = text; btn.disabled = true; setTimeout(() => { btn.textContent = o; btn.disabled = false; if (had && document.activeElement === document.body) btn.focus({ preventScroll: true }); }, 1400); }
 function openCase(c, fromImport = false) {
   if (!c) return;
+  // Validate before touching the intake, canceling queued imports or asking
+  // to replace the existing investigation. A rejected file is not a new case.
+  const reject = message => {
+    if (fromImport) importNotes.push(message);
+    else alert(message);
+  };
+  if (typeof c.raw !== 'string' || !c.raw.trim()) return reject('This case has no log text.');
+  if (c.baseline != null && typeof c.baseline !== 'string') return reject('This case has invalid baseline logs.');
+  // Match the newline normalization of the textareas used by analyze.
+  const normalized = value => value.replace(/\r\n?/g, '\n');
+  const preparedInputs = prepareAnalysisInputs(normalized(c.raw), normalized(c.baseline || ''));
+  if (preparedInputs.problem) return reject(inputLimitMessage(preparedInputs.problem));
+  if (!preparedInputs.ready.text.trim()) return reject('This case has no log text.');
   // Back preserves the open case. Opening a stored or imported case replaces it.
   if (caseReplacementNeedsWarning(state.routeId, state.triage, state.linked) &&
       !confirm("This case isn't saved. Open another case anyway?")) {
@@ -2534,7 +2548,7 @@ function openCase(c, fromImport = false) {
   const canceled = canceledNotice(Math.max(0, cancelImports() - (fromImport ? 1 : 0)));
   state.desk = false; state.own = c.own === true;
   logs.value = c.raw; $('baselineLogs').value = c.baseline || ''; updateBaselineCount(); setBadList(c.badList || ''); updateCount(); state.scenario = SCENARIOS.find(s => s.id === c.scenario) || null; $('caseName').value = c.name || 'Untitled case';
-  if (!analyze()) return;
+  if (!analyze({ preparedInputs })) return;
   state.inputNotice = [c.inputNotice, canceled].filter(Boolean).join(' ');
   state.caseId = c.id || null; state.caseSnapshot = state.caseId === null ? null : savedCaseSnapshot(c); state.caseSaveConflict = null; state.verdicts = c.verdicts || {}; state.notes = c.notes || {}; state.caseNotes = c.caseNotes || '';
   // Older saves without proof cannot carry their decisions into a new analysis.
