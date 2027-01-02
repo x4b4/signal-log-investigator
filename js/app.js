@@ -2503,7 +2503,8 @@ function syncSavedCase(cases) {
 }
 function saveCase(copy = false) {
   const { raw, baseline, badList, scenario, own } = state.analysisInput;
-  const data = { name: $('caseName').value || 'Untitled case', raw, baseline, badList, verdicts: state.verdicts, notes: state.notes, plan: state.plan, planProofs: planCompletionProofs(state.storylines, state.plan), caseNotes: state.caseNotes, reviewProofs: reviewProofs(state.findings, state.verdicts, false, raw), scenario, own, lines: state.lines.length, findings: state.findings.length };
+  // Keep input limitations with the saved evidence, not just the current view.
+  const data = { name: $('caseName').value || 'Untitled case', raw, baseline, badList, inputNotice: state.inputNotice || '', verdicts: state.verdicts, notes: state.notes, plan: state.plan, planProofs: planCompletionProofs(state.storylines, state.plan), caseNotes: state.caseNotes, reviewProofs: reviewProofs(state.findings, state.verdicts, false, raw), scenario, own, lines: state.lines.length, findings: state.findings.length };
   let existing;
   try { existing = readCases(); }
   catch { setSaveConflict('unavailable'); return; }
@@ -2549,7 +2550,7 @@ function openCase(c, fromImport = false) {
   state.desk = false; state.own = c.own === true;
   logs.value = c.raw; $('baselineLogs').value = c.baseline || ''; updateBaselineCount(); setBadList(c.badList || ''); updateCount(); state.scenario = SCENARIOS.find(s => s.id === c.scenario) || null; $('caseName').value = c.name || 'Untitled case';
   if (!analyze({ preparedInputs })) return;
-  state.inputNotice = [c.inputNotice, canceled].filter(Boolean).join(' ');
+  state.inputNotice = [typeof c.inputNotice === 'string' ? c.inputNotice : '', canceled].filter(Boolean).join(' ');
   state.caseId = c.id || null; state.caseSnapshot = state.caseId === null ? null : savedCaseSnapshot(c); state.caseSaveConflict = null; state.verdicts = c.verdicts || {}; state.notes = c.notes || {}; state.caseNotes = c.caseNotes || '';
   // Older saves without proof cannot carry their decisions into a new analysis.
   const checked = recheckVerdicts(state.findings, state.verdicts,
