@@ -152,8 +152,18 @@ export function prepare(text) {
   const records = jsonRecords(text) ?? auditCsv(text);
   if (records) return { text: records.join('\n'), converted: records.length, note: `Split the file into ${records.length.toLocaleString('en-US')} record${records.length === 1 ? '' : 's'}, one per line.` };
   if (/<Event\b/.test(text)) {
-    text = text.replace(/<Event\b[^>]*>[\s\S]*?<\/Event>/g, m => { const l = eventLine(m); if (!l) return m; converted++; return `\n${l}\n`; });
-    if (converted) text = text.replace(/<\?xml[^>]*\?>|<\/?Events\b[^>]*>/g, '\n');
+    // Only read standalone XML blocks: a JSON field or message can contain
+    // Event-shaped text. Recognizing it as an event would replace the actual
+    // record with unrelated evidence. Adjacent events and export wrappers
+    // are allowed, but wrappers elsewhere must remain part of their logs.
+    text = text.replace(/^[ \t]*\uFEFF?(?:(?:<\?xml[^>]*\?>|<Events\b[^>]*>)[ \t\r\n]*)*((?:<Event\b[^>]*>[\s\S]*?<\/Event>[ \t\r\n]*)+)(?:<\/Events>)?/gm, (block, events) => {
+      const before = converted;
+      const result = events.replace(/<Event\b[^>]*>[\s\S]*?<\/Event>/g, m => {
+        const l = eventLine(m); if (!l) return m;
+        converted++; return `\n${l}\n`;
+      });
+      return converted === before ? block : `\n${result}\n`;
+    });
   }
   // Headings that journalctl and the Mac log tool add. They aren't events.
   text = text.replace(/^-- (?:Logs begin|Journal begins|Boot |Reboot|No entries).*$/gm, '').replace(/^Timestamp\s+\(process\)\[PID\]\s*$/gm, '');

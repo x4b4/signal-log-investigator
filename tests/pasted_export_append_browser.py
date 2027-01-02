@@ -16,7 +16,7 @@ class Quiet(SimpleHTTPRequestHandler):
         pass
 
 
-def exercise(page, url, mobile, graph=False, audit=False, multiline=False, unread=False):
+def exercise(page, url, mobile, graph=False, audit=False, multiline=False, unread=False, xml_message=False):
     errors, outside = [], []
     page.on('pageerror', lambda error: errors.append(str(error)))
     page.on('request', lambda request: outside.append(request.url) if not request.url.startswith(url) else None)
@@ -33,6 +33,8 @@ def exercise(page, url, mobile, graph=False, audit=False, multiline=False, unrea
               'eventName': 'ConsoleLogin', 'sourceIPAddress': '192.0.2.10',
               'userIdentity': {'type': 'IAMUser', 'userName': 'student'},
               'responseElements': {'ConsoleLogin': 'Success'}}
+    if xml_message:
+        record['additionalEventData'] = {'note': "<Event><System><EventID>4624</EventID><TimeCreated SystemTime='2026-12-30T12:00:00Z'/><Computer>synthetic</Computer></System><EventData><Data Name='TargetUserName'>student</Data><Data Name='IpAddress'>192.0.2.99</Data></EventData></Event>"}
     other_record = {**record, 'sourceIPAddress': '192.0.2.11'}
     pasted = json.dumps({'Records': [record, other_record]}, indent=2)
     if graph:
@@ -110,6 +112,10 @@ if __name__ == '__main__':
                 page = browser.new_page(viewport={'width': width, 'height': height}, color_scheme=theme,
                                         is_mobile=mobile, has_touch=mobile, reduced_motion='reduce')
                 exercise(page, f'http://127.0.0.1:{server.server_port}/', mobile, audit=True, multiline=True, unread=True)
+                page.close()
+                page = browser.new_page(viewport={'width': width, 'height': height}, color_scheme=theme,
+                                        is_mobile=mobile, has_touch=mobile, reduced_motion='reduce')
+                exercise(page, f'http://127.0.0.1:{server.server_port}/', mobile, xml_message=True)
                 page.close()
                 print(f'{width}px {theme}: every pasted and appended event retained')
             browser.close()

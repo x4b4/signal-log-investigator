@@ -42,3 +42,24 @@ test('empty additions and deliberate replacement preserve the existing draft beh
   assert.deepEqual(planImportedLogs(cloud,[first],true),{text:first,accepted:true});
   assert.equal(planImportedLogs(first,[second]).text,joinLogInputs([first,second]));
 });
+
+test('XML-shaped text inside a JSON log stays inside its actual record when preparing and appending', () => {
+  const xml = "<Event><System><EventID>4624</EventID><TimeCreated SystemTime='2026-12-30T12:00:00Z'/><Computer>synthetic</Computer></System><EventData><Data Name='TargetUserName'>student</Data><Data Name='IpAddress'>192.0.2.99</Data></EventData></Event>";
+  const outer = JSON.stringify({...record, additionalEventData:{note:xml, declaration:'<?xml version="1.0"?><Events></Events>'}});
+  assert.equal(prepare(outer).text, outer);
+  assert.equal(prepare(outer).converted, 0);
+  assert.deepEqual(parseLogs(prepare(outer).text).events.map(e=>e.src), ['192.0.2.10']);
+  const pasted = JSON.stringify({Records:[JSON.parse(outer)]}, null, 2);
+  const added = planImportedLogs(pasted, [first]);
+  const actual = parseLogs(prepareAnalysisInputs(added.text, '').ready.text);
+  assert.deepEqual(actual.events.map(e => e.src), ['192.0.2.10', '192.0.2.1']);
+  assert.equal(actual.events[0].raw, outer);
+  const mixed = outer + '\n' + xml + '\n' + first;
+  const prepared = prepare(mixed);
+  assert.equal(prepared.converted, 1);
+  assert.equal(prepared.text.split('\n')[0], outer);
+  assert.deepEqual(parseLogs(prepared.text).events.map(e=>e.src), ['192.0.2.10', '192.0.2.99', '192.0.2.1']);
+  const quoted = 'unrecognized message ' + xml;
+  assert.equal(prepare(quoted).text, quoted);
+  assert.equal(parseLogs(prepare(quoted).text).events.length, 0);
+});
