@@ -63,3 +63,55 @@ test('XML-shaped text inside a JSON log stays inside its actual record when prep
   assert.equal(prepare(quoted).text, quoted);
   assert.equal(parseLogs(prepare(quoted).text).events.length, 0);
 });
+
+const googleRecord = {
+  kind: 'admin#reports#activity',
+  id: { time: '2027-01-02T02:00:00Z', applicationName: 'login', uniqueQualifier: 'synthetic' },
+  actor: { email: 'student@example.invalid' }, ipAddress: '192.0.2.10',
+  events: [{ name: 'login_success', parameters: [] }, { name: '2sv_disable', parameters: [] }]
+};
+test('single Google Workspace activity and JSON lines retain every event instead of only the first', () => {
+  const expected = ['Successful login', 'Two-step sign-in turned off'];
+  for (const raw of [JSON.stringify(googleRecord), '\uFEFF' + JSON.stringify(googleRecord, null, 2)]) {
+    const prepared = prepare(raw);
+    assert.equal(prepared.converted, 2);
+    const parsed = parseLogs(prepared.text);
+    assert.deepEqual(parsed.events.map(e => e.type), expected);
+    assert.deepEqual(parsed.events.map(e => JSON.parse(e.raw).events), googleRecord.events.map(e => [e]));
+    assert.deepEqual(parsed.events.map(e => e.n), [1, 2]);
+    assert.equal(parsed.unparsed.length, 0);
+    assert.equal(prepare(prepared.text).text, prepared.text, 'already expanded lines stay stable');
+  }
+  const mixed = first + '\r\n' + JSON.stringify(googleRecord) + '\r\n' + second;
+  const ready = prepare(mixed);
+  assert.equal(ready.converted, 2);
+  assert.deepEqual(parseLogs(ready.text).events.map(e => e.type), ['Successful login', ...expected, 'Successful login']);
+  assert.equal(ready.text.split(/\r?\n/)[0], first);
+  assert.equal(ready.text.split(/\r?\n/).at(-1), second);
+  const appended = planImportedLogs(JSON.stringify(googleRecord,null,2), [first]);
+  const parsed = parseLogs(prepareAnalysisInputs(appended.text, '').ready.text);
+  assert.deepEqual(parsed.events.map(e => [e.type, e.inputPart ?? 0]), [...expected.map(type => [type, 0]), ['Successful login', 1]]);
+  const baseline = prepareAnalysisInputs(first, JSON.stringify(googleRecord,null,2));
+  assert.deepEqual(parseLogs(baseline.baseRaw).events.map(e => e.type), expected);
+});
+
+test('Google Workspace expansion keeps unknown or invalid sibling evidence, not arbitrary nested activity text', () => {
+  const raw = JSON.stringify({...googleRecord, events:[{name:'login_success'},null,{name:'unknown_action'}]});
+  const prepared = prepare(raw);
+  assert.equal(prepared.converted, 3);
+  const result = parseLogs(prepared.text);
+  assert.deepEqual(result.events.map(e=>e.type), ['Successful login','Other','Google Workspace activity']);
+  assert.deepEqual(JSON.parse(result.events[1].raw).events,[null]);
+  assert.equal(result.events[1].category,'system');
+  for (const ordinary of [
+    JSON.stringify({...record, additionalEventData:googleRecord}),
+    JSON.stringify({...record, events:googleRecord.events}),
+    JSON.stringify({...googleRecord,id:{applicationName:'login'}}),
+    JSON.stringify({...googleRecord,events:[googleRecord.events[0]]})
+  ]) {
+    assert.equal(prepare(ordinary).text,ordinary);
+    assert.equal(prepare(ordinary).converted,0);
+  }
+  const pretty = JSON.stringify({...googleRecord, events:[googleRecord.events[0]]},null,2);
+  assert.deepEqual(parseLogs(prepare(pretty).text).events.map(e=>e.type), ['Successful login']);
+});

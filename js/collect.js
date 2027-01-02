@@ -47,6 +47,35 @@ function jsonRecords(text) {
 /** Google Workspace can put several events in one record. Each gets its own line. */
 const splitActivity = r => r.id?.applicationName && Array.isArray(r.events) && r.events.length > 1 ? r.events.map(e => ({ ...r, events: [e] })) : [r];
 
+// A Reports API activity can also be pasted by itself or as JSON lines.
+// Only expand complete activity objects, never JSON fragments or nested
+// message text. Reuse the same per-event representation as a list export.
+function googleActivityLines(text) {
+  let count = 0;
+  const looksLikeActivity = raw => raw.includes('"applicationName"') && raw.includes('"events"');
+  if (!looksLikeActivity(text)) return { text, count };
+  const expand = raw => {
+    if (!looksLikeActivity(raw)) return null;
+    let record;
+    try { record = JSON.parse(raw.trim()); } catch { return null; }
+    if (!record || typeof record.id?.applicationName !== 'string' || !record.id.applicationName ||
+        typeof record.id.time !== 'string' || !record.id.time || !Array.isArray(record.events) || !record.events.length) return null;
+    // A single already-compact event stays byte-for-byte intact.
+    if (record.events.length === 1 && !/[\r\n]/.test(raw)) return null;
+    const rows = splitActivity(record).map(r => JSON.stringify(r));
+    count += rows.length;
+    return rows.join('\n');
+  };
+  const whole = text.trim();
+  if (whole.startsWith('{') && whole.endsWith('}')) {
+    const expanded = expand(whole);
+    if (expanded !== null) return { text: expanded, count };
+  }
+  // Mixed inputs and NDJSON keep every other line and input boundary.
+  const result = text.replace(/^[ \t]*\uFEFF?\{[^\r\n]*\}[ \t]*(?=\r?$)/gm, line => expand(line) ?? line);
+  return { text: result, count };
+}
+
 // Read a CSV record without treating commas or doubled quotes inside a cell as separators.
 function csvFields(row) {
   const fields = [];
@@ -151,6 +180,8 @@ export function prepare(text) {
   let converted = 0, note = '';
   const records = jsonRecords(text) ?? auditCsv(text);
   if (records) return { text: records.join('\n'), converted: records.length, note: `Split the file into ${records.length.toLocaleString('en-US')} record${records.length === 1 ? '' : 's'}, one per line.` };
+  const google = googleActivityLines(text);
+  text = google.text;
   if (/<Event\b/.test(text)) {
     // Only read standalone XML blocks: a JSON field or message can contain
     // Event-shaped text. Recognizing it as an event would replace the actual
@@ -169,7 +200,11 @@ export function prepare(text) {
   text = text.replace(/^-- (?:Logs begin|Journal begins|Boot |Reboot|No entries).*$/gm, '').replace(/^Timestamp\s+\(process\)\[PID\]\s*$/gm, '');
   if (converted) { text = text.split(/\r?\n/).filter(l => l.trim()).join('\n'); note = `Turned ${converted.toLocaleString('en-US')} Windows event${converted === 1 ? '' : 's'} into one line each.`; }
   else if (EVENT_VIEWER.test(text)) note = whyUnread([text]);
-  return { text, converted, note };
+  if (google.count) {
+    const summary = `Read ${google.count.toLocaleString('en-US')} Google Workspace event${google.count === 1 ? '' : 's'}, one per line.`;
+    note = note ? `${summary} ${note}` : summary;
+  }
+  return { text, converted: converted + google.count, note };
 }
 
 /** Apply the same per-input limit to pasted and imported logs before analysis.

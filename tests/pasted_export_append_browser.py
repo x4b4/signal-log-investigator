@@ -16,7 +16,7 @@ class Quiet(SimpleHTTPRequestHandler):
         pass
 
 
-def exercise(page, url, mobile, graph=False, audit=False, multiline=False, unread=False, xml_message=False):
+def exercise(page, url, mobile, graph=False, audit=False, multiline=False, unread=False, xml_message=False, google=False):
     errors, outside = [], []
     page.on('pageerror', lambda error: errors.append(str(error)))
     page.on('request', lambda request: outside.append(request.url) if not request.url.startswith(url) else None)
@@ -44,6 +44,12 @@ def exercise(page, url, mobile, graph=False, audit=False, multiline=False, unrea
         pasted = '\ufeff' + json.dumps({'@odata.context': 'https://graph.example/x',
                                          '@odata.nextLink': 'https://graph.example/x?token="quoted"',
                                          'value': [sign, {**sign, 'ipAddress': '192.0.2.11'}]}, indent=2)
+    if google:
+        activity = {'kind': 'admin#reports#activity',
+                    'id': {'time': '2027-01-02T02:00:00Z', 'applicationName': 'login', 'uniqueQualifier': 'synthetic'},
+                    'actor': {'email': 'student@example.invalid'}, 'ipAddress': '192.0.2.10',
+                    'events': [{'name': 'login_success'}, {'name': '2sv_disable'}]}
+        pasted = json.dumps(activity, indent=2)
     if audit:
         audit_record = {'Operation': 'UserLoggedIn', 'CreationTime': '2026-12-30T12:00:00Z',
                         'UserId': 'student@example.invalid', 'ClientIP': '192.0.2.10',
@@ -76,7 +82,19 @@ def exercise(page, url, mobile, graph=False, audit=False, multiline=False, unrea
     assert page.locator('#inputCoverage tbody tr').all_inner_texts() == ['1\t2\t1' if unread else '1\t2\t0', '2\t1\t0', '3\t1\t0']
     activate('#inputCoverage [aria-label="Show 2 read lines from input 1"]')
     expect(page.locator('#row-1')).to_contain_text('192.0.2.10')
-    expect(page.locator('#row-2')).to_contain_text('192.0.2.11')
+    if google:
+        expect(page.locator('#row-1')).to_contain_text('Successful login')
+        expect(page.locator('#row-2')).to_contain_text('Two-step sign-in turned off')
+        expect(page.locator('#row-2')).to_contain_text('192.0.2.10')
+        for number, event in [(1, 'login_success'), (2, '2sv_disable')]:
+            activate(f'#row-{number} [data-inspect="{number}"]')
+            expect(page.locator('#inspectedRaw')).to_be_visible()
+            proof = json.loads(page.locator('#inspectedRaw').inner_text())
+            assert proof['events'] == [{'name': event}]
+            assert proof['ipAddress'] == '192.0.2.10'
+            activate('#drawerClose')
+    else:
+        expect(page.locator('#row-2')).to_contain_text('192.0.2.11')
     expect(page.locator('#row-4')).to_have_count(0)
     if audit:
         expect(page.locator('#row-1')).not_to_contain_text('192.0.2.99')
@@ -116,6 +134,10 @@ if __name__ == '__main__':
                 page = browser.new_page(viewport={'width': width, 'height': height}, color_scheme=theme,
                                         is_mobile=mobile, has_touch=mobile, reduced_motion='reduce')
                 exercise(page, f'http://127.0.0.1:{server.server_port}/', mobile, xml_message=True)
+                page.close()
+                page = browser.new_page(viewport={'width': width, 'height': height}, color_scheme=theme,
+                                        is_mobile=mobile, has_touch=mobile, reduced_motion='reduce')
+                exercise(page, f'http://127.0.0.1:{server.server_port}/', mobile, google=True)
                 page.close()
                 print(f'{width}px {theme}: every pasted and appended event retained')
             browser.close()
