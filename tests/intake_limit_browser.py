@@ -48,6 +48,18 @@ def exercise(page, url, mobile):
     def paste_large(field):
         field.evaluate("el => { el.value = 'x\\n'.repeat(100001); el.dispatchEvent(new InputEvent('input', {bubbles:true,inputType:'insertFromPaste'})); }")
 
+    # Adding a file that takes the combined logs over the limit leaves the
+    # current draft and baseline untouched, with an explicit refusal.
+    page.locator('#file').set_input_files({'name': 'oversized.log', 'mimeType': 'text/plain',
+                                          'buffer': ('x\n' * 100000).encode()})
+    expect(page.locator('#intakeNote')).to_contain_text('100,000 lines per case. Your current logs were kept.')
+    assert logs.input_value() == first and baseline.input_value() == first
+    assert page.evaluate('({length:history.length, state:JSON.stringify(history.state), url:location.href})') == before
+    assert not dialogs
+    page.locator('#file').set_input_files({'name': 'valid.log', 'mimeType': 'text/plain', 'buffer': second.encode()})
+    expect(logs).to_have_value(first + '\n# Signal: separate log input\n' + second)
+    assert baseline.input_value() == first
+
     # Error comes before the replacement confirmation or a route change.
     paste_large(logs)
     activate('#analyze')

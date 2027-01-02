@@ -36,6 +36,29 @@ test('empty, headings-only, and oversized baseline selections keep previous comp
   assert.equal(large.text,first);assert.equal(large.accepted,false);assert.match(large.problem,/100,000 baseline lines/);
 });
 
+test('adding current files rejects the entire selection when the combined prepared logs exceed the limit', () => {
+  const draft = first + '  ';
+  const atLimit = planImportedLogs(draft, ['fictional line\n'.repeat(99999)]);
+  assert.equal(atLimit.accepted, true);
+  assert.equal(countLogLines(atLimit.text), 100000);
+  for (const parts of [['fictional line\n'.repeat(100000)], ['fictional line\n'.repeat(99999), second]]) {
+    const rejected = planImportedLogs(draft, parts);
+    assert.equal(rejected.accepted, false);
+    assert.equal(rejected.text, draft);
+    assert.match(rejected.problem, /100,000.*current logs were kept/);
+  }
+  assert.equal(planImportedLogs(draft, [INPUT_BOUNDARY]).accepted, false);
+  assert.equal(planImportedLogs('', ['fictional line\n'.repeat(100001)]).accepted, false);
+  const pasted = JSON.stringify([{message:'fictional one'},{message:'fictional two'}], null, 2);
+  const valid = planImportedLogs(pasted, ['fictional line\n'.repeat(99998)]);
+  assert.equal(valid.accepted, true);
+  assert.equal(countLogLines(valid.text), 100000);
+  const rejected = planImportedLogs(pasted, ['fictional line\n'.repeat(99999)]);
+  assert.equal(rejected.accepted, false);
+  assert.equal(rejected.text, pasted);
+  assert.equal(planImportedLogs(draft, [second]).accepted, true);
+});
+
 test('pasted current and baseline logs are separately checked before parsing, at the exact prepared line limit', () => {
   const edge = 'fictional\n'.repeat(100000);
   const withHeading = INPUT_BOUNDARY + '\n' + edge;
