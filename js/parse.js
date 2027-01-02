@@ -451,7 +451,7 @@ function okta(o, f, time) {
 
 /**
  * Google Workspace audit activity, as the Admin SDK Reports API lists it. Null when it isn't one.
- * One activity can hold several events. A file is split into one per line (`splitActivity`); a pasted line shows the first Signal knows.
+ * One activity can hold several events. Intake preparation splits files and pastes into one per line; a raw unprepared line shows the first Signal knows.
  */
 const GOOGLE = {
   login_success: ['auth', 'Successful login', 'success'], login_failure: ['auth', 'Failed login', 'failure'], logout: ['auth', 'Session closed', null],
