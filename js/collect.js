@@ -247,21 +247,22 @@ export function createImportQueue(onPending = () => {}) {
   return { pending, cancel, enqueue };
 }
 
-// Commit a replacement only when it contains nonblank log evidence and fits the
-// investigation limit. A failed own-computer import must leave the draft intact.
+// Both replacement and append must fit the investigation limit. A rejected
+// selection leaves the exact draft intact, including a pasted export.
 export function planImportedLogs(current, parts, replace = false) {
   const incoming = joinLogInputs(parts);
   if (!incoming.trim()) return { text: current, accepted: false };
-  if (replace) {
-    const count = countLogLines(incoming, 100000);
-    if (!count) return { text: current, accepted: false, problem: 'No log lines to investigate. Your current logs were kept.' };
-    if (count > 100000) return { text: current, accepted: false, problem: 'Signal handles up to 100,000 lines per case. Your current logs were kept.' };
-  }
+  const count = countLogLines(incoming, 100000);
+  if (!count) return { text: current, accepted: false, problem: 'No log lines to investigate. Your current logs were kept.' };
+  const tooLarge = () => ({ text: current, accepted: false, problem: 'Signal handles up to 100,000 lines per case. Your current logs were kept.' });
+  if (count > 100000) return tooLarge();
   if (replace) return { text: incoming, accepted: true };
   // Convert a pasted whole-file export before appending a separate input.
   // Once joined, the JSON/CSV wrapper is no longer a standalone export.
   const prepared = prepare(current);
-  return { text: joinLogInputs([prepared.converted ? prepared.text : current, incoming]), accepted: true };
+  const text = joinLogInputs([prepared.converted ? prepared.text : current, incoming]);
+  if (countLogLines(prepared.text, 100000) + count > 100000) return tooLarge();
+  return { text, accepted: true };
 }
 
 // A separate baseline import never replaces current evidence. Its own limit
