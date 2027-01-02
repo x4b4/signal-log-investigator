@@ -78,3 +78,26 @@ test('broken CSV quoting keeps complete records before damage and leaves the unc
   assert.deepEqual(decodedUnread(result), tail);
   assert.deepEqual(parseLogs(result.text).events.map(e => e.src), ['192.0.2.10']);
 });
+
+
+test('leading blank lines cannot hide the audit header or create evidence from metadata', () => {
+  const ssh = '2027-01-01T12:00:00Z synthetic-host sshd[1]: Accepted password for trainee from 192.0.2.99 port 1234 ssh2';
+  const raw = ['1', '', cell(['notes', ssh, '# Signal: separate log input', 'end'].join('\n'))].join(',');
+  const good = '2,' + cell(encoded) + ',';
+  const csv = 'RecordId,AuditData,Metadata\n' + raw + '\n' + good;
+  for (const prefix of ['\n', ' \t\r\n\n', '\uFEFF\r\n\n', '\n \t\r\n\uFEFF']) {
+    const pasted = prefix + csv;
+    const ready = prepare(pasted);
+    assert.equal(ready.converted, 2);
+    assert.deepEqual(decodedUnread(ready), [raw]);
+    assert.deepEqual(parseLogs(ready.text).events.map(e => [e.type, e.src]), [['Successful login', '192.0.2.10']]);
+    const appended = planImportedLogs(pasted, [ssh.replace('192.0.2.99', '192.0.2.23')]);
+    const parsed = parseLogs(prepare(appended.text).text);
+    assert.deepEqual(parsed.events.map(e => [e.src, e.inputPart ?? 0]), [['192.0.2.10', 0], ['192.0.2.23', 1]]);
+    assert.equal(parsed.unparsed.length, 1);
+  }
+  for (const input of ['\n ordinary log\n' + csv, '# Signal: separate log input\n' + csv, '\nordinary log']) {
+    assert.equal(prepare(input).text, input);
+    assert.equal(prepare(input).converted, 0);
+  }
+});

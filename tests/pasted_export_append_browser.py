@@ -16,7 +16,7 @@ class Quiet(SimpleHTTPRequestHandler):
         pass
 
 
-def exercise(page, url, mobile, graph=False, audit=False, multiline=False, unread=False, xml_message=False, google=False):
+def exercise(page, url, mobile, graph=False, audit=False, multiline=False, unread=False, xml_message=False, google=False, leading=False):
     errors, outside = [], []
     page.on('pageerror', lambda error: errors.append(str(error)))
     page.on('request', lambda request: outside.append(request.url) if not request.url.startswith(url) else None)
@@ -62,7 +62,7 @@ def exercise(page, url, mobile, graph=False, audit=False, multiline=False, unrea
                              json.dumps({**audit_record, 'ClientIP': '192.0.2.99'}, indent=2 if multiline else None)])
         if unread:
             writer.writerow(['3', '', 'notes\n2027-01-01T12:00:00Z training sshd[1]: Accepted password for trainee from 192.0.2.99 port 1234 ssh2\n# Signal: separate log input'])
-        pasted = buffer.getvalue()
+        pasted = ("\n \t\r\n" if leading else "") + buffer.getvalue()
     line = 'Dec 30 02:00:00 training sshd[10]: Accepted publickey for student from 192.0.2.1 port 1234 ssh2'
     next_line = line.replace('192.0.2.1', '192.0.2.2')
     baseline = line.replace('192.0.2.1', '192.0.2.3')
@@ -130,6 +130,10 @@ if __name__ == '__main__':
                 page = browser.new_page(viewport={'width': width, 'height': height}, color_scheme=theme,
                                         is_mobile=mobile, has_touch=mobile, reduced_motion='reduce')
                 exercise(page, f'http://127.0.0.1:{server.server_port}/', mobile, audit=True, multiline=True, unread=True)
+                page.close()
+                page = browser.new_page(viewport={'width': width, 'height': height}, color_scheme=theme,
+                                        is_mobile=mobile, has_touch=mobile, reduced_motion='reduce')
+                exercise(page, f'http://127.0.0.1:{server.server_port}/', mobile, audit=True, multiline=True, unread=True, leading=True)
                 page.close()
                 page = browser.new_page(viewport={'width': width, 'height': height}, color_scheme=theme,
                                         is_mobile=mobile, has_touch=mobile, reduced_motion='reduce')

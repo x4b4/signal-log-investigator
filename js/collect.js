@@ -143,6 +143,10 @@ function csvRows(text) {
 const unreadAudit = row => UNREAD_AUDIT + JSON.stringify(row).replaceAll('<', '\\u003c');
 /** A Microsoft 365 audit CSV keeps each record as JSON in its AuditData column. */
 function auditCsv(text) {
+  // Copy/paste can add blank lines before the CSV header. Skip only those
+  // empty lines for this format check, never a nonblank log or input boundary.
+  // Otherwise quoted metadata might be parsed as an unrelated physical log.
+  text = text.replace(/^(?:\uFEFF)?(?:[ \t]*\r?\n)+/, '');
   const newline = text.indexOf('\n');
   const head = newline < 0 ? text : text.slice(0, newline).replace(/\r$/, '');
   const columns = csvFields(head.replace(/^\uFEFF/, ''));
