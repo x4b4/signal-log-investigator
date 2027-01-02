@@ -97,6 +97,31 @@ def exercise(page, url, mobile):
     activate('#tab-events')
     expect(page.locator('#row-1')).to_contain_text('192.0.2.1')
     expect(page.locator('#row-2')).to_contain_text('192.0.2.2')
+    # The JSON may have earlier findings whose supporting baseline was not
+    # included. A browser save must keep that important limitation with it.
+    activate('#backBtn')
+    data = json.dumps({'tool':'Signal','log':first,'case':'Incomplete earlier case',
+                       'findings':[{'id':'baseline-login:student','rule':'baseline-login'}]})
+    page.locator('#file').set_input_files({'name':'earlier.json','mimeType':'application/json','buffer':data.encode()})
+    expect(page.locator('#workspace')).to_be_visible()
+    caveat = 'Earlier baseline not restored. Add the original inputs to recheck.'
+    expect(page.locator('#reviewNotice')).to_contain_text(caveat)
+    activate('#saveCase')
+    expect(page.locator('#saveCase')).to_contain_text('Saved')
+    page.reload()
+    expect(page.locator('#intake')).to_be_visible()
+    saved = page.get_by_role('button', name='Incomplete earlier case', exact=True)
+    saved.click()
+    expect(page.locator('#reviewNotice')).to_contain_text(caveat)
+    activate('#saveCaseCopy')
+    expect(page.locator('#saveCaseCopy')).to_contain_text('Saved')
+    activate('#backBtn')
+    page.get_by_role('button', name='Incomplete earlier case (copy)', exact=True).click()
+    expect(page.locator('#reviewNotice')).to_contain_text(caveat)
+    activate('#backBtn')
+    portable(first, 'Fresh case')
+    expect(page.locator('#workspace')).to_be_visible()
+    expect(page.locator('#reviewNotice')).to_be_hidden()
     assert not errors and not outside, (errors, outside)
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
 
