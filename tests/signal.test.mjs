@@ -6640,7 +6640,7 @@ test('original portable case can explicitly include analyzed baseline/list; defa
   c.baseline='uninvestigated baseline draft';c.badList='draft-list.example';
   const optInText=toJSON(snapshot,{includeInputs:true}), opted=JSON.parse(optInText);
   assert.equal(opted.schema,1);assert.deepEqual(opted.analysisInputs,{baseline,badList});
-  assert.ok(prepare(optInText).converted>0,'normalizing a case file before JSON parsing would alter embedded XML');
+  assert.equal(prepare(optInText).text,optInText,'embedded XML in a case file must not change the outer JSON');
   assert.doesNotMatch(optInText,/uninvestigated baseline draft|draft-list.example/);
   const reopened=importedCase(opted);
   assert.equal(reopened.raw,log);assert.equal(reopened.baseline,baseline);assert.equal(reopened.badList,badList);assert.equal(reopened.inputNotice,'');
